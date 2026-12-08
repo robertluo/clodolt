@@ -1,47 +1,26 @@
 (ns robertluo.clodolt.unit-test
-  (:require [clojure.test :refer [deftest is are]]
+  (:require [clojure.test :refer [deftest is]]
             [robertluo.clodolt.syntax :as syntax]
             [robertluo.clodolt.unit :as unit]))
 
-(defn- ids [source]
-  (mapv (juxt :kind :name :ordinal) (unit/parse source)))
+(defn- defn-anchor
+  "Stands in for the graph: a top-level defn anchors a unit named by it."
+  [node]
+  (let [[h a] (:children node)]
+    (when (and (= :list (:tag node)) (= "defn" (:value h)))
+      {:name (:value a)})))
 
-(defn- item-strs [u] (mapv syntax/node->str (:items u)))
-
-(deftest naming
-  (are [src id] (= id (unit/form-identity "a.b" (first (syntax/parse src))))
-    "(ns x.y)" {:kind "ns" :name "x.y"}
-    "(in-ns 'x.y)" {:kind "ns" :name "x.y"}
-    "(defn f [])" {:kind "defn" :name "a.b/f"}
-    "(defn- ^:private ^String f [])" {:kind "defn-" :name "a.b/f"}
-    "(def ^{:doc \"d\"} x 1)" {:kind "def" :name "a.b/x"}
-    "(s/defn g [])" {:kind "s/defn" :name "a.b/g"}
-    "(s/def ::k int?)" {:kind "s/def" :name ":a.b/k"}
-    "(s/def :x/k int?)" {:kind "s/def" :name ":x/k"}
-    "(defmethod area :circle [c])" {:kind "defmethod" :name "a.b/area :circle"}
-    "(extend-protocol P String)" {:kind "extend-protocol" :name "P"}
-    "(extend-type T P)" {:kind "extend-type" :name "T"}
-    "(comment 1)" nil
-    "(declare f)" nil
-    "#?(:clj (defn f []))" nil
-    "[1 2]" nil))
+(defn- grouped [source]
+  (mapv (fn [u] [(:identity u) (:anchor u) (mapv syntax/node->str (:items u))])
+        (unit/group (syntax/parse source) defn-anchor)))
 
 (deftest grouping
-  (let [[head ns f g :as units]
-        (unit/parse (str "#!/bin/bb\n(set! *warn-on-reflection* true)\n"
-                         ";; ns doc\n(ns a.b)\n(require 'x)\n"
-                         ";; f doc\n(defn f []) ; trailing\n(comment (f))\n"
-                         "(defn g [])\n;; end of file\n"))]
-    (is (= 4 (count units)))
-    (is (= ["#!/bin/bb" "(set! *warn-on-reflection* true)"] (item-strs head)))
-    (is (= [";; ns doc" "(ns a.b)" "(require 'x)"] (item-strs ns)))
-    (is (= 1 (:anchor ns)))
-    (is (= [";; f doc" "(defn f [])" "; trailing" "(comment (f))"] (item-strs f)))
-    (is (= ["(defn g [])" ";; end of file"] (item-strs g)))))
+  (is (= [[nil nil ["#!/bin/bb" "(set! *warn-on-reflection* true)"]]
+          [{:name "f"} 1 [";; f doc" "(defn f [])" "; trailing" "(comment (f))"]]
+          [{:name "g"} 0 ["(defn g [])" ";; end of file"]]]
+         (grouped (str "#!/bin/bb\n(set! *warn-on-reflection* true)\n"
+                       ";; f doc\n(defn f []) ; trailing\n(comment (f))\n"
+                       "(defn g [])\n;; end of file\n")))))
 
-(deftest ordinals
-  (is (= [["ns" "a" 0] ["defn" "a/f" 0] ["def" "a/x" 0] ["defn" "a/f" 1]]
-         (ids "(ns a) (defn f []) (def x 1) (defn f [])"))))
-
-(deftest edn-is-one-head-unit
-  (is (= [["head" nil 0]] (ids "{:deps {a/b {:mvn/version \"1\"}}}"))))
+(deftest no-anchor-is-one-head-unit
+  (is (= [[nil nil ["{:deps {}}"]]] (grouped "{:deps {}}"))))

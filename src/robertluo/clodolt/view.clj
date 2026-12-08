@@ -1,6 +1,8 @@
 (ns robertluo.clodolt.view
-  "File view: renders units as source text, with layout from zprint."
-  (:require [robertluo.clodolt.syntax :as syntax]
+  "File view: source text printed from the graph, with layout from zprint.
+  Every edge prints its target's current name, spelled as it was written."
+  (:require [clojure.string :as str]
+            [robertluo.clodolt.syntax :as syntax]
             [zprint.core :as zp]))
 
 (def default-options
@@ -8,27 +10,157 @@
   {:map {:comma? false}})
 
 (def ^:private enforced-options
-  "Options that keep the rendered text syntactically identical to the units;
+  "Options that keep the rendered text syntactically identical to the graph;
   they override any viewer preference."
-  {:comment {:wrap? false}})
+  {:comment {:wrap? false}
+   ;; element order is syntax: zprint sorts maps outside code by default
+   :map {:sort? false :sort-in-code? false}
+   :set {:sort? false :sort-in-code? false}})
 
 (defn- unit->str
   "Code items are separated by a blank line; a standalone comment sits directly
   above the item it documents; a trailing comment stays on its line."
-  [{:keys [items]}]
+  [hook {:keys [items]}]
   (let [sb (StringBuilder.)]
     (doseq [[prev {:keys [tag trailing?] :as item}] (map vector (cons nil items) items)]
       (when prev
         (.append sb (cond (and (= :comment tag) trailing?) " "
                           (and (= :comment (:tag prev)) (not (:trailing? prev))) "\n"
                           :else "\n\n")))
-      (.append sb (syntax/node->str item)))
+      (.append sb (syntax/node->str item hook)))
     (str sb)))
 
-(defn render
-  "Renders units to source text using zprint `options`."
-  ([units] (render units default-options))
-  ([units options]
-   (let [text (apply str (interpose "\n\n" (map unit->str units)))]
+(defn render-units
+  "Renders units to source text. `hook` prints the nodes whose text is not in
+  the tree (see `syntax/node->str`)."
+  ([units] (render-units units nil default-options))
+  ([units hook options]
+   (let [text (str/join "\n\n" (map #(unit->str hook %) units))]
      (zp/zprint-file-str (str text "\n") "clodolt"
                          (merge-with merge options enforced-options)))))
+
+;; ---------------------------------------------------------------------------
+;; Printing edges from the graph
+
+(defn- var-of [g id] (get-in g [:vars id]))
+(defn- ns-name-of [g id] (get-in g [:namespaces id :name]))
+
+(defn- edge-to
+  "The require edge from namespace `from` to namespace `target`."
+  [g from target]
+  (some (fn [{:keys [edge]}] (when (= target (:target edge)) edge)) (get-in g [:requires from])))
+
+(defn- var-ref-str [g ns-id {:keys [target-var spelling]}]
+  (let [{vname :name vns :ns} (var-of g target-var)
+        qualified (str (ns-name-of g vns) "/" vname)]
+    (case spelling
+      :alias (if-let [a (:alias (edge-to g ns-id vns))] (str a "/" vname) qualified)
+      :qualified qualified
+      vname)))
+
+(defn- ref-str [g ns-id node]
+  (if (:target-var node)
+    (var-ref-str g ns-id node)
+    (ns-name-of g (:target-ns node))))
+
+(defn- segments-str [g ns-id segments]
+  (apply str (map #(if (= :link (:tag %)) (str "[[" (ref-str g ns-id %) "]]") (:value %)) segments)))
+
+(defn- alias-ref-str
+  "::alias/k or #::alias{}; fully qualified when the alias is gone."
+  [g ns-id {:keys [tag target-ns name]}]
+  (let [a (:alias (edge-to g ns-id target-ns))
+        prefix (if a (str "::" a) (str ":" (ns-name-of g target-ns)))]
+    (if (= :keyword tag) (str prefix "/" name) prefix)))
+
+(defn- libspec-str [g {:keys [target alias alias-kind refers refer-all? extra]} hook]
+  (let [parts (cond-> [(ns-name-of g target)]
+                alias (conj (if (= :as-alias alias-kind) ":as-alias" ":as") alias)
+                (seq refers) (conj ":refer"
+                                   (str "[" (str/join " " (map #(if (string? %) % (:name (var-of g %))) refers)) "]"))
+                refer-all? (conj ":refer" ":all")
+                (seq extra) (into (map #(syntax/node->str % hook) extra)))]
+    (if (= 1 (count parts)) (first parts) (str "[" (str/join " " parts) "]"))))
+
+(defn- graph-hook [g ns-id]
+  (fn hook [node]
+    (case (:tag node)
+      :requires (syntax/node->str
+                 {:tag :list
+                  :children (into [{:tag :keyword :value ":require"}]
+                                  (map (fn [{:keys [edge literal]}] (if edge {:tag :libspec :edge edge} literal)))
+                                  (get-in g [:requires ns-id]))}
+                 hook)
+      :libspec (libspec-str g (:edge node) hook)
+      :doc (str "\"" (segments-str g ns-id (:children node)) "\"")
+      :comment (when (:children node) (segments-str g ns-id (:children node)))
+      (case (:role node)
+        :definition (if (:target-var node)
+                      (:name (var-of g (:target-var node)))
+                      (ns-name-of g (:target-ns node)))
+        :reference (if (= :symbol (:tag node))
+                     (var-ref-str g ns-id node)
+                     (alias-ref-str g ns-id node))
+        nil))))
+
+(defn node-text
+  "Node `node` of graph `g`, in the file of namespace `ns-id`, printed compactly."
+  [g ns-id node]
+  (syntax/node->str node (graph-hook g ns-id)))
+
+(defn unit-text
+  "Unit `unit` of graph `g` printed compactly, layout aside: what its text says,
+  names as the graph has them now."
+  [g unit]
+  (let [hook (graph-hook g (get-in g [:files (:file unit) :ns]))]
+    (str/join "\n" (map #(syntax/node->str % hook) (:items unit)))))
+
+;; ---------------------------------------------------------------------------
+;; Conflicts, written with markers in comments so that the file still parses
+
+(defn conflict-tag
+  "How the markers of conflict `id` name it."
+  [id]
+  (str "conflict " (subs (str id) 0 8)))
+
+(defn- marker [text] {:tag :comment :value (str ";; " text)})
+
+(defn- unit-in-conflict
+  "A unit in conflict, as its versions between markers."
+  [g {:keys [id labels sides]} unit]
+  (let [side (fn [k] (if-let [uid (get sides k)] (get-in g [:units uid :items]) [(marker "(none)")]))]
+    (assoc unit :items (concat [(marker (str "<<<<<<< " (conflict-tag id) ": " (:ours labels)))] (side :ours)
+                               [(marker "||||||| base")] (side :base)
+                               [(marker (str "======= " (:theirs labels)))] (side :theirs)
+                               [(marker (str ">>>>>>> " (conflict-tag id)))]))))
+
+(defn- var-marker [g {:keys [id kind labels detail var]}]
+  (let [{:keys [ours theirs]} labels]
+    (marker (str (conflict-tag id) ": "
+                 (case kind
+                   :rename (str "renamed on both sides, from " (:base detail) " to " (:ours detail)
+                                " (" ours ") and " (:theirs detail) " (" theirs ")")
+                   :name-clash (str (:name detail) " added on both " ours " and " theirs "; this one, from "
+                                    theirs ", is " (get-in g [:vars var :name]) " until resolved"))
+                 "; delete this line once resolved"))))
+
+(defn- units-to-print
+  "The units of a file as the view prints them, conflicts written out."
+  [g unit-ids]
+  (let [by-unit (into {} (for [c (vals (:conflicts g)) :when (= :unit (:kind c))] [(:unit c) c]))
+        by-var (group-by :var (filter #(#{:rename :name-clash} (:kind %)) (vals (:conflicts g))))]
+    (for [uid unit-ids
+          :let [u (get-in g [:units uid])
+                u (if-let [c (by-unit uid)] (unit-in-conflict g c u) u)
+                defined (keep :target-var (filter #(= :definition (:role %))
+                                                  (mapcat (fn [i] (tree-seq :children :children i)) (:items u))))
+                marks (for [v defined, c (by-var v)]
+                        (var-marker g c))]]
+      (update u :items #(concat (distinct marks) %)))))
+
+(defn render
+  "Renders the file `file-id` of graph `g` as source text."
+  ([g file-id] (render g file-id default-options))
+  ([g file-id options]
+   (let [{:keys [ns units]} (get-in g [:files file-id])]
+     (render-units (units-to-print g units) (graph-hook g ns) options))))

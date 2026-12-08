@@ -1,0 +1,209 @@
+import { expect, test } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
+
+/** A server holding project `t`: the schema, and an answer to each pattern. */
+const SCHEMA = '{:schema [:map {:closed true, :version "6"} [:projects [:map {:closed true} [:t [:map {:closed true} [:project {} :any]]]]]]}'
+
+const OLD = '(ns a.u)\n\n(defn f [] 1)\n\n(defn g [] 2)\n'
+const NEW = '(ns a.u)\n\n(defn f [] 1)\n\n(defn g [] 3)\n'
+
+type On = Parameters<TestBody>[1]
+
+/** Stands for the engine and `clodolt serve`; `sent` gathers the patterns
+ * sent, `work` says whether the session's change holds any. */
+function serve(on: On, sent: string[], { refuse = '', work = (): boolean => true, runs = [] as string[] } = {}) {
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__clodolt__${e.name}` } }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('ui.status', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('vcs.detect', () => null)
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('http.fetch', (_, e) => {
+    if (e.url.endsWith('/api/_schema')) return { value: { status: 200, ok: true, headers: {}, text: SCHEMA } }
+    const body = String(e.init?.body)
+    sent.push(body)
+    const ok = (text: string) => ({ value: { status: 200, ok: true, headers: {}, text } })
+    if (refuse && body.includes(':definitions')) return { value: { status: 422, ok: false, headers: {}, text: refuse } }
+    if (body.includes(':test-runs')) return ok(runs.shift() ?? '{r nil}')
+    if (body.includes('{:branch/name "main"}')) return ok('{c {:change/id "main0000main0000", :change/immutable? true}}')
+    if (body.includes(':changes {nil'))
+      return body.includes('"Agent ')
+        ? ok('{changes {:change/id "agen2222agen2222", :change/description "Agent w1"}}')
+        : ok('{changes {:change/id "sess1111sess1111", :change/description "Claude Code session"}}')
+    if (body.includes(':files/diffs'))
+      return ok(`{fs [{:file/path "src/a/u.clj", :diff/status :changed, :text/old ${JSON.stringify(OLD)}, :text/new ${JSON.stringify(NEW)}}]}`)
+    if (body.includes(':diffs')) return ok(work() ? '{es [{:diff/collection :definitions}]}' : '{es []}')
+    return ok('{c {:change/id "abc"}}')
+  })
+}
+
+const RUN = { origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 100 } } as const
+
+const start = ($: Parameters<TestBody>[0]) => $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+
+test('a session works in a change of its own on main, which the system prompt names', async ($, on) => {
+  const sent: string[] = []
+  serve(on, sent)
+  on('prompt.compose', () => ({ sections: [] }))
+  await start($)
+
+  expect(sent[1]).toBe(
+    '{:pattern {:projects {:t {:changes {nil {:change/parents ["main0000main0000"] :change/description "Claude Code session"}}}}}}',
+  )
+  const { sections } = await $.prompt.compose({
+    model: 'm', promptModel: 'm', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [],
+  })
+  const guide = sections.find(s => s.id === 'clodolt:guide')
+  expect(guide?.scope).toBe('session')
+  expect(guide?.text).toContain('CloDolt project `t`')
+  expect(guide?.text).toContain('Your change is `sess1111sess1111`')
+  expect(sent.filter(b => b.includes(':changes {nil'))).toHaveLength(1)
+})
+
+test('a pull is a pattern inside the project, answered as the server answers', async ($, on) => {
+  const sent: string[] = []
+  serve(on, sent)
+  await start($)
+
+  const r = await $.tool.call({ tool: 'mcp__clodolt__pull', pattern: '{:vars ?vs}' })
+
+  expect(sent.at(-1)).toBe('{:pattern {:projects {:t {:vars ?vs}}}}')
+  expect(r.result).toBe('{c {:change/id "abc"}}')
+})
+
+test('a refused write says why', async ($, on) => {
+  serve(on, [], { refuse: '{:errors [{:code :invalid-mutation, :reason "No var a.util/nope"}]}' })
+  await start($)
+
+  const r = await $.tool.call({ tool: 'mcp__clodolt__write', write: '{:definitions {nil {}}}' })
+
+  expect(r.isError).toBe(true)
+  expect(r.text).toContain('No var a.util/nope')
+})
+
+test("/diff shows the change's files, from its parent", async ($, on) => {
+  serve(on, [])
+  await start($)
+
+  const copy = await $.vcs.detect({ path: '/w/src' })
+  expect(copy?.vcs).toBe('clodolt')
+  expect(copy?.revision).toBe('sess1111sess1111')
+
+  const d = await $.vcs.diff({ path: '/w', vcs: 'clodolt', base: 'head' })
+  expect(d.base).toContain('its parent')
+  expect(d.files?.[0]).toEqual({
+    path: 'src/a/u.clj',
+    renamedFrom: null,
+    added: 1,
+    removed: 1,
+    isBinary: false,
+    isUntracked: false,
+    patch: '@@ -2,4 +2,4 @@\n \n (defn f [] 1)\n \n-(defn g [] 2)\n+(defn g [] 3)',
+  })
+})
+
+test('/clodolt says what the change holds, and describes it', async ($, on) => {
+  const sent: string[] = []
+  serve(on, sent)
+  await start($)
+
+  const s = await $.command.run({ command: 'clodolt', args: '', ...RUN })
+  expect(s.text).toContain('change sess1111sess1111')
+  expect(s.text).toContain('src/a/u.clj +1 -1')
+
+  await $.command.run({ command: 'clodolt', args: 'describe Bump g', ...RUN })
+  expect(sent.at(-1)).toBe(
+    '{:pattern {:projects {:t {:changes {{:change/id "sess1111sess1111"} {:change/description "Bump g"}}}}}}',
+  )
+})
+
+test('a change the session made and left empty is abandoned at its end', async ($, on) => {
+  const sent: string[] = []
+  serve(on, sent, { work: () => false })
+  await start($)
+  await $.session.end({ reason: 'other', sessionId: 's', resume: { id: 's' } })
+
+  expect(sent.at(-1)).toBe('{:pattern {:projects {:t {:changes {{:change/id "sess1111sess1111"} nil}}}}}')
+})
+
+test('a server that does not answer is said so', async ($, on) => {
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__clodolt__${e.name}` } }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('ui.status', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await start($)
+
+  const r = await $.tool.call({ tool: 'mcp__clodolt__pull', pattern: '{:changes ?cs}' })
+
+  expect(r.isError).toBe(true)
+  expect(r.text).toContain('clodolt serve is not answering')
+})
+
+test('a subagent isolated by the mod works in a change of its own, on the session\'s, and is told so', async ($, on) => {
+  const sent: string[] = []
+  const told: string[] = []
+  serve(on, sent)
+  on('session.append', (_, e, next) => {
+    told.push(`${e.agentId}: ${JSON.stringify(e.message.content)}`)
+    return next(e)
+  })
+  await start($)
+
+  const copy = await $.vcs.isolate({ name: 'w1', from: '/w', for: 'agent', agentId: 'a1', base: 'head' })
+  expect(copy).toEqual({ path: '/w', vcs: 'clodolt', branch: 'agen2222agen', revision: 'agen2222agen2222' })
+  expect(sent.at(-1)).toBe(
+    '{:pattern {:projects {:t {:changes {nil {:change/parents ["sess1111sess1111"] :change/description "Agent w1"}}}}}}',
+  )
+  // the same name is the same copy
+  expect(await $.vcs.isolate({ name: 'w1', from: '/w', for: 'agent', agentId: 'a1', base: 'head' })).toEqual(copy)
+
+  await $.turn.start({ text: 'go', turnId: 't1', agentId: 'a1' })
+  await $.turn.start({ text: '', turnId: 't2', agentId: 'a1' })
+  expect(told).toHaveLength(1)
+  expect(told[0]).toContain('a1: ')
+  expect(told[0]).toContain('agen2222agen2222')
+
+  const r = await $.tool.call({
+    tool: 'mcp__clodolt__write',
+    write: '{:definitions {{:change/id "sess1111" :definition/id "d"} nil}}',
+    agentId: 'a1',
+  } as never)
+  expect(r.isError).toBe(true)
+  expect(r.text).toContain('Write in your own change, agen2222agen2222')
+})
+
+test("an agent's change with work is kept; an empty one is abandoned", async ($, on) => {
+  const sent: string[] = []
+  let work = true
+  serve(on, sent, { work: () => work })
+  await start($)
+  await $.vcs.isolate({ name: 'w1', from: '/w', for: 'agent', agentId: 'a1', base: 'head' })
+
+  const status = await $.vcs.status({ path: '/w', name: 'w1', vcs: 'clodolt', agentId: 'a1' })
+  expect(status.changes).toEqual([{ path: 'src/a/u.clj', state: 'modified' }])
+
+  const kept = await $.vcs.release({ path: '/w', name: 'w1', vcs: 'clodolt', agentId: 'a1', isDiscard: false, reason: 'the subagent ended' })
+  expect(kept.kept).toContain('agen2222agen2222')
+
+  work = false
+  const gone = await $.vcs.release({ path: '/w', name: 'w1', vcs: 'clodolt', agentId: 'a1', isDiscard: false, reason: 'the subagent ended' })
+  expect(gone.isReleased).toBe(true)
+  expect(sent.at(-1)).toBe('{:pattern {:projects {:t {:changes {{:change/id "agen2222agen2222"} nil}}}}}')
+})
+
+test("test runs the session's change's tests, asking again while the run goes on", async ($, on) => {
+  const sent: string[] = []
+  const done = '{r {:test/state :done, :test/passed? false, :test/counts {:tests 2, :assertions 2, :failures 1, :errors 0}}}'
+  serve(on, sent, { runs: ['{r {:test/state :running}}', done] })
+  await start($)
+
+  const r = await $.tool.call({ tool: 'mcp__clodolt__test', namespaces: ['a.u-test'] } as never)
+
+  const asked = sent.filter(b => b.includes(':test/run? true'))
+  expect(asked).toHaveLength(2)
+  expect(asked[0]).toBe(
+    '{:pattern {:projects {:t {:test-runs {{:change/id "sess1111sess1111" :test/run? true :test/wait-ms 480000 :test/namespaces ["a.u-test"]} ?r}}}}}',
+  )
+  expect(r.result).toBe(done)
+})

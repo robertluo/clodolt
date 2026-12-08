@@ -1,0 +1,73 @@
+(ns robertluo.clodolt.merge-test
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.merge :as merge]
+            [robertluo.clodolt.syntax :as syntax]
+            [robertluo.clodolt.sync :as sync]
+            [robertluo.clodolt.view :as view]))
+
+(def ^:private base-files
+  {"src/a/util.clj" "(ns a.util)\n\n(defn helper [x] (inc x))\n\n(defn other [x] (helper x))\n"
+   "src/a/core.clj" "(ns a.core\n  (:require [a.util :as u]))\n\n(defn run [x] (u/helper x))\n"})
+
+(defn- build [files] (graph/build (for [[p t] files] {:path p :text t})))
+
+(defn- edit
+  "The graph after editing the view of `g`: `f` takes and answers {path text}."
+  [g f]
+  (let [files (into {} (for [[id {:keys [path]}] (:files g)] [path (view/render g id)]))]
+    (:graph (sync/reconcile g (build (f files))))))
+
+(defn- change [path from to] (fn [files] (update files path str/replace from to)))
+
+(def ^:private labels {:ours "main" :theirs "feature"})
+
+(defn- merged [ours-edit theirs-edit]
+  (let [base (build base-files)
+        {:keys [graph report]} (merge/merge3 base (edit base ours-edit) (edit base theirs-edit) {:labels labels})]
+    {:graph graph :report report
+     :text (into {} (for [[id {:keys [path]}] (:files graph)] [path (view/render graph id)]))}))
+
+(defn- kinds [report] (sort (map :kind (:conflicts report))))
+
+(deftest clean-merges
+  (testing "a rename on one side, a body edited on the other"
+    (let [{:keys [report text]} (merged (change "src/a/util.clj" "(defn helper" "(defn assist")
+                                        (change "src/a/util.clj" "(inc x)" "(+ x 2)"))]
+      (is (empty? (:conflicts report)))
+      (is (str/includes? (text "src/a/util.clj") "(defn assist [x] (+ x 2))"))
+      (is (str/includes? (text "src/a/util.clj") "(defn other [x] (assist x))"))
+      (is (str/includes? (text "src/a/core.clj") "(u/assist x)") "the rename reaches the other file")))
+  (testing "new code on both sides, in the same file"
+    (let [{:keys [report text]} (merged (change "src/a/util.clj" "(defn other" "(defn mine [] 1)\n\n(defn other")
+                                        (change "src/a/util.clj" "(defn other [x] (helper x))\n" "(defn other [x] (helper x))\n\n(defn yours [] 2)\n"))]
+      (is (empty? (:conflicts report)))
+      (is (re-find #"(?s)defn helper.*defn mine.*defn other.*defn yours" (text "src/a/util.clj"))))))
+
+(deftest conflicts-are-values
+  (testing "the same unit changed on both sides"
+    (let [{:keys [report text graph]} (merged (change "src/a/util.clj" "(inc x)" "(+ x 1)")
+                                              (change "src/a/util.clj" "(inc x)" "(+ x 2)"))
+          t (text "src/a/util.clj")]
+      (is (= [:unit] (kinds report)))
+      (is (re-find #";; <<<<<<< conflict \w+: main\n\(defn helper \[x\] \(\+ x 1\)\)\n+;; \|\|\|\|\|\|\| base\n\(defn helper \[x\] \(inc x\)\)\n+;; ======= feature\n\(defn helper \[x\] \(\+ x 2\)\)\n+;; >>>>>>> conflict" t))
+      (is (= (syntax/parse t) (syntax/parse t)) "the file still parses")
+      (is (some #(= "helper" (:name %)) (vals (:vars graph))) "the var stays")))
+  (testing "deleted on one side, used anew on the other"
+    (let [{:keys [report text]} (merged (change "src/a/core.clj" "(u/helper x)" "(u/other x)")
+                                        (change "src/a/util.clj" "(defn other [x] (helper x))\n" ""))]
+      (is (= [:unit] (kinds report)))
+      (is (str/includes? (text "src/a/util.clj") ";; ======= feature\n;; (none)"))))
+  (testing "renamed on both sides, differently"
+    (let [{:keys [report text]} (merged (change "src/a/util.clj" "(defn other" "(defn other1")
+                                        (change "src/a/util.clj" "(defn other" "(defn other2"))]
+      (is (= [:rename] (kinds report)))
+      (is (re-find #";; conflict \w+: renamed on both sides, from other to other1 \(main\) and other2 \(feature\)"
+                   (text "src/a/util.clj")))))
+  (testing "the same name added on both sides"
+    (let [{:keys [report text]} (merged (change "src/a/util.clj" "(defn other" "(defn same [] 1)\n\n(defn other")
+                                        (change "src/a/util.clj" "(defn other" "(defn same [] 2)\n\n(defn other"))]
+      (is (= [:name-clash] (kinds report)))
+      (is (str/includes? (text "src/a/util.clj") "(defn same [] 1)"))
+      (is (str/includes? (text "src/a/util.clj") "(defn same__feature [] 2)")))))

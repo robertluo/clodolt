@@ -1,0 +1,15 @@
+;; The web client (docs/web.md), run through the :cljs alias of deps.edn:
+;; `clojure -M:cljs release app` (web-build), `clojure -M:cljs watch app` (web-dev).
+;; While watching, http://localhost:8280 serves it with /api and /live from
+;; `clodolt serve` on 8080.
+{:deps {:aliases [:cljs]}
+ :dev-http {8280 {:root "resources/public"
+                  :push-state/index "index.html"
+                  :proxy-url "http://127.0.0.1:8080"}}
+ :nrepl {:port 0}
+ :builds
+ {:app {:target :browser
+        :output-dir "resources/public/js"
+        :asset-path "/js"
+        :modules {:main {:init-fn robertluo.clodolt.web.core/init!}}
+        :devtools {:after-load robertluo.clodolt.web.core/render!}}}}

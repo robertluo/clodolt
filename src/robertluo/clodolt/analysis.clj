@@ -1,0 +1,76 @@
+(ns robertluo.clodolt.analysis
+  "Static analysis by clj-kondo, used as a library under CloDolt's own rules.
+
+  clj-kondo always runs with an empty configuration directory: a project's
+  hooks and `lint-as` entries are a tool's convention, not Clojure's semantics,
+  and must not decide what a symbol means. Results are indexed by source
+  position [row col], the key shared with the syntax tree."
+  (:require [clj-kondo.core :as kondo])
+  (:import (java.nio.file Files)
+           (java.nio.file.attribute FileAttribute)))
+
+(def ^:private empty-config-dir
+  (delay (str (Files/createTempDirectory "clodolt-kondo" (make-array FileAttribute 0)))))
+
+(def ^:private kondo-config
+  {:skip-lint true
+   :analysis {:locals true :java-class-usages true}})
+
+(defn- run [opts]
+  (kondo/run! (merge {:cache false :config-dir @empty-config-dir :config kondo-config} opts)))
+
+(defn- at [row col] (when (and row col) [row col]))
+
+(defn- index-by-position
+  "First entry at each position wins (a cljc file is analyzed once per platform)."
+  [pos-fn entries]
+  (reduce (fn [m e] (if-let [p (pos-fn e)] (if (contains? m p) m (assoc m p e)) m)) {} entries))
+
+(defn- defs-by-position
+  "All definitions at each name position, one per var (a cljc file is analyzed
+  once per platform)."
+  [var-definitions]
+  (let [name-at #(at (:name-row %) (:name-col %))
+        distinct-vars (fn [ds] (vec (vals (into {} (map (juxt (juxt :ns :name) identity)) (reverse ds)))))]
+    (->> (filter name-at var-definitions)
+         (group-by name-at)
+         (into {} (map (fn [[p ds]] [p (distinct-vars ds)]))))))
+
+(defn index
+  "Indexes clj-kondo's analysis by position:
+    :defs    position of a defined name -> var definitions there (a record's
+             name defines the record and its constructors)
+    :usages  position of a symbol -> var usage (resolved to a namespace)
+    :locals  positions of local bindings and their uses
+    :classes positions of Java class usages"
+  [{:keys [var-definitions var-usages locals local-usages java-class-usages]}]
+  {:defs (defs-by-position var-definitions)
+   :usages (index-by-position #(at (:name-row %) (:name-col %))
+                              (filter #(symbol? (:to %)) var-usages))
+   :locals (into (set (keep #(at (:row %) (:col %)) locals))
+                 (keep #(at (:name-row %) (:name-col %)) local-usages))
+   :classes (set (keep #(at (:name-row %) (:name-col %)) java-class-usages))})
+
+(defn analyze
+  "Analyzes source `text` as `lang` (:clj, :cljs or :cljc), indexed."
+  [text lang]
+  (index (:analysis (with-in-str text (run {:lint ["-"] :lang lang})))))
+
+(defn external-vars
+  "Vars defined in `paths` (jars or directories), as
+  {\"ns/name\" {:macro? bool}}: what is known about code outside the project."
+  [paths]
+  (->> (run {:lint (vec paths)
+             :config (assoc kondo-config :analysis {:var-definitions {:shallow true}})})
+       :analysis :var-definitions
+       (into {} (map (fn [{:keys [ns name macro]}] [(str ns "/" name) {:macro? (boolean macro)}])))))
+
+(defn runtime-vars
+  "Public vars of the namespaces `ns-syms`, loaded in this process, in the shape
+  of `external-vars`."
+  [ns-syms]
+  (into {}
+        (for [n ns-syms
+              :let [_ (require n)]
+              [s v] (ns-publics n)]
+          [(str n "/" s) {:macro? (boolean (:macro (meta v)))}])))

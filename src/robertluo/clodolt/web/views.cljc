@@ -1,0 +1,865 @@
+(ns robertluo.clodolt.web.views
+  "The web client's pages, as Replicant hiccup: functions of the state
+  (`web.state`). Links are plain `[:a {:href path}]`, routed by the client;
+  actions are data (`web.actions`). Placeholders the client fills in:
+  `:event.target/value`, the value of an input, and `:event/key`, the key
+  pressed."
+  (:require [clojure.string :as str]
+            [robertluo.clodolt.web.code :as code]
+            [robertluo.clodolt.web.diff :as diff]
+            [robertluo.clodolt.web.editor :as editor]
+            [robertluo.clodolt.web.graph :as graph]
+            [robertluo.clodolt.web.route :as route]
+            [robertluo.clodolt.web.state :as state]
+            [robertluo.clodolt.web.views.code :as vc]))
+
+;; ---------------------------------------------------------------------------
+;; Bits
+
+(defn- date [d]
+  #?(:cljs (when d (.toLocaleString d))
+     :clj (when d (subs (str (.toInstant ^java.util.Date d)) 0 16))))
+
+(defn short-id [change] (some-> change (subs 0 (min 12 (count change)))))
+
+(defn- link [r & body] (into [:a {:href (route/path r)}] body))
+
+(defn- in-change
+  "A route in the route's project and change."
+  [s r]
+  (merge (select-keys (:route s) [:project :rev]) r))
+
+(defn- change-link [s c & body]
+  (into [:a.change {:href (route/path {:page :change :project (get-in s [:route :project]) :rev c}) :title c}]
+        (or (seq body) [(short-id c)])))
+
+(defn- history-link
+  "A link to the history of what route `r` shows."
+  [s r]
+  [:a.history {:href (route/path (in-change s (assoc r :page :history)))} "History"])
+
+(defn- role-badge [role]
+  [:span {:class ["badge" (str "role-" (name role))]} (name role)])
+
+(defn- waiting
+  "What a page shows for data `k` not here: its error, or that it comes."
+  [{:keys [errors]} k]
+  (if-let [e (get errors k)]
+    [:div.error [:p (state/error-message e)] [:button {:on {:click [[:retry]]}} "Try again"]]
+    [:p.note "Loading…"]))
+
+(defn- button
+  ([label action] (button label action nil))
+  ([label action {:keys [class title disabled?]}]
+   [:button (cond-> {:on {:click [action]} :class (or class [])}
+              title (assoc :title title)
+              disabled? (assoc :disabled true))
+    label]))
+
+(defn- confirm-button
+  "A button that asks once more before doing `action`."
+  [s label action]
+  (if (= action (get-in s [:ui :confirm]))
+    (button (str "Really " (str/lower-case label) "?") [:confirm action] {:class ["danger"]})
+    (button label [:confirm action])))
+
+(defn- text-input
+  "An input bound to `[:ui k]`, doing `on-enter` on Enter, `:ui/value` in
+  it standing for the text."
+  [s k placeholder on-enter]
+  [:input.text {:type "text" :placeholder placeholder :value (or (get-in s [:ui k]) "")
+                :on {:input [[:ui/set k :event.target/value]]
+                     :keydown [[:ui/enter :event/key k on-enter]]}}])
+
+(defn- ref-href
+  "Where a reference node of index `ix` links: its var's page, a
+  namespace's page."
+  [s ix]
+  (fn [n]
+    (case (:node/kind n)
+      :ref (when-let [v (get-in ix [:var-by-id (:ref/var n)])]
+             (route/path (in-change s {:page :var :ns (:ns/name (code/ns-of-var ix v)) :name (:var/name v)})))
+      :ns-ref (when-let [ns (get-in ix [:ns-by-id (:ref/ns n)])]
+                (when-not (:ns/external? ns) (route/path (in-change s {:page :ns :ns (:ns/name ns)}))))
+      nil)))
+
+(defn- byte-count [bs] #?(:clj (alength ^bytes bs) :cljs (.-length bs)))
+
+(defn- size-label [n]
+  (cond (< n 1024) (str n " B")
+        (< n (* 1024 1024)) (str (quot (+ n 512) 1024) " KB")
+        :else (str (/ (Math/round (/ n 104857.6)) 10.0) " MB")))
+
+(defn- utf8-text
+  "The text of bytes `bs`, or nil when they are not UTF-8 text."
+  [bs]
+  #?(:clj (try (when-not (some zero? bs)
+                 (str (.decode (.newDecoder java.nio.charset.StandardCharsets/UTF_8) (java.nio.ByteBuffer/wrap bs))))
+               (catch java.nio.charset.CharacterCodingException _ nil))
+     :cljs (try (when-not (.includes bs 0) (.decode (js/TextDecoder. "utf-8" #js {:fatal true}) bs))
+                (catch :default _ nil))))
+
+(defn- ns-of-file [ix path]
+  (get-in ix [:ns-by-id (:file/ns (get-in ix [:file-by-path path]))]))
+
+;; ---------------------------------------------------------------------------
+;; Projects
+
+(defn- projects-page [{:keys [data] :as s}]
+  (let [ps (state/projects s)
+        k [:projects (vec (keys ps))]
+        found (get data k)]
+    [:section
+     [:h1 "Projects"]
+     (cond
+       (nil? ps) (waiting s [:schema])
+       (empty? ps) [:p.note "You hold a role in no project."]
+       (nil? found) (waiting s k)
+       :else
+       [:table.list
+        [:thead [:tr [:th "Project"] [:th "Description"] [:th "Role"] [:th "Created"]]]
+        [:tbody
+         (for [[p role] ps
+               :let [{:project/keys [description created]} (get found p)]]
+           [:tr {:replicant/key p}
+            [:td (link {:page :log :project p} [:strong p])]
+            [:td (if (str/blank? description) [:span.muted "—"] description)]
+            [:td (role-badge role)]
+            [:td.muted (date created)]])]])]))
+
+(defn- unknown-project [p]
+  [:section [:h1 p] [:p.note "No project " [:code p] " is yours to see."]])
+
+;; ---------------------------------------------------------------------------
+;; The log
+
+(def ^:private row-h 30)
+(def ^:private lane-w 16)
+
+(defn- graph-cell
+  "Row `row` of the change graph, `lanes` wide (the widest row's, so the
+  text after it lines up)."
+  [{:keys [lane lines]} change lanes]
+  (let [x #(+ (/ lane-w 2) (* % lane-w))
+        y #(* % row-h)
+        w (* lanes lane-w)]
+    [:svg.graph {:width w :height row-h :viewBox (str "0 0 " w " " row-h)}
+     (for [[[i a] [j b]] lines]
+       (let [x1 (x i) y1 (y a) x2 (x j) y2 (y b)]
+         [:path {:d (if (= x1 x2)
+                      (str "M" x1 " " y1 " L" x2 " " y2)
+                      (let [m (/ (+ y1 y2) 2)] (str "M" x1 " " y1 " C" x1 " " m " " x2 " " m " " x2 " " y2)))}]))
+     [:circle {:cx (x lane) :cy (y 0.5) :r 5
+               :class (cond-> [(if (:change/immutable? change) "immutable" "mutable")]
+                        (:change/conflicted? change) (conj "conflicted"))}]]))
+
+(defn- pick-banner [s]
+  (when-let [pick (get-in s [:ui :pick])]
+    [:div.banner
+     [:span (str "Pick the change to " (if (= :rebase (:kind pick)) "rebase " "merge with ")
+                 (short-id (:source pick)) (when (= :rebase (:kind pick)) " onto") ".")]
+     (button "Cancel" [:log/cancel] {:class ["small"]})]))
+
+(defn- changes-pane
+  "The left pane's change graph, newest first. A change clicked opens on
+  the right (or, while picking, is the one picked)."
+  [{:keys [data route] :as s}]
+  (let [k [:log (:project route)]
+        {:keys [changes]} (get data k)
+        rows (graph/rows changes)
+        lanes (apply max 1 (map :lanes rows))
+        by-id (into {} (map (juxt :change/id identity)) changes)
+        current (when (route/change-route? route) (:change/id (state/change-of s)))]
+    (list
+     (pick-banner s)
+     (if-not (get data k)
+       (waiting s k)
+       [:div.log
+        (for [{:keys [change] :as row} rows
+              :let [c (by-id change)
+                    d (:change/description c)]]
+          [:div {:replicant/key change
+                 :class (cond-> ["log-line"] (= change current) (conj "on"))
+                 :title (str change "\n" (get-in c [:change/author :author/name]) " · " (date (:change/date c))
+                             (when-not (str/blank? d) (str "\n\n" d)))
+                 :on {:click [[:log/select change]]}}
+           (graph-cell row c lanes)
+           [:code.change (subs change 0 (min 8 (count change)))]
+           [:span.desc (if (str/blank? d) [:span.muted "(no description)"] (first (str/split-lines d)))]
+           (for [b (:change/branches c)] [:span.badge.branch b])
+           (when (:change/conflicted? c) [:span.badge.conflict "conflict"])])]))))
+
+(defn- with-project
+  "The page of the route's project, once its role is known: `(f p role)`."
+  [{:keys [route] :as s} f]
+  (let [p (:project route)
+        ps (state/projects s)]
+    (cond
+      (nil? ps) (waiting s [:schema])
+      (not (contains? ps p)) (unknown-project p)
+      :else (f p (ps p)))))
+
+(defn- project-page
+  "The right pane before a change is chosen: the project, its branches."
+  [{:keys [data] :as s}]
+  (with-project s
+    (fn [p role]
+      (let [k [:log p]
+            {:keys [branches]} (get data k)]
+        [:section
+         [:h1 p " " (role-badge role)]
+         [:p.note "Choose a change on the left: what it changed, its code, and what can be done to it open here."]
+         [:h2 "Branches"]
+         (if (get data k)
+           [:ul.plain
+            (for [{:branch/keys [name change protected?]} (sort-by :branch/name branches)]
+              [:li {:replicant/key name} [:span.badge.branch name] " " (change-link s change)
+               (when protected? [:span.muted " · protected"])])]
+           (waiting s k))
+         [:h2 "Operations"]
+         [:p (link {:page :ops :project p} "The operation log") [:span.muted ": who did what, undo and restore."]]]))))
+
+;; ---------------------------------------------------------------------------
+;; Operations
+
+(defn- ops-page [{:keys [data route] :as s}]
+  (let [p (:project route)
+        ps (state/projects s)
+        k [:ops p]]
+    (cond
+      (nil? ps) (waiting s [:schema])
+      (not (contains? ps p)) (unknown-project p)
+      :else
+      [:section
+       [:h1 "Operations " [:span.muted "of " p]]
+       (when (state/admin? s)
+         [:div.row (confirm-button s "Undo the last operation" [:ops/undo])])
+       (if-let [ops (get data k)]
+         [:table.list.ops
+          [:thead [:tr [:th "When"] [:th "Who"] [:th "What"] [:th "Branches after"] [:th]]]
+          [:tbody
+           (for [{:op/keys [id kind description user time branches] :as op} ops]
+             [:tr {:replicant/key id}
+              [:td.muted (date time)]
+              [:td user]
+              [:td [:span.badge (name kind)] " " description
+               (when (:op/undoes op) [:span.muted " (undoes " (subs (:op/undoes op) 0 8) ")"])]
+              [:td (for [[b c] (sort branches)] [:span.branch-at [:span.badge.branch b] (change-link s c)])]
+              [:td (when (state/admin? s) (confirm-button s "Restore" [:ops/restore id]))]])]]
+         (waiting s k))])))
+
+;; ---------------------------------------------------------------------------
+;; A change
+
+(defn- branch-exists? [branches nm] (boolean (some #(= nm (:branch/name %)) branches)))
+
+(defn- change-actions
+  "What can be done to change `c` from the log."
+  [s c branches]
+  (let [id (:change/id c)
+        mutable? (not (:change/immutable? c))
+        on-it (filter #(= id (:branch/change %)) branches)
+        nm (get-in s [:ui :branch])]
+    [:div.actions
+     [:div.row
+      (button "New change on top" [:history/new [id] true])
+      (when (and mutable? (seq (:change/parents c))) (button "Squash into parent" [:history/squash id]))
+      (when mutable? (button "Rebase onto…" [:log/pick :rebase id] {:title "Then pick the new parent on the left"}))
+      (button "Merge with…" [:log/pick :merge id] {:title "Then pick the other change on the left"})
+      (when mutable? (confirm-button s "Abandon" [:history/abandon id (first (:change/parents c))]))]
+     [:div.row
+      (text-input s :branch "branch name" [:branch/set nil id])
+      (button (if (branch-exists? branches nm) "Move branch here" "Set branch here") [:branch/set nil id])
+      (for [{:branch/keys [name protected?]} on-it
+            :when (not protected?)]
+        (confirm-button s (str "Delete " name) [:branch/delete name]))]]))
+
+(defn- change-header [s c]
+  (let [id (:change/id c)
+        mutable? (not (:change/immutable? c))
+        describing (get-in s [:ui :describe])
+        writer? (state/writer? s)]
+    [:div.change-head
+     [:h1 [:code.change id]]
+     (if (and describing mutable? writer?)
+       [:div.row
+        [:textarea.describe {:rows 3 :value describing :on {:input [[:ui/set :describe :event.target/value]]}}]
+        (button "Save" [:history/describe id])
+        (button "Cancel" [:ui/set :describe nil])]
+       [:p.description
+        (if (str/blank? (:change/description c)) [:span.muted "(no description)"] (:change/description c))
+        (when (and mutable? writer?) (list " " (button "Describe" [:ui/set :describe (or (:change/description c) "")] {:class ["small"]})))])
+     [:p.meta
+      (get-in c [:change/author :author/name]) " · " (date (:change/date c))
+      (when (seq (:change/parents c)) (list " · parents " (interpose ", " (map #(change-link s %) (:change/parents c)))))
+      (for [b (:change/branches c)] [:span.badge.branch b])
+      (when (:change/immutable? c) [:span.badge "immutable"])
+      (when (:change/conflicted? c) [:span.badge.conflict "conflicted"])]
+     (when writer? (change-actions s c (get-in s [:data [:log (:project (:route s))] :branches])))]))
+
+(defn- side-code
+  "A unit of a diff side, its changes marked."
+  [s ix coll u marks cls]
+  (let [ns (ns-of-file ix (get u (code/unit-attr coll "file")))]
+    (vc/unit coll u {:ix ix :ns ns :href-of (ref-href s ix) :marks marks :mark-class cls})))
+
+(defn- diff-entry [s ix {:diff/keys [collection status old new]}]
+  (let [u (or new old)
+        prefix (code/unit-kinds collection)]
+    [:div {:class ["diff-entry" (name status)]}
+     [:h3 [:span {:class ["badge" (name status)]} (name status)] " "
+      (code/unit-label ix collection u)
+      [:span.muted " · " (or (:ns/name (ns-of-file ix (get u (code/unit-attr collection "file"))))
+                             (get u (code/unit-attr collection "file")))]]
+     (case status
+       :added (side-code s ix collection new #{[(code/unit-attr collection "form")]} "add")
+       :removed (side-code s ix collection old #{[(code/unit-attr collection "form")]} "del")
+       (let [{o :old n :new} (diff/diff-unit prefix old new)]
+         [:div.sides
+          [:div.side [:div.side-label "before"] (side-code s ix collection old o "del")]
+          [:div.side [:div.side-label "after"] (side-code s ix collection new n "add")]]))]))
+
+(defn- line-diff
+  "A changed other file, line by line: what changed, with some context."
+  [old new]
+  (let [a (utf8-text (:asset/content old))
+        b (utf8-text (:asset/content new))
+        ls (when (and a b) (diff/lines a b))]
+    (cond
+      (not (and a b)) nil
+      (nil? ls) [:p.note "Too large to compare here."]
+      (every? #(= :same (first %)) ls) nil
+      :else [:pre.code.text.lines
+             (for [[op x] (diff/hunks ls 3)]
+               (if (= :gap op)
+                 [:span.gap (str "⋯ " x (if (= 1 x) " line" " lines"))]
+                 [:span {:class [(str "l-" (name op))]} (case op :add "+ " :del "- " "  ") x]))])))
+
+(defn- status-badge [status] [:span {:class ["badge" (name status)]} (name status)])
+
+(defn- data-file?
+  "Whether file entity `f` is data (EDN, all its content in its head), not
+  how a namespace is exported."
+  [f]
+  (or (= :edn (:file/dialect f)) (nil? (:file/ns f))))
+
+(defn- export-notes
+  "What file entries `es` of namespaces say beyond the namespaces' own
+  entries: how their export changed, by namespace id."
+  [es]
+  (into {}
+        (for [[nid es] (group-by #(:file/ns (or (:diff/new %) (:diff/old %))) es)
+              :let [{added :added removed :removed changed :changed} (group-by :diff/status es)
+                    a (:diff/new (first added))
+                    r (:diff/old (first removed))
+                    notes (concat
+                           (when (and a r) [(str "now exported to " (:file/path a) ", was " (:file/path r))])
+                           (mapcat (fn [{:diff/keys [old new]}]
+                                     (cond-> []
+                                       (not= (:file/order old) (:file/order new)) (conj "definitions reordered")
+                                       (not= (:file/head old) (:file/head new)) (conj "what comes before its definitions changed")
+                                       (not= (:file/dialect old) (:file/dialect new))
+                                       (conj (str "now ." (name (:file/dialect new))))))
+                                   changed))]
+              :when (seq notes)]
+          [nid notes])))
+
+(defn- diff-body
+  "Diff `entries`, by kind: namespaces, renames, data and other files, then
+  each unit with its changed nodes marked."
+  [s ix entries]
+  (let [of (fn [& colls] (filter #(contains? (set colls) (:diff/collection %)) entries))
+        ix (code/with-vars ix (keep :diff/old (of :vars)))
+        units (of :definitions :methods :extensions)
+        renames (filter #(and (= :changed (:diff/status %)) (not= (:var/name (:diff/old %)) (:var/name (:diff/new %)))) (of :vars))
+        namespaces (remove #(:ns/external? (or (:diff/new %) (:diff/old %))) (of :namespaces))
+        {data true exports false} (group-by #(data-file? (or (:diff/new %) (:diff/old %))) (of :files))
+        notes (export-notes exports)
+        ;; a namespace whose only change is how it is exported
+        export-only (for [[nid ns-notes] notes
+                          :when (not-any? #(= nid (:ns/id (or (:diff/new %) (:diff/old %)))) namespaces)
+                          :let [n (get-in ix [:ns-by-id nid])]
+                          :when n]
+                      {:diff/status :export :diff/new n :notes ns-notes})
+        namespaces (concat namespaces export-only)
+        assets (of :assets)]
+    (list
+     (when (every? empty? [units renames namespaces data assets])
+       [:p.note "Nothing."])
+     (when (seq namespaces)
+       [:div
+        [:h3 "Namespaces"]
+        [:ul.plain (for [{:diff/keys [status old new] :as e} namespaces
+                         :let [nm (:ns/name (or new old))]]
+                     [:li (if (= :export status) [:span.badge "export"] (status-badge status)) " "
+                      (if (= :removed status) nm (link (in-change s {:page :ns :ns nm}) nm))
+                      (when (and (= :changed status) (not= (:ns/name old) (:ns/name new)))
+                        [:span.muted " (was " (:ns/name old) ")"])
+                      (for [note (or (:notes e) (get notes (:ns/id (or new old))))]
+                        [:span.muted " · " note])])]])
+     (when (seq renames)
+       [:div
+        [:h3 "Renamed"]
+        [:ul.plain (for [{:diff/keys [old new]} renames]
+                     [:li [:code (:var/name old)] " → " [:code (:var/name new)]
+                      [:span.muted " in " (:ns/name (code/ns-of-var ix new))]])]])
+     (when (seq data)
+       [:div
+        [:h3 "Data files"]
+        [:ul.plain
+         (for [{:diff/keys [status old new]} data
+               :let [path (:file/path (or new old))]]
+           [:li (status-badge status) " "
+            (if (= :removed status) path (link (in-change s {:page :file :path path}) path))])]])
+     (when (seq assets)
+       [:div
+        [:h3 "Other files"]
+        [:ul.plain
+         (for [{:diff/keys [status old new]} assets
+               :let [path (:asset/path (or new old))]]
+           [:li (status-badge status) " "
+            (if (= :removed status) path (link (in-change s {:page :asset :path path}) path))
+            (when (and (= :changed status) (not= (:asset/executable? old) (:asset/executable? new)))
+              [:span.muted (if (:asset/executable? new) " · now executable" " · no longer executable")])
+            (when (= :changed status) (line-diff old new))])]])
+     (let [all? (get-in s [:ui :all-diff])
+           shown (if all? units (take 50 units))]
+       (list
+        (for [e shown] (diff-entry s ix e))
+        (when (< (count shown) (count units))
+          [:div.row (button (str "Show all " (count units) " definitions") [:ui/set :all-diff true])]))))))
+
+(defn- diff-section [s ix d]
+  [:section.diff
+   [:h2 "What it changed" (when-let [b (:diff/base d)] (list [:span.muted " from "] (change-link s b)))]
+   (diff-body s ix (:diff/entries d))])
+
+(defn- conflict-title [ix kind subject sides]
+  (case kind
+    :unit (let [u (some #(when (map? %) %) [(:ours sides) (:theirs sides) (:base sides)])]
+            (if u (code/unit-label ix :definitions u) "a definition"))
+    :asset (:asset/path subject)
+    (if-let [v (get-in ix [:var-by-id (:var/id subject)])] (code/qualified-name ix v) "a name")))
+
+(defn- conflicts-section [s ix c cs]
+  (when (seq cs)
+    [:section.conflicts
+     [:h2 "Conflicts"]
+     (for [{:conflict/keys [id kind subject sides labels]} cs]
+       [:div.conflict {:replicant/key (str id)}
+        [:h3 [:span.badge.conflict (name kind)] " " (conflict-title ix kind subject sides)]
+        [:div.sides
+         (for [side [:base :ours :theirs]
+               :let [v (get sides side)]]
+           [:div.side
+            [:div.side-label (name side) (when-let [l (get labels side)] [:span.muted " · " l])]
+            (cond
+              (nil? v) [:p.muted "(none: deleted)"]
+              (and (map? v) (:definition/id v)) (side-code s ix :definitions v nil nil)
+              (map? v) [:pre.code (pr-str (dissoc v :change/id :asset/content))]
+              :else [:pre.code (str v)])
+            (when (and (state/writer? s) (#{:unit :rename} kind))
+              (button (str "Take " (name side)) [:conflict/take (:change/id c) id side]))])]
+        (when (state/writer? s)
+          [:div.row (button "Mark resolved as it is now" [:conflict/resolve (:change/id c) id])])])]))
+
+(defn- with-change
+  "The page of a change, once the change and its code are here: `(f c ix)`."
+  [{:keys [route] :as s} f]
+  (let [p (:project route)
+        ps (state/projects s)
+        c (state/change-of s)
+        ix (state/code-of s)]
+    (cond
+      (nil? ps) (waiting s [:schema])
+      (not (contains? ps p)) (unknown-project p)
+      (state/no-change? s) [:section [:h1 "No change " [:code (:rev route)]] [:p.note "No branch or change is named so here."]]
+      (nil? c) (waiting s [:change p (:rev route)])
+      (nil? ix) (waiting s [:code p (:change/id c)])
+      :else (f c ix))))
+
+(defn- change-page [{:keys [data route] :as s}]
+  (with-change s
+    (fn [c ix]
+      (let [p (:project route) id (:change/id c)
+            d (get data [:diff p id])
+            cs (get data [:conflicts p id])]
+        [:section
+         (change-header s c)
+         (conflicts-section s ix c cs)
+         (if d (diff-section s ix d) (waiting s [:diff p id]))]))))
+
+;; ---------------------------------------------------------------------------
+;; A namespace
+
+(def ^:private keys-help
+  [["←/h ↑/k ↓/j →/l" "out, previous, next, in"]
+   ["Enter/e" "change the token (a name: rename)"]
+   ["i / a" "insert a token before / after"]
+   ["( [ { #" "wrap in a list, vector, map, set"]
+   ["r s > < t" "raise, splice, slurp, barf, transpose"]
+   ["x / Delete" "delete"] [";" "comment out (#_), or back in"]
+   ["c p P" "copy, paste after, before"]
+   ["u U" "undo, redo"] ["w / Ctrl-S" "write the draft"] ["Esc" "write and leave"]
+   ["n" "new definition after"] ["D D" "delete the definition"] ["R" "rename the var"]
+   ["Alt-↑ Alt-↓" "move the definition"] ["g" "go to the var"]])
+
+(defn- draft-bar [ed k]
+  (when-let [{:keys [status error stale? unit base]} (get-in ed [:drafts k])]
+    [:div {:class ["draft" (name (or status :editing))]}
+     (case status
+       :saving "Writing…"
+       :refused (list [:strong "Refused: "] (state/error-message error))
+       (if (= unit base) "No changes" "Edited, not written yet"))
+     (when stale? [:span.warn " · changed by someone else meanwhile; writing overwrites it"])
+     (when (not= :saving status)
+       (list " " (button "Write" [:edit/commit k] {:class ["small"]})
+             " " (button "Discard" [:edit/discard k] {:class ["small"]})))]))
+
+(defn- token-input [ed]
+  (let [{:keys [mode text choice]} (:input ed)
+        cs (editor/candidates ed)]
+    [:span.token-input
+     [:input.token {:type "text" :value text :spellcheck false :autocomplete "off"
+                    :placeholder (case mode :new-def "defn name" :rename "new name" "token")
+                    :on {:input [[:edit/input :event.target/value]]
+                         :keydown [[:edit/input-key :event/key]]}}]
+     (when (seq cs)
+       [:span.candidates
+        (for [[i {:keys [label hint]}] (map-indexed vector cs)]
+          [:span {:class (cond-> ["candidate"] (= i choice) (conj "on")) :on {:mousedown [[:edit/choose i]]}}
+           [:code label] " " [:span.muted hint]])])]))
+
+(defn- unit-section
+  "A unit of the namespace page, browsed or edited."
+  [s ix ns coll u ed]
+  (let [k (code/unit-key coll u)
+        sel (when (= k (get-in ed [:sel :unit])) (get-in ed [:sel :path]))
+        mode (get-in ed [:input :mode])
+        input (when (and sel (#{:replace :before :after :rename} mode)) (token-input ed))]
+    [:section {:class (cond-> ["unit"] sel (conj "selected")) :id (code/unit-label ix coll u) :replicant/key (str (second k))}
+     (when ed (draft-bar ed k))
+     (when (and ed (= [:delete k] (:confirm ed)))
+       [:div.draft.refused "Press D again to delete this definition."])
+     (vc/unit coll u {:ix ix :ns ns
+                      :href-of (when-not ed (ref-href s ix))
+                      :editable? (boolean ed) :sel sel
+                      :input input :input-mode (if (= :rename mode) :replace mode)})
+     (when (and sel (= :new-def mode))
+       [:div.row (token-input ed)])]))
+
+(defn- edit-controls [s c ns ed]
+  (when (state/writer? s)
+    (cond
+      ed (list " " [:span.badge (name (:status ed))] " "
+               (button "Done editing" [:edit/stop] {:class ["primary"]}))
+      (not (:change/immutable? c)) (list " " (button "Edit" [:edit/start (:change/id c) (:ns/file ns)] {:class ["primary"]}))
+      :else (list " " (button "Edit in a new change" [:history/new [(:change/id c)] {:page :ns :ns (:ns/name ns)}]
+                              {:title "This change is immutable: a new change on top of it takes the edits"})))))
+
+(defn- ns-page [{:keys [data route] :as s}]
+  (with-change s
+    (fn [c ix]
+      (let [p (:project route)
+            id (:change/id c)
+            ns (state/ns-of-route s)
+            ed (when (editor/editing? s p id) (:editor s))]
+        (if (nil? ns)
+          [:section [:h1 (:ns route)] [:p.note "No namespace " [:code (:ns route)] " in this change."]]
+          (let [path (:ns/file ns)
+                ix* (or (:ix ed) ix)
+                ns* (or (get-in ix* [:ns-by-id (:ns/id ns)]) ns)
+                units (if ed
+                        (when (:data ed) (for [k (editor/file-units ed path)] [(first k) (editor/unit ed k)]))
+                        (get data (state/units-key s p id ns)))]
+            [:section.ns-page
+             [:div.title-row
+              [:h1 (:ns/name ns)]
+              [:span.muted " exported to " (link (in-change s {:page :file :path path}) path)]
+              (history-link s {:of :ns :ns (:ns/name ns)})
+              (edit-controls s c ns ed)]
+             (when ed
+               [:details.help [:summary "Keys"]
+                [:dl (for [[k what] keys-help] (list [:dt k] [:dd what]))]])
+             (vc/ns-form ns* {:ix ix* :href-of (when-not ed (ref-href s ix*))})
+             (cond
+               (and ed (nil? (:data ed))) [:p.note "Connecting…"]
+               (nil? units) (waiting s (state/units-key s p id ns))
+               (empty? units) [:p.note "No definitions yet."]
+               :else (for [[coll u] units] (unit-section s ix* ns* coll u ed)))
+             (when (and ed (:data ed))
+               [:div.row
+                (text-input s :new-def "defn name" [:edit/create :ui/value])
+                (button "Add a definition at the end" [:edit/create nil])])]))))))
+
+;; ---------------------------------------------------------------------------
+;; A var, a file
+
+(defn- reference-link [s ix {:reference/keys [in count]}]
+  (let [label (cond
+                (:definition/id in) (if-let [v (get-in ix [:var-by-definition (:definition/id in)])]
+                                      (link (in-change s {:page :var :ns (:ns/name (code/ns-of-var ix v)) :name (:var/name v)})
+                                            (code/qualified-name ix v))
+                                      "a definition")
+                (:ns/id in) (let [ns (get-in ix [:ns-by-id (:ns/id in)])]
+                              (link (in-change s {:page :ns :ns (:ns/name ns)}) "ns " (:ns/name ns)))
+                (:file/path in) (link (in-change s {:page :file :path (:file/path in)}) (:file/path in))
+                (:method/id in) "a method"
+                (:extension/id in) "an extension"
+                :else "?")]
+    [:li label (when (> count 1) [:span.muted " ×" count])]))
+
+(defn- var-page [{:keys [data route] :as s}]
+  (with-change s
+    (fn [c ix]
+      (let [p (:project route) id (:change/id c)
+            v (state/var-of-route s)]
+        (if-not v
+          [:section [:h1 (:ns route) "/" (:name route)] [:p.note "No such var in this change."]]
+          (let [ns (code/ns-of-var ix v)
+                d (when-let [did (:var/definition v)] (get data [:definition p id did]))
+                refs (get data [:refs p id (:var/id v)])]
+            [:section
+             [:h1 [:span.muted (:ns/name ns) "/"] (:var/name v)
+              (when (:var/macro? v) (list " " [:span.badge "macro"]))
+              (when (:var/external? v) (list " " [:span.badge "library"]))
+              (when-not (:var/external? v) (list " " (history-link s {:of :var :ns (:ns/name ns) :name (:var/name v)})))]
+             (cond
+               (:var/external? v) [:p.note "A library's var: its definition is not in the project."]
+               (nil? (:var/definition v)) [:p.note "Defined by no definition of the project."]
+               (nil? d) (waiting s [:definition p id (:var/definition v)])
+               :else
+               (list
+                [:p.muted (link (in-change s {:page :ns :ns (:ns/name ns)}) "in " (:ns/name ns))]
+                (vc/unit :definitions d {:ix ix :ns ns :href-of (ref-href s ix)})))
+             [:h2 "Used in"]
+             (cond
+               (nil? refs) (waiting s [:refs p id (:var/id v)])
+               (empty? refs) [:p.note "Nowhere."]
+               :else [:ul.plain (for [r refs] (reference-link s ix r))])]))))))
+
+(defn- file-page [{:keys [data route] :as s}]
+  (with-change s
+    (fn [c ix]
+      (let [k [:text (:project route) (:change/id c) (:path route)]
+            ns (ns-of-file ix (:path route))
+            t (get data k)]
+        [:section
+         [:div.title-row
+          [:h1 (:path route)]
+          (if ns
+            [:span.muted " how " (link (in-change s {:page :ns :ns (:ns/name ns)}) (:ns/name ns)) " is exported"]
+            [:span.muted " data"])]
+         (cond
+           (contains? (:errors s) k) (waiting s k)
+           (and (contains? data k) (nil? t)) [:p.note "Not a code file of this change."]
+           (nil? t) (waiting s k)
+           :else [:pre.code.text t])]))))
+
+(defn- asset-page
+  "One of the project's other files: its text, or a download."
+  [{:keys [data route] :as s}]
+  (with-change s
+    (fn [c _]
+      (let [path (:path route)
+            k [:asset (:project route) (:change/id c) path]
+            a (get data k)
+            bs (:asset/content a)]
+        [:section
+         [:div.title-row
+          [:h1 path]
+          (when a [:span.muted (size-label (byte-count bs)) (when (:asset/executable? a) " · executable")])
+          (when a (history-link s {:of :asset :path path}))]
+         (cond
+           (contains? (:errors s) k) (waiting s k)
+           (and (contains? data k) (nil? a)) [:p.note "No such file in this change."]
+           (nil? a) (waiting s k)
+           :else (if-let [t (utf8-text bs)]
+                   [:pre.code.text t]
+                   [:div [:p.note "Not text."] (button "Download" [:asset/download path bs])]))]))))
+
+(defn- history-page
+  "The history of a var, a namespace or another file, as seen from the
+  route's change: each change that touched it, newest first, with what it
+  did to it."
+  [{:keys [data route] :as s}]
+  (with-change s
+    (fn [c ix]
+      (let [p (:project route)
+            q (state/history-of s)
+            k [:history p (:change/id c) q]
+            h (get data k)
+            by-id (into {} (map (juxt :change/id identity)) (get-in data [[:log p] :changes]))
+            {:keys [of ns name path]} route
+            [title back] (case of
+                           :var [(list [:span.muted ns "/"] name) {:page :var :ns ns :name name}]
+                           :ns [ns {:page :ns :ns ns}]
+                           :asset [path {:page :asset :path path}])]
+        [:section.history
+         [:div.title-row
+          [:h1 [:span.muted "History of "] title]
+          (link (in-change s back) "now")]
+         (cond
+           (nil? q) [:p.note (if (= :asset of) "Loading…" "Nothing by this name in this change.")]
+           (nil? h) (waiting s k)
+           (empty? h) [:p.note "No change before this one touched it."]
+           :else
+           (for [{:history/keys [change entries]} h
+                 :let [ch (by-id change)
+                       d (:change/description ch)]]
+             [:div.step {:replicant/key change}
+              [:h2 (change-link s change)
+               " " (if (str/blank? d) [:span.muted "(no description)"] (first (str/split-lines d)))
+               (when ch [:span.meta " · " (get-in ch [:change/author :author/name]) " · " (date (:change/date ch))])]
+              (diff-body s ix entries)]))]))))
+
+(defn- not-found-page [{:keys [route]}]
+  [:section [:h1 "Not found"] [:p.note "Nothing is at " [:code (:path route)] "."]])
+
+;; ---------------------------------------------------------------------------
+;; The left pane
+
+(defn- tree-node [on? & body]
+  (into [:div {:class (cond-> ["tree-node"] on? (conj "on"))}] body))
+
+(defn- code-pane
+  "The left pane's code of the route's change: its namespaces, each with
+  its vars, and its files."
+  [{:keys [route] :as s}]
+  (let [change? (route/change-route? route)
+        c (when change? (state/change-of s))
+        ix (when c (state/code-of s))
+        {:keys [page ns name path]} route]
+    (cond
+      (not change?) [:p.note "Choose a change to browse its code."]
+      (state/no-change? s) [:p.note "No such change."]
+      (nil? c) (waiting s [:change (:project route) (:rev route)])
+      (nil? ix) (waiting s [:code (:project route) (:change/id c)])
+      :else
+      (let [here (if (= :file page) (:ns/name (ns-of-file ix path)) ns)]
+        [:div.tree
+         [:h3 "Namespaces"]
+         [:ul.tree
+          (for [n (code/project-namespaces ix)
+                :let [nm (:ns/name n)
+                      open? (get-in s [:ui :open nm] (= nm here))
+                      vars (->> (get-in ix [:vars-by-ns (:ns/id n)]) (remove :var/external?) (sort-by :var/name))]]
+            [:li {:replicant/key nm}
+             (tree-node (and (= :ns page) (= nm ns))
+                        [:span.twisty {:on {:click [[:tree/open nm (not open?)]]}}
+                         (when (seq vars) (if open? "▾" "▸"))]
+                        (link (in-change s {:page :ns :ns nm}) nm))
+             (when (and open? (seq vars))
+               [:ul.tree
+                (for [v vars :let [vn (:var/name v)]]
+                  [:li {:replicant/key vn}
+                   (tree-node (and (= :var page) (= nm ns) (= vn name))
+                              [:span.twisty]
+                              [:a {:href (route/path (in-change s {:page :var :ns nm :name vn}))
+                                   :class (when-not (:var/definition v) "muted")}
+                               vn])])])])]
+         (when (and (state/writer? s) (not (:change/immutable? c)))
+           [:div.row
+            (text-input s :new-ns "new.namespace" [:ns/create (:change/id c) :ui/value])
+            (button "New" [:ns/create (:change/id c)] {:class ["small"]})])
+         (when-let [data (seq (filter data-file? (:files ix)))]
+           (list
+            [:h3 "Data files"]
+            [:ul.tree
+             (for [f data :let [fp (:file/path f)]]
+               [:li {:replicant/key fp}
+                (tree-node (and (= :file page) (= fp path)) [:span.twisty] (link (in-change s {:page :file :path fp}) fp))])]))
+         (when-let [as (seq (get-in s [:data [:assets (:project route) (:change/id c)]]))]
+           (list
+            [:h3 "Other files"]
+            [:ul.tree
+             (for [{:asset/keys [path size] :as a} as]
+               [:li {:replicant/key path}
+                (tree-node (and (= :asset page) (= path (:path route)))
+                           [:span.twisty]
+                           [:a {:href (route/path (in-change s {:page :asset :path path}))
+                                :title (str (size-label size) (when (:asset/executable? a) " · executable"))}
+                            path])])]))]))))
+
+(defn side-tab
+  "The left pane's tab: the one chosen, else the code on a change's pages."
+  [{:keys [route] :as s}]
+  (or (get-in s [:ui :pane]) (if (route/change-route? route) :code :changes)))
+
+(defn- side-pane [{:keys [route] :as s}]
+  (let [tab (side-tab s)
+        tab-button (fn [t label] [:button {:class (when (= t tab) "on") :on {:click [[:ui/set :pane t]]}} label])]
+    [:aside.pane.side
+     [:nav.tabs
+      (tab-button :changes "Changes")
+      (tab-button :code "Code")
+      [:a.ops {:href (route/path {:page :ops :project (:project route)})
+               :class (when (= :ops (:page route)) "on")} "Operations"]]
+     [:div.side-body
+      (if (= :changes tab) (changes-pane s) (code-pane s))]]))
+
+;; ---------------------------------------------------------------------------
+;; The frame
+
+(defn- search-box [s]
+  (when-let [ix (and (route/change-route? (:route s)) (state/code-of s))]
+    (let [q (str/trim (or (get-in s [:ui :search]) ""))
+          hits (when (>= (count q) 2)
+                 (let [ql (str/lower-case q)]
+                   (take 12 (concat
+                             (for [ns (code/project-namespaces ix)
+                                   :when (str/includes? (str/lower-case (:ns/name ns)) ql)]
+                               [(:ns/name ns) "namespace" {:page :ns :ns (:ns/name ns)}])
+                             (for [v (sort-by :var/name (vals (:var-by-id ix)))
+                                   :when (and (not (:var/external? v)) (str/includes? (str/lower-case (:var/name v)) ql))
+                                   :let [ns (code/ns-of-var ix v)]]
+                               [(:var/name v) (:ns/name ns) {:page :var :ns (:ns/name ns) :name (:var/name v)}])))))]
+      [:div.search
+       [:input.text {:type "search" :placeholder "Find a var or namespace" :value (or (get-in s [:ui :search]) "")
+                     :on {:input [[:ui/set :search :event.target/value]]}}]
+       (when (seq hits)
+         [:ul.hits (for [[label hint r] hits]
+                     [:li {:on {:click [[:ui/set :search ""]]}} (link (in-change s r) [:code label] " " [:span.muted hint])])])])))
+
+(defn- crumbs [{:keys [route] :as s}]
+  (let [{:keys [project rev ns name page]} route]
+    (when project
+      [:nav.crumbs
+       (link {:page :projects} "Projects") " / " (link {:page :log :project project} project)
+       (when rev (list " / " (link {:page :change :project project :rev rev} (short-id rev))))
+       (when (and ns (not= :ns page)) (list " / " (link (in-change s {:page :ns :ns ns}) ns)))
+       (when name (list " / " name))])))
+
+(defn- toasts [s]
+  [:div.toasts
+   (for [{:keys [id kind message]} (:toasts s)]
+     [:div {:class ["toast" (name kind)] :replicant/key id :on {:click [[:toast/close id]]}} message])])
+
+(defn- content [{:keys [route] :as s}]
+  (case (:page route)
+    :projects (projects-page s)
+    :log (project-page s)
+    :ops (ops-page s)
+    :change (change-page s)
+    :ns (ns-page s)
+    :var (var-page s)
+    :file (file-page s)
+    :asset (asset-page s)
+    :history (history-page s)
+    (not-found-page s)))
+
+(defn page
+  "The whole page of state `s`: in a project, two panes, its structure
+  (changes, code) on the left and what is chosen there on the right."
+  [{:keys [route] :as s}]
+  [:div.app
+   [:header.top
+    (link {:page :projects} [:span.brand "CloDolt"])
+    (crumbs s)
+    (search-box s)]
+   (if (contains? (state/projects s) (:project route))
+     [:div.panes
+      (side-pane s)
+      [:main.pane.content [:div.page (content s)]]]
+     [:main.page (content s)])
+   (toasts s)])

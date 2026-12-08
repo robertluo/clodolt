@@ -1,0 +1,355 @@
+(ns robertluo.clodolt.sync
+  "Reconciles the graph built from an edited view with the base graph the view
+  was exported from: what is the same keeps its id, renames are inferred, and
+  units whose text was not edited are kept as stored. See docs/data-model.md,
+  Editing through the file view.
+
+  `reconcile` answers the graph to store and a report, or throws when the
+  edit deletes a var that is still used."
+  (:require [clojure.set :as set]
+            [clojure.string :as str]
+            [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.view :as view]))
+
+;; ---------------------------------------------------------------------------
+;; Helpers
+
+(defn- nodes-of [unit] (mapcat #(tree-seq :children :children %) (:items unit)))
+
+(defn- one-to-one
+  "Keeps the pairs [a b] in which a and b each occur once."
+  [pairs]
+  (let [pairs (distinct pairs)
+        as (frequencies (map first pairs))
+        bs (frequencies (map second pairs))]
+    (into {} (filter (fn [[a b]] (and (= 1 (as a)) (= 1 (bs b))))) pairs)))
+
+(defn- qualified [g var-id]
+  (let [v (get-in g [:vars var-id])]
+    (str (get-in g [:namespaces (:ns v) :name]) "/" (:name v))))
+
+;; ---------------------------------------------------------------------------
+;; Namespaces and files
+
+(defn- match-namespaces
+  "{new-ns-id old-ns-id}: by name, and a namespace renamed in a file that kept
+  its path."
+  [old new]
+  (let [old-by-name (into {} (map (juxt :name :id)) (vals (:namespaces old)))
+        new-names (set (map :name (vals (:namespaces new))))
+        by-name (into {} (keep (fn [{:keys [id name]}] (when-let [o (old-by-name name)] [id o])))
+                      (vals (:namespaces new)))
+        old-files (into {} (map (juxt :path identity)) (vals (:files old)))
+        renames (for [f (vals (:files new))
+                      :let [of (old-files (:path f))]
+                      :when (and of (:ns f) (:ns of))
+                      :let [nn (get-in new [:namespaces (:ns f) :name])
+                            on (get-in old [:namespaces (:ns of) :name])]
+                      :when (and (not= nn on) (not (old-by-name nn)) (not (new-names on)))]
+                  [(:ns f) (:ns of)])]
+    (merge by-name (one-to-one renames))))
+
+(defn- match-files
+  "{new-file-id old-file-id}: by path, and a file moved with its namespace."
+  [old new ns-map]
+  (let [old-by-path (into {} (map (juxt :path :id)) (vals (:files old)))
+        new-paths (set (map :path (vals (:files new))))
+        by-path (into {} (keep (fn [{:keys [id path]}] (when-let [o (old-by-path path)] [id o])))
+                      (vals (:files new)))
+        gone (remove #(new-paths (:path %)) (vals (:files old)))
+        moved (for [f (vals (:files new))
+                    :when (and (not (old-by-path (:path f))) (:ns f))
+                    of gone
+                    :when (= (get ns-map (:ns f)) (:ns of))]
+                [(:id f) (:id of)])]
+    (merge by-path (one-to-one moved))))
+
+;; ---------------------------------------------------------------------------
+;; Units
+
+(defn- unit-keys
+  "Each unit of `g` with a key under which it matches its counterpart, ids
+  translated by `ids`: a var's or namespace's unit anywhere; other units by
+  kind, target and order within their file."
+  [g ids]
+  (for [f (vals (:files g))
+        [k us] (group-by (fn [u] (let [target (or (some->> (:var u) (ids :var)) (some->> (:ns u) (ids :ns)))]
+                                   (if (and target (#{:def :ns} (:kind u)))
+                                     [(:kind u) target]
+                                     [(:kind u) target (ids :file (:id f))])))
+                         (map #(get-in g [:units %]) (:units f)))
+        [i u] (map-indexed vector us)]
+    [(conj k i) (:id u)]))
+
+(defn- match-units
+  "{new-unit-id old-unit-id}."
+  [old new ns-map file-map var-map]
+  (let [old-ids (fn [_ id] id)
+        new-ids (fn [kind id] (when id (get (case kind :var var-map :ns ns-map :file file-map) id id)))
+        old-keys (into {} (unit-keys old old-ids))]
+    (into {} (keep (fn [[k id]] (when-let [o (old-keys k)] [id o]))) (unit-keys new new-ids))))
+
+;; ---------------------------------------------------------------------------
+;; Renames
+
+(defn- aligned
+  "Pairs of leaves at the same place in two trees, as far as their shapes agree."
+  [a b]
+  (cond
+    (and (:children a) (:children b))
+    (if (and (= (:tag a) (:tag b)) (= (count (:children a)) (count (:children b))))
+      (mapcat aligned (:children a) (:children b))
+      [])
+    (or (:children a) (:children b)) []
+    :else [[a b]]))
+
+(defn- reference-votes
+  "[old-var new-var] for each place where the base referred to an unmatched
+  old var and the view now refers to an unmatched new var."
+  [old new unit-map old-free new-free]
+  (for [[nu ou] unit-map
+        [a b] (aligned {:children (get-in old [:units ou :items])}
+                       {:children (get-in new [:units nu :items])})
+        :let [ov (:target-var a) nv (:target-var b)]
+        :when (and ov nv (old-free ov) (new-free nv))]
+    [ov nv]))
+
+(defn- body-text
+  "The text of the unit defining var `id`, its own name blanked out."
+  [g id]
+  (when-let [u (get-in g [:units (get-in g [:vars id :unit])])]
+    (view/unit-text (assoc-in g [:vars id :name] "§") u)))
+
+(defn- infer-renames
+  "{new-var old-var} for the vars renamed, and the ambiguous candidates."
+  [old new unit-map old-free new-free]
+  (let [votes (reference-votes old new unit-map old-free new-free)
+        by-refs (one-to-one votes)
+        old-left (remove (set (keys by-refs)) old-free)
+        new-left (remove (set (vals by-refs)) new-free)
+        old-bodies (into {} (keep (fn [o] (when-let [t (body-text old o)] [o t]))) old-left)
+        new-bodies (into {} (keep (fn [n] (when-let [t (body-text new n)] [n t]))) new-left)
+        ;; in the new text, what still reads as the old name (a call to
+        ;; itself, a [[link]] to itself) is the var's own name too
+        same-body? (fn [o n]
+                     (let [old-name (get-in old [:vars o :name])]
+                       (= (old-bodies o)
+                          (str/replace (new-bodies n)
+                                       (re-pattern (str "(?<![^\\s\\[\\](){}\"'`~@^#])"
+                                                        (java.util.regex.Pattern/quote old-name)
+                                                        "(?![^\\s\\[\\](){}\"])"))
+                                       "\u00a7"))))
+        body-pairs (for [o (keys old-bodies), n (keys new-bodies) :when (same-body? o n)] [o n])
+        by-body (one-to-one body-pairs)
+        renamed (merge by-refs by-body)
+        ambiguous (->> (concat votes body-pairs)
+                       (remove (fn [[o n]] (or (contains? renamed o) (some #{n} (vals renamed)))))
+                       distinct)]
+    {:renames (set/map-invert renamed)
+     :ambiguous ambiguous}))
+
+;; ---------------------------------------------------------------------------
+;; Reconciling
+
+(defn- edges? [node] (boolean (or (:role node) (some :role (:children node)))))
+
+(defn- restore-edges
+  "The tree of an edited unit with the base's edges kept wherever its text
+  still reads as in the base view: a symbol, a docstring, a comment. So a
+  rename reaches the unedited parts of an edited unit, and what expansion
+  found there stays."
+  [old new old-ns new-ns o n]
+  (let [tag (:tag n)]
+    (cond
+      (and (:children o) (:children n) (= (:tag o) tag) (not (#{:doc :comment} tag))
+           (= (count (:children o)) (count (:children n))))
+      (assoc n :children (mapv (partial restore-edges old new old-ns new-ns) (:children o) (:children n)))
+
+      (and (edges? o) (not (edges? n)) (= (:tag o) tag)
+           (= (view/node-text old old-ns o) (view/node-text new new-ns n)))
+      o
+
+      :else n)))
+
+(defn- remap-node [ids node]
+  (cond-> node
+    (:target-var node) (update :target-var #(ids :var %))
+    (:target-ns node) (update :target-ns #(ids :ns %))
+    (:derived node) (update :derived #(mapv (partial ids :var) %))
+    (:children node) (update :children #(mapv (partial remap-node ids) %))))
+
+(defn- remap-require [ids {:keys [edge] :as item}]
+  (if edge
+    {:edge (cond-> (update edge :target #(ids :ns %))
+             (:refers edge) (update :refers #(mapv (fn [r] (if (string? r) r (ids :var r))) %)))}
+    item))
+
+(defn- literal-uses
+  "Literal symbols in `units` that read as the var `ns-name`/`nm`."
+  [g units ns-id ns-name nm]
+  (for [u units
+        :let [file (get-in g [:files (:file u)])
+              file-ns (get-in g [:namespaces (:ns file) :name])
+              reqs (keep :edge (get-in g [:requires (:ns file)]))
+              aliases (set (keep #(when (= ns-id (:target %)) (:alias %)) reqs))
+              referred? (some #(and (= ns-id (:target %)) (some #{nm} (:refers %))) reqs)]
+        n (nodes-of u)
+        :when (and (= :symbol (:tag n)) (nil? (:role n)) (= nm (:name n))
+                   (if-let [q (:ns n)]
+                     (or (= q ns-name) (aliases q))
+                     (or (= file-ns ns-name) referred?)))]
+    {:path (:path file) :text (:value n)}))
+
+(defn- place-after
+  "`order` with each of `extra` placed after its nearest predecessor in
+  `old-order` that `order` holds (or first)."
+  [order old-order extra]
+  (reduce (fn [order x]
+            (let [pred (last (filter (set order) (take-while #(not= x %) old-order)))
+                  at (if pred (inc (.indexOf ^java.util.List order pred)) 0)]
+              (vec (concat (subvec order 0 at) [x] (subvec order at)))))
+          (vec order)
+          (filter (set extra) old-order)))
+
+(defn reconcile
+  "The graph to store for `new`, built from a view edited from `old`, keeping
+  old ids for what is the same, and a report. Throws ex-info when a var that
+  is deleted is still used. Options:
+    :open        ids of the conflicts of `old` still marked in the view (their
+                 regions were left out of `new`): kept as they are; the others
+                 are resolved
+    :re-resolve  ids of units of `old` to take from `new` even if unchanged"
+  ([old new] (reconcile old new {}))
+  ([old new {:keys [open re-resolve] :or {open #{} re-resolve #{}}}]
+  (let [open-conflicts (select-keys (:conflicts old) open)
+        forced (set (for [c (vals open-conflicts) :when (= :unit (:kind c))
+                          id (cons (:unit c) (vals (:sides c)))
+                          :when id]
+                      id))
+        forced-defs (set (for [id forced, n (nodes-of (get-in old [:units id]))
+                               :when (= :definition (:role n)) :when (:target-var n)]
+                           (:target-var n)))
+        ns-map (match-namespaces old new)
+        file-map (match-files old new ns-map)
+        var-key (fn [ns-of v] [(ns-of (:ns v)) (:name v)])
+        old-vars (into {} (map (fn [v] [(var-key identity v) (:id v)])) (vals (:vars old)))
+        direct (into {} (keep (fn [v] (when-let [o (old-vars (var-key #(get ns-map % %) v))] [(:id v) o])))
+                     (vals (:vars new)))
+        project-var? (fn [g id] (not (get-in g [:vars id :external?])))
+        old-free (set (remove forced-defs
+                              (filter (partial project-var? old)
+                                      (set/difference (set (keys (:vars old))) (set (vals direct))))))
+        new-free (set (filter (partial project-var? new) (set/difference (set (keys (:vars new))) (set (keys direct)))))
+        unit-map0 (match-units old new ns-map file-map direct)
+        {:keys [renames ambiguous]} (infer-renames old new unit-map0 old-free new-free)
+        var-map (merge direct renames)
+        unit-map (match-units old new ns-map file-map var-map)
+        ids (fn [kind id] (get (case kind :var var-map :ns ns-map :file file-map :unit unit-map) id id))
+        ;; a unit is kept when its text says what it said in the base view
+        unchanged? (fn [nu ou] (= (view/unit-text old (get-in old [:units ou]))
+                                  (view/unit-text new (get-in new [:units nu]))))
+        kept0 (set (keep (fn [[nu ou]] (when (unchanged? nu ou) nu)) unit-map))
+        ;; stale macros: kept units expanded through a macro whose unit changed
+        changed-vars (set (for [nu (keys (:units new))
+                                :when (not (kept0 nu))
+                                n (nodes-of (get-in new [:units nu]))
+                                :when (= :definition (:role n))
+                                :when (:target-var n)]
+                            (ids :var (:target-var n))))
+        stale (set (filter #(some changed-vars (get-in old [:units (unit-map %) :macros])) kept0))
+        kept (set (remove #(re-resolve (unit-map %)) (set/difference kept0 stale)))
+        units (into {}
+                    (for [[nu u] (:units new)
+                          :let [id (ids :unit nu)
+                                file (ids :file (:file u))]]
+                      [id (if (kept nu)
+                            (assoc (get-in old [:units id]) :file file)
+                            (cond-> (-> (let [ou (get-in old [:units (unit-map nu)])]
+                                              ;; an edited unit keeps edges where its text did not
+                                              ;; change; one resolved again does not
+                                              (if (and ou (not (stale nu)) (not (re-resolve (unit-map nu))))
+                                                (restore-edges old new
+                                                               (get-in old [:files (:file ou) :ns])
+                                                               (get-in new [:files (:file u) :ns])
+                                                               {:children (:items ou)} {:children (:items u)})
+                                                {:children (:items u)}))
+                                        (as-> r (remap-node ids r))
+                                        (as-> r (assoc u :items (:children r)))
+                                        (assoc :id id :file file))
+                              (:var u) (update :var #(ids :var %))
+                              (:ns u) (update :ns #(ids :ns %))
+                              (:macros u) (update :macros #(set (map (partial ids :var) %)))))]))
+        ;; units of conflicts still open, as they were
+        units (into units (for [id forced] [id (get-in old [:units id])]))
+        ;; vars: the view's, under their old ids where matched; and old ones
+        ;; that units kept as stored (or edges kept in edited ones) still
+        ;; define, or library vars they still use
+        in-kept (for [u (vals units), n (nodes-of u)
+                      id (concat [(:target-var n)] (:derived n))
+                      :when id]
+                  [(= :definition (:role n)) id])
+        from-old (set (for [[definition? id] in-kept
+                            :let [v (get-in old [:vars id])]
+                            :when (and v (or definition? (:external? v)))]
+                        id))
+        vars (merge
+              (into {} (for [id from-old :when (not (some #{id} (vals var-map)))]
+                         [id (get-in old [:vars id])]))
+              (into {} (for [[nid v] (:vars new)
+                             :let [id (ids :var nid)]]
+                         [id (cond-> (assoc v :id id :ns (ids :ns (:ns v)))
+                               (:unit v) (update :unit #(ids :unit %)))])))
+        files (into {} (for [[nid f] (:files new)
+                             :let [id (ids :file nid)
+                                   order (mapv (partial ids :unit) (:units f))
+                                   open-here (filter #(and (forced %) (= id (get-in old [:units % :file])))
+                                                     (get-in old [:files id :units]))]]
+                         [id (cond-> (assoc f :id id :units (place-after order (get-in old [:files id :units]) open-here))
+                               (:ns f) (update :ns #(ids :ns %)))]))
+        deleted (remove vars (filter (partial project-var? old) (keys (:vars old))))
+        uses (for [d deleted
+                   :let [v (get-in old [:vars d])
+                         ns-name (get-in old [:namespaces (:ns v) :name])]
+                   use (concat
+                        (for [u (vals units), n (nodes-of u)
+                              :when (or (= d (:target-var n)) (some #{d} (:derived n)))]
+                          {:path (get-in files [(:file u) :path]) :text (:name v)})
+                        (literal-uses new (vals (apply dissoc (:units new) kept))
+                                      (get (set/map-invert ns-map) (:ns v) (:ns v)) ns-name (:name v)))]
+               (assoc use :var (str ns-name "/" (:name v))))]
+    (when (seq uses)
+      (throw (ex-info (str "Deleting vars that are still used: "
+                           (->> uses (map :var) distinct sort (str/join ", ")))
+                      {:uses (vec (distinct uses))})))
+    (let [namespaces (into {} (for [[nid n] (:namespaces new)
+                                    :let [id (ids :ns nid)]]
+                                [id (assoc n :id id)]))
+          referenced-ns (set (concat (map :ns (vals vars))
+                                     (for [u (vals units), n (nodes-of u) :when (:target-ns n)] (:target-ns n))))
+          namespaces (merge (into {} (for [id referenced-ns
+                                           :when (and (not (namespaces id)) (get-in old [:namespaces id]))]
+                                       [id (get-in old [:namespaces id])]))
+                            namespaces)
+          requires (into {} (for [[nid items] (:requires new)]
+                              [(ids :ns nid) (mapv (partial remap-require ids) items)]))
+          result (cond-> (graph/with-origins
+                           {:namespaces namespaces :vars vars :requires requires :files files :units units})
+                   (:assets new) (assoc :assets (:assets new))
+                   (seq open-conflicts) (assoc :conflicts open-conflicts))
+          ;; units in files: the versions a conflict holds are not counted
+          old-units (set (mapcat :units (vals (:files old))))]
+      {:graph result
+       :report {:renamed (sort (for [[nv ov] renames] [(qualified old ov) (qualified new nv)]))
+                :namespaces-renamed (sort (for [[nn on] ns-map
+                                                :let [a (get-in old [:namespaces on :name])
+                                                      b (get-in new [:namespaces nn :name])]
+                                                :when (not= a b)]
+                                            [a b]))
+                :ambiguous (sort (for [[o n] ambiguous] [(qualified old o) (qualified new n)]))
+                :conflicts {:resolved (- (count (:conflicts old)) (count open-conflicts))
+                            :open (count open-conflicts)}
+                :units {:kept (count kept)
+                        :changed (count (filter old-units (map #(ids :unit %) (remove kept (keys (:units new))))))
+                        :added (count (remove old-units (mapcat :units (vals files))))
+                        :removed (count (remove (set (mapcat :units (vals files))) old-units))
+                        :re-resolved (count stale)}}}))))

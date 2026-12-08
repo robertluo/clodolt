@@ -1,0 +1,131 @@
+(ns robertluo.clodolt.api.views
+  "Syncing a directory view through the API (docs/api.md, Operations): the
+  view, as entities, written back into its change as one operation. A view
+  sends what it changed since it was taken from commit `base`; the change is
+  amended with it, merged with what the change became since (conflicts
+  recorded in it), or, when immutable, given a new change on top."
+  (:require [robertluo.clodolt.api.shape :as shape]
+            [robertluo.clodolt.api.unshape :as unshape]
+            [robertluo.clodolt.history :as history]
+            [robertluo.clodolt.ops :as ops]))
+
+(def id-keys
+  "The collections a view is made of, and the id key of each."
+  {:namespaces :ns/id :vars :var/id :definitions :definition/id :methods :method/id
+   :extensions :extension/id :files :file/path :assets :asset/path :conflicts :conflict/id})
+
+(defn keyed
+  "Entities by collection, as {collection {id entity}}."
+  [es]
+  (into {} (for [[k xs] es :when (id-keys k)] [k (into {} (map (juxt (id-keys k) identity)) xs)])))
+
+(defn- unit-key [g u]
+  (case (:kind u)
+    :ns [:namespaces (:ns u)]
+    :head [:files (get-in g [:files (:file u) :path])]
+    :def [:definitions (:id u)]
+    :method [:methods (:id u)]
+    :extend [:extensions (:id u)]))
+
+(defn patched
+  "Graph `old`, the content of `change`, with `entities` (by collection) put
+  in and the ids of `removed` (by collection) taken out. What is not touched
+  is kept as `old` has it, internals included (how macros resolved), so the
+  graph stores as only what changed."
+  [old change entities removed]
+  (let [put (keyed entities)
+        touched? (fn [[k id]] (contains? (get put k) id))
+        after (reduce-kv (fn [m k ids] (update m k #(apply dissoc % ids)))
+                         (merge-with merge (keyed (shape/entities change old)) put)
+                         removed)
+        g (unshape/graph (update-vals after vals))
+        old-files (into {} (for [f (vals (:files old))] [(:path f) f]))
+        file-id (into {} (for [f (vals (:files g))] [(:id f) (or (:id (old-files (:path f))) (:id f))]))
+        old-unit (fn [u] (case (:kind u)
+                           :ns (some #(when (and (= :ns (:kind %)) (= (:ns u) (:ns %))) %) (vals (:units old)))
+                           :head (let [f (old-files (get-in g [:files (:file u) :path]))]
+                                   (some #(when (= :head (get-in old [:units % :kind])) (get-in old [:units %])) (:units f)))
+                           (get-in old [:units (:id u)])))
+        unit-id (into {} (for [u (vals (:units g))] [(:id u) (or (:id (old-unit u)) (:id u))]))
+        kept (fn [k id x] (if (touched? [k id]) x (get-in old [k id] x)))]
+    (cond-> {:namespaces (into {} (for [[id n] (:namespaces g)] [id (kept :namespaces id n)]))
+             :vars (into {} (for [[id v] (:vars g)] [id (kept :vars id v)]))
+             :requires (into {} (for [id (keys (:namespaces g))
+                                      :let [r (if (touched? [:namespaces id]) (get-in g [:requires id]) (get-in old [:requires id]))]
+                                      :when (seq r)]
+                                  [id r]))
+             :units (into {} (for [u (vals (:units g))
+                                   :let [o (old-unit u)]]
+                               (if (and o (not (touched? (unit-key g u))))
+                                 [(:id o) o]
+                                 [(unit-id (:id u)) (assoc u :id (unit-id (:id u)) :file (file-id (:file u)))])))
+             :files (into {} (for [f (vals (:files g))
+                                   :let [fid (file-id (:id f))]]
+                               [fid (if (or (touched? [:files (:path f)]) (not (get-in old [:files fid])))
+                                      (assoc f :id fid :units (mapv unit-id (:units f)))
+                                      (get-in old [:files fid]))]))
+             :assets (:assets g)}
+      (seq (:conflicts g)) (assoc :conflicts (into {} (for [[id c] (:conflicts g)]
+                                                        [id (if (touched? [:conflicts id])
+                                                              (update c :sides #(some-> % (update-vals unit-id)))
+                                                              (get-in old [:conflicts id]))]))))))
+
+(defn- current
+  "The commit of change `change` now."
+  [dag change]
+  (let [cs (filter #(= change (:change %)) (vals dag))]
+    (case (count cs)
+      0 (throw (ex-info "The change of the view is gone (abandoned or undone); export it again"
+                        {:type :invalid-mutation :change change}))
+      1 (:commit (first cs))
+      (throw (ex-info (str "Change " change " is divergent") {:type :invalid-mutation :change change})))))
+
+(defn sync-view!
+  "Writes a view into its change, as one operation on behalf of `who` (a
+  user name): `entities` (by collection) are what the view holds that
+  commit `base` of change `change` did not, `removed` the ids of what it no
+  longer holds. When the change has moved since `base`, the view is merged
+  into it, conflicts recorded; when it is immutable, a new change on top
+  holds it, and `branch`, when it pointed at it, moves along. Answers
+  {:change :commit}."
+  [repo who {:keys [change base branch entities removed]}]
+  (ops/op! (:ds repo)
+           (fn [r] {:kind :sync :description (str "Sync view into change " (history/short-id (:change r)))
+                    :change (:change r)})
+           (fn []
+             (let [now (current (history/commits (:ds repo)) change)
+                   old (history/graph-at repo base)
+                   view (patched old change entities removed)
+                   m (when (not= now base)
+                       (history/merge-graphs old (history/graph-at repo now) view
+                                             {:labels {:ours (str "change " (subs change 0 (min 8 (count change))))
+                                                       :theirs "view"}}))]
+               (history/put! repo now (if m (:graph m) view) branch)))
+           who))
+
+(def derived
+  "Attributes the API derives from others, which a view neither writes nor
+  compares: code as text (docs/ai.md)."
+  [:definition/code :method/code :extension/code])
+
+(defn- strip [es] (update-vals es (fn [xs] (mapv #(apply dissoc % :change/id derived) xs))))
+
+(defn delta
+  "What entities `after` (by collection) hold that `before` do not:
+  {:entities {collection [entity]} :removed {collection [id]}}, either
+  empty when nothing changed. Bytes compare by value."
+  [before after]
+  (let [b (keyed (strip before))
+        a (keyed (strip after))
+        same? (fn [x y] (or (= x y)
+                            (and (bytes? (:asset/content x)) (bytes? (:asset/content y))
+                                 (java.util.Arrays/equals ^bytes (:asset/content x) ^bytes (:asset/content y))
+                                 (= (dissoc x :asset/content) (dissoc y :asset/content)))))]
+    {:entities (into {} (for [k (keys id-keys)
+                              :let [es (vec (for [[id e] (get a k) :when (not (same? e (get-in b [k id])))] e))]
+                              :when (seq es)]
+                          [k es]))
+     :removed (into {} (for [k (keys id-keys)
+                             :let [ids (vec (remove #(contains? (get a k) %) (keys (get b k))))]
+                             :when (seq ids)]
+                         [k ids]))}))

@@ -1,0 +1,482 @@
+# CloDolt API: the schema
+
+**Status:** schema version 7, built: projects and grants (`registry`),
+reads, writes on history and on code, diffs, serving over HTTP, and change
+paths for sync (`robertluo.clodolt.api`; shapes in `api.shape`, writes on
+code in `api.edit`, code as text in `api.code`, the Malli schemas, read and write, in `api.schema`,
+Jetty in `server`), subscriptions over HTTP (`subscriptions`), and live
+editing (`live`). The web interface (web.md) is a client of it. The functions of
+`robertluo.clodolt` (see data-model.md, Changes and rewriting) stay as the
+lower-level, in-process layer this API is built on.
+
+CloDolt is used as an API in the style of
+[lasagna-pattern](https://github.com/flybot-sg/lasagna-pattern): one data tree
+of collections, read with patterns, written with `{collection {query value}}`.
+Its success depends on the schema staying stable, so this document is about
+data shapes, not operations.
+
+## 1. Principles
+
+- **Nouns only.** The tree holds collections. A read is a pattern; a write
+  creates (`{nil value}`), updates (`{query value}`) or deletes (`{query
+  nil}`) one entity. One write per request. Every write is one CloDolt
+  operation: all or nothing, recorded in the operation log, undone with it.
+- **Specialized shapes, not text.** Each kind of thing has a shape of its own:
+  a namespace, a var, a definition, a syntax node. Code is data: a use of a
+  var is a reference to its id, never a name to look up.
+- **Concepts, not storage.** The schema holds what Clojure programmers know:
+  namespaces, vars, definitions, forms, files. Storage rows, node ids,
+  positions, order keys and resolution internals stay out of it.
+- **Identity is what survives an edit.** A change id survives rewrites, a var
+  id renames, a namespace id renames. Commit hashes and paths are attributes.
+- **Server, project, collections.** The root holds the projects; a project
+  holds flat collections at fixed paths. Every pattern names its project:
+  `{:projects {:alpha {:changes ?cs}}}`. An entity of a change carries
+  `:change/id`, and is looked up with it.
+- **Roles are invisible: access control is schema difference.** A caller
+  gets its own tree and schema: the projects it holds a role in, each with
+  the tree of its role there. A role removes what it may not reach, from
+  the tree and from the schema, so a pattern reaching for it is rejected
+  as one reaching for something that does not exist. Nothing is checked by
+  hand that the tree's shape can say.
+- **Errors are data**: `{:error {:type … :message …}}`. A write answers the
+  whole entity.
+- **The schema grows, never changes.** New collections, new optional
+  attributes, new node kinds are added; nothing is renamed, retyped or removed.
+  Readers ignore node kinds and attributes they do not know. The root schema
+  carries `:version`.
+
+## 2. Projects and roles
+
+```clojure
+{:projects {:alpha {:project … :changes … :branches … :operations …
+                    :namespaces … :vars … :definitions … :methods … :extensions …
+                    :files … :assets … :conflicts … :references … :files/text … :diffs …
+                    :assets/index … :history …
+                    :grants …}         ; an admin's tree only
+            :beta  {…}}
+ :registry …}                          ; a server admin's root only
+```
+
+A project is one Dolt database: its code, its files, its history (and its
+operation log, `<database>_ops`). Its name is a key of `:projects`:
+lowercase letters, digits, `-` and `_`, starting with a letter. The
+registry, a Dolt database of its own (`clodolt_registry`, or
+CLODOLT_REGISTRY), says who holds which role in each, so every change to it
+is a commit.
+
+A caller holds at most one role in a project, and sees only the projects it
+holds one in. Its root schema (`api.schema/root`, served at `_schema`)
+names those projects, each with one of three fixed trees
+(`api.schema/trees`); a project it holds none in is not in it, just like
+one that does not exist. The schema of each collection carries the writes
+it takes as a property, `{:writes {:query … :create … :update …}}` (Malli
+forms), and the collection takes those and no others:
+
+| Role | Its tree |
+|---|---|
+| reader | every collection, taking no writes |
+| member | the same, its changes, branches and code taking writes; `:operations` takes squash |
+| admin | what a member's holds, protected branches writable, `:operations` taking undo and restore too (jj-exact: they move every branch); `:project` taking writes; and `:grants` |
+
+A reader's write finds no writable collection (`:invalid-collection`);
+a member moving a protected branch is `:forbidden` (which branches are
+protected is data, not shape).
+
+### `:project`
+
+The project itself, a collection like any other holding one entity,
+`{:project/name :project/description :project/created :project/directory
+:project/test-command}`: listed, `{:project ?ps}`, or looked up,
+`{:project {{:project/name n} ?p}}`. An admin describes it with
+`{{:project/name n} {:project/description d}}` and deletes it with
+`{{:project/name n} nil}`: a deleted project is no one's to see, grants and
+all, until a server admin restores or purges it. `:project/directory`
+(where it lives on the server's machine; `import!` records it) and
+`:project/test-command` (an argv, `["clojure" "-X:test"]` by default) are
+how its tests run (`:test-runs`); a server admin sets them, nil removes
+one. They are settings, outside history: undo does not touch them.
+
+### `:grants` (admin)
+
+Who holds which role: `{:grant/user :grant/role}`, looked up by
+`{:grant/user u}`. Create grants a role to someone who holds none, update
+changes it, delete revokes it. A project keeps an admin: a write leaving it
+none is `:invalid-mutation`. Grants name users by `:user/name`.
+
+### `:registry` (server admin)
+
+Every project, deleted ones too: `{:project/name :project/description
+:project/created :project/database :project/deleted?}`, looked up by
+`{:project/name n}`.
+
+| Write | Does |
+|---|---|
+| `{nil {:project/name n}}`, optional `:project/description`, `:project/database` (`n` by default), `:project/admin` (the caller by default) | creates project `n`: a new database with CloDolt's tables, or an existing one holding a CloDolt graph |
+| `{{:project/name n} {:project/description d}}` | describes it |
+| `{{:project/name n} {:project/deleted? false}}` | restores a deleted project |
+| `{{:project/name n} nil}` | purges a deleted project: drops its databases |
+
+A server admin holds no role in a project by being one: to see one, it is
+granted a role like anyone. Server admins are named in the registry
+(`registry/add-server-admin!`).
+
+### Who asks
+
+Who a request is from is the application's to say, as an identity:
+`{:user/name "ann" :user/email "ann@example.com"}` (`api.schema/identity`).
+Its name finds its roles. What it writes is done on its behalf:
+
+- a commit it makes, a new change or a merge, has it as author, name and
+  email (Dolt needs both);
+- a rewrite (amend, describe, rebase, squash) keeps the author, as in jj:
+  the change is still its author's;
+- every operation records the name of who did it, `:op/user`, so the
+  operation log says who rewrote what.
+
+## 3. Ids and values
+
+| Id | Form | Example |
+|---|---|---|
+| change | string, letters k–z | `"kmoqtzuvwlxs…"` (a prefix of 12 is enough in lookups) |
+| operation | string (UUID) | `"3f2a…"` |
+| namespace, var, definition, method, extension, conflict | UUID | `#uuid "…"` |
+| branch | its name | `"main"` |
+| file, asset | its path, relative to the project root | `"src/a/core.clj"` |
+
+Dates are `java.util.Date`, which transit and EDN carry natively (`#inst`);
+asset content is bytes, carried by transit (EDN cannot carry it).
+
+## 4. History
+
+### `:changes`
+
+| Attribute | Type | |
+|---|---|---|
+| `:change/id` | change id | key |
+| `:change/parents` | `[change-id]` | one, or two for a merge |
+| `:change/description` | string | |
+| `:change/author` | `{:author/name :author/email}` | read-only |
+| `:change/date` | instant | read-only |
+| `:change/commit` | string | read-only: the Dolt commit now |
+| `:change/immutable?` | boolean | read-only: a protected or remote branch reaches it |
+| `:change/branches` | `[string]` | read-only: the named branches on it |
+| `:change/conflicted?` | boolean | read-only |
+
+`(seq changes)` is every change some branch reaches, newest first. Lookups:
+`{:change/id c}`, and `{:branch/name b}` for the change a branch points at.
+
+| Write | Means |
+|---|---|
+| `{nil {:change/parents [p] :change/description d}}` | a new change on top of `p`; two parents merge them, conflicts recorded |
+| `{{:change/id c} {:change/description d}}` | describe |
+| `{{:change/id c} {:change/parents [p]}}` | rebase `c` and its descendants onto `p` |
+| `{{:change/id c} nil}` | abandon: children move to its parent |
+
+Writing an immutable change is `:invalid-mutation`. Descendants are rebased
+by every write that rewrites a change. An update giving both a description
+and a parent is one operation. Rebasing onto two parents is not supported yet.
+
+### `:branches`
+
+| Attribute | Type | |
+|---|---|---|
+| `:branch/name` | string | key |
+| `:branch/change` | change id | |
+| `:branch/protected?` | boolean | read-only |
+
+Create, point elsewhere (`{:branch/change c}`), delete (its changes stay). A
+protected branch only moves forward. Hidden branches are not in the schema.
+A member writing a protected branch is `:forbidden`; creating one that exists
+is `:invalid-mutation`. A write answers the branch.
+
+### `:operations`
+
+| Attribute | Type | |
+|---|---|---|
+| `:op/id` | operation id | key |
+| `:op/kind` | `:init :import :new :change :amend :describe :abandon :squash :rebase :branch :sync :merge :undo :restore :external …` | `:change`: an update of `:changes` (describe and rebase, as one) |
+| `:op/description` | string | read-only |
+| `:op/user` | string | read-only |
+| `:op/time` | instant | read-only |
+| `:op/branches` | `{branch-name change-id}` | read-only: where every branch is after it |
+| `:op/change` | change id | squash: the change folded into its parent |
+| `:op/undoes` | operation id | read-only for undo: the operation undone |
+| `:op/restores` | operation id | restore: the operation whose state is restored |
+
+`(seq operations)` is newest first. The operations that are verbs are written
+here, as records of what they do:
+
+| Write | Role | Means |
+|---|---|---|
+| `{nil {:op/kind :squash :op/change c}}` | member | fold `c` into its parent |
+| `{nil {:op/kind :sync :op/change c :op/base commit :op/entities {...} :op/removed {...}}}` | member | write a directory view into `c` (below) |
+| `{nil {:op/kind :undo}}` | admin | every branch back to before the last operation not undone yet |
+| `{nil {:op/kind :restore :op/restores o}}` | admin | every branch where operation `o` left them |
+
+A write answers the operation recorded. Operations are only created: updating
+or deleting one is `:invalid-mutation`. The writes a collection takes are in
+its schema (section 2), checked with lasagna's `validated` before anything
+runs: a member's `:operations` takes squash and sync only.
+
+**A view written back.** A directory view of a change is files, but what it
+sends is entities: `:op/entities` holds, by collection, the entities it
+holds that commit `:op/base` of change `c` (the one it was taken from) did
+not, `:op/removed` the ids of those it no longer holds (`:conflicts` among
+them: conflicts resolved). The change gets the view as one operation:
+amended with it; merged with it when the change moved since `:op/base`,
+conflicts recorded in the change (labelled `change …` and `view`); or, when
+the change is immutable, a new change on top holds it, and `:op/branch`,
+when it pointed at it, moves along. What the view did not touch is kept as
+stored. The operation answered names the change written, `:op/change`.
+
+## 5. Code
+
+Every entity here belongs to a change: it carries `:change/id`, and lookups
+include it. Looking up `{:change/id c}` alone answers all of that change's
+entities in the collection.
+
+**Writing code.** A create's value names its change (`:change/id`); an update
+or delete names it in the query. Every write amends the change, as one
+operation, rebasing its descendants; an immutable change is
+`:invalid-mutation`. A write answers the entity as it now is (`true` for a
+delete, and for resolving a conflict). Writes keep the graph consistent or are
+refused: a var still used cannot go (the message names the uses), a name
+cannot be taken twice in a namespace, a var is defined by one definition.
+Requires follow references: a reference to another namespace adds the require
+it needs (aliased by the namespace's last segment, unless that alias is
+taken), and a derived require no reference needs any more is dropped.
+
+### `:namespaces`
+
+| Attribute | Type | |
+|---|---|---|
+| `:ns/id` | UUID | key, with `:change/id`; also `{:change/id :ns/name}` |
+| `:ns/name` | string | |
+| `:ns/external?` | boolean | read-only: a library's (`clojure.core`) |
+| `:ns/file` | path | read-only, project namespaces |
+| `:ns/meta` | node | metadata on the name, as written (`^:no-doc`) |
+| `:ns/doc` | doc | see Nodes |
+| `:ns/requires` | `[require]` | |
+| `:ns/clauses` | `[node]` | the rest of the `ns` form: `:import`, `:refer-clojure`, `:gen-class` |
+| `:ns/requires-at` | int | where among the clauses the requires print (0, first, when absent) |
+| `:ns/before`, `:ns/after` | `[node]` | comments before the `ns` form; forms attached after it (`(set! *warn-on-reflection* true)`) |
+
+A require:
+
+| Attribute | Type | |
+|---|---|---|
+| `:require/ns` | namespace id | or `:require/form`, a node, for a libspec that names no namespace (`"react"`, a prefix list) |
+| `:require/as` | string | optional |
+| `:require/as-alias` | string | optional |
+| `:require/refer` | `[var-id]` | optional |
+| `:require/refer-names` | `[string]` | optional: referred names that are no known var |
+| `:require/refer-all?` | boolean | optional |
+| `:require/options` | `[node]` | optional: other options, keys and values as written |
+| `:require/origin` | `:derived` or `:explicit` | read-only: derived requires come and go with the references that need them |
+
+Writes: create (a namespace and its file), update (`:ns/name` renames: one
+row; `:ns/doc`; explicit requires; clauses), delete (refused while used).
+
+### `:vars`
+
+| Attribute | Type | |
+|---|---|---|
+| `:var/id` | UUID | key, with `:change/id`; also `{:change/id :var/ns :var/name}` |
+| `:var/ns` | namespace id | |
+| `:var/name` | string | |
+| `:var/macro?` | boolean | read-only |
+| `:var/external?` | boolean | read-only |
+| `:var/definition` | definition id | read-only, project vars |
+
+Writes: update `:var/name` (an exact rename: one row; every reference follows).
+Vars come and go with the definitions that define them.
+
+### `:definitions`
+
+A top-level definition form (`def`, `defn`, `defmacro`, `defmulti`,
+`defprotocol`, `defrecord`, …) with what is attached to it: the comments before
+it, and the other top-level forms after it (`(comment …)`, `(declare …)`, a call
+to an unknown macro).
+
+| Attribute | Type | |
+|---|---|---|
+| `:definition/id` | UUID | key, with `:change/id` |
+| `:definition/file` | path | |
+| `:definition/form` | node | its name positions are `:name` nodes; nil while the definition is in conflict (its versions are in the conflict) |
+| `:definition/vars` | `[var-id]` | read-only: what it defines, the primary first |
+| `:definition/before` | `[node]` | comments before it |
+| `:definition/after` | `[node]` | forms attached after it |
+| `:definition/macros` | `[var-id]` | read-only: the macros it was expanded through, when it was |
+| `:definition/code` | string | before, form and after as Clojure source, resolved as its namespace resolves it (ai.md, section 4). Derived: answered by reads of `:definitions` (not in diffs or history) |
+
+`:methods` (`defmethod`, with `:method/multi`, the multimethod's var id) and
+`:extensions` (`extend-protocol`, `extend-type`, with `:extension/protocol`)
+have the same shape, under their own prefixes. A file's forms before its first
+definition are its `:file/head`.
+
+Writes: create (`:definition/file`, its place after `:definition/follows`, an
+id of the file's order, and the form), update the form or what is attached,
+delete. A `:name` node with `:name/var` keeps that var; one with `:name/new`
+defines a new one. In place of form, before and after, a write may give
+`:definition/code`, the three as Clojure source: read, never evaluated, into
+the same nodes (a symbol is what it names in the namespace, unless a form
+around it binds it); an update whose code no longer names the definition's var is refused
+(a rename is a `:vars` write). A form that leaves a used var undefined, or whose
+references do not resolve, is `:invalid-mutation`, with the places.
+
+### `:files`
+
+| Attribute | Type | |
+|---|---|---|
+| `:file/path` | path | key, with `:change/id` |
+| `:file/dialect` | `:clj :cljs :cljc :edn` | |
+| `:file/ns` | namespace id | read-only |
+| `:file/head` | `[node]` | forms before the first definition; all of an EDN file |
+| `:file/order` | `[id]` | the file's definitions, methods and extensions, in order |
+
+Writes: create, update `:file/order` (reorder) or `:file/path` (move), delete.
+
+### `:assets`
+
+Every file of the project that is not code, whole.
+
+| Attribute | Type | |
+|---|---|---|
+| `:asset/path` | path | key, with `:change/id` |
+| `:asset/content` | bytes | |
+| `:asset/executable?` | boolean | |
+
+### `:conflicts`
+
+| Attribute | Type | |
+|---|---|---|
+| `:conflict/id` | UUID | key, with `:change/id` |
+| `:conflict/kind` | `:unit :rename :name-clash :asset` | |
+| `:conflict/subject` | `{:definition/id}`, `{:var/id}` or `{:asset/path}` | |
+| `:conflict/sides` | `{:base :ours :theirs}` | each the side's definition (its full shape) or nil, the side's name or the asset |
+| `:conflict/labels` | `{:ours :theirs}` | |
+
+Writes: update `{:conflict/take :base|:ours|:theirs}` resolves a unit or
+rename conflict with that side (a side that deleted the definition deletes
+it); delete resolves with the subject as it is now (write it first: a unit
+conflict whose definition has no form yet is refused). Name clashes and asset
+conflicts are resolved by delete, once their subject is as wanted.
+
+### Derived, read-only
+
+| Lookup | Answers |
+|---|---|
+| `:references` `{:change/id :var/id}` | where the var is used: `[{:reference/in key :reference/count n}]`, `key` naming a definition, method, extension, namespace (`{:ns/id}`) or file head (`{:file/path}`) |
+| `:files/text` `{:change/id :file/path}` | the file as printed, for display |
+| `:history` `{:change/id :var/id}`, `{:change/id :ns/id}` or `{:change/id :asset/path}` | the item's history as seen from the change: `[{:history/change :history/base :history/entries}]`, newest first, one per change before it (itself included) whose diff touched the item, with those `:diffs` entries about it. A var's are its own and its definition's (a multimethod's methods, a protocol's extensions); a namespace's are its own, its file's, its vars' and the units in its file; another file's are its own. A commit's diff is computed once and kept |
+| `:assets/index` `{:change/id}` | the change's assets without their content, by path: `[{:asset/path :asset/size :asset/executable?}]`, size in bytes |
+| `:test-runs` `{:change/id}`, with `:test/namespaces`, `:test/run?` and `:test/wait-ms` | the run of the change's tests kept for its commit and namespaces, or nil: `{:test/change :test/commit :test/namespaces :test/state :test/started :test/finished :test/passed? :test/exit :test/counts {:tests :assertions :failures :errors} :test/failures [{:test/var :test/kind :test/file :test/line :test/message :test/expected :test/actual}] :test/output}`, or `:test/error` when it could not run. `:test/run? true` starts one when none is kept (a member or admin; `:not-found` when the project has no directory); `:test/wait-ms` waits that long at most for it. The project's test command runs in a directory holding the commit's files, its deps.edn resolving as in the project's directory; failures are read from what clojure.test printed, in the printed files' lines |
+| `:files/diffs` `{:change/id}`, with `:diff/base` (another change) and `:file/path` (one file) | the files whose text the change changed from its first parent (or from `:diff/base`), by path: `[{:file/path :diff/status :text/old :text/new}]`, a text absent on the side without the file; another file's bytes that are no UTF-8 text are `:file/binary? true` instead. Only files whose file, units or requires changed, or that print a renamed var or namespace, are printed to be compared; kept per pair of commits |
+| `:diffs` `{:change/id}` | what the change did to its first parent: `{:diff/change :diff/base :diff/entries}`, an entry `{:diff/collection :diff/status :diff/old :diff/new}` per entity added, removed or changed (`:namespaces :files :vars :definitions :methods :extensions :assets`), both sides in full; `:diff/base` nil for a change with no CloDolt parent |
+
+## 6. Nodes
+
+A node is a map with `:node/kind`, one closed shape per kind (a Malli `:multi`).
+
+| Kind | Attributes | Written |
+|---|---|---|
+| `:list` `:vector` `:set` `:map` `:fn` | `:node/items [node]` | `()` `[]` `#{}` `{}` `#()`; a map's items alternate keys and values, comments aside |
+| `:namespaced-map` | `:map/qualifier` (`{:map/ns "a"}`, `{:map/auto? true}` with `:map/ns` the alias as written, or `{:map/ns-ref id :ref/spelling s}`), `:node/items` | `#:a{…}` `#::{…}` `#::s{…}` |
+| `:quote` `:syntax-quote` `:unquote` `:unquote-splicing` `:var` `:deref` `:eval` `:discard` | `:node/form node` | `'` `` ` `` `~` `~@` `#'` `@` `#=` `#_` |
+| `:meta` | `:meta/value node`, `:node/form node`, `:meta/old-style?` | `^m form`, `#^m form` |
+| `:reader-conditional` | `:conditional/splicing?`, `:node/items` | `#?( … )`, `#?@( … )` |
+| `:tagged` | `:tagged/tag`, `:node/form` | `#inst "…"` |
+| `:symbol` | `:symbol/ns` (optional), `:symbol/name` | a symbol that is no var: a local, a special form, data |
+| `:keyword` | `:keyword/ns` (optional), `:keyword/name`, `:keyword/ns-ref` (a namespace id, for `::s/k`), `:keyword/auto?` | `:a/k` `::k` `::s/k` |
+| `:string` `:number` `:char` `:regex` | `:literal/text`, as written | `"a\n"` `0x10` `\a` `#"x"` |
+| `:boolean` | `:boolean/value` | |
+| `:nil` | | |
+| `:ref` | `:ref/var` (var id), `:ref/spelling` | a use of a var |
+| `:ns-ref` | `:ref/ns` (namespace id), `:ref/spelling` | a use of a namespace as a symbol |
+| `:name` | `:name/var`, or `:name/new` (a string) when writing; `:name/ns` for an `ns` form's name | where a definition names its var; prints the var's name |
+| `:doc` | `:doc/segments [{:doc/text s} or {:doc/link ref}]` | a docstring; `[[links]]` are references |
+| `:comment` | `:comment/text`, `:comment/trailing?` | `; …` |
+
+`:ref/spelling` is how a reference is printed: `:alias` (`s/join`), `:refer`
+(`join`), `:qualified` (`clojure.string/join`), `:same-ns` (`f`), `:core`
+(`map`). Renaming a var changes no node.
+
+**Written nodes are exact.** A `:symbol` is never resolved: it stays a symbol
+(a local, a special form, data). References are `:ref` nodes, naming their
+var by id, or by qualified name (`:ref/name "clojure.core/inc"`) for a var
+the change does not hold yet: a library's var is then added, a project's must
+exist. `:ns-ref` likewise takes `:ref/ns-name`, a require `:require/name`.
+A `:ref` without `:ref/spelling` is spelled the plainest way that works
+(`:same-ns`, `:core`, an existing alias or refer, else a new alias). A
+`:name` node defines a new var with `:name/new`; it is a macro when the
+definition's head is `defmacro`. Vars that definitions derive (a `defrecord`'s
+constructors) are kept when a definition is rewritten; a new `defrecord`
+written through the API does not derive them yet.
+
+Later, as optional attributes: local bindings on `:symbol`
+(`:symbol/binding`); specialized shapes of definitions (a `defn`'s arities,
+params and conditions, a `defrecord`'s fields, a protocol's method
+signatures).
+
+## 7. Serving and sync
+
+**Over HTTP.** `api/handler` is a Ring handler speaking lasagna-remote's
+protocol (`POST /api` with `{:pattern :params}`, transit or EDN; the
+caller's schema at `GET /api/_schema`). It takes `:identity-of`, request ->
+identity (or nil): authentication is the application's. Refusals carry their
+status: `:forbidden` and a pattern outside the schema 403, `:not-found` and
+a write on a collection taking none 404, `:invalid-mutation` 422.
+`server/start!` serves it with Jetty on 127.0.0.1, and `clodolt serve
+[--port p] [--user u] [--email e]` takes every request as from one user, for a server
+only you reach. The served schema refers to `api.schema`'s registry
+(`[:ref ::change]`), which a client needs to resolve it.
+
+- **Subscriptions** (`:view` mode) read any part of the tree; over HTTP at
+  `/sync` (`robertluo.clodolt.subscriptions/handler`, served by
+  `server/start!`), lasagna-remote's SSE transport, the tree the caller's
+  as for a pull. A project's
+  operation log says what changed: `api/watch` polls it (operations from
+  any process, and branches moved outside CloDolt) and gives each new
+  operation's paths (`api/changed-paths`), as lasagna-sync's `notify`
+  takes them: `[:projects p :changes]`, `[:projects p :branches]` and
+  `[:projects p :operations]` when any branch moved, and `[:projects p
+  <collection> {:change/id c}]` for the code of each change rewritten,
+  rebased descendants included, and of each change a named branch moved to
+  (`:references`, `:files/text` and `:diffs` too). A
+  code lookup covered is one by the full change id: a subscription naming
+  a change by a prefix of its id is not told.
+- **Editing live** (`:replica` mode, `robertluo.clodolt.live`) works on one
+  change, at `/live/<project>/<change-id>` (its full id) over Server-Sent
+  Events: one sync server per change, made when its first client connects;
+  who holds no role in the project finds nothing there (404). The source
+  is the change's code, its collections keyed by their own id
+  (`live/layout`: `:namespaces :vars :definitions :methods :extensions
+  :files :assets :conflicts`, without `:change/id`). A client connects
+  with `live/handlers` (an asset's bytes travel as `#clodolt/bytes`, base64),
+  subscribes with `{:mode :replica}` and edits its replica; the accept
+  function writes the whole change as one amend, under the API's write
+  schemas: a read-only attribute (`:definition/vars`, an id) is
+  `:forbidden`, a write the graph refuses `:invalid-mutation`, and either
+  rolls the edit back on the client. A project's readers read only. A new
+  entity's id is the client's (`:definition/id`, `:ns/id`). What a write
+  changes besides, and every other operation on the change, reach the
+  clients through the operation log. Bytes compare by value (lasagna-sync's
+  `same-value?`): the same bytes again are no edit. Edits merge per attribute, last
+  writer wins: two clients rewriting the same definition's form keep one.
+- **A directory view** (`robertluo.clodolt.working-copy`) is a client of
+  this API: `checkout!` writes a change's files; `sync!` reads them back,
+  matches their ids with those of the entities the view was taken from
+  (renames inferred, macros expanded on the view's own classpath), and
+  sends what changed as one `:sync` operation. Text never goes to the
+  server, and the server never runs a project's code. It speaks to a pull
+  function: `api/local` in this process (`clodolt/export!` and `sync!`),
+  or `working-copy/remote`, over HTTP with the headers authentication
+  needs (`clodolt export <rev> <dir> --server <url> --project <p>`; the
+  view remembers its server).
+
+## 8. Not in the schema
+
+Node ids and positions, order keys, storage rows, `resolved-by` and the rest
+of resolution, hidden branches, commit hashes as identity, text as a way to
+write code.

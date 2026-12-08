@@ -1,0 +1,259 @@
+(ns robertluo.clodolt.api.shape
+  "The graph of a change in the shapes of the API's schema (docs/api.md):
+  pure functions from the internal graph to entities and nodes.")
+
+;; ---------------------------------------------------------------------------
+;; Nodes
+
+(def ^:private items-kinds #{:list :vector :set :map :fn})
+
+(def ^:private form-kinds
+  {:quote :quote :syntax-quote :syntax-quote :unquote :unquote
+   :unquote-splicing :unquote-splicing :var :var :deref :deref
+   :eval :eval :uneval :discard})
+
+(def ^:private literal-kinds #{:string :number :char :regex})
+
+(declare node)
+
+(defn- items [children] (into [] (keep node) children))
+
+(defn- ref-node
+  "A reference: to a var by id, or by qualified name (`:ref-name`) for one
+  the graph lacks; to a namespace by id, or by name (`:ns-name`)."
+  [{:keys [target-var target-ns ref-name ns-name spelling]}]
+  (cond-> (cond target-var {:node/kind :ref :ref/var target-var}
+                ref-name {:node/kind :ref :ref/name ref-name}
+                ns-name {:node/kind :ns-ref :ref/ns-name ns-name}
+                :else {:node/kind :ns-ref :ref/ns target-ns})
+    spelling (assoc :ref/spelling spelling)))
+
+(defn- doc-node [{:keys [children]}]
+  {:node/kind :doc
+   :doc/segments (vec (for [c children]
+                        (if (= :text (:tag c))
+                          {:doc/text (:value c)}
+                          {:doc/link (ref-node c)})))})
+
+(defn- keyword-node [{:keys [ns name auto-resolved? role target-ns]}]
+  (cond-> {:node/kind :keyword :keyword/name name}
+    (and ns (not= :reference role)) (assoc :keyword/ns ns)
+    (= :reference role) (assoc :keyword/ns-ref target-ns)
+    (and auto-resolved? (not= :reference role)) (assoc :keyword/auto? true)))
+
+(defn- qualifier [{:keys [ns auto-resolved? role target-ns spelling]}]
+  (cond
+    (= :reference role) (cond-> {:map/ns-ref target-ns} spelling (assoc :ref/spelling spelling))
+    auto-resolved? (cond-> {:map/auto? true} ns (assoc :map/ns ns))
+    :else {:map/ns ns}))
+
+(defn node
+  "The API shape of internal syntax node `n`; nil for what the schema has no
+  place for (the placeholder of an `ns` form's requires)."
+  [{:keys [tag children role value] :as n}]
+  (cond
+    (= :requires tag) nil
+    (= :doc tag) (doc-node n)
+    (= :definition role) (cond (:target-var n) {:node/kind :name :name/var (:target-var n)}
+                               (:new n) {:node/kind :name :name/new (:new n)}
+                               :else {:node/kind :name :name/ns (:target-ns n)})
+    (and (= :reference role) (not= :keyword tag) (not= :map-qualifier tag)) (ref-node n)
+    (items-kinds tag) {:node/kind tag :node/items (items children)}
+    (form-kinds tag) {:node/kind (form-kinds tag) :node/form (node (first children))}
+    (#{:meta :meta*} tag) (cond-> {:node/kind :meta
+                                   :meta/value (node (first children))
+                                   :node/form (node (second children))}
+                            (= :meta* tag) (assoc :meta/old-style? true))
+    (= :namespaced-map tag) (let [[q m] children]
+                              {:node/kind :namespaced-map
+                               :map/qualifier (qualifier q)
+                               :node/items (items (:children m))})
+    (= :reader-macro tag) (let [[t & more] children
+                                tname (:value t)]
+                            (if (#{"?" "?@"} tname)
+                              (cond-> {:node/kind :reader-conditional
+                                       :node/items (items (:children (first more)))}
+                                (= "?@" tname) (assoc :conditional/splicing? true))
+                              {:node/kind :tagged :tagged/tag tname :node/form (node (first more))}))
+    (= :symbol tag) (cond-> {:node/kind :symbol :symbol/name (:name n)}
+                      (:ns n) (assoc :symbol/ns (:ns n)))
+    (= :keyword tag) (keyword-node n)
+    (literal-kinds tag) {:node/kind tag :literal/text value}
+    (= :boolean tag) {:node/kind :boolean :boolean/value (= "true" value)}
+    (= :nil tag) {:node/kind :nil}
+    (= :comment tag) (cond-> {:node/kind :comment :comment/text value}
+                       (:trailing? n) (assoc :comment/trailing? true))
+    :else (throw (ex-info "No API shape for this syntax node" {:node n}))))
+
+;; ---------------------------------------------------------------------------
+;; Units
+
+(defn- split-items
+  "A unit's items around its anchor: [before anchor after]."
+  [{:keys [items anchor]}]
+  (if anchor
+    [(subvec (vec items) 0 anchor) (nth items anchor) (subvec (vec items) (inc anchor))]
+    [[] nil (vec items)]))
+
+(defn defined-vars
+  "The vars unit `u` defines, its primary var first."
+  [u]
+  (let [ns (mapcat #(tree-seq :children :children %) (:items u))
+        defined (distinct (concat (keep #(when (= :definition (:role %)) (:target-var %)) ns)
+                                  (mapcat :derived ns)))]
+    (vec (distinct (cons (:var u) (remove #{(:var u)} defined))))))
+
+(defn- attached
+  "A unit's items around its form, and the macros it was expanded through."
+  [prefix u]
+  (let [[before _ after] (split-items u)]
+    (cond-> {(keyword prefix "before") (items before)
+             (keyword prefix "after") (items after)}
+      (and (not= "ns" prefix) (seq (:macros u))) (assoc (keyword prefix "macros") (vec (sort-by str (:macros u)))))))
+
+(defn- file-path [g u] (get-in g [:files (:file u) :path]))
+
+(defn definition [change g u]
+  (let [[_ anchor] (split-items u)]
+    (merge {:change/id change
+            :definition/id (:id u)
+            :definition/file (file-path g u)
+            :definition/form (some-> anchor node)
+            :definition/vars (vec (remove nil? (defined-vars u)))}
+           (attached "definition" u))))
+
+(defn method [change g u]
+  (let [[_ anchor] (split-items u)]
+    (merge (cond-> {:change/id change
+                    :method/id (:id u)
+                    :method/file (file-path g u)
+                    :method/form (some-> anchor node)}
+             (:var u) (assoc :method/multi (:var u)))
+           (attached "method" u))))
+
+(defn extension [change g u]
+  (let [[_ anchor] (split-items u)]
+    (merge (cond-> {:change/id change
+                    :extension/id (:id u)
+                    :extension/file (file-path g u)
+                    :extension/form (some-> anchor node)}
+             (:var u) (assoc :extension/protocol (:var u)))
+           (attached "extension" u))))
+
+;; ---------------------------------------------------------------------------
+;; Namespaces and vars
+
+(defn- require-entry [{:keys [edge literal]}]
+  (if edge
+    (let [{:keys [target alias alias-kind refers refer-all? extra origin]} edge
+          ids (filterv uuid? refers)
+          names (filterv string? refers)]
+      (cond-> {:require/ns target :require/origin origin}
+        (and alias (not= :as-alias alias-kind)) (assoc :require/as alias)
+        (= :as-alias alias-kind) (assoc :require/as-alias alias)
+        (seq ids) (assoc :require/refer ids)
+        (seq names) (assoc :require/refer-names names)
+        refer-all? (assoc :require/refer-all? true)
+        (seq extra) (assoc :require/options (items (mapcat identity extra)))))
+    {:require/form (node literal)}))
+
+(defn- ns-unit [g ns-id]
+  (some #(when (and (= :ns (:kind %)) (= ns-id (:ns %))) %) (vals (:units g))))
+
+(defn- ns-form-parts
+  "An ns form's parts after its head: the metadata on its name, its doc, and
+  the clauses that follow, the requires (printed from require edges) aside."
+  [form]
+  (let [children (vec (:children form))
+        named? (fn [c] (some #(= :definition (:role %)) (tree-seq :children :children c)))
+        i (first (keep-indexed #(when (named? %2) %1) children))
+        name-node (get children i)
+        more (subvec children (inc i))
+        [doc clauses] (if (= :doc (:tag (first more))) [(first more) (rest more)] [nil more])]
+    {:meta (when (#{:meta :meta*} (:tag name-node)) (first (:children name-node)))
+     :doc doc
+     :clauses (remove #(= :requires (:tag %)) clauses)
+     :requires-at (or (first (keep-indexed #(when (= :requires (:tag %2)) %1) clauses)) 0)}))
+
+(defn namespace-entity [change g {:keys [id name external?]}]
+  (let [u (ns-unit g id)
+        [_ anchor] (when u (split-items u))
+        {:keys [meta doc clauses requires-at]} (when anchor (ns-form-parts anchor))
+        file (some #(when (= id (:ns %)) (:path %)) (vals (:files g)))]
+    (merge (cond-> {:change/id change :ns/id id :ns/name name :ns/external? (boolean external?)}
+             file (assoc :ns/file file)
+             doc (assoc :ns/doc (node doc))
+             meta (assoc :ns/meta (node meta))
+             (not external?) (assoc :ns/requires (mapv require-entry (get-in g [:requires id]))
+                                    :ns/clauses (items clauses))
+             (and requires-at (pos? requires-at)) (assoc :ns/requires-at requires-at))
+           (when u (attached "ns" u)))))
+
+(defn definitions-by-var
+  "Which definition defines each project var of `g`: {var-id unit-id}."
+  [g]
+  (into {} (for [u (vals (:units g)) :when (= :def (:kind u)), v (defined-vars u) :when v] [v (:id u)])))
+
+(defn var-entity
+  ([change g v] (var-entity change g v (definitions-by-var g)))
+  ([change _g {:keys [id ns name macro? external?]} by-var]
+   (let [definition (when-not external? (by-var id))]
+     (cond-> {:change/id change :var/id id :var/ns ns :var/name name
+              :var/macro? (boolean macro?) :var/external? (boolean external?)}
+       definition (assoc :var/definition definition)))))
+
+;; ---------------------------------------------------------------------------
+;; Files, assets, conflicts
+
+(defn file-entity [change g {:keys [path dialect ns units]}]
+  (let [us (map #(get-in g [:units %]) units)
+        head (some #(when (= :head (:kind %)) %) us)]
+    (cond-> {:change/id change
+             :file/path path
+             :file/dialect dialect
+             :file/head (if head (items (:items head)) [])
+             :file/order (vec (for [u us :when (not= :head (:kind u))]
+                                (if (= :ns (:kind u)) (:ns u) (:id u))))}
+      ns (assoc :file/ns ns))))
+
+(defn asset-entity [change {:keys [path content executable?]}]
+  {:change/id change :asset/path path :asset/content content :asset/executable? (boolean executable?)})
+
+(defn- unit-entity [change g u]
+  (case (:kind u)
+    :method (method change g u)
+    :extend (extension change g u)
+    (definition change g u)))
+
+(defn conflict-entity [change g {:keys [id kind unit var path labels detail sides]}]
+  (cond-> {:change/id change
+           :conflict/id id
+           :conflict/kind kind
+           :conflict/subject (case kind
+                               :unit {:definition/id unit}
+                               (:rename :name-clash) {:var/id var}
+                               :asset {:asset/path path})
+           :conflict/labels labels}
+    (= :unit kind) (assoc :conflict/sides (into {} (for [[side uid] sides
+                                                         :let [u (get-in g [:units uid])]]
+                                                     [side (when u (unit-entity change g u))])))
+    (= :rename kind) (assoc :conflict/sides (select-keys detail [:base :ours :theirs]))
+    (= :name-clash kind) (assoc :conflict/sides {:name (:name detail)})))
+
+;; ---------------------------------------------------------------------------
+;; Entities of a graph, by collection
+
+(defn entities
+  "Every entity of graph `g`, the content of `change`, by collection."
+  [change g]
+  (let [placed (set (mapcat :units (vals (:files g))))
+        units (filter #(placed (:id %)) (vals (:units g)))
+        of (fn [kind] (filter #(= kind (:kind %)) units))]
+    {:namespaces (mapv #(namespace-entity change g %) (vals (:namespaces g)))
+     :vars (let [by-var (definitions-by-var g)] (mapv #(var-entity change g % by-var) (vals (:vars g))))
+     :definitions (mapv #(definition change g %) (of :def))
+     :methods (mapv #(method change g %) (of :method))
+     :extensions (mapv #(extension change g %) (of :extend))
+     :files (mapv #(file-entity change g %) (vals (:files g)))
+     :assets (mapv #(asset-entity change %) (vals (:assets g)))
+     :conflicts (mapv #(conflict-entity change g %) (vals (:conflicts g)))}))

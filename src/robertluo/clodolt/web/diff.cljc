@@ -1,0 +1,133 @@
+(ns robertluo.clodolt.web.diff
+  "What changed between two versions of a form (docs/web.md, Review): the
+  nodes of the old that are gone or changed, and of the new that are new or
+  changed, as paths (as `web.layout` gives them), so a page can mark them.
+  Items of a collection are matched by a longest common subsequence;
+  unmatched items facing each other are compared in turn, the rest are
+  removed or added whole. Text (other files) is compared by lines."
+  (:require [clojure.string :as str]))
+
+(defn- int-table [n] #?(:clj (int-array n) :cljs (js/Int32Array. n)))
+
+(defn lines
+  "Text `a` against text `b`, line by line: `[[op line]]`, op `:same`,
+  `:del` (only in a) or `:add` (only in b); nil when what differs is too
+  large to compare here."
+  [a b]
+  (let [xs (vec (str/split-lines a)) ys (vec (str/split-lines b))
+        p (count (take-while true? (map = xs ys)))
+        q (count (take-while true? (map = (rseq (subvec xs p)) (rseq (subvec ys p)))))
+        xm (subvec xs p (- (count xs) q)) ym (subvec ys p (- (count ys) q))
+        n (count xm) m (count ym) w (inc m)]
+    (when (<= (* n m) 4000000)
+      (let [t (int-table (* (inc n) w))
+            at (fn [i j] (aget ^ints t (+ (* i w) j)))]
+        (doseq [i (range (dec n) -1 -1) j (range (dec m) -1 -1)]
+          (aset ^ints t (+ (* i w) j)
+                (int (if (= (xm i) (ym j)) (inc (at (inc i) (inc j))) (max (at (inc i) j) (at i (inc j)))))))
+        (let [mid (loop [i 0 j 0 out (transient [])]
+                    (cond
+                      (and (= i n) (= j m)) (persistent! out)
+                      (= i n) (recur i (inc j) (conj! out [:add (ym j)]))
+                      (= j m) (recur (inc i) j (conj! out [:del (xm i)]))
+                      (= (xm i) (ym j)) (recur (inc i) (inc j) (conj! out [:same (xm i)]))
+                      (>= (at (inc i) j) (at i (inc j))) (recur (inc i) j (conj! out [:del (xm i)]))
+                      :else (recur i (inc j) (conj! out [:add (ym j)]))))
+              same #(vector :same %)]
+          (vec (concat (map same (subvec xs 0 p)) mid (map same (subvec xs (- (count xs) q))))))))))
+
+(defn hunks
+  "What of line diff `ls` to show: the lines that differ with `context`
+  lines around them; `[:gap n]` for n lines left out."
+  [ls context]
+  (let [n (count ls)
+        near (set (for [[i [op]] (map-indexed vector ls)
+                        :when (not= :same op)
+                        k (range (- i context) (+ i context 1))
+                        :when (< -1 k n)]
+                    k))
+        gap (fn [out skipped] (cond-> out (pos? skipped) (conj [:gap skipped])))]
+    (loop [i 0 out [] skipped 0]
+      (cond
+        (= i n) (gap out skipped)
+        (near i) (recur (inc i) (conj (gap out skipped) (nth ls i)) 0)
+        :else (recur (inc i) out (inc skipped))))))
+
+(defn- lcs
+  "Index pairs [i j] of a longest common subsequence of `xs` and `ys`."
+  [xs ys]
+  (let [xs (vec xs) ys (vec ys) n (count xs) m (count ys)
+        t (reduce (fn [t [i j]]
+                    (assoc-in t [i j] (if (= (xs i) (ys j))
+                                        (inc (get-in t [(inc i) (inc j)] 0))
+                                        (max (get-in t [(inc i) j] 0) (get-in t [i (inc j)] 0)))))
+                  {}
+                  (for [i (range (dec n) -1 -1) j (range (dec m) -1 -1)] [i j]))]
+    (loop [i 0 j 0 out []]
+      (cond
+        (or (= i n) (= j m)) out
+        (= (xs i) (ys j)) (recur (inc i) (inc j) (conj out [i j]))
+        (>= (get-in t [(inc i) j] 0) (get-in t [i (inc j)] 0)) (recur (inc i) j out)
+        :else (recur i (inc j) out)))))
+
+(declare walk)
+
+(defn- mark [acc side path] (update acc side conj path))
+
+(defn- walk-seq
+  "Items `as` (at `pa`, a path to a vector) against `bs` (at `pb`)."
+  [acc as bs pa pb]
+  (let [matched (conj (lcs as bs) [(count as) (count bs)])]
+    (loop [[[i j] & more] matched, pi 0, pj 0, acc acc]
+      (if-not i
+        acc
+        (let [olds (range pi i) news (range pj j)
+              k (min (count olds) (count news))
+              acc (reduce (fn [acc [x y]] (walk acc (nth as x) (nth bs y) (conj pa x) (conj pb y)))
+                          acc (map vector (take k olds) (take k news)))
+              acc (reduce #(mark %1 :old (conj pa %2)) acc (drop k olds))
+              acc (reduce #(mark %1 :new (conj pb %2)) acc (drop k news))]
+          (recur more (inc i) (inc j) acc))))))
+
+(def ^:private single
+  {:quote [:node/form] :syntax-quote [:node/form] :unquote [:node/form] :unquote-splicing [:node/form]
+   :var [:node/form] :deref [:node/form] :eval [:node/form] :discard [:node/form] :tagged [:node/form]
+   :meta [:meta/value :node/form]})
+
+(defn- walk [acc a b pa pb]
+  (let [ka (:node/kind a) kb (:node/kind b)]
+    (cond
+      (= a b) acc
+      (not= ka kb) (-> acc (mark :old pa) (mark :new pb))
+      (and (contains? a :node/items) (= (dissoc a :node/items) (dissoc b :node/items)))
+      (walk-seq acc (:node/items a) (:node/items b) (conj pa :node/items) (conj pb :node/items))
+      (and (single ka) (= (apply dissoc a (single ka)) (apply dissoc b (single ka))))
+      (reduce (fn [acc k] (walk acc (get a k) (get b k) (conj pa k) (conj pb k))) acc (single ka))
+      :else (-> acc (mark :old pa) (mark :new pb)))))
+
+(defn diff
+  "What changed from node `a` to node `b`: {:old #{path} :new #{path}},
+  paths from the nodes (`[]` the whole node)."
+  [a b]
+  (walk {:old #{} :new #{}} a b [] []))
+
+(defn diff-unit
+  "What changed from unit entity `a` to `b` (definitions, methods,
+  extensions: `prefix` \"definition\"…): paths from the entity, as
+  `web.code/unit-parts` names its parts."
+  [prefix a b]
+  (let [k #(keyword prefix %)
+        acc {:old #{} :new #{}}
+        acc (walk-seq acc (get a (k "before") []) (get b (k "before") []) [(k "before")] [(k "before")])
+        acc (walk-seq acc (get a (k "after") []) (get b (k "after") []) [(k "after")] [(k "after")])
+        fa (get a (k "form")) fb (get b (k "form"))]
+    (cond
+      (and fa fb) (walk acc fa fb [(k "form")] [(k "form")])
+      fa (mark acc :old [(k "form")])
+      fb (mark acc :new [(k "form")])
+      :else acc)))
+
+(defn marked?
+  "Whether `path` is marked in `paths` (it, or a node holding it)."
+  [paths path]
+  (boolean (some #(= % (subvec path 0 (min (count path) (count %)))) (filter #(<= (count %) (count path)) paths))))

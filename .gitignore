@@ -11,10 +11,17 @@ devenv.local.yaml
 
 # Clojure
 .cpcache
-.clj-kondo/.cache
-.lsp/.cache
+**/.clj-kondo/.cache
+**/.lsp/.cache
 .nrepl-port
 target
 
 # Local agent/session memory
 .remember
+
+# the compiled web client
+resources/public/js
+.shadow-cljs
+
+# written by Claude Code when it loads the mod
+claude-mod/.claude-plugin/types/

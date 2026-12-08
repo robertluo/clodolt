@@ -1,0 +1,126 @@
+import { expect, test } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
+
+const SCHEMA = '{:schema [:map {:closed true, :version "6"} [:projects [:map {:closed true} [:t [:map {:closed true} [:project {} :any]]]]]]}'
+const OLD = '(ns a.u)\n\n(defn f [] 1)\n\n(defn g [] 2)\n'
+const NEW = '(ns a.u)\n\n(defn f [] 1)\n\n(defn g [] 3)\n'
+const MAIN = 'main0000main0000'
+const SESSION = 'sess1111sess1111'
+const AGENT = 'agen2222agen2222'
+const MERGE = 'merg3333merg3333'
+
+const PANE = {
+  plugin: 'clodolt',
+  component: 'Pane',
+  requestId: 'clodolt',
+  surface: 'terminal',
+  props: {
+    title: 'CloDolt',
+    isFocused: false,
+    bodyColumns: 80,
+    placement: 'dock',
+    scroll: { offset: 0, bodyRows: 40 },
+    view: {},
+  },
+} as const
+
+type On = Parameters<TestBody>[1]
+
+const change = (id: string, description: string, parent: string) =>
+  `{:change/id "${id}", :change/description "${description}", :change/parents ["${parent}"], :change/immutable? false, :change/conflicted? false}`
+
+/** The engine and `clodolt serve`, for the pane: `sent` gathers what was
+ * sent, `told` what the model was told. */
+function serve(on: On, sent: string[], told: string[]) {
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__clodolt__${e.name}` } }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('vcs.detect', (_, e) => ({ vcs: 'clodolt', root: e.path, mainRoot: e.path, revision: null, branch: null, defaultBranch: null, remote: null }) as never)
+  on('session.append', (_, e, next) => {
+    told.push(JSON.stringify(e.message.content))
+    return next(e)
+  })
+  on('http.fetch', (_, e) => {
+    if (e.url.endsWith('/api/_schema')) return { value: { status: 200, ok: true, headers: {}, text: SCHEMA } }
+    const body = String(e.init?.body)
+    sent.push(body)
+    const ok = (text: string) => ({ value: { status: 200, ok: true, headers: {}, text } })
+    if (body.includes('{:branch/name "main"}')) return ok(`{c {:change/id "${MAIN}", :change/immutable? true}}`)
+    if (body.includes(':changes {nil')) {
+      if (body.includes(`[\"${SESSION}\" \"${AGENT}\"]`)) return ok(`{changes {:change/id "${MERGE}"}}`)
+      return ok(`{changes {:change/id "${body.includes('"Agent ') ? AGENT : SESSION}", :change/description "x"}}`)
+    }
+    if (body.includes(':op/kind :undo')) return ok('{operations {:op/description "amend change sess1111"}}')
+    if (body.includes(':operations ?ops'))
+      return ok('{ops [{:op/id "o2", :op/kind :amend, :op/description "amend change sess1111", :op/time #inst "2026-12-10T10:05:00.000-00:00"}]}')
+    const id = /:change\/id "([a-z0-9]+)"/.exec(body)?.[1]
+    if (body.includes(':files/diffs')) {
+      const c = id === AGENT ? change(AGENT, 'Add thrice', MAIN) : change(id ?? SESSION, 'Claude Code session', MAIN)
+      const t = id === AGENT ? 'nil' : '{:test/state :done, :test/passed? false, :test/counts {:tests 2, :assertions 2, :failures 1, :errors 0}}'
+      const fs = id === AGENT ? '[]' : `[{:file/path "src/a/u.clj", :diff/status :changed, :text/old ${JSON.stringify(OLD)}, :text/new ${JSON.stringify(NEW)}}]`
+      return ok(`{c ${c} fs ${fs} t ${t}}`)
+    }
+    return ok('{}')
+  })
+}
+
+const start = ($: Parameters<TestBody>[0]) => $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+
+test("the pane shows the session's change, its files and a file's patch, on every surface", async ($, on) => {
+  serve(on, [], [])
+  await start($)
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+  const ui = await $.ui.mount({ ...PANE, surface })
+  await ui.press({ key: 'refresh' })
+
+  expect((await ui.find({ key: `c:${SESSION}` }))?.text).toContain('session sess1111sess Claude Code session 1 file')
+  expect((await ui.find({ type: 'Text', text: /amend change/ }))?.text).toContain('amend amend change sess1111')
+  expect((await ui.find({ type: 'Text', text: /^tests/ }))?.text).toBe('tests 1 failed (2 tests)')
+
+  await ui.press({ key: `f:${SESSION}:src/a/u.clj` })
+  const patch = await ui.find({ type: 'Markdown' })
+  expect(patch?.text).toContain('-(defn g [] 2)')
+  expect(patch?.text).toContain('+(defn g [] 3)')
+  await ui.press({ key: `f:${SESSION}:src/a/u.clj` })
+  await ui.unmount()
+  }
+})
+
+test("accepting an agent's change made on main merges it with the session's, which moves there", async ($, on) => {
+  const sent: string[] = []
+  const told: string[] = []
+  serve(on, sent, told)
+  await start($)
+  await $.vcs.isolate({ name: 'w1', from: '/w', for: 'agent', agentId: 'a1', base: 'fresh' })
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'refresh' })
+
+  await ui.press({ key: `c:${AGENT}` })
+  await ui.press({ key: `accept:${AGENT}` })
+
+  expect(sent).toContain(
+    `{:pattern {:projects {:t {:changes {nil {:change/parents ["${SESSION}" "${AGENT}"] :change/description "x"}}}}}}`,
+  )
+  expect(told.join('\n')).toContain(`The session's change is now ${MERGE}`)
+  expect((await ui.find({ key: `c:${MERGE}` }))?.text).toContain('session merg3333merg')
+  expect(await ui.find({ key: `c:${AGENT}` })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('undo in the pane undoes the last operation and tells the model', async ($, on) => {
+  const sent: string[] = []
+  const told: string[] = []
+  serve(on, sent, told)
+  await start($)
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'refresh' })
+
+  await ui.press({ key: 'undo' })
+
+  expect(sent).toContain('{:pattern {:projects {:t {:operations {nil {:op/kind :undo}}}}}}')
+  expect(told.join('\n')).toContain('undid the last operation')
+  expect((await ui.find({ type: 'Text', text: /Undone/ }))?.text).toBe('Undone: amend change sess1111')
+  await ui.unmount()
+})

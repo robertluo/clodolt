@@ -51,13 +51,22 @@ Each node is one of:
 - **Inner node**: `tag` + ordered children. Tags: `list vector map set fn quote
   syntax-quote unquote unquote-splicing var deref eval uneval meta meta*
   reader-macro namespaced-map`.
-- **Leaf**: `tag` + `value`, the raw token text as written. Tags: `token`
-  (symbols, numbers, keywords, chars, booleans, nil), `string`, `multi-line`,
-  `regex`, `map-qualifier`.
-- **Comment**: `tag comment`, `value` (the text including `;` or `#!`), and a
-  `trailing` flag when it ended a code line.
+- **Leaf**: `tag` + `value`, the raw token text as written, so printing never
+  depends on anything else. Tags: `symbol keyword string number char boolean
+  nil regex map-qualifier`. Lexical parts are split out for querying:
+  - symbols and keywords: `name`, plus `ns` when qualified (`s/join` → `s`, `join`);
+  - auto-resolved keywords (`::k`, `::alias/k`) and map qualifiers (`#::{}`,
+    `#::a{}`): `auto_resolved`, with `ns` being the alias *as written*.
+  These parts are lexical only: resolving `::k`, aliases or what a symbol refers
+  to is semantic and belongs to the analysis layer.
+- **Comment**: `tag comment`, `value` (the text including `;` or `#!`, trailing
+  whitespace trimmed), and a `trailing` flag when it ended a code line.
 
 Whitespace, newlines and commas are dropped while parsing.
+
+The file view (`robertluo.clodolt.view`) prints the tree compactly and lets zprint lay it
+out. zprint's comment wrapping is always disabled, whatever the viewer's
+options, because it would change comment text.
 
 ## Tables
 
@@ -73,7 +82,9 @@ nodes  (unit_id, node_id, PK (unit_id, node_id),
         parent_id,       -- NULL = top-level item of the unit
         pos VARCHAR,     -- fractional index key among siblings
         tag,
-        value TEXT,      -- leaves and comments only
+        value TEXT,      -- leaves and comments only: raw text as written
+        ns, name,        -- symbols, keywords, map qualifiers (lexical parts)
+        auto_resolved BOOL,
         trailing BOOL)   -- comments only
 ```
 

@@ -1,0 +1,20 @@
+# Devenv
+.devenv*
+devenv.local.nix
+devenv.local.yaml
+
+# direnv
+.direnv
+
+# pre-commit
+.pre-commit-config.yaml
+
+# Clojure
+.cpcache
+.clj-kondo/.cache
+.lsp/.cache
+.nrepl-port
+target
+
+# Local agent/session memory
+.remember

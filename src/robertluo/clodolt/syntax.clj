@@ -11,7 +11,10 @@
   :map-qualifier. Symbols and keywords carry :name and, when qualified, :ns;
   auto-resolved keywords (::k, ::alias/k) and map qualifiers (#::{}, #::a{})
   carry :auto-resolved? true, with :ns being the alias as written.
-  Optional keys are only present when they have a value."
+  Optional keys are only present when they have a value.
+
+  Every parsed node carries its source position as metadata ({:row :col}),
+  which equality ignores."
   (:require [clojure.string :as str]
             [rewrite-clj.node :as n]
             [rewrite-clj.parser :as p])
@@ -21,9 +24,21 @@
 
 (def ^:private layout-tags #{:whitespace :newline :comma})
 
+(defn- positioned
+  "Carries the source position of `rw-node` over to `node`, as metadata."
+  [node rw-node]
+  (with-meta node (select-keys (meta rw-node) [:row :col])))
+
+(defn position
+  "The source position of a parsed node, [row col], or nil."
+  [node]
+  (let [{:keys [row col]} (meta node)]
+    (when (and row col) [row col])))
+
 (defn- comment-node [rw-node trailing?]
-  (cond-> {:tag :comment :value (str/trimr (n/string rw-node))}
-    trailing? (assoc :trailing? true)))
+  (positioned (cond-> {:tag :comment :value (str/trimr (n/string rw-node))}
+                trailing? (assoc :trailing? true))
+              rw-node))
 
 (declare convert)
 
@@ -84,9 +99,22 @@
 (defn convert
   "Converts one rewrite-clj node to a syntax tree node."
   [rw-node]
-  (if (n/inner? rw-node)
-    {:tag (n/tag rw-node) :children (convert-children (n/children rw-node))}
-    (leaf rw-node)))
+  (positioned (if (n/inner? rw-node)
+                {:tag (n/tag rw-node) :children (convert-children (n/children rw-node))}
+                (leaf rw-node))
+              rw-node))
+
+(defn code-children
+  "Children that are code, not comments."
+  [node]
+  (remove #(= :comment (:tag %)) (:children node)))
+
+(defn strip-meta
+  "The node a metadata form is attached to: `^:private x` gives x."
+  [node]
+  (if (#{:meta :meta*} (:tag node))
+    (recur (last (code-children node)))
+    node))
 
 (defn parse
   "Parses source text into a vector of top-level syntax nodes."
@@ -108,25 +136,33 @@
 
 (defn children->str
   "Joins nodes with single spaces. Line comments always end their line, and a
-  comment that was not trailing starts on a new line."
-  [nodes]
-  (let [sb (StringBuilder.)]
-    (doseq [[i {:keys [tag trailing?] :as node}] (map-indexed vector nodes)]
-      (when (pos? i)
-        (.append sb (if (and (= :comment tag) (not trailing?)) "\n" " ")))
-      (.append sb (node->str node))
-      (when (= :comment tag) (.append sb "\n")))
-    (str sb)))
+  comment that was not trailing starts on a new line. `hook` as in `node->str`."
+  ([nodes] (children->str nodes nil))
+  ([nodes hook]
+   (let [sb (StringBuilder.)]
+     (doseq [[i {:keys [tag trailing?] :as node}] (map-indexed vector nodes)]
+       (when (pos? i)
+         (.append sb (if (and (= :comment tag) (not trailing?)) "\n" " ")))
+       (.append sb (node->str node hook))
+       (when (= :comment tag) (.append sb "\n")))
+     (str sb))))
 
-(defn node->str [{:keys [tag value children]}]
-  (cond
-    value value
-    (delimiters tag) (let [[o c] (delimiters tag)] (str o (children->str children) c))
-    (prefixes tag) (str (prefixes tag) (children->str children))
-    (= :namespaced-map tag) (apply str "#" (map node->str children))
-    ;; #?(...) / #?@(...) take no space; tagged literals #inst "..." need one
-    (= :reader-macro tag) (let [[t & more] children
-                                tname (node->str t)
-                                sep (if (str/starts-with? tname "?") "" " ")]
-                            (str "#" tname sep (children->str more)))
-    :else (throw (ex-info "Unknown syntax node" {:tag tag}))))
+(defn node->str
+  "Prints a node compactly. `hook`, when given, is asked first for every node
+  and prints it when it answers a string: that is how a view prints the nodes
+  whose text comes from elsewhere, such as edges into a graph."
+  ([node] (node->str node nil))
+  ([{:keys [tag value children] :as node} hook]
+   (let [kids #(children->str % hook)]
+     (or (when hook (hook node))
+         (cond
+           value value
+           (delimiters tag) (let [[o c] (delimiters tag)] (str o (kids children) c))
+           (prefixes tag) (str (prefixes tag) (kids children))
+           (= :namespaced-map tag) (apply str "#" (map #(node->str % hook) children))
+           ;; #?(...) / #?@(...) take no space; tagged literals #inst "..." need one
+           (= :reader-macro tag) (let [[t & more] children
+                                       tname (node->str t hook)
+                                       sep (if (str/starts-with? tname "?") "" " ")]
+                                   (str "#" tname sep (kids more)))
+           :else (throw (ex-info "Unknown syntax node" {:tag tag})))))))

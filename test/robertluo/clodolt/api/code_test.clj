@@ -1,0 +1,126 @@
+(ns robertluo.clodolt.api.code-test
+  "Qualified code: what is printed reads back to the same nodes, and what
+  an agent writes means what it says."
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [robertluo.clodolt.api.code :as code]
+            [robertluo.clodolt.api.edit :as edit]
+            [robertluo.clodolt.api.shape :as shape]
+            [robertluo.clodolt.corpus :as corpus]
+            [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.project :as project]
+            [robertluo.clodolt.view :as view]))
+
+(defn- code-units [g]
+  (for [u (vals (:units g)) :when (and (#{:def :method :extend} (:kind u)) (:anchor u))] u))
+
+(defn- parts [u]
+  (let [its (vec (:items u))]
+    {:before (vec (keep shape/node (subvec its 0 (:anchor u))))
+     :form (shape/node (nth its (:anchor u)))
+     :after (vec (keep shape/node (subvec its (inc (:anchor u)))))}))
+
+(defn- round-trip [g u]
+  (code/read-unit g (get-in g [:files (:file u) :ns]) (code/unit-text g u)))
+
+(defn- spellings-apart
+  "Where nodes `a` and `b` differ only in the spelling of references, the
+  pairs of spellings; nil where they differ otherwise."
+  [a b]
+  (cond
+    (and (map? a) (map? b) (= :ref (:node/kind a) (:node/kind b)))
+    (when (= (dissoc a :ref/spelling) (dissoc b :ref/spelling))
+      (if (= a b) [] [[(:ref/spelling a) (:ref/spelling b)]]))
+    (and (map? a) (map? b))
+    (when (= (set (keys a)) (set (keys b)))
+      (reduce (fn [acc k] (if-let [d (spellings-apart (get a k) (get b k))] (into acc d) (reduced nil))) [] (keys a)))
+    (and (sequential? a) (sequential? b))
+    (when (= (count a) (count b))
+      (reduce (fn [acc [x y]] (if-let [d (spellings-apart x y)] (into acc d) (reduced nil))) [] (map vector a b)))
+    :else (when (= a b) [])))
+
+(deftest printed-code-reads-back
+  (testing "this project's code: every unit, exactly"
+    (let [g (graph/build (:sources (project/read-project ".")))
+          units (code-units g)]
+      (is (< 1000 (count units)))
+      (doseq [u units]
+        (is (= (parts u) (round-trip g u)) (code/unit-text g u)))))
+  (testing "the corpus: exactly, but that a reference stays qualified where a local shadows its name in the form"
+    (let [g (graph/build (map (fn [[p t]] {:path p :text t}) (corpus/sources)))]
+      (doseq [u (code-units g)
+              :let [d (spellings-apart (parts u) (round-trip g u))]]
+        (is (and d (every? (fn [[was now]] (and (#{:core :refer :same-ns} was) (= :qualified now))) d))
+            (code/unit-text g u))))))
+
+(def ^:private sample
+  {"src/a/util.clj" "(ns a.util)\n\n(defn helper \"Helps.\" [x] (inc x))\n"
+   "src/a/core.clj" (str "(ns a.core\n  (:require [a.util :as u] [clojure.string :as str]))\n\n"
+                         ";; runs\n(defn run [x] (u/helper x)) ; it does\n")})
+
+(defn- build [files] (graph/build (for [[p t] files] {:path p :text t})))
+
+(defn- texts [g] (into {} (for [[id f] (:files g)] [(:path f) (view/render g id)])))
+
+(defn- unit-of [g ns-name var-name]
+  (let [v (some #(when (and (= var-name (:name %)) (= ns-name (get-in g [:namespaces (:ns %) :name]))) %) (vals (:vars g)))]
+    (get-in g [:units (:unit v)])))
+
+(defn- refusal [f]
+  (try (f) nil (catch clojure.lang.ExceptionInfo e (ex-message e))))
+
+(defn- refs
+  "The vars unit `u` of `g` refers to, qualified, and how each is spelled."
+  [g u]
+  (set (for [i (:items u), n (tree-seq :children :children i)
+             :when (and (= :reference (:role n)) (:target-var n))
+             :let [v (get-in g [:vars (:target-var n)])]]
+         [(str (get-in g [:namespaces (:ns v) :name]) "/" (:name v)) (:spelling n)])))
+
+(deftest reading-and-writing-code
+  (let [g (build sample)
+        run (unit-of g "a.core" "run")
+        put (fn [g text] (edit/put-unit g "definition" (:id run) {:definition/code text}))
+        create (fn [g text] (edit/put-unit g "definition" nil {:definition/file "src/a/core.clj" :definition/code text}))]
+    (testing "printed as the namespace writes it"
+      (is (= ";; runs\n(defn run [x] (u/helper x)) ; it does" (code/unit-text g run)))
+      (is (= "(defn helper \"Helps.\" [x] (inc x))" (code/unit-text g (unit-of g "a.util" "helper")))))
+    (testing "read as Clojure reads it: bare symbols resolve in the namespace"
+      (let [g2 (put g "(defn run\n  \"Runs [[u/helper]].\"\n  [x]\n  (str/upper-case (str (u/helper x))))")
+            u (get-in g2 [:units (:id run)])]
+        (is (= #{["clojure.core/defn" :core] ["clojure.core/str" :core] ["clojure.string/upper-case" :alias]
+                 ["a.util/helper" :alias]}
+               (refs g2 u)))
+        (is (str/includes? (get (texts g2) "src/a/core.clj")
+                           "(defn run \"Runs [[u/helper]].\" [x] (str/upper-case (str (u/helper x))))"))
+        (is (= "(defn run \"Runs [[u/helper]].\" [x] (str/upper-case (str (u/helper x))))"
+               (code/unit-text g2 u)) "laid out"))
+      (let [g2 (create g "(defn twice [x] (run (run x)))")]
+        (is (= #{["clojure.core/defn" :core] ["a.core/run" :same-ns]} (refs g2 (unit-of g2 "a.core" "twice"))) "its own vars")))
+    (testing "a library's namespace is required by the reference"
+      (let [g2 (create g "(defn tidy [xs] (clojure.set/union xs #{1}))")
+            text (get (texts g2) "src/a/core.clj")]
+        (is (str/includes? text "[clojure.string :as str]\n            clojure.set))"))
+        (is (str/includes? text "(defn tidy [xs] (clojure.set/union xs #{1}))"))))
+    (testing "a local is a symbol"
+      (let [g2 (create g "(defn local [inc {:keys [map] :or {map vec}}] (let [str 1] (inc (map str))))")
+            u (unit-of g2 "a.core" "local")]
+        (is (= #{["clojure.core/defn" :core] ["clojure.core/let" :core] ["clojure.core/vec" :core]} (refs g2 u))
+            "parameters, destructuring and bindings, not the defaults")
+        (is (= "(defn local [inc {:keys [map] :or {map vec}}] (let [str 1] (inc (map str))))" (code/unit-text g2 u))))
+      (let [g2 (create g "(defn sym [] [(#clj/sym inc 1) '(map)])")
+            u (unit-of g2 "a.core" "sym")]
+        (is (= #{["clojure.core/defn" :core]} (refs g2 u)) "tagged, or quoted: data")
+        (is (str/includes? (get (texts g2) "src/a/core.clj") "(defn sym [] [(inc 1) '(map)])"))
+        (is (= "(defn sym [] [(#clj/sym inc 1) '(map)])" (code/unit-text g2 u)) "and printed so"))
+      (let [g2 (create g "(defn shadow [str] (clojure.core/str str))")
+            u (unit-of g2 "a.core" "shadow")]
+        (is (contains? (refs g2 u) ["clojure.core/str" :qualified]) "where a local shadows it, a var is qualified")
+        (is (= "(defn shadow [str] (clojure.core/str str))" (code/unit-text g2 u)))))
+    (testing "refusals name what to fix"
+      (is (= "No var a.util/nope" (refusal #(put g "(defn run [x] (u/nope x))"))))
+      (is (re-find #"no longer names it: rename a var with" (refusal #(put g "(defn runner [x] x)"))))
+      (is (re-find #"Not readable as Clojure" (refusal #(put g "(defn run [x]"))))
+      (is (re-find #"code is the whole definition" (refusal #(edit/put-unit g "definition" (:id run)
+                                                                            {:definition/code "(defn run [x] x)"
+                                                                             :definition/after []})))))))

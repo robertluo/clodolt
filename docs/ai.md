@@ -1,0 +1,284 @@
+# CloDolt for AI: a Claude Code mod
+
+**Status:** design. Milestone 2 of the roadmap (data-model.md).
+
+Agents work on code best when what they read is exact, what they write is
+checked, and their work stays theirs until someone accepts it. CloDolt
+already has those: references are edges, a write is refused with its
+reasons, and work is a change (jj-style, undone through the operation log,
+reviewed in the web interface). This milestone puts them in an agent's hands,
+in Claude Code, through a mod: a plugin of function hooks that registers the
+model's tools, hooks Claude Code's version control events, and draws a pane
+beside the chat.
+
+The API (api.md) stays the product. The mod holds no logic the API lacks: its
+tools are the API's verbs, its pane a client like the web interface. What an
+agent needs that the API cannot answer, the API grows (section 7), for every
+client.
+
+## 1. Decisions
+
+- **A Claude Code mod, not MCP.** The mod registers tools the model calls
+  directly, reaches `clodolt serve` through the host (`$.http.fetch`), and
+  hooks Claude Code itself: version control (`vcs.*`), the system prompt, the
+  status line, slash commands, a pane. Other agents use the HTTP API as it is.
+- **Graph tools only.** An agent reads and writes code through the API, never
+  through files: no view, no sync, nothing to drift.
+- **The API's verbs.** `schema`, `pull` (a pattern) and `write`
+  (`{coll {query value}}`), as EDN. Nothing special, the same API the web
+  interface uses; a section of the system prompt teaches the patterns.
+- **Code as Clojure.** An agent reads and writes a definition as Clojure
+  source, resolved as Clojure resolves it in its namespace, never by
+  guessing (section 4).
+- **In scope:** a change per agent, a pane beside the chat, `/diff` and
+  slash commands, running a change's tests.
+
+## 2. Shape of the mod
+
+```
+claude-mod/                    ; the mod, in this repository
+  .claude-plugin/plugin.json   ; name clodolt; userConfig: server URL, project
+  hooks/hooks.json             ; { "modules": ["./register.tsx"] }
+  hooks/register.tsx           ; tools, vcs hooks, commands, status, pane
+  types/index.d.ts             ; its $.state contract
+```
+
+Developed with `claude --plugin-dir claude-mod` (hot reloaded), type-checked
+with `tsc -p claude-mod`, tested with `claude plugin test claude-mod`; shared
+later as a plugin others install. The module runs sandboxed in Claude Code
+(TypeScript, no Node): everything outside it goes through `$`, the server
+through `$.http.fetch` (4 MiB a response). It needs `clodolt serve` running;
+`/clodolt serve` starts it (`$.process.spawn`) where it does not answer.
+
+## 3. The tools
+
+| Tool | Input | Answers |
+|---|---|---|
+| `schema` | | the caller's schema, as EDN (`GET /api/_schema`) |
+| `pull` | an EDN pattern inside the project, `{:changes ?cs}` | the bindings, as EDN |
+| `write` | an EDN write inside the project, `{coll {query value}}` | the entity written, or the refusal and what to fix |
+| `test` | a change, optionally namespaces | the change's test results (section 6) |
+
+**Built** (`claude-mod/`, step 2 of section 8). Patterns and writes are
+written inside the session's project (userConfig `project`, or the server's
+only one); `project` names another. Registered not deferred, so the model
+has them from the start. Answers are
+EDN text: the API's own shapes, `#uuid`, `#inst`, `#clodolt/bytes` as written.
+Each call is one request; each write is one operation, undone like any other.
+
+A section of the system prompt (`prompt.compose`) says what the model needs to
+start: the project and the change it works in, the tree's collections, how a
+pattern binds and looks up, the write shapes, code as text (section 4), and
+that a refusal names what to fix. The schema answers the rest.
+
+## 4. Code as text
+
+**Built** (`api.code`). A definition, method or extension is read and
+written as Clojure source, `:definition/code` (`:method/code`,
+`:extension/code`): its form with the comments before it and the forms
+after it, laid out, as its namespace writes it.
+
+```clojure
+;; Greets.
+(defn greet
+  "Greets with [[str/upper-case]]."
+  [name]
+  (str/upper-case (str "hi " name)))
+```
+
+The text is parsed by the syntax parser and never evaluated: the order of
+maps and sets, comments and the reader's shorthands (`'`, `` ` ``, `#'`, `#()`,
+`#?`, `^`, `#_`) are kept as written. (The first design was EDN data with a
+`#clj/…` tag per shorthand, every reference qualified: EDN loses the order
+of maps and sets past eight entries and comments, and qualifying every
+reference made code 1.6 times its files; text as the namespace writes it is
+0.95 times.)
+
+Symbols resolve as Clojure resolves them in the namespace, the edges then
+exact:
+
+| Written | Is |
+|---|---|
+| `str/upper-case`, `clojure.string/upper-case` | a reference through an alias of the namespace (first) or a namespace's name. A project namespace's var must exist; a library's is added, and its namespace required |
+| `str`, `greet`, `join` (referred) | a reference to what the bare name names: the namespace's own var, a refer, the language's core (`cljs.core` in a `:cljs` branch) |
+| `name` above, `x` in `(let [x …] …)` | a local: bound by the form around it (below); also special forms, and names that name nothing |
+| `greet` after `defn` | the definition's name: the second item of `def`, of the language's definers, of another macro named `def…`; each argument of `declare` but a var defined elsewhere; a protocol's method names |
+| `"…[[str/upper-case]]…"` | a docstring at its position; its `[[links]]` read as the importer reads them |
+| `::str/k`, `#::str{}` | an auto-resolved keyword through an alias: a reference to the namespace |
+| `#clj/sym x`, `#clj/def x`, `#clj/ns my.ns` | a symbol that would otherwise resolve (in a macro the analyzer does not know, a protocol method's name); a name outside a name position; a reference to a namespace |
+
+- **Locals** are told by the forms that bind: the bindings of `let` and its
+  kin (`loop`, `for` with `:let`, `doseq`, `when-let`, `with-open`, …), the
+  parameters of `fn`, `defn`, `defmacro`, `defmethod`, an arity `([x] …)`,
+  a method of `reify`, `deftype`, `defrecord`, `extend-*`, `proxy`, a
+  record's fields, `letfn`'s names, `as->`'s name, a `catch`'s name.
+  Destructuring is followed (`{:keys [a] :as m}`, not `:or`'s defaults). A
+  name bound so is a local over the whole binding form; where a var of
+  that name is meant inside it, it is written qualified, `clojure.core/str`.
+- **Spelling** is as written: bare, through an alias, or qualified. The
+  printer writes each reference as the namespace did, and qualified where
+  the bare name would not read back as the same var (a local shadows it).
+  A reference to a library adds its require.
+- **Writes:** `:definition/code` in place of form, before and after, on create
+  and update. On update the code must still name the definition's var: a
+  rename is a `:vars` write, which every use follows. Refused: a reference
+  to a project's var that is not there (`No var a.util/nope`), unreadable
+  text, any form the API refuses today.
+- **Reads:** derived from the nodes, answered by reads of the collection
+  (not by diffs and history, which compare nodes; a view ignores it).
+  Printing and reading share one classifier, so what is printed reads back.
+  Property, tested: over this project's code (1,250 units) `form → code →
+  form` is the identity; over the corpus with Clojure's, rewrite-clj's,
+  zprint's and next.jdbc's sources (4,377 units) too, but for 3 units where
+  a local shadows a var's name elsewhere in the form, so the var is written
+  qualified (`(let [vals (if … vals identity)] …)`): still the same var.
+
+## 5. Changes, agents and review
+
+- **The session's change.** Built. The mod keeps one change the session
+  works in (`$.state`, through reloads), shown in the status line
+  (`clodolt · <project> · <change> <description>`) and named in the system
+  prompt. At start it is a new change on the base branch (userConfig `base`,
+  `main`), described "Claude Code session"; one the session made and left
+  empty is abandoned at its end. `/clodolt` says what it holds (the files it
+  changes, lines added and removed); `/clodolt use <change or branch>`
+  switches (an immutable one is refused), `/clodolt new [description]`
+  starts one on it, `/clodolt describe <text>`, `/clodolt undo` (the
+  project's last operation), `/clodolt diff [base]` prints its patches. A
+  switch and an undo leave the model a note.
+- **A change per agent.** Built. A subagent run with worktree isolation,
+  in a folder the mod claims (`vcs.detect`), gets a change of its own in
+  place of a Git worktree: `vcs.isolate` makes it, described "Agent
+  <name>", and answers the session's folder (the agent is isolated in
+  place: no files are made) with the change as its revision and branch.
+  The change starts where the setting `worktree.baseRef` says: `fresh`
+  (Claude Code's default) on the base branch, `head` on the session's
+  change, or on the parent agent's for a nested one. Before its first
+  request the agent is told which change is its own (`$.session.append`),
+  and a write of its that names the session's change is refused with its
+  own to use. `vcs.status` lists the files its change changed; one holding
+  work is kept for review, and `vcs.release` abandons an empty one, or a
+  discarded one (`/clodolt undo` brings it back). Parallel agents leave
+  parallel changes, merged with first-class conflicts. Agent changes are
+  kept by isolation name in `$.state`, so a resumed agent gets its own
+  back.
+- **`/diff`.** Built. `vcs.detect` names the `clodolt` system for the
+  session's folder at its change (the change's short id as the branch the
+  model is told), and `vcs.diff` answers the change's files against its
+  parent (`head`) or the base branch (`default`), as unified patches of the
+  printed files, from the API's `:files/diffs`. Claiming a folder drops
+  Git's status block and commit steps there, so by default (userConfig
+  `vcs`: `outside-git`) the mod claims only a folder no Git checkout holds;
+  `always` and `never` the rest. `/clodolt diff` shows the same anywhere.
+- **Review.** Built. The pane (beside the chat; `/clodolt pane` opens it,
+  and it opens by itself where Claude Code docks panes, until the person
+  closes it) shows the session's change and the agents' changes, each with
+  its description and files (lines added and removed; a file pressed shows
+  its patch), its conflicts with a button per side (`:conflict/take`), and
+  the operation log with undo. It reads them again after every write the
+  mod makes and every 15 s while open, so edits from the web interface or
+  another session show too (polling: a mod's fetch answers once, so it
+  cannot follow `/sync`). A person accepts an agent's change: folded into
+  the session's when it was made on it (squash), else merged with it in a
+  new change the session moves to (two parents, conflicts recorded); or
+  works in it, or abandons it. Each press that changes the session's change
+  or undoes leaves the model a note. Sending a change back to its agent is
+  left for later.
+
+## 6. Running a change's tests
+
+Built (`robertluo.clodolt.test-run`). `:test-runs {:change/id c}` is a
+derived lookup: the run of the change's tests kept for its commit (and
+`:test/namespaces`), or nil. With `:test/run? true` (a member or admin:
+it runs the project's code on the server's machine) one is started when
+none is kept; with `:test/wait-ms` the lookup waits that long at most. It
+answers `{:test/state :test/passed? :test/exit :test/counts :test/failures
+[{:test/var :test/kind :test/file :test/line :test/message :test/expected
+:test/actual}] :test/output}`, read from what clojure.test printed, file
+and line those of the printed file.
+
+- **Where.** The commit's files are written to a temporary run directory,
+  removed once the run is over. Its deps.edn resolves as in the project's
+  own directory: a relative `:local/root` the run lacks is made absolute
+  against it. The project's directory is a setting, `:project/directory`,
+  recorded by `import!` (where it was imported from).
+- **How.** The project's test command, `:project/test-command` (an argv;
+  `clojure -X:test` by default), the namespaces added as `:nses [...]`.
+  Both settings are a server admin's to set: they run commands on the
+  server's machine. Settings live in the operation log's database, outside
+  history and undo.
+- **Kept.** By database, commit and namespaces, while the server runs: a
+  commit is not run twice. Two runs at a time; a run stops after 30
+  minutes.
+- **The `test` tool** asks for the run of its agent's change (or the
+  session's, or one it names) and waits for it, asking again while a run
+  outlasts one request (a fetch waits ten minutes at most). The pane shows
+  the selected change's run, with a button that starts one.
+
+## 7. What the API and server grow
+
+1. **Code as text** in reads and writes (section 4): `api.code`, a reader
+   and printer between nodes and text. Done.
+2. **A project's directory**: `:project/directory` (where it was imported
+   from), so a run can resolve its deps.edn. Done for test runs; an export
+   elsewhere could rewrite relative `:local/root` deps against it the same
+   way (`test-run/rewrite-deps`), which the file workflow does not yet.
+3. **Test runs** (section 6). Done.
+4. **Faster answers** for agents' many small reads: a change's graph kept
+   warm between requests, beyond today's few.
+5. **Text diffs** of a change's files: `:files/diffs` (api.md), for `/diff`
+   and any client. Done.
+
+## 8. Order of work
+
+1. **Code as text** in the API: reader, printer, `:definition/code` reads
+   and writes. Property over the corpus: `form → code → form`; every refusal
+   names its symbol. Done.
+2. **The mod's tools**: `schema`, `pull`, `write` against `clodolt serve`;
+   the system prompt section; the status line; a server that does not answer
+   says so. Done: validated, type-checked, tested with the server stubbed
+   (`claude plugin test claude-mod`), and tried in a headless session with
+   file tools taken away, which made a change, added a definition as code,
+   read it back and found it in the diff, with no refused call.
+3. **Changes and commands**: the session's change, `/clodolt …`, `/diff`.
+   Done: tested with the server stubbed, and tried headless: a session
+   renamed a var used across three files in its change, described it, and
+   found the three files through `:files/diffs`; a session that wrote
+   nothing left no change behind.
+4. **A change per agent**: `vcs.isolate`, `vcs.status`, `vcs.release`.
+   Done: tested with the server stubbed, and tried headless: a subagent
+   with worktree isolation added a var in a change of its own, described
+   it, and the change was kept; the session's change, still empty, was
+   abandoned at its end.
+5. **The pane**: changes, diffs, conflicts, the operation log, live.
+   Done: tested with the server stubbed on every surface, and tried in an
+   interactive session: the pane showed the session's change and the
+   log, followed a definition written from outside within one refresh,
+   and showed its patch when pressed.
+6. **Tests**: `:project/directory`, `:test-runs`, the `test` tool.
+   Done: a real run in the API's tests (a failing test read back with its
+   line), the mod's tool and pane tested with the server stubbed, and
+   tried headless: a session added a function and its deftest in its
+   change, ran the test namespace with `test` (4 tests, 190 assertions,
+   all passing, in 6 s) and reported it.
+
+Reached when Claude Code, with the mod, finds, reads and changes a project's
+code in its own change, checks it with its tests, and parallel subagents
+each leave a change a person reviews and merges, with no file in between.
+
+## 9. Open questions
+
+- **Locals** are told by the binding forms of the language. A macro of a
+  library that binds names another way (core.async's `go-loop`) leaves them
+  resolved when they name a var: a wrong edge, the text unchanged. Analyzing
+  locals (`:symbol/binding`, data-model.md, Deferred) would make it exact.
+- **A bare symbol that names nothing** stays a symbol, so a typo is no
+  error until the code runs; a warning in the write's answer could say so.
+- **Compact reads.** A namespace's outline (vars, arities, first docstring
+  lines) is a pattern over `:vars` and `:definitions` today; if agents spend
+  too much on it, a derived lookup.
+- **The `vcs.*` hooks are experimental** in Claude Code and may change.
+- **Test runs**: kept in memory only, so a restarted server runs a commit
+  again; a test command that is not clojure.test's is answered by its exit
+  status and output alone; runs share the machine with the server, with no
+  sandbox.

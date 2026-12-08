@@ -1,0 +1,33 @@
+{
+  "name": "clodolt",
+  "version": "0.5.0",
+  "description": "Work on a CloDolt code graph: the API's schema, pull and write as the model's tools, in a change of the session's own",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "server": {
+      "type": "string",
+      "title": "Server",
+      "description": "Where clodolt serve answers",
+      "default": "http://127.0.0.1:8080"
+    },
+    "project": {
+      "type": "string",
+      "title": "Project",
+      "description": "The project worked on; empty for the server's only one",
+      "default": ""
+    },
+    "base": {
+      "type": "string",
+      "title": "Base branch",
+      "description": "The branch a session's change starts on",
+      "default": "main"
+    },
+    "vcs": {
+      "type": "string",
+      "title": "Version control",
+      "description": "Where the session's folder is CloDolt's (for /diff): outside a Git checkout, always, or never",
+      "options": ["outside-git", "always", "never"],
+      "default": "outside-git"
+    }
+  }
+}

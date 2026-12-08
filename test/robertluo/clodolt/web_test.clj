@@ -1,0 +1,249 @@
+(ns robertluo.clodolt.web-test
+  "The web client's pure parts, on the JVM: routes, state, actions and
+  pages; and serving its files. Needs no Dolt server."
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [malli.core :as m]
+            [robertluo.clodolt.api.schema :as schema]
+            [robertluo.clodolt.server :as server]
+            [robertluo.clodolt.web.actions :as actions]
+            [robertluo.clodolt.web.route :as route]
+            [robertluo.clodolt.web.state :as state]
+            [robertluo.clodolt.web.views :as views]))
+
+(deftest routes
+  (testing "a path and its page, both ways"
+    (doseq [r [{:page :projects}
+               {:page :log :project "clodolt"}
+               {:page :ops :project "a-b_2"}
+               {:page :change :project "t" :rev "kmoqtzuvwlxs"}
+               {:page :change :project "t" :rev "main"}
+               {:page :ns :project "t" :rev "main" :ns "a.core"}
+               {:page :var :project "t" :rev "main" :ns "a.core" :name "->x?"}
+               {:page :var :project "t" :rev "main" :ns "clojure.core" :name "/"}
+               {:page :file :project "t" :rev "main" :path "src/a/core.clj"}
+               {:page :asset :project "t" :rev "main" :path ".github/workflows/ci yml"}
+               {:page :history :of :var :project "t" :rev "main" :ns "a.core" :name "->x?"}
+               {:page :history :of :ns :project "t" :rev "main" :ns "a.core"}
+               {:page :history :of :asset :project "t" :rev "main" :path "docs/a b.md"}]]
+      (is (= r (route/parse (route/path r))) (pr-str r))))
+  (is (= {:page :projects} (route/parse "/?x=1#top")))
+  (is (= {:page :log :project "t"} (route/parse "/p/t/")))
+  (is (= :not-found (:page (route/parse "/p/Bad"))) "a project's name is lowercase")
+  (is (= :not-found (:page (route/parse "/q/t"))))
+  (is (= "/x/y" (route/path (route/parse "/x/y")))))
+
+(defn- served-schema
+  "A caller's schema as the client gets it: the Malli form, as sent."
+  [projects admin?]
+  (m/form (schema/root projects admin?)))
+
+(deftest roles-come-from-the-schema
+  (is (= {"a" :admin "b" :member "c" :reader}
+         (state/projects-of (served-schema {"a" :admin "b" :member "c" :reader} true))))
+  (is (= {} (state/projects-of (served-schema {} false)))))
+
+(def ^:private created #inst "2026-12-10T00:00:00Z")
+(def ^:private main "kmoqtzuvwlxsabcdefklmnopqrstuvwx")
+(def ^:private ns-id #uuid "00000000-0000-0000-0000-000000000001")
+(def ^:private var-id #uuid "00000000-0000-0000-0000-000000000002")
+(def ^:private def-id #uuid "00000000-0000-0000-0000-000000000003")
+
+(def ^:private definition
+  {:definition/id def-id :definition/file "src/a/core.clj" :definition/vars [var-id]
+   :definition/form {:node/kind :list :node/items [{:node/kind :symbol :symbol/name "defn"}
+                                                    {:node/kind :name :name/var var-id}
+                                                    {:node/kind :vector :node/items []}
+                                                    {:node/kind :ref :ref/var var-id :ref/spelling :same-ns}]}})
+
+(defn- answer
+  "What the server answers for data `k`: [ok? body]."
+  [[kind :as k]]
+  (case kind
+    :schema [true {:schema (served-schema {"alpha" :admin "beta" :reader} false)}]
+    :projects [true {'alpha {:project/name "alpha" :project/description "First" :project/created created}
+                     'beta {:project/name "beta" :project/description "" :project/created created}}]
+    :log [true {'changes [{:change/id main :change/parents [] :change/description "Import" :change/immutable? true
+                           :change/branches ["main"] :change/author {:author/name "ann"}}]
+                'branches [{:branch/name "main" :branch/change main :branch/protected? true}]}]
+    :change [true (if (#{"main" "kmoqtzuvwlxs"} (nth k 2))
+                    {'b nil 'c {:change/id main :change/parents [] :change/description "Import" :change/immutable? true}}
+                    {'b nil 'c nil})]
+    :code [true {'ns [{:ns/id ns-id :ns/name "a.core" :ns/file "src/a/core.clj" :ns/external? false :ns/requires []}]
+                 'vs [{:var/id var-id :var/ns ns-id :var/name "run" :var/definition def-id}]
+                 'fs [{:file/path "src/a/core.clj" :file/ns ns-id :file/order [ns-id def-id]}]}]
+    :units [true {'d1 definition}]
+    :definition [true {'d definition}]
+    :refs [true {'r []}]
+    :diff [true {'d {:diff/change main :diff/base nil
+                     :diff/entries [{:diff/collection :definitions :diff/status :added :diff/new definition}]}}]
+    :conflicts [true {'cs []}]
+    :text [true {'t "(ns a.core)\n"}]
+    :assets [true {'ai [{:asset/path "devenv.nix" :asset/size 5 :asset/executable? false}]}]
+    :history [true {'h (if (= {:var/id var-id} (nth k 3))
+                         [{:history/change main :history/base nil
+                           :history/entries [{:diff/collection :definitions :diff/status :added :diff/new definition}]}]
+                         [])}]
+    :asset [true {'a (case (nth k 3)
+                       "devenv.nix" {:asset/path "devenv.nix" :asset/content (.getBytes "{ pkgs }: {}") :asset/executable? false}
+                       "logo.png" {:asset/path "logo.png" :asset/content (byte-array [-119 80 78 71 0 1]) :asset/executable? false}
+                       nil)}]))
+
+(defn- run
+  "The state after the client asks for what the pages need, `answer`
+  answering each, until nothing more is needed."
+  ([s] (run s answer))
+  ([s answer]
+   (loop [s s, n 0]
+     (let [s (state/dropped s (state/to-drop s))
+           needed (state/to-fetch s)]
+       (if (or (empty? needed) (> n 10))
+         s
+         (recur (reduce (fn [s k]
+                          (let [[ok body] (answer k)]
+                            (if ok (state/arrived s k body) (state/failed s k body))))
+                        (state/fetching s needed)
+                        needed)
+                (inc n)))))))
+
+(defn- texts
+  "The text hiccup shows, attributes aside."
+  [hiccup]
+  (cond
+    (string? hiccup) hiccup
+    (and (vector? hiccup) (keyword? (first hiccup)))
+    (texts (drop (if (map? (second hiccup)) 2 1) hiccup))
+    (sequential? hiccup) (str/join (keep texts hiccup))
+    :else nil))
+
+(defn- page-at [path] (run (state/navigate state/initial (route/parse path))))
+
+(deftest pages-ask-for-what-they-show
+  (testing "every request is a subscription but the schema"
+    (doseq [k [[:log "p"] [:change "p" "main"] [:code "p" main] [:units "p" main "f" [def-id]] [:diff "p" main]]]
+      (is (= :sub (first (state/request k))))))
+  (testing "projects: the schema, then each project's entity"
+    (let [s (page-at "/")
+          page (texts (views/page s))]
+      (is (empty? (:pending s)))
+      (is (every? #(str/includes? page %) ["alpha" "First" "beta" "admin" "reader"]))))
+  (testing "the log"
+    (let [page (texts (views/page (page-at "/p/alpha")))]
+      (is (every? #(str/includes? page %) ["Import" "kmoqtzuvwlxs" "main" "Operations"]))))
+  (testing "a change by its branch: its code, what it changed"
+    (let [s (page-at "/p/alpha/c/main")
+          page (texts (views/page s))]
+      (is (= #{[:schema] [:log "alpha"] [:change "alpha" "main"] [:code "alpha" main] [:assets "alpha" main]
+               [:diff "alpha" main] [:conflicts "alpha" main]}
+             (set (keys (:data s))))
+          "the change graph of the left pane too")
+      (is (every? #(str/includes? page %) ["Import" "added" "run" "a.core"]))
+      (is (not (str/includes? page "src/a/core.clj")) "a namespace's file is how it exports, not an entry of its own")))
+  (testing "a namespace: its units, in the file's order"
+    (let [s (page-at "/p/alpha/c/main/ns/a.core")
+          page (texts (views/page s))]
+      (is (contains? (:data s) [:units "alpha" main "src/a/core.clj" [ns-id def-id]]))
+      (is (str/includes? page "(defn run [] run)"))
+      (is (str/includes? page "Edit in a new change") "an immutable change is edited on top")))
+  (testing "a var: its definition and uses"
+    (let [page (texts (views/page (page-at "/p/alpha/c/main/v/a.core/run")))]
+      (is (str/includes? page "(defn run [] run)"))
+      (is (str/includes? page "Nowhere"))))
+  (testing "a file, as printed"
+    (is (str/includes? (texts (views/page (page-at "/p/alpha/c/main/f/src/a/core.clj"))) "(ns a.core)")))
+  (testing "what is not there"
+    (is (str/includes? (texts (views/page (page-at "/p/alpha/c/nothing"))) "No change"))
+    (is (str/includes? (texts (views/page (page-at "/p/gamma"))) "yours to see"))
+    (is (= #{[:schema]} (set (keys (:data (page-at "/p/gamma"))))) "a project the caller cannot see is not asked for"))
+  (testing "leaving a page stops what it needed"
+    (let [s (page-at "/p/alpha/c/main/ns/a.core")
+          s (state/navigate s (route/parse "/p/alpha"))]
+      (is (contains? (state/to-drop s) [:code "alpha" main]))
+      (is (= #{[:schema] [:log "alpha"]} (set (keys (:data (run s))))))))
+  (testing "files: a namespace's is how it exports, told with the namespace; EDN is data"
+    (let [f {:file/path "src/a/core.clj" :file/dialect :clj :file/ns ns-id :file/head [] :file/order [ns-id def-id]}
+          edn {:file/path "deps.edn" :file/dialect :edn :file/head []}
+          diff [true {'d {:diff/change main :diff/base nil
+                          :diff/entries [{:diff/collection :files :diff/status :changed
+                                          :diff/old f :diff/new (assoc f :file/order [def-id ns-id])}
+                                         {:diff/collection :files :diff/status :added :diff/new edn}
+                                         {:diff/collection :assets :diff/status :changed
+                                          :diff/old {:asset/path "devenv.nix" :asset/content (.getBytes "a\nb") :asset/executable? false}
+                                          :diff/new {:asset/path "devenv.nix" :asset/content (.getBytes "a\nc") :asset/executable? true}}]}}]
+          page (texts (views/page (run (state/navigate state/initial (route/parse "/p/alpha/c/main"))
+                                       #(if (= :diff (first %)) diff (answer %)))))]
+      (is (str/includes? page "a.core · definitions reordered"))
+      (is (str/includes? page "Data filesadded deps.edn"))
+      (is (str/includes? page "changed devenv.nix · now executable  a- b+ c") "a changed text file, by lines")
+      (is (not (str/includes? page "src/a/core.clj")))))
+  (testing "other files: listed by path without their bytes, each viewable"
+    (is (str/includes? (texts (views/page (page-at "/p/alpha/c/main"))) "Other filesdevenv.nix"))
+    (let [s (page-at "/p/alpha/c/main/a/devenv.nix")]
+      (is (contains? (:data s) [:asset "alpha" main "devenv.nix"]))
+      (is (str/includes? (texts (views/page s)) "{ pkgs }: {}")))
+    (is (str/includes? (texts (views/page (page-at "/p/alpha/c/main/a/logo.png"))) "Not text"))
+    (is (str/includes? (texts (views/page (page-at "/p/alpha/c/main/a/nope"))) "No such file")))
+  (testing "history: each change that touched an item, with what it did to it"
+    (let [s (page-at "/p/alpha/c/main/h/v/a.core/run")
+          page (texts (views/page s))]
+      (is (contains? (:data s) [:history "alpha" main {:var/id var-id}]) "looked up by the var's id")
+      (is (every? #(str/includes? page %) ["History of" "Import" "added run" "(defn run [] run)"])))
+    (is (str/includes? (texts (views/page (page-at "/p/alpha/c/main/h/a/devenv.nix"))) "No change before this one touched it"))
+    (is (str/includes? (texts (views/page (page-at "/p/alpha/c/main/v/a.core/run"))) "History") "linked from the var"))
+  (testing "two panes: the project's structure on the left, what is chosen on the right"
+    (let [s (page-at "/p/alpha/c/main/ns/a.core")]
+      (is (= :code (views/side-tab s)) "a change's pages show its code")
+      (is (= :changes (views/side-tab (page-at "/p/alpha"))))
+      (let [[s fx] (actions/act (page-at "/p/alpha") [:log/select main])]
+        (is (= [[:navigate {:page :change :project "alpha" :rev main}]] fx) "a change chosen opens on the right")
+        (is (= :changes (views/side-tab (state/navigate s (route/parse (str "/p/alpha/c/" main)))))
+            "and the graph stays on the left"))
+      (let [[s] (actions/act s [:tree/open "a.core" false])]
+        (is (not (str/includes? (texts (views/page s)) "runsrc")) "a namespace folds"))))
+  (testing "a failure shows, and is asked for again on retry"
+    (let [fail (fn [k] (if (= :projects (first k)) [false {:code :forbidden :reason "No" :status 403}] (answer k)))
+          s (run (state/navigate state/initial {:page :projects}) fail)]
+      (is (= :forbidden (get-in s [:errors [:projects ["alpha" "beta"]] :code])))
+      (is (str/includes? (texts (views/page s)) "No"))
+      (is (contains? (state/to-fetch (state/retry s)) [:projects ["alpha" "beta"]])))))
+
+(defn- written
+  "The patterns action `a` writes, from state `s`."
+  [s a]
+  (for [[kind {:keys [pattern]}] (second (actions/act s a)) :when (= :write kind)] pattern))
+
+(deftest history-actions-write-the-api
+  (let [s (page-at "/p/alpha")
+        at #(hash-map :projects {:alpha %})]
+    (is (= [(at {:changes {nil {:change/parents [main]}}})] (written s [:history/new [main] false])))
+    (is (= [(at {:changes {{:change/id "x"} {:change/description "Hi"}}})] (written s [:history/describe "x" " Hi "])))
+    (is (= [(at {:operations {nil {:op/kind :squash :op/change "x"}}})] (written s [:history/squash "x"])))
+    (is (= [(at {:changes {{:change/id "x"} {:change/parents [main]}}})] (written s [:history/rebase "x" main])))
+    (is (= [(at {:branches {nil {:branch/name "f" :branch/change "x"}}})] (written s [:branch/set "f" "x" false])))
+    (is (= [(at {:branches {{:branch/name "f"} {:branch/change "x"}}})] (written s [:branch/set "f" "x" true])))
+    (is (= [(at {:operations {nil {:op/kind :undo}}})] (written s [:ops/undo])))
+    (testing "picking a change to rebase onto"
+      (let [[s] (actions/act s [:log/pick :rebase "x"])]
+        (is (= [(at {:changes {{:change/id "x"} {:change/parents [main]}}})] (written s [:log/select main])))))
+    (testing "abandoning asks first"
+      (let [[s fx] (actions/act s [:confirm [:history/abandon "x"]])]
+        (is (empty? fx))
+        (is (= [(at {:changes {{:change/id "x"} nil}})] (written s [:confirm [:history/abandon "x"]])))))
+    (testing "Enter in a text input does what its button does"
+      (let [[s] (actions/act s [:ui/set :branch "g"])]
+        (is (= [(at {:branches {nil {:branch/name "g" :branch/change "x"}}})]
+               (written s [:ui/enter {:key "Enter"} :branch [:branch/set :ui/value "x" false]])))))
+    (testing "a new change, opened"
+      (let [[_ fx] (actions/act s [:wrote "New change" {'changes {:change/id "y"}} [:history/made true]])]
+        (is (= [[:navigate {:page :change :project "alpha" :rev "y"}]] fx))))))
+
+(deftest serving-the-client
+  (let [req (fn [uri accept] (server/web {:request-method :get :uri uri :headers {"accept" accept}}))]
+    (is (= "text/css" (get-in (req "/css/clodolt.css" "*/*") [:headers "Content-Type"])))
+    (testing "a client route asking for HTML gets the page"
+      (doseq [uri ["/" "/p/t" "/no/such/page"]]
+        (let [r (req uri "text/html,application/xhtml+xml")]
+          (is (= 200 (:status r)) uri)
+          (is (str/starts-with? (get-in r [:headers "Content-Type"]) "text/html") uri))))
+    (is (nil? (req "/no/such/thing" "application/json")) "nothing else is the client's")
+    (is (nil? (server/web {:request-method :post :uri "/" :headers {"accept" "text/html"}})))))

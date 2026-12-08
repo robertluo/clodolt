@@ -1,0 +1,279 @@
+(ns robertluo.clodolt.web.state
+  "The web client's state, and the data its pages show, pure. The state is
+  a map:
+
+    :route    the page shown (`web.route`)
+    :data     what arrived, by key: [:schema], [:log p], [:code p c] …
+    :pending  the keys asked for and not answered yet
+    :errors   the keys whose request failed, with the error
+    :ui       what the pages hold besides: selection, inputs, confirmations
+    :toasts   messages shown for a while
+    :editor   the live editing of a change (`web.editor`), or nil
+
+  What a page shows follows from its route: `needs` says which data, as
+  requests, and `to-fetch`/`to-drop` which to start and stop. A request is
+  `[:schema]` (the caller's schema, GET /api/_schema) or `[:sub pattern]`,
+  a subscription (/sync, `:view` mode): its data arrives again whenever it
+  changes, so pages follow operations from anyone. The client starts and
+  stops what these answer and gives back `arrived` or `failed`; it decides
+  nothing."
+  (:require [robertluo.clodolt.web.code :as code]
+            [robertluo.clodolt.web.route :as route]))
+
+(def initial {:route nil :data {} :pending #{} :errors {} :ui {} :toasts [] :next-toast 0 :editor nil})
+
+;; ---------------------------------------------------------------------------
+;; The caller's schema
+
+(defn- entries
+  "The entries of Malli map form `m`, [key properties schema], properties
+  {} when it has none."
+  [m]
+  (for [[k & more] (drop (if (map? (second m)) 2 1) m)]
+    (if (map? (first more)) (into [k] more) [k {} (first more)])))
+
+(defn- entry [m k] (some #(when (= k (first %)) %) (entries m)))
+
+(defn- role-of
+  "The role a project's tree in the schema gives: an admin's holds
+  `:grants`, a member's `:changes` takes writes, a reader's nothing."
+  [tree]
+  (cond
+    (entry tree :grants) :admin
+    (:writes (second (entry tree :changes))) :member
+    :else :reader))
+
+(defn projects-of
+  "The projects the caller holds a role in, {name role}, from its schema
+  (the Malli form `GET /api/_schema` answers under :schema)."
+  [schema]
+  (into (sorted-map)
+        (for [[p _ tree] (some-> (entry schema :projects) (nth 2) entries)]
+          [(name p) (role-of tree)])))
+
+(defn projects
+  "{name role} of the caller's projects, nil until its schema is here."
+  [{:keys [data]}]
+  (some-> (get data [:schema]) projects-of))
+
+(defn role
+  "The caller's role in the project of the route, or nil."
+  [{:keys [route] :as s}]
+  (get (projects s) (:project route)))
+
+(defn writer? [s] (contains? #{:member :admin} (role s)))
+(defn admin? [s] (= :admin (role s)))
+
+;; ---------------------------------------------------------------------------
+;; Patterns
+
+(defn- in-project [p sub] {:projects {(keyword p) sub}})
+
+(defn projects-pattern
+  "One pull of every project's entity, bound by its name."
+  [names]
+  {:projects (into {} (for [p names] [(keyword p) {:project {{:project/name p} (symbol (str "?" p))}}]))})
+
+(defn- unit-var [coll i] (symbol (str "?" (subs (name coll) 0 1) i)))
+
+(defn- units-pattern [p c ids]
+  (in-project p (into {} (for [coll (keys code/unit-kinds)]
+                           [coll (into {} (map-indexed (fn [i id] [{:change/id c (code/unit-attr coll "id") id} (unit-var coll i)]) ids))]))))
+
+(defn request
+  "The request for data `k`."
+  [[kind p c x :as k]]
+  (case kind
+    :schema [:schema]
+    :projects [:sub (projects-pattern (nth k 1))]
+    :log [:sub (in-project p '{:changes ?changes :branches ?branches})]
+    :ops [:sub (in-project p '{:operations ?ops})]
+    :change [:sub (in-project p {:changes {{:branch/name c} '?b {:change/id c} '?c}})]
+    :code [:sub (in-project p {:namespaces {{:change/id c} '?ns} :vars {{:change/id c} '?vs} :files {{:change/id c} '?fs}})]
+    :units [:sub (units-pattern p c (nth k 4))]
+    :definition [:sub (in-project p {:definitions {{:change/id c :definition/id x} '?d}})]
+    :refs [:sub (in-project p {:references {{:change/id c :var/id x} '?r}})]
+    :text [:sub (in-project p {:files/text {{:change/id c :file/path x} '?t}})]
+    :assets [:sub (in-project p {:assets/index {{:change/id c} '?ai}})]
+    :history [:sub (in-project p {:history {(assoc x :change/id c) '?h}})]
+    :asset [:sub (in-project p {:assets {{:change/id c :asset/path x} '?a}})]
+    :diff [:sub (in-project p {:diffs {{:change/id c} '?d}})]
+    :conflicts [:sub (in-project p {:conflicts {{:change/id c} '?cs}})]))
+
+;; ---------------------------------------------------------------------------
+;; What a page needs
+
+(defn change-of
+  "The change the route names, once found: its entity."
+  [{:keys [route data]}]
+  (let [c (get data [:change (:project route) (:rev route)])]
+    (when (map? c) c)))
+
+(defn no-change?
+  "Whether the change the route names was looked for and is not there."
+  [{:keys [route data]}]
+  (= ::none (get data [:change (:project route) (:rev route)])))
+
+(defn code-of
+  "The index of the code of the route's change, once here."
+  [{:keys [route] :as s}]
+  (when-let [c (:change/id (change-of s))]
+    (get-in s [:data [:code (:project route) c]])))
+
+(defn ns-of-route
+  "The namespace entity the route names, once its code is here."
+  [{:keys [route] :as s}]
+  (get-in (code-of s) [:ns-by-name (:ns route)]))
+
+(defn var-of-route [{:keys [route] :as s}]
+  (when-let [ix (code-of s)]
+    (when-let [ns (get-in ix [:ns-by-name (:ns route)])]
+      (some #(when (= (:name route) (:var/name %)) %) (get-in ix [:vars-by-ns (:ns/id ns)])))))
+
+(defn units-key
+  "The key of the units of namespace `ns`'s file in change `c`."
+  [s p c ns]
+  (when-let [f (get-in (code-of s) [:file-by-path (:ns/file ns)])]
+    [:units p c (:file/path f) (:file/order f)]))
+
+(defn history-of
+  "What the history page of state `s` is of, as the API looks it up: a var
+  `{:var/id}`, a namespace `{:ns/id}` or another file `{:asset/path}`; nil
+  while that is not known yet."
+  [{:keys [route] :as s}]
+  (case (:of route)
+    :var (some->> (var-of-route s) :var/id (hash-map :var/id))
+    :ns (some->> (ns-of-route s) :ns/id (hash-map :ns/id))
+    :asset {:asset/path (:path route)}
+    nil))
+
+(defn needs
+  "The data the page of state `s` shows: a set of keys. The schema first:
+  it says which projects there are."
+  [{:keys [route] :as s}]
+  (let [ps (projects s)
+        p (:project route)
+        seen? (contains? ps p)
+        c (:change/id (change-of s))
+        page (:page route)]
+    (cond-> #{[:schema]}
+      (and (seq ps) (= :projects page)) (conj [:projects (vec (keys ps))])
+      seen? (conj [:log p])
+      (and seen? (= :ops page)) (conj [:ops p])
+      (and seen? (route/change-route? route)) (conj [:change p (:rev route)])
+      (and seen? c (route/change-route? route)) (conj [:code p c] [:assets p c])
+      (and seen? c (= :asset page)) (conj [:asset p c (:path route)])
+      (and seen? c (= :history page) (history-of s)) (conj [:history p c (history-of s)])
+      (and seen? c (= :change page)) (conj [:diff p c] [:conflicts p c])
+      (and seen? c (= :file page)) (conj [:text p c (:path route)])
+      (and seen? c (= :ns page) (ns-of-route s) (not (:editor s)))
+      (conj (units-key s p c (ns-of-route s)))
+      (and seen? c (= :var page) (var-of-route s))
+      (into (let [v (var-of-route s)]
+              (cond-> [[:refs p c (:var/id v)]]
+                (:var/definition v) (conj [:definition p c (:var/definition v)])))))))
+
+(defn to-fetch
+  "The keys `needs` holds that are neither here, asked for, nor failed."
+  [{:keys [data pending errors] :as s}]
+  (into #{} (remove (fn [k] (or (contains? data k) (pending k) (contains? errors k)))) (disj (needs s) nil)))
+
+(defn to-drop
+  "The keys held or asked for that no page needs any more, the schema
+  aside: their subscriptions stop."
+  [{:keys [data pending] :as s}]
+  (let [n (needs s)]
+    (into #{} (remove #(or (n %) (= [:schema] %))) (concat (keys data) pending))))
+
+;; ---------------------------------------------------------------------------
+;; Data arriving
+
+(defn fetching [s ks] (update s :pending into ks))
+
+(defn dropped [s ks]
+  (-> s
+      (update :data #(apply dissoc % ks))
+      (update :errors #(apply dissoc % ks))
+      (update :pending #(apply disj % ks))))
+
+(defn- unit-entities
+  "The units a [:units …] pull bound, in the file's order."
+  [[_ _ _ _ ids] body]
+  (vec (for [[i _] (map-indexed vector ids)
+             coll (keys code/unit-kinds)
+             :let [e (get body (symbol (str (subs (name coll) 0 1) i)))]
+             :when e]
+         [coll e])))
+
+(defn- shaped
+  "What arrived for `k`, as the views read it."
+  [k body]
+  (case (first k)
+    :schema (:schema body)
+    :projects (into (sorted-map) (for [[v p] body] [(name v) p]))
+    :log {:changes (get body 'changes) :branches (get body 'branches)}
+    :ops (get body 'ops)
+    :change (or (get body 'b) (get body 'c) ::none)
+    :code (code/index {:namespaces (get body 'ns) :vars (get body 'vs) :files (get body 'fs)})
+    :units (unit-entities k body)
+    :definition (get body 'd)
+    :refs (or (get body 'r) [])
+    :text (get body 't)
+    :assets (or (get body 'ai) [])
+    :history (or (get body 'h) [])
+    :asset (get body 'a)
+    :diff (get body 'd)
+    :conflicts (or (get body 'cs) [])
+    body))
+
+(defn arrived
+  "Data for `k` arrived: `body`, the bindings (or the schema answer). Not
+  kept when no page needs it any more."
+  [s k body]
+  (if (and (not ((needs s) k)) (not= [:schema] k))
+    (update s :pending disj k)
+    (-> s
+        (update :pending disj k)
+        (update :errors dissoc k)
+        (assoc-in [:data k] (shaped k body)))))
+
+(defn failed
+  "Asking for `k` failed with `error`, {:code :reason :status} or
+  {:type :message}."
+  [s k error]
+  (-> s
+      (update :pending disj k)
+      (assoc-in [:errors k] error)))
+
+(defn retry
+  "Forget the failures, so what the page needs is asked for again."
+  [s]
+  (assoc s :errors {}))
+
+(defn navigate
+  "Shows `route`. While editing, the namespace page shown is the file the
+  editor works in."
+  [s route]
+  (cond-> (assoc s :route route :ui (select-keys (:ui s) [:search :pane :open :pick]))
+    (and (:editor s) (= :ns (:page route)))
+    (update :editor (fn [ed] (assoc ed :file (or (get-in ed [:ix :ns-by-name (:ns route) :ns/file]) (:file ed)))))))
+
+;; ---------------------------------------------------------------------------
+;; Messages
+
+(defn toast
+  "Shows `message` for a while; `kind` :error or :info."
+  [s kind message]
+  (let [id (:next-toast s)]
+    (-> s
+        (update :toasts conj {:id id :kind kind :message message})
+        (update :next-toast inc))))
+
+(defn untoast [s id]
+  (update s :toasts (fn [ts] (vec (remove #(= id (:id %)) ts)))))
+
+(defn error-message
+  "What an error says, whatever its shape."
+  [{:keys [reason message code type status]}]
+  (str (or reason message (some-> (or code type) name) "Failed")
+       (when (and status (pos? status) (not reason) (not message)) (str " (" status ")"))))

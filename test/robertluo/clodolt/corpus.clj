@@ -29,3 +29,15 @@
           (->> (str/split (System/getProperty "java.class.path") #":")
                (filter #(re-find jar-pattern %))
                (mapcat jar-sources))))
+
+(defn without-requires
+  "Top-level nodes with the :require clauses of ns forms removed: the one part
+  of a file the view prints normalized."
+  [nodes]
+  (mapv (fn [n]
+          (if (= "ns" (:value (first (:children n))))
+            (update n :children #(vec (remove (fn [c] (and (= :list (:tag c))
+                                                           (= ":require" (:value (first (:children c))))))
+                                              %)))
+            n))
+        nodes))

@@ -1,0 +1,773 @@
+(ns robertluo.clodolt.graph
+  "The graph, CloDolt's source of truth: namespaces, vars, requires, files and
+  units, where every resolved name is an edge to the entity it names.
+
+  `build` reads source files into a graph. Resolution is conservative (see
+  docs/data-model.md, Resolution): a symbol becomes an edge only when the
+  analyzer resolves it outside the arguments of an unknown macro (or the
+  reader resolves it, in syntax-quote), and its spelling can be printed back
+  from the graph. Everything else stays literal.
+
+  A graph:
+    {:namespaces {id {:id :name :external?}}
+     :vars       {id {:id :ns :name :macro? :external? :unit}}
+     :requires   {ns-id [{:edge {:target :alias :alias-kind :refers :refer-all?
+                                 :extra :origin}}
+                         | {:literal node}]}   only namespaces requiring something
+     :files      {id {:id :path :dialect :ns :units [unit-id]}}
+     :units      {id {:id :file :kind :var :ns :anchor :items [node]
+                      :macros #{var-id}}}      macros it was expanded through
+     :assets     {path {:path :content bytes :executable?}}}   the project's
+                                                    other files, added by import"
+  (:require [clojure.string :as str]
+            [robertluo.clodolt.analysis :as analysis]
+            [robertluo.clodolt.syntax :as syntax]
+            [robertluo.clodolt.unit :as unit]))
+
+;; ---------------------------------------------------------------------------
+;; What the resolver knows
+
+(def known-nses
+  "Namespaces whose macros the analyzer knows natively; calls into them are
+  understood. Any other macro is unknown."
+  #{"clojure.core" "clojure.test" "cljs.core" "cljs.test"})
+
+(def ^:private core-nses #{"clojure.core" "cljs.core"})
+
+(def ^:private special-forms
+  #{"def" "if" "do" "let*" "letfn*" "loop*" "recur" "fn*" "quote" "var" "throw"
+    "try" "catch" "finally" "monitor-enter" "monitor-exit" "new" "set!" "."
+    "case*" "import*" "deftype*" "reify*" "&" "js*"})
+
+(defn- in-core [names] (set (for [ns core-nses n names] (str ns "/" n))))
+
+(def ^:private definers
+  "Heads of top-level forms that anchor a unit defining a var."
+  (into #{"def" "clojure.test/deftest" "cljs.test/deftest"}
+        (in-core ["defn" "defn-" "defmacro" "defmulti" "defonce" "defprotocol"
+                  "defrecord" "deftype" "definterface" "defstruct" "definline"])))
+
+(def ^:private doc-definers (in-core ["defn" "defn-" "defmacro" "defmulti"]))
+(def ^:private protocol-definers (in-core ["defprotocol"]))
+(def ^:private method-heads (in-core ["defmethod"]))
+(def ^:private extend-heads (in-core ["extend-protocol" "extend-type"]))
+
+(def default-externals
+  "What is known without analyzing any dependency: the vars of clojure.core
+  and clojure.test, read from this process."
+  (delay (analysis/runtime-vars '[clojure.core clojure.test])))
+
+;; ---------------------------------------------------------------------------
+;; Small helpers
+
+(defn- code-indices
+  "Indices into `children` of the children that are code."
+  [children]
+  (vec (keep-indexed (fn [i c] (when (not= :comment (:tag c)) i)) children)))
+
+(defn- split-name
+  "\"a.b/c\" -> [\"a.b\" \"c\"]; \"c\" -> [nil \"c\"]; \"/\" -> [nil \"/\"]."
+  [s]
+  (let [i (str/index-of s "/")]
+    (if (and i (pos? i) (< i (dec (count s))))
+      [(subs s 0 i) (subs s (inc i))]
+      [nil s])))
+
+(defn- edge-node
+  "A leaf replaced by an edge, keeping its tag and source position."
+  [node m]
+  (with-meta (merge {:tag (:tag node)} m) (meta node)))
+
+(defn- ns-form? [node]
+  (and (= :list (:tag node))
+       (let [h (first (syntax/code-children node))]
+         (and (= :symbol (:tag h)) (= "ns" (:value h))))))
+
+(defn- file-ns
+  "The namespace a file's forms belong to: from its `ns` or `in-ns` form."
+  [nodes]
+  (some (fn [node]
+          (when (= :list (:tag node))
+            (let [[h a] (syntax/code-children node)]
+              (when (= :symbol (:tag h))
+                (case (:value h)
+                  "ns" (let [a (some-> a syntax/strip-meta)]
+                         (when (= :symbol (:tag a)) (:value a)))
+                  "in-ns" (when (= :quote (:tag a))
+                            (let [s (first (syntax/code-children a))]
+                              (when (= :symbol (:tag s)) (:value s))))
+                  nil)))))
+        nodes))
+
+(defn source-ns
+  "The namespace of a source {:path :text}, or nil when it has none."
+  [{:keys [path text]}]
+  (when (re-find #"\.(clj|cljc|cljs)$" path)
+    (file-ns (syntax/parse text))))
+
+(defn- dialect [path]
+  (some (fn [[ext d]] (when (str/ends-with? path ext) d))
+        [[".cljc" :cljc] [".cljs" :cljs] [".clj" :clj] [".edn" :edn]]))
+
+;; ---------------------------------------------------------------------------
+;; The registry of entities, while building
+
+(defn- ns-id! [env nm]
+  (or (get-in @(:namespaces env) [nm :id])
+      (let [id ((:id-fn env))]
+        (swap! (:namespaces env) assoc nm
+               {:id id :name nm :external? (not (contains? (:project-nses env) nm))})
+        (swap! (:ns-names env) assoc id nm)
+        id)))
+
+(defn- var-entity [env id] (get @(:vars env) (get @(:var-keys env) id)))
+
+(defn- add-var! [env k v]
+  (swap! (:vars env) assoc k v)
+  (swap! (:var-keys env) assoc (:id v) k)
+  (:id v))
+
+(defn- var-id
+  "The id of var `nm` in namespace `ns-name`. A project var must have been
+  defined; an external one is created on first use."
+  [env ns-name nm]
+  (let [k (str ns-name "/" nm)]
+    (or (get-in @(:vars env) [k :id])
+        (when-not (contains? (:project-nses env) ns-name)
+          (add-var! env k {:id ((:id-fn env)) :ns (ns-id! env ns-name) :name nm :external? true
+                           :macro? (boolean (get-in (:externals env) [k :macro?]))})))))
+
+(defn- known-var-id
+  "Like `var-id`, but only for a var known to exist: defined in the project, or
+  among the externals. Used where nothing else vouches for the name (links)."
+  [env ns-name nm]
+  (let [k (str ns-name "/" nm)]
+    (or (get-in @(:vars env) [k :id])
+        (when (contains? (:externals env) k) (var-id env ns-name nm)))))
+
+(defn- qualified-name [env id]
+  (let [v (var-entity env id)]
+    (str (get @(:ns-names env) (:ns v)) "/" (:name v))))
+
+;; ---------------------------------------------------------------------------
+;; Context: which symbols may be resolved
+
+(defn- special-usage?
+  "clj-kondo reports a special form (`def`, `if`, ...) as a usage of a var in
+  clojure.core; it is not one."
+  [u]
+  (and (core-nses (str (:to u))) (special-forms (str (:name u)))))
+
+(defn- head-target
+  "The qualified name a call head resolves to, or its literal text."
+  [file head]
+  (when (= :symbol (:tag head))
+    (let [u (get-in file [:index :usages (syntax/position head)])]
+      (if (and u (not (special-usage? u)))
+        (str (:to u) "/" (:name u))
+        (:value head)))))
+
+(defn- head-status
+  ":fine when the arguments of a call with this head are code the analyzer
+  understands; :unknown when the head is (or may be) a macro it does not know."
+  [env file head]
+  (if (not= :symbol (:tag head))
+    :fine
+    (let [p (syntax/position head)
+          {:keys [usages locals classes]} (:index file)
+          u (let [u (get usages p)] (when-not (and u (special-usage? u)) u))
+          v (:value head)]
+      (cond
+        u (let [to (str (:to u))
+                target (str to "/" (:name u))]
+            (if (known-nses to)
+              :fine
+              (let [macro? (cond (contains? (:tentative env) target) (get (:tentative env) target)
+                                 (contains? (:externals env) target) (get-in (:externals env) [target :macro?])
+                                 (:macro u) true)]
+                (if (false? macro?) :fine :unknown))))
+        (contains? locals p) :fine
+        (special-forms v) :fine
+        (contains? classes p) :fine
+        (or (str/starts-with? v ".") (str/ends-with? v ".")) :fine
+        (re-matches #"%\d*|%&" v) :fine
+        :else :unknown))))
+
+(defn- string-at [children code k]
+  (when-let [i (get code k)]
+    (when (= :string (:tag (nth children i))) i)))
+
+(defn- doc-index
+  "Index into `children` of the docstring of a known definition form."
+  [file children code]
+  (let [t (some->> (first code) (nth children) (head-target file))]
+    (cond
+      (= "def" t) (when (= 4 (count code)) (string-at children code 2))
+      (doc-definers t) (when (>= (count code) 4) (string-at children code 2))
+      (protocol-definers t) (string-at children code 2))))
+
+(defn- call-contexts [env file ctx base children]
+  (if (or (:quoted? base) (:literal? base) (:sq? base))
+    (repeat base)
+    (let [code (code-indices children)
+          head-i (first code)
+          head (some->> head-i (nth children))
+          unknown? (and head (= :unknown (head-status env file head)))
+          doc-i (if (:proto-sig? ctx)
+                  (when (>= (count code) 3) (string-at children code (dec (count code))))
+                  (doc-index file children code))
+          proto? (protocol-definers (some->> head (head-target file)))]
+      (map-indexed (fn [i c]
+                     (cond-> base
+                       (= i doc-i) (assoc :doc? true)
+                       (and proto? (= :list (:tag c))) (assoc :proto-sig? true)
+                       (and unknown? (not= i head-i)) (assoc :literal? true)))
+                   children))))
+
+(defn- child-contexts [env file ctx {:keys [tag children]}]
+  (let [base (dissoc ctx :doc? :proto-sig?)]
+    (case tag
+      (:quote :uneval) (repeat (assoc base :quoted? true))
+      ;; the reader resolves symbols in syntax-quote whatever macro is around
+      :syntax-quote (repeat (assoc base :sq? true :outer-literal? (:literal? base) :literal? false))
+      (:unquote :unquote-splicing) (repeat (if (:sq? base)
+                                             (-> base (dissoc :sq?) (assoc :literal? (:outer-literal? base)))
+                                             base))
+      (:list :fn) (call-contexts env file ctx base children)
+      (repeat base))))
+
+(defn- visit
+  "Rebuilds `node`, replacing each leaf by (leaf-fn leaf ctx)."
+  [env file leaf-fn ctx node]
+  (if-let [kids (:children node)]
+    (with-meta (assoc node :children (mapv #(visit env file leaf-fn %1 %2)
+                                           (child-contexts env file ctx node) kids))
+      (meta node))
+    (leaf-fn node ctx)))
+
+(defn- live? [ctx] (not (or (:quoted? ctx) (:literal? ctx) (:sq? ctx))))
+
+(defn- live-symbols
+  "Positions of the symbols of a file in code the analyzer understands, with
+  the symbol at each."
+  [env file]
+  (let [acc (volatile! (transient {}))]
+    (doseq [n (:nodes file)]
+      (visit env file (fn [node ctx]
+                        (when (and (= :symbol (:tag node)) (live? ctx))
+                          (vswap! acc assoc! (syntax/position node) node))
+                        node)
+             {} n))
+    (persistent! @acc)))
+
+;; ---------------------------------------------------------------------------
+;; Requires, from the ns form
+
+(defn- require-clause? [node]
+  (and (= :list (:tag node))
+       (let [h (first (:children node))]
+         (and (= :keyword (:tag h)) (= "require" (:name h)) (nil? (:ns h))
+              (not (:auto-resolved? h))))))
+
+(defn- option-name [k]
+  (when (and (= :keyword (:tag k)) (nil? (:ns k)) (not (:auto-resolved? k))) (:name k)))
+
+(defn- plain-symbol? [n] (and (= :symbol (:tag n)) (nil? (:ns n))))
+
+(defn- vector-libspec [prefix {:keys [children]}]
+  (when (and (not-any? #(= :comment (:tag %)) children)
+             (plain-symbol? (first children))
+             (even? (count (rest children))))
+    (reduce (fn [edge [k v]]
+              (case (option-name k)
+                ("as" "as-alias") (if (and (plain-symbol? v) (not (:alias edge)))
+                                    (assoc edge :alias (:value v) :alias-kind (keyword (option-name k)))
+                                    (reduced nil))
+                "refer" (cond (= "all" (option-name v)) (assoc edge :refer-all? true)
+                              (and (= :vector (:tag v)) (every? plain-symbol? (:children v)))
+                              (update edge :refers (fnil into []) (map :value (:children v)))
+                              :else (reduced nil))
+                (update edge :extra (fnil into []) [k v])))
+            {:target (str prefix (:value (first children)))}
+            (partition 2 (rest children)))))
+
+(defn- drop-empty-refers
+  "`:refer []` refers nothing; the edge is the same without it."
+  [item]
+  (cond-> item (and (:edge item) (empty? (get-in item [:edge :refers]))) (update :edge dissoc :refers)))
+
+(defn- libspec-items [prefix node]
+  (case (:tag node)
+    :symbol (if (plain-symbol? node)
+              [{:edge {:target (str prefix (:value node))} :node node}]
+              [{:literal node}])
+    :vector (if-let [e (vector-libspec prefix node)] [{:edge e :node node}] [{:literal node}])
+    :list (let [[p & specs :as code] (syntax/code-children node)]
+            (if (and (nil? prefix) (plain-symbol? p) (= (count code) (count (:children node)))
+                     (every? #(#{:symbol :vector} (:tag %)) specs))
+              (mapcat #(libspec-items (str (:value p) ".") %) specs)
+              [{:literal node}]))
+    [{:literal node}]))
+
+(defn- merge-edges
+  "One edge per required namespace: a second libspec for the same namespace is
+  merged into the first, or kept literal when they conflict."
+  [items]
+  (reduce (fn [out {:keys [edge node] :as item}]
+            (if-not edge
+              (conj out item)
+              (if-let [i (first (keep-indexed (fn [i o] (when (= (:target edge) (get-in o [:edge :target])) i)) out))]
+                (let [prev (get-in out [i :edge])]
+                  (if (and (:alias prev) (:alias edge))
+                    (conj out {:literal node})
+                    (update-in out [i :edge]
+                               #(cond-> %
+                                  (:alias edge) (assoc :alias (:alias edge) :alias-kind (:alias-kind edge))
+                                  (:refers edge) (update :refers (fnil into []) (:refers edge))
+                                  (:refer-all? edge) (assoc :refer-all? true)
+                                  (:extra edge) (update :extra (fnil into []) (:extra edge))))))
+                (conj out item))))
+          []
+          items))
+
+(defn- parse-requires [ns-node]
+  (->> (:children ns-node)
+       (filter require-clause?)
+       (mapcat #(mapcat (partial libspec-items nil) (rest (:children %))))
+       merge-edges
+       (mapv #(drop-empty-refers (dissoc % :node)))))
+
+(defn- ns-context
+  "Name-level lookups for resolving spellings in a namespace."
+  [items]
+  (reduce (fn [ctx {{:keys [target alias refers refer-all?]} :edge}]
+            (cond-> ctx
+              alias (assoc-in [:aliases alias] target)
+              refers (update :refers merge (zipmap refers (repeat target)))
+              refer-all? (update :refer-all conj target)))
+          {:aliases {} :refers {} :refer-all #{}}
+          (filter :edge items)))
+
+;; ---------------------------------------------------------------------------
+;; Resolution of leaves
+
+(defn- spelling
+  "How `node` spells a reference into `target-ns`, when the graph can print it
+  back: through an alias, a refer, the namespace's name, or unqualified."
+  [env ns-name node target-ns]
+  (let [{:keys [aliases refers refer-all]} (get (:ns-ctx env) ns-name)
+        lex (:ns node)]
+    (cond
+      lex (cond (= target-ns (get aliases lex)) :alias
+                (= target-ns lex) :qualified)
+      (= target-ns ns-name) :same-ns
+      (= target-ns (get refers (:name node))) :refer
+      (contains? refer-all target-ns) :refer
+      (core-nses target-ns) :core)))
+
+(defn- def-key [d] (str (:ns d) "/" (:name d)))
+
+(defn- definition
+  "The definition at `node`: the var whose name it is, plus the vars derived
+  from that name (a record's constructors). A declare of a var defined
+  elsewhere is a reference to it."
+  [env node defs]
+  (when-let [d (and (nil? (:ns node)) (first (filter #(= (:name node) (str (:name %))) defs)))]
+    (when-let [v (get @(:vars env) (def-key d))]
+      (if (and (= 'clojure.core/declare (:defined-by d)) (not (:declare-only? v)))
+        (edge-node node {:role :reference :target-var (:id v) :spelling :same-ns})
+        (let [derived (keep #(when-not (= d %) (get-in @(:vars env) [(def-key %) :id])) defs)]
+          (edge-node node (cond-> {:role :definition :target-var (:id v)}
+                            (seq derived) (assoc :derived (vec derived)))))))))
+
+(defn- reference [env file node u]
+  (let [to (str (:to u))
+        nm (str (:name u))]
+    (when (and (= nm (:name node)) (not (special-usage? u)))
+      (when-let [sp (spelling env (:ns file) node to)]
+        (when-let [id (var-id env to nm)]
+          (edge-node node {:role :reference :target-var id :spelling sp}))))))
+
+(defn- decide
+  "What macro expansion says a symbol is, from every role it took in the
+  expanded code: [:reference k] or [:definition k] when they agree, else nil.
+  A local anywhere keeps it literal (locals come later)."
+  [roles]
+  (let [{defs :definition refs :reference locals :local} (group-by first roles)
+        targets (set (map second (concat defs refs)))]
+    (when (and (empty? locals) (= 1 (count targets)))
+      [(if (seq defs) :definition :reference) (first targets)])))
+
+(defn- expanded
+  "The edge macro expansion gives the symbol `node`, or nil."
+  [env file node]
+  (when-let [[kind k] (decide (get-in file [:expansion :roles (syntax/position node)]))]
+    (let [[ns-name nm] (split-name k)]
+      (when (= nm (:name node))
+        (case kind
+          :reference (when-let [sp (spelling env (:ns file) node ns-name)]
+                       (when-let [id (var-id env ns-name nm)]
+                         (edge-node node {:role :reference :target-var id :spelling sp :resolved-by :expansion})))
+          :definition (when (nil? (:ns node))
+                        (when-let [id (get-in @(:vars env) [k :id])]
+                          (edge-node node {:role :definition :target-var id :resolved-by :expansion}))))))))
+
+(defn- resolve-symbol
+  "Static resolution first; where it finds nothing, macro expansion (outside
+  quoted code and syntax-quote, which the reader settles)."
+  [env file node ctx]
+  (let [p (syntax/position node)]
+    (or (when (live? ctx)
+          (when-let [ds (get-in file [:live-defs p])] (definition env node ds)))
+        (when (or (:sq? ctx) (not (or (:quoted? ctx) (:literal? ctx))))
+          (when-let [u (get-in file [:index :usages p])] (reference env file node u)))
+        (when-not (or (:quoted? ctx) (:sq? ctx))
+          (expanded env file node))
+        node)))
+
+(defn- alias-ref
+  "`::alias/k` and `#::alias{}` are resolved by the reader, through an alias."
+  [env file node]
+  (if-let [target (and (:auto-resolved? node) (:ns node)
+                       (get-in (:ns-ctx env) [(:ns file) :aliases (:ns node)]))]
+    (edge-node node (cond-> {:role :reference :target-ns (ns-id! env target) :spelling :alias}
+                      (= :keyword (:tag node)) (assoc :name (:name node))))
+    node))
+
+(def ^:private link-pattern #"\[\[([^\[\]\s]+)\]\]")
+
+(defn- split-links [text]
+  (let [m (re-matcher link-pattern text)]
+    (loop [start 0 out []]
+      (if (.find m)
+        (recur (.end m) (cond-> out
+                          (< start (.start m)) (conj [:text (subs text start (.start m))])
+                          true (conj [:link (.group m 1)])))
+        (cond-> out (< start (count text)) (conj [:text (subs text start)]))))))
+
+(defn- resolve-link [env ns-name text]
+  (let [[lex nm] (split-name text)
+        {:keys [aliases refers]} (get (:ns-ctx env) ns-name)
+        found (fn [spelling id] (when id {:spelling spelling :target-var id}))]
+    (if lex
+      (if-let [t (get aliases lex)]
+        (found :alias (known-var-id env t nm))
+        (found :qualified (known-var-id env lex nm)))
+      (or (found :same-ns (known-var-id env ns-name nm))
+          (when-let [t (get refers nm)] (found :refer (known-var-id env t nm)))
+          (some #(found :core (known-var-id env % nm)) core-nses)
+          (when (contains? @(:namespaces env) nm)
+            {:spelling :qualified :target-ns (ns-id! env nm)})))))
+
+(defn- segments
+  "Text with its [[links]] resolved: text segments and link edges."
+  [env ns-name text]
+  (reduce (fn [acc [kind s]]
+            (if-let [r (and (= :link kind) ns-name (resolve-link env ns-name s))]
+              (conj acc (merge {:tag :link :role :reference} r))
+              (let [t (if (= :link kind) (str "[[" s "]]") s)]
+                (if (= :text (:tag (peek acc)))
+                  (conj (pop acc) (update (peek acc) :value str t))
+                  (conj acc {:tag :text :value t})))))
+          []
+          (split-links text)))
+
+(defn- doc-node
+  "A docstring, its text kept raw until `resolve-texts` resolves its links."
+  [node]
+  (let [v (:value node)]
+    (with-meta {:tag :doc :raw (subs v 1 (dec (count v)))} (meta node))))
+
+(defn- resolve-texts
+  "Resolves the [[links]] in the docstrings and comments under `node`. Runs once
+  all code is resolved, so that every var a link may name is known."
+  [env ns-name node]
+  (cond
+    (and (= :doc (:tag node)) (:raw node))
+    (with-meta {:tag :doc :children (segments env ns-name (:raw node))} (meta node))
+
+    (and (= :comment (:tag node)) (:value node))
+    (let [segs (segments env ns-name (:value node))]
+      (if (some #(= :link (:tag %)) segs)
+        (with-meta (cond-> {:tag :comment :children segs} (:trailing? node) (assoc :trailing? true))
+          (meta node))
+        node))
+
+    (:children node)
+    (with-meta (update node :children #(mapv (partial resolve-texts env ns-name) %)) (meta node))
+
+    :else node))
+
+(defn- resolve-leaf [env file node ctx]
+  (case (:tag node)
+    :symbol (resolve-symbol env file node ctx)
+    (:keyword :map-qualifier) (alias-ref env file node)
+    :string (if (:doc? ctx) (doc-node node) node)
+    node))
+
+(defn- resolve-ns-name [env file node]
+  (if (#{:meta :meta*} (:tag node))
+    (update node :children #(conj (pop %) (resolve-ns-name env file (peek %))))
+    (edge-node node {:role :definition :target-ns (ns-id! env (:ns file))})))
+
+(defn- resolve-ns-form
+  "The ns form: its name a definition, its docstring a doc node, and its
+  :require clauses one placeholder printed from the require edges."
+  [env file node]
+  (let [kids (:children node)
+        code (code-indices kids)
+        name-i (get code 1)
+        doc-i (string-at kids code 2)
+        first-req (first (keep-indexed (fn [i c] (when (require-clause? c) i)) kids))
+        leaf (fn [n ctx] (resolve-leaf env file n ctx))]
+    (assoc node :children
+           (vec (keep-indexed (fn [i c]
+                                (cond (= i name-i) (resolve-ns-name env file c)
+                                      (= i doc-i) (doc-node c)
+                                      (= i first-req) (with-meta {:tag :requires} (meta c))
+                                      (require-clause? c) nil
+                                      :else (visit env file leaf {} c)))
+                              kids)))))
+
+(defn- resolve-code [env file]
+  (if-not (:index file)
+    (:nodes file)
+    (let [leaf (fn [n ctx] (resolve-leaf env file n ctx))
+          ns-i (first (keep-indexed (fn [i n] (when (ns-form? n) i)) (:nodes file)))]
+      (vec (map-indexed (fn [i n] (if (= i ns-i) (resolve-ns-form env file n) (visit env file leaf {} n)))
+                        (:nodes file))))))
+
+;; ---------------------------------------------------------------------------
+;; Units
+
+(defn- resolved-name [env node]
+  (if (and (= :reference (:role node)) (:target-var node))
+    (qualified-name env (:target-var node))
+    (when (= :symbol (:tag node)) (:value node))))
+
+(defn- anchor-of [env node]
+  (when (= :list (:tag node))
+    (let [[head a] (syntax/code-children node)
+          a (some-> a syntax/strip-meta)
+          h (resolved-name env head)]
+      (cond
+        (and (= "ns" h) (:target-ns a) (= :definition (:role a)))
+        {:kind :ns :ns (:target-ns a)}
+
+        (and (definers h) (= :definition (:role a)) (:target-var a))
+        {:kind :def :var (:target-var a)}
+
+        (and (method-heads h) (= :reference (:role a)) (:target-var a))
+        {:kind :method :var (:target-var a)}
+
+        (extend-heads h)
+        (cond-> {:kind :extend} (:target-var a) (assoc :var (:target-var a)))
+
+        ;; a macro defining the var named in the usual name position
+        (and (= :definition (:role a)) (:target-var a))
+        {:kind :def :var (:target-var a)}))))
+
+(defn- unit-macros
+  "Ids of the macros outside the known namespaces that the expansion of a
+  unit's items went through."
+  [env file items]
+  (set (for [item items
+             k (get-in file [:expansion :macros (syntax/position item)])
+             :let [[ns-name nm] (split-name k)]
+             :when (not (known-nses ns-name))
+             :let [id (var-id env ns-name nm)]
+             :when id]
+         id)))
+
+(defn- nodes-in [items] (mapcat #(tree-seq :children :children %) items))
+
+;; ---------------------------------------------------------------------------
+;; Building
+
+(defn- prepare [expansion {:keys [path text]}]
+  (let [d (dialect path)
+        nodes (try (syntax/parse text)
+                   (catch Exception e
+                     (throw (ex-info (str path " is not readable as Clojure: " (ex-message e))
+                                     (merge {:path path} (select-keys (ex-data e) [:row :col]))
+                                     e))))
+        ns (when (#{:clj :cljs :cljc} d) (file-ns nodes))]
+    {:path path :dialect d :nodes nodes :ns ns
+     :index (when ns (analysis/analyze text d))
+     :expansion (when ns (get expansion path))}))
+
+(defn- tentative-macros
+  "Whether each var the analyzer saw defined is a macro, before knowing which
+  definitions are in code it understands."
+  [files]
+  (reduce (fn [m d]
+            (update m (str (:ns d) "/" (:name d)) #(or % (boolean (:macro d)))))
+          {}
+          (mapcat #(apply concat (vals (get-in % [:index :defs]))) files)))
+
+(defn- define-expanded-vars!
+  "Creates the vars macro expansion says a file defines where the analyzer saw
+  no definition: the names given to unknown definition macros."
+  [env file]
+  (let [symbols (into {} (comp (mapcat #(tree-seq :children :children %))
+                               (filter #(= :symbol (:tag %)))
+                               (map (juxt syntax/position identity)))
+                      (:nodes file))]
+    (doseq [[p roles] (get-in file [:expansion :roles])
+            :let [[kind k] (decide roles)
+                  [ns-name nm] (some-> k split-name)
+                  node (get symbols p)]
+            :when (and (= :definition kind) node (nil? (:ns node)) (= nm (:name node))
+                       (= ns-name (:ns file))
+                       (not (contains? (get-in file [:index :defs]) p))
+                       (not (get @(:vars env) k)))]
+      (add-var! env k {:id ((:id-fn env)) :ns (ns-id! env ns-name) :name nm :external? false
+                       :macro? (boolean (get-in file [:expansion :vars k :macro?]))
+                       :declare-only? false}))))
+
+(defn- define-vars!
+  "Creates the project's vars from the definitions found in live code, and
+  answers each file with its live definitions by position."
+  [env files]
+  (vec
+   (for [file files]
+     (if-not (:index file)
+       file
+       (let [live (live-symbols env file)
+             defs (into (sorted-map) (filter (fn [[p _]] (contains? live p))) (get-in file [:index :defs]))]
+         (doseq [[_ ds] defs
+                 d ds
+                 :let [k (def-key d)
+                       declare? (= 'clojure.core/declare (:defined-by d))]]
+           (if-let [v (get @(:vars env) k)]
+             (when (and (:declare-only? v) (not declare?))
+               ;; the real definition, not the declare, says what the var is
+               (swap! (:vars env) update k assoc :declare-only? false :macro? (boolean (:macro d))))
+             (add-var! env k {:id ((:id-fn env)) :ns (ns-id! env (str (:ns d))) :name (str (:name d))
+                              :macro? (boolean (:macro d)) :external? false :declare-only? declare?})))
+         (define-expanded-vars! env file)
+         (assoc file :live-defs defs))))))
+
+(defn- edge-ids
+  "A parsed require edge with its target as a namespace id and its refers as
+  var ids (a name stays a string when it names no known var)."
+  [env {:keys [target refers] :as edge}]
+  (cond-> (assoc edge :target (ns-id! env target))
+    refers (assoc :refers (mapv #(or (var-id env target %) %) refers))))
+
+(defn with-origins
+  "Graph `g` with the origin of each require edge worked out from its code: a
+  require is :derived when the namespace's code reaches the target through
+  it (a reference spelled through an alias, a refer, or the namespace's
+  name), :explicit otherwise or with `:refer :all`."
+  [g]
+  (let [used (reduce (fn [m {:keys [ns units]}]
+                       (update m ns (fnil into #{})
+                               (for [n (nodes-in (mapcat #(get-in g [:units % :items]) units))
+                                     :when (and (= :reference (:role n)) (#{:alias :refer :qualified} (:spelling n)))]
+                                 (if-let [v (:target-var n)] (get-in g [:vars v :ns]) (:target-ns n)))))
+                     {}
+                     (filter :ns (vals (:files g))))]
+    (update g :requires
+            (fn [requires]
+              (into {} (for [[ns-id items] requires]
+                         [ns-id (mapv (fn [{:keys [edge] :as item}]
+                                        (if-not edge
+                                          item
+                                          {:edge (assoc edge :origin (if (and (not (:refer-all? edge))
+                                                                              (contains? (get used ns-id) (:target edge)))
+                                                                       :derived
+                                                                       :explicit))}))
+                                      items)]))))))
+
+(defn build
+  "Builds the graph of `sources`, a seq of {:path :text}.
+  Options:
+    :externals  {\"ns/name\" {:macro? bool}} for code outside the project;
+                defaults to clojure.core and clojure.test
+    :id-fn      makes a new id; random UUIDs by default
+    :expansion  what macro expansion found, by path (robertluo.clodolt.expansion)"
+  ([sources] (build sources {}))
+  ([sources {:keys [externals id-fn expansion] :or {id-fn random-uuid}}]
+   (let [files (mapv (partial prepare expansion) sources)
+         env {:id-fn id-fn
+              :externals (or externals @default-externals)
+              :project-nses (set (keep :ns files))
+              :namespaces (atom {})
+              :ns-names (atom {})
+              :vars (atom {})
+              :var-keys (atom {})}
+         _ (doseq [n (sort (:project-nses env))] (ns-id! env n))
+         env (assoc env :tentative (tentative-macros files))
+         files (define-vars! env files)
+         ns-forms (reduce (fn [m f] (if-let [n (and (:ns f) (first (filter ns-form? (:nodes f))))]
+                                      (update m (:ns f) #(or % n))
+                                      m))
+                          {} files)
+         parsed (update-vals ns-forms parse-requires)
+         env (assoc env :ns-ctx (update-vals parsed ns-context))
+         parsed (update-vals parsed (fn [items] (mapv #(cond-> % (:edge %) (update :edge (partial edge-ids env))) items)))
+         code (mapv #(resolve-code env %) files)
+         ;; realized here: building units assigns each var its :unit
+         file-units (doall
+                     (for [[file nodes] (map vector files code)]
+                      (let [fid (id-fn)
+                            nodes (if (:ns file) (mapv #(resolve-texts env (:ns file) %) nodes) nodes)
+                            units (for [u (unit/group nodes #(anchor-of env %))
+                                        :let [ms (unit-macros env file (:items u))]]
+                                    (cond-> (merge {:id (id-fn) :file fid :anchor (:anchor u) :items (:items u)}
+                                                   (or (:identity u) {:kind :head}))
+                                      (seq ms) (assoc :macros ms)))
+                            units (vec units)]
+                        (doseq [u units
+                                n (nodes-in (:items u))
+                                :when (and (= :definition (:role n)) (:target-var n))
+                                id (cons (:target-var n) (:derived n))
+                                :let [k (get @(:var-keys env) id)]]
+                          (swap! (:vars env) update k #(cond-> % (nil? (:unit %)) (assoc :unit (:id u)))))
+                        {:file {:id fid :path (:path file) :dialect (:dialect file)
+                                :ns (some->> (:ns file) (ns-id! env)) :units (mapv :id units)}
+                         :units units
+                         :ns (:ns file)})))
+         requires (into {} (for [[ns-name items] parsed :when (seq items)]
+                             [(ns-id! env ns-name) items]))]
+     (with-origins
+      {:namespaces (into {} (map (juxt :id identity)) (vals @(:namespaces env)))
+      :vars (into {} (map (fn [v] [(:id v) (dissoc v :declare-only?)])) (vals @(:vars env)))
+      :requires requires
+      :files (into {} (map (fn [{:keys [file]}] [(:id file) file])) file-units)
+      :units (into {} (comp (mapcat :units) (map (juxt :id identity))) file-units)}))))
+
+;; ---------------------------------------------------------------------------
+;; Comparing graphs
+
+(defn canonical
+  "The graph with ids replaced by names, so that two graphs of the same code
+  compare equal."
+  [{:keys [namespaces vars requires files units]}]
+  (let [ns-name #(get-in namespaces [% :name])
+        var-name #(let [v (get vars %)] (str (ns-name (:ns v)) "/" (:name v)))
+        node (fn canon [n]
+               (cond-> n
+                 (:target-var n) (update :target-var var-name)
+                 (:derived n) (update :derived #(mapv var-name %))
+                 (:target-ns n) (update :target-ns ns-name)
+                 (:children n) (update :children #(mapv canon %))))
+        item (fn [{:keys [edge literal]}]
+               (if edge
+                 {:edge (cond-> (update edge :target ns-name)
+                          (:refers edge) (update :refers #(mapv (fn [r] (if (string? r) r (var-name r))) %)))}
+                 {:literal (node literal)}))
+        unit (fn [u] {:identity (cond-> (select-keys u [:kind :var :ns :macros])
+                                  (:var u) (update :var var-name)
+                                  (:ns u) (update :ns ns-name)
+                                  (:macros u) (update :macros #(set (map var-name %))))
+                      :anchor (:anchor u)
+                      :items (mapv node (:items u))})]
+    {:namespaces (into (sorted-map) (map (juxt :name :external?)) (vals namespaces))
+     :vars (into (sorted-map) (map (fn [[id v]] [(var-name id) (select-keys v [:macro? :external?])])) vars)
+     :requires (into (sorted-map) (map (fn [[id items]] [(ns-name id) (mapv item items)])) requires)
+     :files (into (sorted-map)
+                  (map (fn [f] [(:path f) {:ns (some-> (:ns f) ns-name)
+                                           :units (mapv #(unit (get units %)) (:units f))}]))
+                  (vals files))}))

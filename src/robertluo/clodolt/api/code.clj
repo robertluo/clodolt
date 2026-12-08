@@ -1,0 +1,599 @@
+(ns robertluo.clodolt.api.code
+  "Code as text (docs/ai.md, Code as text): a definition, method or
+  extension printed as Clojure source, as its namespace writes it, and read
+  back from such text into the graph's nodes, its references edges.
+
+    (defn greet \"Greets with [[str/upper-case]].\" [name]
+      (str/upper-case (str \"hi \" name)))
+
+  Reading never guesses: a symbol is what Clojure resolves it to in the
+  namespace. A qualified one names a var through an alias or a namespace's
+  name; a bare one, unless a form around it binds it (a parameter, a let),
+  names the namespace's own var, a refer, or the language's core; else it
+  is a symbol. `#clj/sym x` keeps as a symbol one that would resolve (in
+  a macro the analyzer does not know), `#clj/def x` marks a definition's
+  name outside the usual name position, `#clj/ns my.ns` a reference to a
+  namespace.
+
+  Text is parsed with the syntax parser, not evaluated: the order of maps
+  and sets, comments and the reader's shorthands are kept as written. What
+  is printed reads back to the same nodes: printing and reading share one
+  classifier of the symbols of a form, and the printer qualifies a
+  reference where its bare name would not read back as it."
+  (:require [clojure.string :as str]
+            [robertluo.clodolt.api.shape :as shape]
+            [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.syntax :as syntax]
+            [robertluo.clodolt.view :as view]))
+
+(defn- refuse [msg] (throw (ex-info msg {:type :invalid-mutation})))
+
+;; ---------------------------------------------------------------------------
+;; What a namespace sees
+
+(def ^:private special-forms
+  #{"def" "if" "do" "let*" "letfn*" "loop*" "recur" "fn*" "quote" "var" "throw"
+    "try" "catch" "finally" "monitor-enter" "monitor-exit" "new" "set!" "."
+    "case*" "import*" "deftype*" "reify*" "&" "js*"})
+
+(def ^:private core-nses #{"clojure.core" "cljs.core"})
+
+(defn context
+  "What reading and printing in namespace `ns-id` of graph `g` look up."
+  [g ns-id]
+  (let [ns-ids (into {} (for [n (vals (:namespaces g))] [(:name n) (:id n)]))
+        vars (into {} (for [v (vals (:vars g))] [[(:ns v) (:name v)] v]))
+        edges (keep :edge (get-in g [:requires ns-id]))]
+    {:g g
+     :ns ns-id
+     :ns-name (get-in g [:namespaces ns-id :name])
+     ;; where bare names of the language are found, by the file's dialect
+     :cores (if (= :cljs (some #(when (= ns-id (:ns %)) (:dialect %)) (vals (:files g))))
+              ["cljs.core" "clojure.core"]
+              ["clojure.core" "cljs.core"])
+     :ns-ids ns-ids
+     :vars vars
+     :edges edges
+     :aliases (into {} (for [e edges :when (:alias e)] [(:alias e) (:target e)]))}))
+
+(defn- ns-name-of [cx id] (get-in cx [:g :namespaces id :name]))
+
+(defn- var-at [cx ns-id nm] (get (:vars cx) [ns-id nm]))
+
+(defn- full-name
+  "The qualified name of a var: {:var id} or {:name \"ns/name\"}."
+  [cx {:keys [var name]}]
+  (if var
+    (let [v (get-in cx [:g :vars var])] (str (ns-name-of cx (:ns v)) "/" (:name v)))
+    name))
+
+(defn- known
+  "Var `nm` of the namespace named `ns-name`: {:var id} when the graph has it,
+  {:name \"ns/nm\"} for one of clojure.core and clojure.test it lacks yet."
+  [cx ns-name nm]
+  (if-let [v (some->> (get (:ns-ids cx) ns-name) (#(var-at cx % nm)))]
+    {:var (:id v)}
+    (let [k (str ns-name "/" nm)]
+      (when (contains? @graph/default-externals k) {:name k}))))
+
+(defn- plain
+  "What bare `nm` names in the namespace, as Clojure resolves it, and how
+  that is spelled: [spelling target], or nil."
+  [cx nm]
+  (or (when-let [v (var-at cx (:ns cx) nm)] [:same-ns {:var (:id v)}])
+      (some (fn [{:keys [target refers refer-all?]}]
+              (or (some (fn [r]
+                          (cond (uuid? r) (let [v (get-in cx [:g :vars r])]
+                                            (when (= nm (:name v)) [:refer {:var r}]))
+                                (= nm r) [:refer (or (known cx (ns-name-of cx target) nm)
+                                                     {:name (str (ns-name-of cx target) "/" nm)})]))
+                        refers)
+                  (when refer-all?
+                    (when-let [v (var-at cx target nm)] [:refer {:var (:id v)}]))))
+            (:edges cx))
+      ;; the language's public vars: a private one is not seen bare
+      (some #(when (or (not= "clojure.core" %) (contains? @graph/default-externals (str % "/" nm)))
+               (when-let [t (known cx % nm)] [:core t]))
+            (:cores cx))))
+
+(defn- library-like?
+  "Whether a qualifier no namespace has is taken for a library's namespace
+  rather than a class: its last segment starts in lower case."
+  [q]
+  (and (not= "js" q)
+       (let [seg (peek (str/split q #"\."))]
+         (and (seq seg) (Character/isLowerCase (.charAt ^String seg 0))))))
+
+(defn- qualifier
+  "What qualifier `q` names: [:alias ns-id], [:qualified ns-id], [:library
+  q], or nil for a class."
+  [cx q]
+  (cond
+    (contains? (:aliases cx) q) [:alias (get (:aliases cx) q)]
+    (contains? (:ns-ids cx) q) [:qualified (get (:ns-ids cx) q)]
+    (library-like? q) [:library q]))
+
+(defn- project-ns? [cx id] (some #(= id (:ns %)) (vals (get-in cx [:g :files]))))
+
+(defn- reference
+  "The reference qualified symbol `q`/`nm` makes, spelled as written:
+  {:target :spelling}, or {:missing \"q/nm\"} for a project namespace's var
+  that is not there."
+  [cx [kind x] nm]
+  (case kind
+    :library {:target {:name (str x "/" nm)} :spelling :qualified}
+    (let [v (var-at cx x nm)]
+      (if (and (nil? v) (project-ns? cx x))
+        {:missing (str (ns-name-of cx x) "/" nm)}
+        {:target (if v {:var (:id v)} {:name (str (ns-name-of cx x) "/" nm)})
+         :spelling (if (= :alias kind) :alias :qualified)}))))
+
+;; ---------------------------------------------------------------------------
+;; Positions: which symbols name what a form defines, which strings are docs
+
+(def ^:private tags #{"clj/sym" "clj/def" "clj/ns"})
+
+(defn- tag-of
+  "\"clj/sym\", \"clj/def\" or \"clj/ns\" for a node so tagged, else nil."
+  [{:keys [tag children]}]
+  (when (= :reader-macro tag)
+    (tags (:value (first children)))))
+
+(defn- code-of [node] (vec (syntax/code-children node)))
+
+(defn- bare? [n] (and (= :symbol (:tag n)) (nil? (:ns n))))
+
+(defn- macro? [cx {:keys [var name]}]
+  (if var
+    (boolean (get-in cx [:g :vars var :macro?]))
+    (boolean (get-in @graph/default-externals [name :macro?]))))
+
+(defn- head-target
+  "What a call head names: [qualified-name macro?] for a var, [name false]
+  for a bare head."
+  [cx decide h]
+  (when (= :symbol (:tag h))
+    (let [d (decide h)]
+      (cond
+        (= :ref (:kind d)) [(full-name cx (:target d)) (macro? cx (:target d))]
+        (and (= :literal (:kind d)) (bare? h)) [(:name h) false]))))
+
+(def ^:private doc-definers #{"clojure.core/defn" "clojure.core/defn-" "clojure.core/defmacro" "clojure.core/defmulti"
+                              "cljs.core/defn" "cljs.core/defn-" "cljs.core/defmacro" "cljs.core/defmulti"})
+(def ^:private protocol-definers #{"clojure.core/defprotocol" "cljs.core/defprotocol"})
+(def ^:private declarers #{"clojure.core/declare" "cljs.core/declare"})
+
+(defn- string-at [code k] (when (= :string (:tag (get code k))) (get code k)))
+
+(defn- doc-at
+  "The docstring among `code`, the code children of a call to `ht`."
+  [ht code]
+  (cond
+    (= "def" ht) (when (= 4 (count code)) (string-at code 2))
+    (doc-definers ht) (when (>= (count code) 4) (string-at code 2))
+    (protocol-definers ht) (string-at code 2)))
+
+(def ^:private core-definers
+  (set (for [c ["clojure.core" "cljs.core"]
+             n ["defn" "defn-" "defmacro" "defmulti" "defonce" "defprotocol" "defrecord" "deftype"
+                "definterface" "defstruct" "definline"]]
+         (str c "/" n))))
+
+(defn- definer?
+  "`def`, the language's definers, or another macro named def-something:
+  its second item is a name."
+  [[ht macro?]]
+  (let [[q nm] (str/split ht #"/" 2)]
+    (or (= "def" ht)
+        (core-definers ht)
+        (and nm macro? (not (core-nses q)) (str/starts-with? nm "def")))))
+
+(defn- names-at
+  "The children of a call to `head` ([name macro?]), its code children
+  `code`, at a name position."
+  [head code]
+  (cond
+    (nil? head) nil
+    (declarers (first head)) (rest code)
+    (definer? head) (some-> (get code 1) syntax/strip-meta vector)))
+
+;; ---------------------------------------------------------------------------
+;; Walking a form: each symbol and string in its context
+
+(defn- in-cores [names] (set (for [c core-nses n names] (str c "/" n))))
+
+(def ^:private let-likes
+  "Heads whose first vector binds by pairs, `[a 1 {:keys [b]} m]`."
+  (in-cores ["let" "loop" "for" "doseq" "dotimes" "with-open" "when-let" "if-let" "when-some"
+             "if-some" "when-first" "with-local-vars" "let*" "loop*"]))
+
+(def ^:private fn-likes
+  "Heads whose first vector binds whole: parameters, a record's fields."
+  (into (in-cores ["fn" "fn*" "defn" "defn-" "defmacro" "definline" "bound-fn" "defrecord" "deftype"])
+        ["clojure.test/are" "cljs.test/are"]))
+
+(def ^:private impl-heads
+  "Heads whose lists are methods, `(m [this x] …)`: their vector binds."
+  (in-cores ["reify" "deftype" "defrecord" "extend-type" "extend-protocol" "proxy" "specify" "specify!"]))
+
+(defn- binds
+  "Bare symbols a call binds over itself, as far as text tells: `head` is
+  what its head names ([name macro?]), `code` its code children, `impl?`
+  whether it is a method of a type. The bindings of let and its kin, the
+  parameters of fn and its kin, of an arity `([x] …)` and of a method, a
+  catch's name, as->'s name. Destructuring is followed (vectors, maps,
+  hints aside); the expressions bound are not bindings."
+  [head code impl?]
+  (let [acc (volatile! #{})
+        walk (fn walk [x]
+               (cond
+                 (bare? x) (vswap! acc conj (:name x))
+                 ;; ^long x binds x, not long
+                 (#{:meta :meta*} (:tag x)) (walk (last (:children x)))
+                 (= :vector (:tag x)) (run! walk (:children x))
+                 ;; {:keys [a] :as m :or {a 1} b :b}: names, not the defaults
+                 (#{:map :namespaced-map} (:tag x))
+                 (let [m (if (= :map (:tag x)) x (last (:children x)))]
+                   (doseq [[k v] (partition 2 (code-of m))]
+                     (if (= :keyword (:tag k))
+                       (when (#{"keys" "strs" "syms" "as"} (:name k)) (walk v))
+                       (walk k))))))
+        pairs (fn pairs [v]
+                (doseq [[b x] (partition 2 (code-of v))]
+                  (if (= :keyword (:tag b))
+                    (when (and (= ":let" (:value b)) (= :vector (:tag x))) (pairs x))
+                    (walk b))))
+        ht (first head)
+        v (first (filter #(= :vector (:tag %)) code))]
+    (cond
+      (= :vector (:tag (first code))) (walk (first code))
+      (and impl? (= :vector (:tag (second code)))) (walk (second code))
+      (nil? ht) nil
+      (let-likes ht) (some-> v pairs)
+      ;; (defmethod m [dispatch value] [params] …)
+      (#{"clojure.core/defmethod" "cljs.core/defmethod"} ht)
+      (let [p (get code 3)] (when (= :vector (:tag p)) (walk p)))
+      (fn-likes ht) (some-> v walk)
+      (#{"clojure.core/letfn" "cljs.core/letfn"} ht)
+      (doseq [spec (some-> v code-of)] (when (= :list (:tag spec)) (walk (first (code-of spec)))))
+      (#{"clojure.core/as->" "cljs.core/as->"} ht) (some-> (get code 2) walk)
+      (= "catch" ht) (some-> (get code 2) walk))
+    @acc))
+
+(defn- declared-elsewhere
+  "`(declare x)` of a var another form defines refers to it."
+  [cx nm]
+  (when-let [v (var-at cx (:ns cx) nm)]
+    (let [u (get-in cx [:g :units (:unit v)])
+          [h] (some-> (:anchor u) (#(nth (:items u) %)) code-of)]
+      (when-not (and u (some-> (:target-var h) (#(full-name cx {:var %})) declarers))
+        {:kind :ref :target {:var (:id v)} :spelling :same-ns}))))
+
+(defn- decide-symbol
+  "What symbol `n` is, by its text, in context `ctx`: {:kind :ref :target
+  :spelling}, {:kind :name}, {:kind :literal}, or {:kind :missing :name}.
+  A bare symbol is what Clojure resolves it to in the namespace, unless it
+  is bound around it (`(:bound ctx)`): a local."
+  [cx ctx {:keys [ns name] :as n}]
+  (cond
+    (= :quote (:mode ctx)) {:kind :literal}
+    ns (if-let [q (qualifier cx ns)]
+         (let [{:keys [missing] :as r} (reference cx q name)]
+           (if missing {:kind :missing :name missing} (assoc r :kind :ref)))
+         {:kind :literal})
+    (contains? (:names ctx) n) (or (when (:declare? ctx) (declared-elsewhere cx name)) {:kind :name})
+    (or (special-forms name) (contains? (:bound ctx) name)) {:kind :literal}
+    :else (if-let [[sp t] (plain (case (:platform ctx)
+                                   :cljs (assoc cx :cores ["cljs.core" "clojure.core"])
+                                   :clj (assoc cx :cores ["clojure.core" "cljs.core"])
+                                   cx)
+                                 name)]
+            {:kind :ref :target t :spelling sp}
+            {:kind :literal})))
+
+(defn- annotate
+  "`items` with each symbol and string annotated as `decide-symbol` and the
+  positions say: ::decision on symbols, ::doc? on docstrings."
+  [cx items]
+  (let [decide (fn [ctx n] (decide-symbol cx ctx n))
+        walk (fn walk [ctx n]
+               (cond
+                 (tag-of n) n
+                 (= :symbol (:tag n)) (assoc n ::decision (decide ctx n))
+                 (and (= :string (:tag n)) (:doc? ctx)) (assoc n ::doc? true)
+                 ;; #?(:clj a :cljs b): each branch on its platform
+                 (and (= :reader-macro (:tag n)) (#{"?" "?@"} (:value (first (:children n))))
+                      (= :list (:tag (second (:children n)))))
+                 (let [[t l] (:children n)
+                       base (dissoc ctx :doc? :names :sig? :impl?)
+                       on (volatile! nil)]
+                   (assoc n :children
+                          [t (assoc l :children
+                                    (mapv (fn [c]
+                                            (if (= :keyword (:tag c))
+                                              (do (vreset! on ({":clj" :clj ":cljs" :cljs} (:value c))) c)
+                                              (walk (cond-> base @on (assoc :platform @on)) c)))
+                                          (:children l)))]))
+                 (:children n)
+                 (let [base (dissoc ctx :doc? :names :sig? :impl?)
+                       kids (:children n)
+                       mode (case (:tag n)
+                              (:quote :uneval) :quote
+                              :syntax-quote (if (= :quote (:mode base)) :quote :sq)
+                              (:unquote :unquote-splicing) (if (= :sq (:mode base)) nil (:mode base))
+                              (:mode base))
+                       base (assoc base :mode mode)
+                       call? (and (#{:list :fn} (:tag n)) (not= :quote mode))
+                       code (when call? (code-of n))
+                       head (when call? (head-target cx #(decide base %) (first code)))
+                       base (cond-> base call? (update :bound (fnil into #{}) (binds head code (:impl? ctx))))]
+                   (if (and call? (nil? mode))
+                     (let [ht (first head)
+                           impl? (impl-heads ht)
+                           sig-doc (when (and (:sig? ctx) (>= (count code) 3))
+                                     (let [l (peek code)] (when (= :string (:tag l)) l)))
+                           doc (or sig-doc (when-not (:sig? ctx) (doc-at ht code)))
+                           names (set (concat (when-not (:sig? ctx) (filter bare? (names-at head code)))
+                                              (when (:sig? ctx) (filter bare? [(first code)]))))
+                           proto? (protocol-definers ht)
+                           ;; a name inside metadata: ^:private x
+                           in-meta (fn walk-meta [m]
+                                     (if (#{:meta :meta*} (:tag m))
+                                       (assoc m :children (vec (concat (map #(walk base %) (butlast (:children m)))
+                                                                       [(walk-meta (last (:children m)))])))
+                                       (walk (assoc base :names names) m)))]
+                       (assoc n :children
+                              (mapv (fn [c]
+                                      (cond
+                                        (identical? c doc) (walk (assoc base :doc? true) c)
+                                        (and (#{:meta :meta*} (:tag c)) (some names (tree-seq :children :children c))) (in-meta c)
+                                        (contains? names c) (walk (assoc base :names names :declare? (declarers ht)) c)
+                                        (and proto? (= :list (:tag c))) (walk (assoc base :sig? true) c)
+                                        (and impl? (= :list (:tag c))) (walk (assoc base :impl? true) c)
+                                        :else (walk base c)))
+                                    kids)))
+                     (assoc n :children (mapv #(walk base %) kids))))
+                 :else n))]
+    (mapv #(walk {} %) items)))
+
+;; ---------------------------------------------------------------------------
+;; Links in docstrings and comments
+
+(defn- target-node
+  "An internal reference node to `target`, as `shape/node` takes it."
+  [tag target spelling]
+  (cond-> {:tag tag :role :reference :spelling spelling}
+    (:var target) (assoc :target-var (:var target))
+    (:name target) (assoc :ref-name (:name target))))
+
+
+(def ^:private link-pattern #"\[\[([^\[\]\s]+)\]\]")
+
+(defn- link
+  "What the text of a [[link]] names, as the importer reads links: a var
+  through an alias or a namespace's name, or bare as the namespace sees
+  it; else a namespace by its name. Nil when it names nothing known: it
+  stays text."
+  [cx text]
+  (let [i (str/index-of text "/")
+        [q nm] (if (and i (pos? i) (< i (dec (count text)))) [(subs text 0 i) (subs text (inc i))] [nil text])
+        found (fn [spelling t] (when t (target-node :link t spelling)))]
+    (if q
+      (if-let [a (get (:aliases cx) q)]
+        (found :alias (known cx (ns-name-of cx a) nm))
+        (found :qualified (known cx q nm)))
+      (or (when-let [[sp t] (plain cx nm)]
+            (when (or (:var t) (contains? @graph/default-externals (:name t))) (found sp t)))
+          (when-let [id (get (:ns-ids cx) text)]
+            {:tag :link :role :reference :target-ns id :spelling :qualified})))))
+
+(defn- segments [cx text]
+  (let [m (re-matcher link-pattern text)
+        out (loop [start 0 out []]
+              (if (.find m)
+                (recur (.end m) (cond-> out
+                                  (< start (.start m)) (conj [:text (subs text start (.start m))])
+                                  true (conj [:link (.group m 1)])))
+                (cond-> out (< start (count text)) (conj [:text (subs text start)]))))]
+    (reduce (fn [acc [kind s]]
+              (if-let [l (and (= :link kind) (link cx s))]
+                (conj acc l)
+                (let [t (if (= :link kind) (str "[[" s "]]") s)]
+                  (if (= :text (:tag (peek acc)))
+                    (conj (pop acc) (update (peek acc) :value str t))
+                    (conj acc {:tag :text :value t})))))
+            []
+            out)))
+
+;; ---------------------------------------------------------------------------
+;; Reading
+
+(defn- name-node [cx nm]
+  (if-let [v (var-at cx (:ns cx) nm)]
+    {:tag :symbol :role :definition :target-var (:id v)}
+    {:tag :symbol :role :definition :new nm}))
+
+(defn- read-tagged [cx n]
+  (let [[_ x] (:children n)
+        t (tag-of n)]
+    (when-not (= :symbol (:tag x)) (refuse (str "#" t " takes a symbol")))
+    (case t
+      "clj/sym" (dissoc x ::decision)
+      "clj/def" (if (:ns x) (refuse (str "#clj/def takes a bare name: " (:value x))) (name-node cx (:name x)))
+      "clj/ns" (let [nm (:value x)]
+                 (if-let [[kind id] (when-not (:ns x) (qualifier cx nm))]
+                   (if (= :library kind)
+                     {:tag :symbol :role :reference :ns-name nm :spelling :qualified}
+                     {:tag :symbol :role :reference :target-ns id :spelling (if (= :alias kind) :alias :qualified)})
+                   (refuse (str "#clj/ns names a namespace: " nm)))))))
+
+(defn- alias-ref
+  "`::alias/k` and `#::alias{}`: the reader resolves them, through an alias."
+  [cx {:keys [tag ns name auto-resolved?] :as n}]
+  (if-let [t (and auto-resolved? ns (get (:aliases cx) ns))]
+    (cond-> {:tag tag :role :reference :target-ns t :spelling :alias}
+      (= :keyword tag) (assoc :name name))
+    n))
+
+(defn- internal
+  "Annotated node `n` as an internal node: references and names as edges."
+  [cx problems n]
+  (let [d (::decision n)]
+    (cond
+      (tag-of n) (read-tagged cx n)
+      d (case (:kind d)
+          :ref (target-node :symbol (:target d) (:spelling d))
+          :name (name-node cx (:name n))
+          :literal (dissoc n ::decision)
+          :missing (do (vswap! problems update :missing (fnil conj []) (:name d)) n))
+      (::doc? n) (let [v (:value n)] {:tag :doc :children (segments cx (subs v 1 (dec (count v))))})
+      (#{:keyword :map-qualifier} (:tag n)) (alias-ref cx n)
+      (= :comment (:tag n)) (let [segs (segments cx (:value n))]
+                              (if (some #(= :link (:tag %)) segs)
+                                (cond-> {:tag :comment :children segs} (:trailing? n) (assoc :trailing? true))
+                                n))
+      (:children n) (assoc n :children (mapv #(internal cx problems %) (:children n)))
+      :else n)))
+
+(defn- check [problems]
+  (when-let [missing (seq (:missing @problems))]
+    (refuse (str "No var " (str/join ", " (distinct missing))))))
+
+(defn read-items
+  "The internal nodes of `text`, Clojure source in qualified form (see the
+  namespace's doc), read in namespace `ns-id` of graph `g`. A reference
+  to a var the graph lacks names it, `:ref-name`; a definition of one,
+  `:new`. Throws, as a refused write, on a reference to a project's var
+  that is not there, or unreadable text."
+  [g ns-id text]
+  (let [cx (context g ns-id)
+        nodes (try (syntax/parse text)
+                   (catch Exception e (refuse (str "Not readable as Clojure: " (ex-message e)))))
+        problems (volatile! {})
+        items (mapv #(internal cx problems %) (annotate cx nodes))]
+    (check problems)
+    items))
+
+(defn read-unit
+  "Text `text` as the API's parts of a unit in namespace `ns-id` of graph
+  `g`: {:before :form :after}, API nodes. The form is its first code item,
+  the comments above it come before. Throws as `read-items` does, and when
+  there is no form."
+  [g ns-id text]
+  (let [items (read-items g ns-id text)
+        i (first (keep-indexed (fn [i n] (when (not= :comment (:tag n)) i)) items))]
+    (when-not i (refuse "The code holds no form"))
+    {:before (vec (keep shape/node (subvec items 0 i)))
+     :form (shape/node (nth items i))
+     :after (vec (keep shape/node (subvec items (inc i))))}))
+
+;; ---------------------------------------------------------------------------
+;; Printing
+
+(defn- tagged [t x] {:tag :reader-macro :children [{:tag :symbol :value t :ns "clj" :name (subs t 4)} x]})
+
+(defn- sym [value] (let [i (str/index-of value "/")]
+                     (if (and i (pos? i) (< i (dec (count value))))
+                       {:tag :symbol :value value :ns (subs value 0 i) :name (subs value (inc i))}
+                       {:tag :symbol :value value :name value})))
+
+(defn- alias-of [cx target] (some #(when (and (= target (:target %)) (:alias %)) (:alias %)) (:edges cx)))
+
+(defn- var-text [cx {:keys [target-var spelling]}]
+  (let [v (get-in cx [:g :vars target-var])
+        a (when (= :alias spelling) (alias-of cx (:ns v)))]
+    (str (or a (ns-name-of cx (:ns v))) "/" (:name v))))
+
+(defn- link-text
+  "A link as it was written: through an alias, qualified, or bare."
+  [cx {:keys [target-var target-ns spelling] :as l}]
+  (cond
+    (nil? target-var) (ns-name-of cx target-ns)
+    (#{:alias :qualified} spelling) (var-text cx l)
+    :else (get-in cx [:g :vars target-var :name])))
+
+(defn- segments-text [cx segs]
+  (apply str (map #(if (= :link (:tag %)) (str "[[" (link-text cx %) "]]") (:value %)) segs)))
+
+(defn- plain-node
+  "Internal node `n` as text would parse it, each reference spelled as it
+  was written; what each symbol was is kept as ::was (:ref, :name,
+  :literal), and a reference's var as ::var."
+  [cx n]
+  (let [{:keys [tag role children]} n]
+    (cond
+      (= :doc tag) {:tag :string :value (str "\"" (segments-text cx children) "\"")}
+      (and (= :comment tag) children) (cond-> {:tag :comment :value (segments-text cx children)}
+                                        (:trailing? n) (assoc :trailing? true))
+      (and (= :reference role) (= :symbol tag))
+      (if-let [v (:target-var n)]
+        (assoc (sym (if (#{:alias :qualified} (:spelling n)) (var-text cx n) (get-in cx [:g :vars v :name])))
+               ::was :ref ::var v)
+        (tagged "clj/ns" (sym (ns-name-of cx (:target-ns n)))))
+      (= :reference role) (let [a (alias-of cx (:target-ns n))
+                                prefix (if a (str "::" a) (str ":" (ns-name-of cx (:target-ns n))))]
+                            (if (= :keyword tag)
+                              (cond-> {:tag :keyword :value (str prefix "/" (:name n)) :name (:name n)
+                                       :ns (or a (ns-name-of cx (:target-ns n)))}
+                                a (assoc :auto-resolved? true))
+                              (cond-> {:tag :map-qualifier :value prefix :ns (or a (ns-name-of cx (:target-ns n)))}
+                                a (assoc :auto-resolved? true))))
+      (= :definition role) (assoc (sym (get-in cx [:g :vars (:target-var n) :name])) ::was :name)
+      (= :symbol tag) (assoc (select-keys n [:tag :value :ns :name]) ::was :literal)
+      children (assoc (select-keys n [:tag :trailing?]) :children (mapv #(plain-node cx %) children))
+      :else (select-keys n [:tag :value :ns :name :auto-resolved? :trailing?]))))
+
+(defn- fix
+  "Annotated plain node `n` with what would not read back as it was made
+  so: a symbol tagged #clj/sym, a name #clj/def, a reference written bare
+  that would not name its var there written qualified. Sets `changed` when
+  it changed anything."
+  [cx changed n]
+  (let [d (::decision n)
+        made (fn [x] (vreset! changed true) x)
+        clean #(dissoc % ::decision ::was ::var)]
+    (cond
+      d (case (::was n)
+          :literal (if (= :literal (:kind d)) (dissoc n ::decision) (made (tagged "clj/sym" (clean n))))
+          :name (if (= :name (:kind d)) (dissoc n ::decision) (made (tagged "clj/def" (clean n))))
+          :ref (cond
+                 (and (= :ref (:kind d)) (= (full-name cx (:target d)) (full-name cx {:var (::var n)})))
+                 (dissoc n ::decision)
+                 (:ns n) (dissoc n ::decision)
+                 :else (made (assoc (sym (full-name cx {:var (::var n)})) ::was :ref ::var (::var n))))
+          (dissoc n ::decision))
+      (:children n) (assoc (dissoc n ::doc?) :children (mapv #(fix cx changed %) (:children n)))
+      :else (dissoc n ::doc?))))
+
+(defn- printable
+  "Plain items fixed until they read back as they were: each fix only
+  takes bare symbols away, so it ends."
+  [cx items]
+  (loop [items items]
+    (let [changed (volatile! false)
+          fixed (mapv #(fix cx changed %) (annotate cx items))]
+      (if @changed (recur fixed) fixed))))
+
+(defn- strip [n]
+  (cond-> (dissoc n ::was ::var ::decision ::doc?)
+    (:children n) (update :children #(mapv strip %))))
+
+(defn- compact
+  "Items printed compactly, each on its line, a trailing comment on the
+  line of the item it follows."
+  [items]
+  (let [sb (StringBuilder.)]
+    (doseq [[prev {:keys [tag trailing?] :as item}] (map vector (cons nil items) items)]
+      (when prev (.append sb (if (and (= :comment tag) trailing?) " " "\n")))
+      (.append sb (syntax/node->str item)))
+    (str sb)))
+
+(defn unit-text
+  "Unit `u` of graph `g` as text, read back by `read-unit`, laid out (compact where
+  the layout fails)."
+  [g u]
+  (let [ns-id (get-in g [:files (:file u) :ns])
+        cx (context g ns-id)
+        items (mapv strip (printable cx (mapv #(plain-node cx %) (:items u))))]
+    (try (str/trimr (view/render-units [{:items items}] nil view/default-options))
+         (catch Exception _ (compact items)))))

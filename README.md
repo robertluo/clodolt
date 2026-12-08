@@ -39,4 +39,4 @@ devenv test         # run the test suite (or `clojure -X:test`)
 lint                # clj-kondo over src and test
 ```
 
-Connection settings come from the `DOLT_*` env vars set in `devenv.nix` and are read by `clodolt.db`.
+Connection settings come from the `DOLT_*` env vars set in `devenv.nix` and are read by `robertluo.clodolt.db`.

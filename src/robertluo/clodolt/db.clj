@@ -1,4 +1,4 @@
-(ns clodolt.db
+(ns robertluo.clodolt.db
   "Connection to the Dolt sql-server started by `devenv up`."
   (:require [next.jdbc :as jdbc]))
 

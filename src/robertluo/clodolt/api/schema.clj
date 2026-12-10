@@ -106,7 +106,8 @@
                         [:project/description :string]
                         [:project/created inst?]
                         [:project/database :string]
-                        [:project/deleted? :boolean])
+                        [:project/deleted? :boolean]
+                        (opt :project/directory :string))
    ::grant (closed [:grant/user :string] [:grant/role role])
    ::change (closed [:change/id change-id]
                     [:change/parents [:vector change-id]]

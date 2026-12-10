@@ -19,6 +19,7 @@
             [robertluo.clodolt.api.schema :as schema]
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.api.views :as views]
+            [robertluo.clodolt.db :as db]
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.registry :as registry]
@@ -698,8 +699,10 @@
                 :grants (write-grants reg name user)})))
 
 (defn- registered-entity [{:keys [name db description created deleted?]}]
-  {:project/name name :project/description description :project/created created
-   :project/database db :project/deleted? deleted?})
+  (let [{:keys [directory]} (ops/settings (db/datasource db))]
+    (cond-> {:project/name name :project/description description :project/created created
+             :project/database db :project/deleted? deleted?}
+      directory (assoc :project/directory directory))))
 
 (defn- write-registry
   "Create a project, describe or restore one, purge a deleted one."

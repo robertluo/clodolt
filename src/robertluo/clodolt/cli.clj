@@ -2,6 +2,7 @@
   "The clodolt command: a thin layer over the API, `robertluo.clodolt`."
   (:require [clojure.string :as str]
             [robertluo.clodolt :as clodolt]
+            [robertluo.clodolt.api :as api]
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.registry :as registry]
             [robertluo.clodolt.working-copy :as working-copy]
@@ -19,6 +20,12 @@
   sync <dir> [--expand]
                        write the view's edits into its change (a new change on
                        top when it is immutable), through the API it came from
+  link <dir> <rev> [--server <url> --project <p>]
+                       make a directory the project lives in (a Git clone)
+                       a view of a change whose files it holds; its own
+                       layout is kept
+  checkout <rev> <dir> bring a linked view to another change: write only
+                       what that change makes differ (sync its edits first)
   log                  the changes, newest first
   new <rev> [<rev>] [-m <msg>]
                        a new change on top of one revision, or a merge of two
@@ -37,9 +44,10 @@
                        serve the API (/api), live editing
                        (/live/<project>/<change>) and the web client (/,
                        built with web-build) on 127.0.0.1 (8080), every
-                       request from the user (you, with git's user.email);
-                       this database becomes a project, the user its admin,
-                       and the server's admin when it has none
+                       request from the user (you, with git's user.email),
+                       the server's admin when it has none; with
+                       DOLT_DATABASE set, that database becomes a project, the
+                       user its admin
 
   A revision is a branch, a change id or a commit hash, or a prefix of one.
   Changes reached from main are immutable.")
@@ -146,6 +154,24 @@
       [0 (sync-text (if-let [url (:server (working-copy/read-state a))]
                       (working-copy/sync! (working-copy/remote url) a {:expand? expand?})
                       (clodolt/sync! repo a {:expand? expand?})))]
+      (and (= "link" cmd) b server (not project)) [2 (str "--server needs --project\n\n" usage)]
+      (and (= "link" cmd) b)
+      (let [pull (if server (working-copy/remote server) (api/local repo))
+            project (or project (:db repo))
+            {:keys [change branch]} (working-copy/resolve-rev pull project b)
+            {:keys [change]} (working-copy/link! pull (cond-> {:project project :change (:change/id change) :dir a
+                                                               :branch branch}
+                                                         server (assoc :server server)))]
+        [0 (str a " is a view of change " (short-change change))])
+      (and (= "checkout" cmd) b)
+      (let [{:keys [project]} (working-copy/read-state b)
+            url (:server (working-copy/read-state b))
+            pull (if url (working-copy/remote url) (api/local repo))
+            {:keys [change]} (working-copy/resolve-rev pull project a)
+            {:keys [written]} (working-copy/update! pull b (:change/id change))]
+        [0 (str/join "\n" (cons (str b " is a view of change " (short-change (:change/id change))
+                                      ", " (count written) " files written")
+                                 (for [p written] (str "  " p))))])
       (and (= "log" cmd) (nil? a)) [0 (log-text repo)]
       (and (= "new" cmd) a)
       (let [{:keys [conflicts] :as r} (clodolt/new! repo (remove nil? [a b]) {:description message})]
@@ -176,12 +202,13 @@
             user (or user (System/getProperty "user.name"))
             email (or email (git-email) (str user "@localhost"))
             reg (registry/open)
-            project (or (some #(when (= (:db repo) (:db %)) %) (registry/projects reg))
-                        (registry/create! reg {:name (:db repo) :admin user} user))
+            project (when (System/getenv "DOLT_DATABASE")
+                      (or (some #(when (= (:db repo) (:db %)) %) (registry/projects reg))
+                          (registry/create! reg {:name (:db repo) :admin user} user)))
             _ (when (empty? (registry/server-admins reg)) (registry/add-server-admin! reg user))
             server (start! reg {:port (or port 8080) :user {:user/name user :user/email email}})]
         (println (str "Serving the API at http://127.0.0.1:" (port-of server) "/api as " user " <" email ">"
-                      ", project " (:name project) " among them; Ctrl-C stops"))
+                      (when project (str ", project " (:name project) " among them")) "; Ctrl-C stops"))
         ((requiring-resolve 'robertluo.clodolt.server/join) server)
         [0 "Stopped"])
       :else [2 usage])))

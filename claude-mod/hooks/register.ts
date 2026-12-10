@@ -16,6 +16,7 @@ import {
   fileDiffs,
   folder,
   found,
+  isClojureFolder,
   holdsWork,
   makeChange,
   MAX_ANSWER,
@@ -34,7 +35,9 @@ import {
   vcsMode,
 } from './client'
 import type { $, Answer } from './client'
+import { exportChange, init, link, syncFolder } from './clone'
 import { asMap, asString, ednString, readEdn } from './edn'
+import { configureManage, managesServers, startServers, stopServers } from './manage'
 import { openPane, refresh, registerPane, startPane } from './pane'
 
 // The same values as client.ts's: each file that reads or writes one
@@ -45,6 +48,29 @@ const agentChanges = atom({ plugin: 'clodolt', key: 'agents' } as const, {}, { s
 async function command($: $, args: string): Promise<{ text: string; context?: string[] }> {
   const verb = args.trim().split(/\s+/)[0] ?? ''
   const arg = args.trim().slice(verb.length).trim()
+  // what needs no project, or makes one
+  switch (verb) {
+    case 'start': {
+      const s = await startServers($)
+      await refind($)
+      if (found.kind === 'project') await current($)
+      await showStatus($)
+      return { text: 'why' in s ? s.why : `CloDolt answers at ${server}` }
+    }
+    case 'stop': {
+      const text = await stopServers($)
+      await refind($)
+      await showStatus($)
+      return { text }
+    }
+    case 'init': {
+      $.ui.status('clodolt · importing…')
+      const r = await init($, arg)
+      if (found.kind === 'project') await current($)
+      await showStatus($)
+      return { text: r.text, ...(r.context ? { context: r.context } : {}) }
+    }
+  }
   if (found.kind === 'down') await refind($)
   if (found.kind !== 'project') return { text: noProject() }
   const project = found.name
@@ -118,31 +144,66 @@ async function command($: $, args: string): Promise<{ text: string; context?: st
           .join('\n\n'),
       }
     }
-    default:
+    case 'link': {
+      const r = await link($)
+      return { text: r.text }
+    }
+    case 'export': {
+      const r = await exportChange($)
       return {
-        text: 'Usage: /clodolt [status | use <change or branch> | new [description] | describe <text> | undo | diff [base] | pane]',
+        text: r.text,
+        ...(r.ok ? { context: ['The CloDolt change was written into the folder: git sees it now.'] } : {}),
       }
+    }
+    case 'sync': {
+      const r = await syncFolder($)
+      return {
+        text: r.text,
+        ...(r.ok ? { context: ['What was done in the folder is now in the CloDolt change: read again what you rely on.'] } : {}),
+      }
+    }
+    default:
+      return { text: `Usage: /clodolt ${USAGE}` }
   }
 }
 
 /** How long one request waits for a test run, within a fetch's ten minutes. */
 const TEST_WAIT = 480_000
 
+const USAGE =
+  '[status | init [name] | export | sync | link | use <change or branch> | new [description] | describe <text> | undo | diff [base] | pane | start | stop]'
+
+/** The files the graph holds: Clojure's. */
+const GRAPH_FILE = /\.(clj|cljc|cljs|edn)$/
+
 export const register: Register = (on, options) => {
   configure(options)
+  configureManage(options, server)
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     setFolder(e.cwd)
     await refind($)
-    if (found.kind === 'project') await current($)
-    await showStatus($)
+    if (found.kind === 'down' && managesServers() && (await isClojureFolder($, e.cwd))) {
+      // the servers start in the background: the session does not wait
+      $.ui.status('clodolt · starting…')
+      void (async () => {
+        await startServers($)
+        const now = await refind($)
+        if (now.kind === 'project') await current($)
+        await showStatus($)
+        await refresh($).catch(() => undefined)
+      })().catch(() => undefined)
+    } else {
+      if (found.kind === 'project') await current($)
+      await showStatus($)
+    }
     await startPane($)
 
     await $.command.register({
       name: 'clodolt',
-      description: 'The CloDolt change this session works in: status, use, new, describe, undo, diff, pane',
-      argumentHint: '[status | use <change> | new [description] | describe <text> | undo | diff [base] | pane]',
+      description: 'CloDolt: import this folder, export to it, sync from it, the change this session works in, the servers',
+      argumentHint: USAGE,
     })
     await $.tool.register({
       name: 'schema',
@@ -172,6 +233,24 @@ export const register: Register = (on, options) => {
       },
       isDeferred: false,
       isReadOnly: true,
+    })
+    await $.tool.register({
+      name: 'export',
+      title: 'CloDolt export',
+      description:
+        "Writes your change into this folder, a Git clone linked to the project: only the files it made differ. " +
+        'Then git sees the change, to commit and push as the person asks. Refused while the folder holds edits not synced.',
+      inputSchema: { type: 'object', properties: {} },
+      isDeferred: false,
+    })
+    await $.tool.register({
+      name: 'sync',
+      title: 'CloDolt sync',
+      description:
+        'Reads what was done in this folder (a git pull, an edit of a file that is no Clojure code) into the change ' +
+        'the folder is a view of, renames inferred, as one operation.',
+      inputSchema: { type: 'object', properties: {} },
+      isDeferred: false,
     })
     await $.tool.register({
       name: 'test',
@@ -246,6 +325,27 @@ export const register: Register = (on, options) => {
     return cut(await send($, p, input.pattern))
   }).catch(() => ({ deny: 'The clodolt mod failed answering this call' }))
 
+  on('tool.run', { tool: 'mcp__clodolt__export' }, async $ => {
+    const r = await exportChange($)
+    return r.ok ? { result: r.text } : { deny: r.text }
+  }).catch(() => ({ deny: 'The clodolt mod failed answering this call' }))
+
+  on('tool.run', { tool: 'mcp__clodolt__sync' }, async $ => {
+    const r = await syncFolder($)
+    void refresh($).catch(() => undefined)
+    return r.ok ? { result: r.text } : { deny: r.text }
+  }).catch(() => ({ deny: 'The clodolt mod failed answering this call' }))
+
+  // the code of a linked folder is CloDolt's: written there by export alone
+  on('tool.call', { tool: 'Edit' }, ($, e, next) => {
+    const deny = guarded(e.file_path)
+    return deny ? { deny } : next(e)
+  }).catch(($, e, next) => (next.called ? next(e) : { deny: 'The clodolt guard failed' }))
+  on('tool.call', { tool: 'Write' }, ($, e, next) => {
+    const deny = guarded(e.file_path)
+    return deny ? { deny } : next(e)
+  }).catch(($, e, next) => (next.called ? next(e) : { deny: 'The clodolt guard failed' }))
+
   on('tool.run', { tool: 'mcp__clodolt__test' }, async ($, e) => {
     const input = e as unknown as { change?: unknown; namespaces?: unknown; project?: unknown }
     const p = projectFor(input.project)
@@ -296,7 +396,8 @@ export const register: Register = (on, options) => {
   on('vcs.isolate', async ($, e, next): Promise<VcsIsolateResult> => {
     if (e.for !== 'agent') return next(e)
     const copy = await $.vcs.detect({ path: e.from })
-    if (copy?.vcs !== 'clodolt' || found.kind !== 'project') return next(e)
+    const isLinkedHere = found.kind === 'project' && found.isLinked && e.from === folder
+    if ((copy?.vcs !== 'clodolt' && !isLinkedHere) || found.kind !== 'project') return next(e)
     const all = await read($, agentChanges)
     const had = all[e.name]
     if (had && had.project === found.name) return { path: e.from, vcs: 'clodolt', branch: short(had.id), revision: had.id }
@@ -387,6 +488,12 @@ export const register: Register = (on, options) => {
   })
 }
 
+/** Why an edit of file `path` is refused: it is code of the linked folder's project. */
+function guarded(path: string): string | null {
+  if (found.kind !== 'project' || !found.isLinked || !path.startsWith(`${folder}/`) || !GRAPH_FILE.test(path)) return null
+  return `${path} is code of CloDolt project ${found.name}: change it with the clodolt write tool, then export writes it here.`
+}
+
 /** An answer cut to what the model reads at most. */
 function cut(a: Answer): Answer {
   if ('deny' in a || a.result.length <= MAX_ANSWER) return a
@@ -403,6 +510,12 @@ function guide(c: SessionChange | null): string {
       : found.kind === 'choose'
         ? `a CloDolt project at ${server}; none is chosen: pass \`project\` (${found.names.join(', ')})`
         : `a CloDolt project at ${server}, which is not answering yet`
+  const clone =
+    found.kind === 'project' && found.isLinked
+      ? `\n\nThis folder (${folder}) is a Git clone linked to the project: its files are a view of a change, its Clojure code CloDolt's. Change the code with \`write\`, never by editing files (an edit of a .clj file here is refused). To deliver, \`export\` writes your change into the folder (only what it made differ); then git add, commit and push as the person asks, as in any repository. After a git pull, or an edit of a file here that is no code, \`sync\` reads it into the change.`
+      : found.kind === 'choose' && found.canImport
+        ? '\n\nThis folder holds a Clojure project that is not in CloDolt yet: the person imports it with /clodolt init.'
+        : ''
   const change = c
     ? `Your change is \`${c.id}\`${c.description ? ` ("${c.description}")` : ''}, on ${baseBranch}: read and write in it, and describe it (\`{:changes {{:change/id "${c.id}"} {:change/description "what and why"}}}\`) once it holds work. The person switches it with /clodolt.`
     : 'Work in a change of your own: `{:changes {nil {:change/parents [base-change-id] :change/description "what and why"}}}` makes one and answers it.'
@@ -410,7 +523,7 @@ function guide(c: SessionChange | null): string {
 
 This session works on the code of ${where}: a Clojure code graph in Dolt, where every reference is an edge to what it names and work is done in changes (as in jj), each write an operation that can be undone. Read and change the code with the clodolt tools \`pull\` and \`write\`, never by editing files: files are only exported from the graph.
 
-${change}
+${change}${clone}
 
 The API is one data tree, read with lasagna patterns, EDN, written inside the project. \`?x\` binds what is there; a map whose key is a query looks an entity up in a collection. The answer is the bindings, EDN.
 

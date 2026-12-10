@@ -14,8 +14,18 @@ type On = Parameters<TestBody>[1]
 function serve(
   on: On,
   sent: string[],
-  { refuse = '', work = (): boolean => true, runs = [] as string[], files = [] as string[], ran = [] as string[] } = {},
+  {
+    refuse = '',
+    work = (): boolean => true,
+    runs = [] as string[],
+    files = [] as string[],
+    ran = [] as string[],
+    git = false,
+  } = {},
 ) {
+  // a project the registry is asked to make is there from then on
+  const made: string[] = []
+  const projects = () => ['t', ...made].map(n => `[:${n} [:map {:closed true} [:project {} :any]]]`).join(' ')
   on('fs.exists', (_, e) => ({ value: files.includes(e.path) }))
   on('process.run', (_, e) => {
     const script = e.argv.join(' ')
@@ -27,13 +37,27 @@ function serve(
   on('ui.status', () => ({ value: undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
-  on('vcs.detect', () => null)
+  on('vcs.detect', () =>
+    git
+      ? ({ vcs: 'git', root: '/w', mainRoot: '/w', revision: 'f00d', branch: 'main', defaultBranch: 'main', remote: null } as never)
+      : null,
+  )
+  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/me' : undefined }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('http.fetch', (_, e) => {
-    if (e.url.endsWith('/api/_schema')) return { value: { status: 200, ok: true, headers: {}, text: SCHEMA } }
+    if (e.url.endsWith('/api/_schema'))
+      return { value: { status: 200, ok: true, headers: {}, text: SCHEMA.replace(/\[:t \[:map \{:closed true\} \[:project \{\} :any\]\]\]/, projects()) } }
     const body = String(e.init?.body)
-    if (body === '{:pattern {:registry ?rs}}')
-      return { value: { status: 200, ok: true, headers: {}, text: '{rs [{:project/name "t", :project/directory "/w", :project/deleted? false}]}' } }
+    if (body === '{:pattern {:registry ?rs}}') {
+      const dirs = made.map(n => ` {:project/name "${n}", :project/directory "/${n}", :project/deleted? false}`).join('')
+      return { value: { status: 200, ok: true, headers: {}, text: `{rs [{:project/name "t", :project/directory "/w", :project/deleted? false}${dirs}]}` } }
+    }
+    const making = /^\{:pattern \{:registry \{nil \{:project\/name "([a-z0-9_-]+)"\}\}\}\}$/.exec(body)
+    if (making) {
+      sent.push(body)
+      made.push(making[1]!)
+      return { value: { status: 200, ok: true, headers: {}, text: '{}' } }
+    }
     sent.push(body)
     const ok = (text: string) => ({ value: { status: 200, ok: true, headers: {}, text } })
     if (refuse && body.includes(':definitions')) return { value: { status: 422, ok: false, headers: {}, text: refuse } }
@@ -237,4 +261,43 @@ test('in a linked clone, editing code is refused, and export writes the change t
   expect(r.result).toBe('written src/a/u.clj')
   expect(ran.at(-1)).toContain("'clodolt' 'checkout' 'sess1111sess1111' '/w'")
   expect(ran.at(-1)).toContain('devenv shell --')
+})
+
+test('a linked folder is under CloDolt even when it is a Git clone', async ($, on) => {
+  serve(on, [], { files: LINKED, git: true })
+  await start($)
+  expect((await $.vcs.detect({ path: '/w/src' }))?.vcs).toBe('clodolt')
+})
+
+test('a Git clone not linked keeps git', async ($, on) => {
+  serve(on, [], { files: ['/w/deps.edn'], git: true })
+  await start($)
+  expect((await $.vcs.detect({ path: '/w/src' }))?.vcs).toBe('git')
+})
+
+test('/clodolt init in an empty folder, no git in it, starts a new project and links the folder', async ($, on) => {
+  const sent: string[] = []
+  const ran: string[] = []
+  serve(on, sent, { ran })
+  on('prompt.compose', () => ({ sections: [] }))
+  await $.session.start({ cwd: '/n', surface: 'terminal', isInteractive: true })
+  const { sections } = await $.prompt.compose({
+    model: 'm', promptModel: 'm', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [],
+  })
+  expect(sections.find(s => s.id === 'clodolt:guide')?.text).toContain('an empty folder starts a new project')
+
+  const r = await $.command.run({ command: 'clodolt', args: 'init', ...RUN })
+  expect(sent).toContain('{:pattern {:registry {nil {:project/name "n"}}}}')
+  expect(ran.some(c => c.includes("'clodolt' 'import' '/n'"))).toBe(true)
+  expect(ran.at(-1)).toContain("'clodolt' 'link' '/n' 'sess1111sess1111'")
+  expect((r as { text?: string }).text).not.toContain('not one to import')
+})
+
+test('/clodolt init refuses the home folder', async ($, on) => {
+  const sent: string[] = []
+  serve(on, sent)
+  await $.session.start({ cwd: '/home/me', surface: 'terminal', isInteractive: true })
+  const r = await $.command.run({ command: 'clodolt', args: 'init', ...RUN })
+  expect((r as { text?: string }).text).toContain('not one to import')
+  expect(sent.some(b => b.includes(':registry {nil'))).toBe(false)
 })

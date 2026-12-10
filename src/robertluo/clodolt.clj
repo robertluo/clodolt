@@ -109,7 +109,8 @@
 
 (defn import!
   "Reads the project at directory `root` onto `:branch` (main by default),
-  which must hold no graph yet, as one change. With `:expand? true`, unknown
+  which must hold no graph yet, as one change. A directory with no Clojure
+  in it, an empty one say, starts a project with nothing in it yet. With `:expand? true`, unknown
   macros are expanded, running the project's code. Records `root` as the
   project's directory (`ops/settings`). Answers {:change :commit :files
   :assets :units :nodes :expansion-errors}."
@@ -123,7 +124,6 @@
                              _ (when (jdbc/execute-one! ds ["SELECT 1 FROM files LIMIT 1"])
                                  (throw (ex-info "The branch already holds a graph; import needs an empty one" {})))
                              {srcs :sources :keys [assets]} (project/read-project root)
-                             _ (when (empty? srcs) (throw (ex-info "No Clojure sources found" {:root (str root)})))
                              cp (project/classpath root)
                              ex (when expand? (project/expansion root cp srcs))
                              g (assoc (graph/build srcs {:externals (project/externals root cp) :expansion ex}) :assets assets)

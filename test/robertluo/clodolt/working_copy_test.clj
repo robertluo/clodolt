@@ -85,6 +85,34 @@
 
 (def ^:private kept "(defn   keep-me\n  \"Laid out by hand.\"\n   []   2)\n")
 
+(deftest a-new-project
+  (let [reg (setup)
+        root (temp-dir "clodolt-new")
+        _ (db/recreate-database! "clodolt_wc_new")
+        r (clodolt/import! (clodolt/repo {:db "clodolt_wc_new"}) root)
+        _ (registry/create! reg {:name "n" :database "clodolt_wc_new" :admin "ann"} "root")
+        srv (server/start! reg {:port 0 :identity-of who})
+        url (str "http://127.0.0.1:" (server/port srv) "/api")
+        pull (wc/remote url {:headers {"X-User" "ann"}})
+        in-n (fn [tree] (pull {:projects {:n tree}}))
+        main (:change/id (:change (wc/resolve-rev pull "n" "main")))
+        mine (:change/id ('changes (in-n {:changes {nil {:change/parents [main]}}})))]
+    (try
+      (testing "an empty directory, no git in it, starts an empty project"
+        (is (zero? (:files r)))
+        (is (= mine (:change (wc/link! pull {:project "n" :change mine :dir root :server url}))))
+        (is (not (.exists (io/file root ".git")))))
+      (testing "the code is written in the change, then into the directory"
+        (in-n {:namespaces {nil {:change/id mine :ns/name "hello.core" :ns/file "src/hello/core.clj"}}})
+        (in-n {:definitions {nil {:change/id mine :definition/file "src/hello/core.clj"
+                                  :definition/code "(defn greet [n] (str \"Hello, \" n))"}}})
+        (is (= ["src/hello/core.clj"] (:written (wc/update! pull root mine))))
+        (is (str/includes? (slurp (io/file root "src/hello/core.clj")) "(defn greet")))
+      (testing "and delivered by moving main to it"
+        (in-n {:branches {{:branch/name "main"} {:branch/change mine}}})
+        (is (= mine (:change/id (:change (wc/resolve-rev pull "n" "main"))))))
+      (finally (server/stop! srv)))))
+
 (deftest a-linked-clone
   (let [reg (setup)
         root (temp-dir "clodolt-clone")

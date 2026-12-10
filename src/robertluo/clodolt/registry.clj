@@ -133,8 +133,11 @@
 (defn- database-exists? [reg db]
   (seq (jdbc/execute! (:server reg) ["SELECT 1 FROM information_schema.schemata WHERE schema_name = ?" db])))
 
-(defn- holds-graph? [db]
-  (try (some? (jdbc/execute-one! (db/datasource db) ["SELECT 1 FROM files LIMIT 1"]))
+(defn- holds-graph?
+  "Whether database `db` has a CloDolt graph's tables: an empty project's
+  graph holds no rows yet."
+  [db]
+  (try (jdbc/execute! (db/datasource db) ["SELECT 1 FROM files, units LIMIT 0"]) true
        (catch java.sql.SQLException _ false)))
 
 (defn- valid-name? [s] (boolean (and (string? s) (re-matches #"[a-z][a-z0-9_-]{0,47}" s))))

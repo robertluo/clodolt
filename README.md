@@ -29,19 +29,24 @@ CloDolt is an application:
 ## Using it from Claude Code
 
 The mod in `claude-mod/` (docs/ai.md) lets Claude Code work on a Clojure
-project through CloDolt. In a clone of the project:
+project in CloDolt, which is its version control. In the project's folder,
+an empty one for a new project:
 
 ```sh
-cd ~/work/my-clojure-repo
+mkdir -p ~/work/hello && cd ~/work/hello
 claude --plugin-dir ~/workspace/clodolt/claude-mod
 ```
 
 then `/clodolt init` once: it starts Dolt and `clodolt serve` (shared,
-detached, data in `~/.clodolt`), imports the folder and links it. Ask for
-changes as usual; the model makes them in CloDolt, `export` writes them
-into the folder for git to commit and push, and `/clodolt sync` brings a
-`git pull` back in. `/clodolt` lists the rest; `/clodolt stop` stops the
-servers. It needs this checkout's devenv (`devenv`, `nix`) on the PATH.
+detached, data in `~/.clodolt`), makes the folder a project and links it.
+Ask for changes as usual: the model makes them in a change of its own,
+runs the tests, and delivers by moving `main` when you agree. `export`
+writes a change into the folder's files when something needs them, and
+`/clodolt sync` reads edits made there back in. Where the folder is also a
+Git clone, that is how its work reaches GitHub: export, then commit and
+push; sync after a `git pull`. `/clodolt` lists the rest; `/clodolt stop`
+stops the servers. It needs this checkout's devenv (`devenv`, `nix`) on
+the PATH.
 
 ## Development
 

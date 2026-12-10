@@ -152,7 +152,7 @@ async function command($: $, args: string): Promise<{ text: string; context?: st
       const r = await exportChange($)
       return {
         text: r.text,
-        ...(r.ok ? { context: ['The CloDolt change was written into the folder: git sees it now.'] } : {}),
+        ...(r.ok ? { context: ['The CloDolt change was written into the files of this folder.'] } : {}),
       }
     }
     case 'sync': {
@@ -184,7 +184,8 @@ export const register: Register = (on, options) => {
     const started = await next(e)
     setFolder(e.cwd)
     await refind($)
-    if (found.kind === 'down' && managesServers() && (await isClojureFolder($, e.cwd))) {
+    const ours = (await isClojureFolder($, e.cwd)) || (await $.fs.exists(`${e.cwd}/.clodolt/working-copy.edn`))
+    if (found.kind === 'down' && managesServers() && ours) {
       // the servers start in the background: the session does not wait
       $.ui.status('clodolt · starting…')
       void (async () => {
@@ -238,8 +239,9 @@ export const register: Register = (on, options) => {
       name: 'export',
       title: 'CloDolt export',
       description:
-        "Writes your change into this folder, a Git clone linked to the project: only the files it made differ. " +
-        'Then git sees the change, to commit and push as the person asks. Refused while the folder holds edits not synced.',
+        "Writes your change into this folder's files, a view of the project: only the files it made differ. For what " +
+        'reads files (a build, an editor, git where the folder is also a Git clone); not needed to keep or deliver the ' +
+        'work, which CloDolt holds. Refused while the folder holds edits not synced.',
       inputSchema: { type: 'object', properties: {} },
       isDeferred: false,
     })
@@ -247,7 +249,7 @@ export const register: Register = (on, options) => {
       name: 'sync',
       title: 'CloDolt sync',
       description:
-        'Reads what was done in this folder (a git pull, an edit of a file that is no Clojure code) into the change ' +
+        'Reads what was done in this folder (an edit of a file that is no Clojure code, a git pull) into the change ' +
         'the folder is a view of, renames inferred, as one operation.',
       inputSchema: { type: 'object', properties: {} },
       isDeferred: false,
@@ -466,7 +468,9 @@ export const register: Register = (on, options) => {
   on('vcs.detect', async ($, e, next) => {
     const below = await next(e)
     const inside = folder !== '' && (e.path === folder || e.path.startsWith(`${folder}/`))
-    if (!inside || vcsMode === 'never' || (vcsMode === 'outside-git' && below)) return below
+    // a folder linked to a change is CloDolt's, a Git clone or not
+    const linked = found.kind === 'project' && found.isLinked
+    if (!inside || vcsMode === 'never' || (vcsMode === 'outside-git' && below && !linked)) return below
     const c = await current($)
     if (!c) return below
     return {
@@ -512,9 +516,9 @@ function guide(c: SessionChange | null): string {
         : `a CloDolt project at ${server}, which is not answering yet`
   const clone =
     found.kind === 'project' && found.isLinked
-      ? `\n\nThis folder (${folder}) is a Git clone linked to the project: its files are a view of a change, its Clojure code CloDolt's. Change the code with \`write\`, never by editing files (an edit of a .clj file here is refused). To deliver, \`export\` writes your change into the folder (only what it made differ); then git add, commit and push as the person asks, as in any repository. After a git pull, or an edit of a file here that is no code, \`sync\` reads it into the change.`
+      ? `\n\nThis folder (${folder}) is linked to the project: its files are a view of a change, its Clojure code CloDolt's. Change the code with \`write\`, never by editing files (an edit of a .clj file here is refused). \`export\` writes your change into the folder's files (only what it made differ) when something needs them: a build, an editor, or git, if the folder is also a Git clone and the person asks to commit or push there. An edit of a file here that is no code, or a git pull, \`sync\` reads into the change.`
       : found.kind === 'choose' && found.canImport
-        ? '\n\nThis folder holds a Clojure project that is not in CloDolt yet: the person imports it with /clodolt init.'
+        ? '\n\nThis folder is not in CloDolt yet: the person imports it with /clodolt init (an empty folder starts a new project).'
         : ''
   const change = c
     ? `Your change is \`${c.id}\`${c.description ? ` ("${c.description}")` : ''}, on ${baseBranch}: read and write in it, and describe it (\`{:changes {{:change/id "${c.id}"} {:change/description "what and why"}}}\`) once it holds work. The person switches it with /clodolt.`
@@ -532,6 +536,7 @@ The API is one data tree, read with lasagna patterns, EDN, written inside the pr
 - Code is Clojure text: \`:definition/code\` is a definition with the comments before it and the forms after it, as its namespace writes it, and is written back the same way. Symbols mean what Clojure resolves them to in the namespace (aliases, refers, clojure.core, its own vars); a symbol bound by a let or a parameter is a local. \`#clj/sym x\` keeps a symbol that would otherwise name a var.
 - Writes are \`{collection {query value}}\`: query nil creates, value nil deletes. \`{:definitions {nil {:change/id c :definition/file "src/a/util.clj" :definition/code "(defn twice [x] (* 2 x))"}}}\`; \`{:definitions {{:change/id c :definition/id d} {:definition/code "…"}}}\`; a rename is \`{:vars {{:change/id c :var/id v} {:var/name "new-name"}}}\`, which every use follows; \`{:namespaces {nil {:change/id c :ns/name "a.b" :ns/file "src/a/b.clj"}}}\`.
 - Each write amends the change as one operation; \`{:operations {nil {:op/kind :undo}}}\` undoes the project's last. A change on a protected branch (main) is immutable.
+- CloDolt is the version control: a change is the unit of work, described as a commit message is. Work is delivered by moving main to it, \`{:branches {{:branch/name "main"} {:branch/change c}}}\` (main moves only forward, to a change after it), once the person agrees; a new change on top (\`{:changes {nil {:change/parents [c]}}}\`) starts the next piece of work.
 - \`test\` runs a change's tests (yours by default; \`namespaces\` to run fewer) and answers the failures with the lines of the printed files; run them after a change of behaviour, before you call it done.
 - A refused write says what to fix. \`schema\` answers every collection, attribute and write.`
 }

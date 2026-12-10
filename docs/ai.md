@@ -185,50 +185,65 @@ exact:
   or undoes leaves the model a note. Sending a change back to its agent is
   left for later.
 
-### Working in a Git clone
+### Working in a folder
 
-Built after the six steps, so a person works on a project of their own
-from GitHub with nothing to set up but the mod. Claude Code runs in the
-clone itself; Git stays its version control (the mod does not claim the
-folder), and CloDolt is where its code is changed.
+Built after the six steps, so a person works on a project of their own,
+new or brought in, with nothing to set up but the mod. Claude Code runs in
+the project's folder, and CloDolt is its version control: the work is
+done in changes, kept and undone as operations, and delivered by moving
+`main`. The folder is a view of a change, for what reads files. Git is
+not needed; where the folder is also a Git clone, git is one more thing
+that reads the files: what is exported can be committed and pushed, and
+a `git pull` synced in.
 
 - **Servers.** The mod starts what is not running, detached, and shares it
   between sessions: a Dolt server (port 3317, data in `~/.clodolt/dolt`)
   and `clodolt serve` (8180; the API, `/sync`, the web client), both
   through devenv in the CloDolt checkout (userConfig `home`, the folder
   above the mod by default), with no project of its own (`serve` makes
-  `DOLT_DATABASE` a project only when it is set). In a Clojure folder they
-  start with the session, in the background; `/clodolt start` and `stop`
-  otherwise. Logs in `~/.clodolt/*.log`.
-- **`/clodolt init [name]`** imports the folder: the project made in the
-  registry (named after the folder), the folder read onto its `main` (and
-  recorded as `:project/directory`, which the registry lists, so a later
-  session in the folder finds its project by it), and the folder linked to
-  the session's change.
+  `DOLT_DATABASE` a project only when it is set). In a Clojure folder or a
+  linked one they start with the session, in the background; `/clodolt
+  start` and `stop` otherwise. Logs in `~/.clodolt/*.log`.
+- **`/clodolt init [name]`** makes the folder a project: the project made
+  in the registry (named after the folder), what the folder holds read
+  onto its `main` (an empty folder starts an empty project), the folder
+  recorded as `:project/directory` (the registry lists it, so a later
+  session in the folder finds its project by it), and linked to the
+  session's change. Any folder but `/` and the home folder.
+- **Version control.** A linked folder is CloDolt's for Claude Code
+  (`vcs.detect`), a Git clone or not: `/diff`, worktree isolation and the
+  status line speak of the session's change. The guide tells the model a
+  change is the unit of work, described as a commit is, and delivered by
+  moving `main` to it once the person agrees, a new change on top for the
+  next piece of work.
 - **A linked folder** (`clodolt link`, `working-copy/link!`) is a view of a
   change made of a directory the project lives in: refused unless its
   files say what the change says; `.clodolt/` (its records) kept out of
-  Git through `.git/info/exclude`. What is written into it keeps its own
-  layout (`project/refresh-linked-view!`): a file whose code says what the
-  change says is left as it is; another is printed as CloDolt prints it,
-  but for the top-level forms it held already, which keep their text. A
-  definition added beside a hand-laid-out one leaves that one as it was.
+  Git through `.git/info/exclude` when there is a Git repository. What is
+  written into it keeps its own layout (`project/refresh-linked-view!`): a
+  file whose code says what the change says is left as it is; another is
+  printed as CloDolt prints it, but for the top-level forms it held
+  already, which keep their text.
 - **`export`** (a tool, and `/clodolt export`; `clodolt checkout <rev>
-  <dir>`) writes the session's change into the folder, only the files it
-  made differ, refused while the folder holds edits not synced. Git then
-  sees the change, to commit and push as usual.
+  <dir>`) writes the session's change into the folder's files, only those
+  it made differ, when something needs them (a build, an editor, git);
+  refused while the folder holds edits not synced.
 - **`sync`** (a tool, and `/clodolt sync`; `clodolt sync <dir>`) reads
-  what was done in the folder (a `git pull`, an edit) into the change the
+  what was done in the folder (an edit, a `git pull`) into the change the
   folder is a view of, renames inferred.
 - **Guard.** In a linked folder an `Edit` or `Write` of a Clojure file is
   refused, naming the `write` tool: the code is CloDolt's.
 
-Tried headless on a new Git repo: `/clodolt init` started both servers,
-imported and linked it (22 s, the servers' first start included); a
-session added a function and its test, ran the tests, exported and
-committed, and the commit added the two definitions and touched nothing
-else; a commit made in the clone by hand was synced into the change, the
-clone left as Git had it.
+Tried headless:
+- In an empty folder, no Git in it, `/clodolt init` started both servers
+  and an empty project. A session wrote a `deps.edn`, a namespace and its
+  test, ran the tests (passing), described the change and moved `main` to
+  it, all in CloDolt, writing no file into the folder.
+- In a new Git repo, `/clodolt init` imported and linked it; a session
+  added a function and its test, ran the tests, exported and committed,
+  and the commit added the two definitions and touched nothing else; a
+  commit made in the clone by hand was synced into the change, the clone
+  left as Git had it.
 
 ## 6. Running a change's tests
 

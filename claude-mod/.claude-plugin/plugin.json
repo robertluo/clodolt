@@ -25,7 +25,7 @@
     "vcs": {
       "type": "string",
       "title": "Version control",
-      "description": "Where the session's folder is CloDolt's (for /diff): outside a Git checkout, always, or never",
+      "description": "Where the session's folder is under CloDolt's version control (for /diff, worktrees): a folder linked to a change or outside a Git checkout, always, or never",
       "options": [
         "outside-git",
         "always",

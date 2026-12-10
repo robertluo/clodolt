@@ -20,7 +20,8 @@ export type Found =
   /** `isLinked`: the session's folder is a view of the project, a clone
    * whose files CloDolt reads and writes (`clodolt link`). */
   | { kind: 'project'; name: string; isLinked: boolean }
-  /** `canImport`: the session's folder is a Clojure project no project holds. */
+  /** `canImport`: no project holds the session's folder, which /clodolt
+   * init imports (an empty one starts a new project). */
   | { kind: 'choose'; names: string[]; canImport: boolean }
   | { kind: 'down'; why: string }
 
@@ -85,6 +86,11 @@ export async function isClojureFolder($: $, dir: string): Promise<boolean> {
   return false
 }
 
+/** Whether `dir` may become a project: any folder but the root and home. */
+export async function isImportable($: $, dir: string): Promise<boolean> {
+  return dir !== '' && dir !== '/' && dir !== (await $.env.get('HOME'))
+}
+
 /** Whether the session's folder is a view CloDolt reads and writes. */
 async function isLinked($: $): Promise<boolean> {
   return folder !== '' && (await $.fs.exists(`${folder}/.clodolt/working-copy.edn`))
@@ -99,7 +105,7 @@ export async function find($: $): Promise<Found> {
   if (configured) return { kind: 'project', name: configured, isLinked: await isLinked($) }
   const here = (await directories($)).find(p => folder === p.directory || folder.startsWith(`${p.directory}/`))
   if (here && names.includes(here.name)) return { kind: 'project', name: here.name, isLinked: await isLinked($) }
-  return { kind: 'choose', names, canImport: await isClojureFolder($, folder) }
+  return { kind: 'choose', names, canImport: await isImportable($, folder) }
 }
 
 /** Why there is no project to work in. */

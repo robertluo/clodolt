@@ -1,9 +1,12 @@
-// The session's folder as CloDolt's: a Clojure project imported as a
-// project and linked to it (`/clodolt init`), so that the folder, a Git
-// clone say, is a view of a change. `export` writes the session's change
-// into it (only what the change made differ), for git to commit and push;
-// `sync` reads what was done there (a git pull, an edit) into the change.
-import { current, folder, found, isClojureFolder, refind, server } from './client'
+// The session's folder as CloDolt's: imported as a project (an empty one
+// starts a new project) and linked to it (`/clodolt init`), so that the
+// folder is a view of a change. CloDolt is its version control: work is
+// done in changes and delivered by moving main. `export` writes the
+// session's change into the folder (only what the change made differ), for
+// what reads files: a build, an editor, or git where the folder is also a
+// Git clone; `sync` reads what was done there (an edit, a git pull) into
+// the change.
+import { current, folder, found, isImportable, refind, server } from './client'
 import type { $ } from './client'
 import { ednString } from './edn'
 import { cli, startServers } from './manage'
@@ -34,8 +37,7 @@ async function registry($: $, write: string): Promise<{ ok: boolean; text: strin
 /** Imports the session's folder as project `asked` (its folder's name by
  * default) and links the folder to the session's change. */
 export async function init($: $, asked: string): Promise<Said> {
-  if (!(await isClojureFolder($, folder)))
-    return { ok: false, text: `${folder} holds no Clojure project (deps.edn, project.clj, shadow-cljs.edn or bb.edn)` }
+  if (!(await isImportable($, folder))) return { ok: false, text: `${folder || 'This folder'} is not one to import: start in a project's folder` }
   if (found.kind === 'down') {
     const s = await startServers($)
     if ('why' in s) return { ok: false, text: s.why }
@@ -57,7 +59,8 @@ export async function init($: $, asked: string): Promise<Said> {
       ? {
           context: [
             `This folder is now CloDolt project ${name}, and a view of your change: change the code with the clodolt tools, ` +
-              'not by editing files; `export` writes your change here, `sync` reads edits made here into it.',
+              'not by editing files. CloDolt is its version control; `export` writes your change into the files here, ' +
+              '`sync` reads edits made here into it.',
           ],
         }
       : {}),

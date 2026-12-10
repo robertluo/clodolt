@@ -20,7 +20,9 @@
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.sync :as sync]
             [robertluo.clodolt.syntax :as syntax]
-            [robertluo.clodolt.view :as view])
+            [robertluo.clodolt.view :as view]
+            [rewrite-clj.node :as rn]
+            [rewrite-clj.parser :as rp])
   (:import (java.io File)
            (java.nio.file Files)))
 
@@ -84,15 +86,22 @@
                       (sort (.listFiles dir))))]
       (walk root))))
 
+(def ^:private never-project
+  "What tools leave in a project, never part of it, ignored by git or not: a
+  view's own records, and the Clojure CLI's cache (written by
+  `classpath`, in the very directory it reads)."
+  [".clodolt/" ".cpcache/"])
+
 (defn project-files
   "Paths of the project's files under `root`, sorted. A view's own records
-  (.clodolt/) are not among them. Without git, hidden files are left out, but
-  for those in `keep-hidden` (a view keeps the hidden files of its branch)."
+  (.clodolt/) and the Clojure CLI's cache (.cpcache/) are not among them.
+  Without git, hidden files are left out, but for those in `keep-hidden` (a
+  view keeps the hidden files of its branch)."
   ([root] (project-files root #{}))
   ([root keep-hidden]
   (let [root (io/file root)]
     (->> (or (git-files root) (walked-files root keep-hidden))
-         (remove #(str/starts-with? % ".clodolt/"))
+         (remove (fn [p] (some #(str/starts-with? p %) never-project)))
          (filter #(.isFile (io/file root %)))
          distinct sort vec))))
 
@@ -251,6 +260,66 @@
                      :let [f (io/file dir path)]
                      :when (or (not (.isFile f))
                                (not (java.util.Arrays/equals ^bytes content (Files/readAllBytes (.toPath f)))))]
+                 (do (io/make-parents f) (io/copy ^bytes content f)
+                     (when executable? (.setExecutable f true))
+                     path))
+        now (into (set (keys (:assets g))) (map :path (vals (:files g))))
+        gone (for [path (concat (keys (:assets previous)) (map :path (vals (:files previous))))
+                   :when (not (now path))
+                   :let [f (io/file dir path)]
+                   :when (.isFile f)]
+               (do (.delete f) path))]
+    (vec (sort (distinct (concat files assets gone))))))
+
+(defn- keep-layout
+  "Text `theirs` with each top-level form that text `ours` holds too, the
+  same code, written as `ours` writes it: what the forms that did not change
+  look like in the directory. Nil when `ours` does not read."
+  [ours theirs]
+  (try
+    (let [nodes #(rn/children (rp/parse-string-all %))
+          code? #(not (#{:whitespace :newline :comma :comment} (rn/tag %)))
+          pool (reduce (fn [m node]
+                         (let [t (rn/string node)]
+                           (update m (syntax/parse t) (fnil conj []) t)))
+                       {} (filter code? (nodes ours)))]
+      (->> (nodes theirs)
+           (reduce (fn [[out pool] node]
+                     (let [t (rn/string node)
+                           k (when (code? node) (syntax/parse t))
+                           [hit & more] (get pool k)]
+                       (if hit
+                         [(conj out hit) (assoc pool k more)]
+                         [(conj out t) pool])))
+                   [[] pool])
+           first
+           (apply str)))
+    (catch Exception _ nil)))
+
+(defn refresh-linked-view!
+  "Rewrites in `dir`, a directory the project lives in (not one CloDolt
+  wrote), what does not say what graph `g` says, keeping the directory's own
+  layout: a file whose code says it already is left as written; one that
+  does not is written as `g` prints it, but for its top-level forms the
+  file held already, which keep their text (`previous`, the graph the
+  directory showed, says what was removed). Assets are written when their
+  bytes changed, and what `previous` had and `g` has not is removed.
+  Answers the paths rewritten or removed."
+  [dir previous g]
+  (let [text-at (fn [graph] (into {} (for [[id {:keys [path]}] (:files graph)] [path (delay (view/render graph id))])))
+        files (for [[path text] (text-at g)
+                    :let [f (io/file dir path)
+                          disk (when (.isFile f) (slurp f))
+                          says (syntax/parse @text)]
+                    :when (or (nil? disk) (not= (syntax/parse disk) says))]
+                (let [merged (when disk (keep-layout disk @text))]
+                  (io/make-parents f)
+                  (spit f (if (and merged (= says (syntax/parse merged))) merged @text))
+                  path))
+        assets (for [[path {:keys [content executable?]}] (:assets g)
+                     :let [f (io/file dir path)
+                           was (get-in previous [:assets path :content])]
+                     :when (or (nil? was) (not (.isFile f)) (not (java.util.Arrays/equals ^bytes was ^bytes content)))]
                  (do (io/make-parents f) (io/copy ^bytes content f)
                      (when executable? (.setExecutable f true))
                      path))

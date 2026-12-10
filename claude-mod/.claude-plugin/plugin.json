@@ -1,19 +1,19 @@
 {
   "name": "clodolt",
-  "version": "0.5.0",
-  "description": "Work on a CloDolt code graph: the API's schema, pull and write as the model's tools, in a change of the session's own",
+  "version": "0.6.0",
+  "description": "Work on Clojure code through CloDolt: import a Git clone, change its code as a graph in a change of the session's own, export it back for git",
   "types": "./types/index.d.ts",
   "userConfig": {
     "server": {
       "type": "string",
       "title": "Server",
-      "description": "Where clodolt serve answers",
-      "default": "http://127.0.0.1:8080"
+      "description": "Where clodolt serve answers; the mod starts it there when it is this machine",
+      "default": "http://127.0.0.1:8180"
     },
     "project": {
       "type": "string",
       "title": "Project",
-      "description": "The project worked on; empty for the server's only one",
+      "description": "The project worked on; empty for the one living in the session's folder",
       "default": ""
     },
     "base": {
@@ -26,8 +26,34 @@
       "type": "string",
       "title": "Version control",
       "description": "Where the session's folder is CloDolt's (for /diff): outside a Git checkout, always, or never",
-      "options": ["outside-git", "always", "never"],
+      "options": [
+        "outside-git",
+        "always",
+        "never"
+      ],
       "default": "outside-git"
+    },
+    "home": {
+      "type": "string",
+      "title": "CloDolt checkout",
+      "description": "The CloDolt checkout whose devenv runs CloDolt; empty for the folder above the mod",
+      "default": ""
+    },
+    "doltPort": {
+      "type": "string",
+      "title": "Dolt port",
+      "description": "Where the mod's Dolt server listens (its data in ~/.clodolt)",
+      "default": "3317"
+    },
+    "manage": {
+      "type": "string",
+      "title": "Start servers",
+      "description": "Whether the mod starts Dolt and clodolt serve when they are not running",
+      "options": [
+        "on",
+        "off"
+      ],
+      "default": "on"
     }
   }
 }

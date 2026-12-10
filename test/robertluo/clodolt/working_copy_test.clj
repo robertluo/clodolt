@@ -80,3 +80,62 @@
           (edit! mine "src/a/util.clj" #(str/replace % "(defn assist" "(defn aid"))
           (is (thrown? clojure.lang.ExceptionInfo (wc/sync! (as "rita") mine)))))
       (finally (server/stop! srv)))))
+
+(def ^:private odd "(ns a.other)\n\n(defn   z\n   []   1)\n")
+
+(def ^:private kept "(defn   keep-me\n  \"Laid out by hand.\"\n   []   2)\n")
+
+(deftest a-linked-clone
+  (let [reg (setup)
+        root (temp-dir "clodolt-clone")
+        _ (doseq [[path text] {"deps.edn" "{:paths [\"src\"]}\n"
+                               "src/a/util.clj" (str "(ns a.util)\n\n(defn helper [x] (inc x))\n\n" kept)
+                               "src/a/core.clj" "(ns a.core\n  (:require [a.util :as u]))\n\n(defn run [x] (u/helper x))\n"
+                               "src/a/other.clj" odd}]
+            (io/make-parents (io/file root path))
+            (spit (io/file root path) text))
+        _ (.waitFor (.start (ProcessBuilder. ["git" "init" "-q" root])))
+        _ (db/recreate-database! "clodolt_wc_clone")
+        _ (clodolt/import! (clodolt/repo {:db "clodolt_wc_clone"}) root)
+        _ (registry/create! reg {:name "c" :database "clodolt_wc_clone" :admin "ann"} "root")
+        srv (server/start! reg {:port 0 :identity-of who})
+        url (str "http://127.0.0.1:" (server/port srv) "/api")
+        pull (wc/remote url {:headers {"X-User" "ann"}})
+        in-c (fn [tree] (pull {:projects {:c tree}}))
+        main (:change/id (:change (wc/resolve-rev pull "c" "main")))
+        mine (:change/id ('changes (in-c {:changes {nil {:change/parents [main]}}})))
+        helper (:var/id ('v (in-c {:vars {{:change/id mine :var/ns "a.util" :var/name "helper"} '?v}})))]
+    (try
+      (testing "a clone holding the project is linked as it is"
+        (is (= mine (:change (wc/link! pull {:project "c" :change mine :dir root :server url}))))
+        (is (= odd (slurp (io/file root "src/a/other.clj"))) "nothing rewritten")
+        (is (:linked? (wc/read-state root)))
+        (is (str/includes? (slurp (io/file root ".git/info/exclude")) ".clodolt/")))
+      (testing "the change moves on: a checkout writes what it made differ, nothing else"
+        (in-c {:vars {{:change/id mine :var/id helper} {:var/name "assist"}}})
+        (in-c {:definitions {nil {:change/id mine :definition/file "src/a/util.clj" :definition/code "(defn added [] 3)"}}})
+        (is (= ["src/a/core.clj" "src/a/util.clj"] (:written (wc/update! pull root mine))))
+        (is (str/includes? (slurp (io/file root "src/a/core.clj")) "(u/assist x)"))
+        (is (= odd (slurp (io/file root "src/a/other.clj"))) "its own layout kept")
+        (is (str/includes? (slurp (io/file root "src/a/util.clj")) kept) "in a file it changed too, right next to what it added")
+        (is (str/includes? (slurp (io/file root "src/a/util.clj")) "(defn added [] 3)")))
+      (testing "a checkout over edits not written back is refused"
+        (edit! root "src/a/util.clj" #(str/replace % "(inc x)" "(+ x 2)"))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"holds edits not in change .*sync them first"
+                              (wc/update! pull root main))))
+      (testing "a sync writes them into the change, rewriting only what changed"
+        (let [{:keys [change commit rewritten]} (wc/sync! pull root)]
+          (is (= mine change))
+          (is (string? commit))
+          (is (= [] rewritten) "the folder says it already")
+          (is (str/includes? (:definition/code (first (filter #(str/starts-with? (:definition/code %) "(defn assist")
+                                                              ('ds (in-c {:definitions {{:change/id mine} '?ds}})))))
+                             "(+ x 2)"))
+          (is (= odd (slurp (io/file root "src/a/other.clj"))))
+          (is (str/includes? (slurp (io/file root "src/a/util.clj")) kept))))
+      (testing "a directory that does not hold a change's files is not linked to it"
+        (let [other (temp-dir "clodolt-other")]
+          (spit (io/file other "deps.edn") "{:paths [\"src\"]}\n")
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"do not say what change"
+                                (wc/link! pull {:project "c" :change mine :dir other})))))
+      (finally (server/stop! srv)))))

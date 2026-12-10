@@ -11,7 +11,17 @@ type On = Parameters<TestBody>[1]
 
 /** Stands for the engine and `clodolt serve`; `sent` gathers the patterns
  * sent, `work` says whether the session's change holds any. */
-function serve(on: On, sent: string[], { refuse = '', work = (): boolean => true, runs = [] as string[] } = {}) {
+function serve(
+  on: On,
+  sent: string[],
+  { refuse = '', work = (): boolean => true, runs = [] as string[], files = [] as string[], ran = [] as string[] } = {},
+) {
+  on('fs.exists', (_, e) => ({ value: files.includes(e.path) }))
+  on('process.run', (_, e) => {
+    const script = e.argv.join(' ')
+    ran.push(script)
+    return { value: { exitCode: 0, stdout: script.includes("'checkout'") ? 'written src/a/u.clj' : 'ok', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
   on('tool.register', (_, e) => ({ value: { tool: `mcp__clodolt__${e.name}` } }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.status', () => ({ value: undefined }))
@@ -22,6 +32,8 @@ function serve(on: On, sent: string[], { refuse = '', work = (): boolean => true
   on('http.fetch', (_, e) => {
     if (e.url.endsWith('/api/_schema')) return { value: { status: 200, ok: true, headers: {}, text: SCHEMA } }
     const body = String(e.init?.body)
+    if (body === '{:pattern {:registry ?rs}}')
+      return { value: { status: 200, ok: true, headers: {}, text: '{rs [{:project/name "t", :project/directory "/w", :project/deleted? false}]}' } }
     sent.push(body)
     const ok = (text: string) => ({ value: { status: 200, ok: true, headers: {}, text } })
     if (refuse && body.includes(':definitions')) return { value: { status: 422, ok: false, headers: {}, text: refuse } }
@@ -206,4 +218,23 @@ test("test runs the session's change's tests, asking again while the run goes on
     '{:pattern {:projects {:t {:test-runs {{:change/id "sess1111sess1111" :test/run? true :test/wait-ms 480000 :test/namespaces ["a.u-test"]} ?r}}}}}',
   )
   expect(r.result).toBe(done)
+})
+
+const LINKED = ['/w/deps.edn', '/w/.clodolt/working-copy.edn']
+
+test('in a linked clone, editing code is refused, and export writes the change through the clodolt command', async ($, on) => {
+  const ran: string[] = []
+  serve(on, [], { files: LINKED, ran })
+  on('tool.call', () => ({ result: { text: 'edited' } }) as never)
+  await start($)
+
+  const edit = await $.tool.call({ tool: 'Edit', file_path: '/w/src/a/u.clj', old_string: 'a', new_string: 'b' } as never)
+  expect((edit as { deny?: string }).deny).toContain('is code of CloDolt project t')
+  const readme = await $.tool.call({ tool: 'Edit', file_path: '/w/README.md', old_string: 'a', new_string: 'b' } as never)
+  expect((readme as { deny?: string }).deny).toBeUndefined()
+
+  const r = await $.tool.call({ tool: 'mcp__clodolt__export' } as never)
+  expect(r.result).toBe('written src/a/u.clj')
+  expect(ran.at(-1)).toContain("'clodolt' 'checkout' 'sess1111sess1111' '/w'")
+  expect(ran.at(-1)).toContain('devenv shell --')
 })

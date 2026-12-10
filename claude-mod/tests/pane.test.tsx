@@ -32,6 +32,7 @@ const change = (id: string, description: string, parent: string) =>
 /** The engine and `clodolt serve`, for the pane: `sent` gathers what was
  * sent, `told` what the model was told. */
 function serve(on: On, sent: string[], told: string[]) {
+  on('fs.exists', () => ({ value: false }))
   on('tool.register', (_, e) => ({ value: { tool: `mcp__clodolt__${e.name}` } }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.status', () => ({ value: undefined }))
@@ -45,6 +46,8 @@ function serve(on: On, sent: string[], told: string[]) {
   on('http.fetch', (_, e) => {
     if (e.url.endsWith('/api/_schema')) return { value: { status: 200, ok: true, headers: {}, text: SCHEMA } }
     const body = String(e.init?.body)
+    if (body === '{:pattern {:registry ?rs}}')
+      return { value: { status: 200, ok: true, headers: {}, text: '{rs [{:project/name "t", :project/directory "/w", :project/deleted? false}]}' } }
     sent.push(body)
     const ok = (text: string) => ({ value: { status: 200, ok: true, headers: {}, text } })
     if (body.includes('{:branch/name "main"}')) return ok(`{c {:change/id "${MAIN}", :change/immutable? true}}`)

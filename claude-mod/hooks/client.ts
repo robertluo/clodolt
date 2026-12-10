@@ -17,8 +17,11 @@ export const MAX_ANSWER = 60_000
 
 /** Where the session's project is, as found at the session's start. */
 export type Found =
-  | { kind: 'project'; name: string }
-  | { kind: 'choose'; names: string[] }
+  /** `isLinked`: the session's folder is a view of the project, a clone
+   * whose files CloDolt reads and writes (`clodolt link`). */
+  | { kind: 'project'; name: string; isLinked: boolean }
+  /** `canImport`: the session's folder is a Clojure project no project holds. */
+  | { kind: 'choose'; names: string[]; canImport: boolean }
   | { kind: 'down'; why: string }
 
 export type Answer = { result: string } | { deny: string }
@@ -29,7 +32,7 @@ export const sessionChange = atom({ plugin: 'clodolt', key: 'change' } as const,
 export const agentChanges = atom({ plugin: 'clodolt', key: 'agents' } as const, {}, { shape: 'agents-1' })
 
 /** The mod's options, as `register` received them, and what it found. */
-export let server = 'http://127.0.0.1:8080'
+export let server = 'http://127.0.0.1:8180'
 export let configured = ''
 export let baseBranch = 'main'
 export let vcsMode = 'outside-git'
@@ -37,10 +40,7 @@ export let folder = ''
 export let found: Found = { kind: 'down', why: 'not asked yet' }
 
 export function notAnswering(why: string): string {
-  return (
-    `clodolt serve is not answering at ${server} (${why}). Start it in the project's ` +
-    'checkout: clojure -M -m robertluo.clodolt.cli serve'
-  )
+  return `clodolt serve is not answering at ${server} (${why}): /clodolt start starts it`
 }
 
 /** The schema's text, or why there is none. */
@@ -58,23 +58,57 @@ export function projectsOf(schema: string): string[] {
   return [...schema.matchAll(/\[:([a-z][a-z0-9_-]*) \[:map \{:closed true\} \[:project /g)].map(m => m[1]!)
 }
 
-/** Where the session's project is, asking the server. */
+/** The projects of the registry and the directories they live in, when
+ * the caller is the server's admin. */
+async function directories($: $): Promise<{ name: string; directory: string }[]> {
+  try {
+    const r = await $.http.fetch(`${server}/api`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/edn', accept: 'application/edn' },
+      body: '{:pattern {:registry ?rs}}',
+    })
+    if (!r.ok) return []
+    return asList(asMap(readEdn(r.text))['rs'])
+      .map(asMap)
+      .filter(p => p[':project/deleted?'] !== true && asString(p[':project/directory']))
+      .map(p => ({ name: asString(p[':project/name']) ?? '', directory: asString(p[':project/directory']) ?? '' }))
+  } catch {
+    return []
+  }
+}
+
+/** Whether `dir` holds a Clojure project. */
+export async function isClojureFolder($: $, dir: string): Promise<boolean> {
+  if (!dir) return false
+  for (const f of ['deps.edn', 'project.clj', 'shadow-cljs.edn', 'bb.edn'])
+    if (await $.fs.exists(`${dir}/${f}`)) return true
+  return false
+}
+
+/** Whether the session's folder is a view CloDolt reads and writes. */
+async function isLinked($: $): Promise<boolean> {
+  return folder !== '' && (await $.fs.exists(`${folder}/.clodolt/working-copy.edn`))
+}
+
+/** Where the session's project is, asking the server: the one the options
+ * name, else the one living in the session's folder. */
 export async function find($: $): Promise<Found> {
   const s = await schemaText($)
   if (!('text' in s)) return { kind: 'down', why: s.why }
   const names = projectsOf(s.text)
-  if (configured) return { kind: 'project', name: configured }
-  if (names.length === 1) return { kind: 'project', name: names[0]! }
-  return { kind: 'choose', names }
+  if (configured) return { kind: 'project', name: configured, isLinked: await isLinked($) }
+  const here = (await directories($)).find(p => folder === p.directory || folder.startsWith(`${p.directory}/`))
+  if (here && names.includes(here.name)) return { kind: 'project', name: here.name, isLinked: await isLinked($) }
+  return { kind: 'choose', names, canImport: await isClojureFolder($, folder) }
 }
 
 /** Why there is no project to work in. */
 export function noProject(): string {
   if (found.kind === 'choose')
-    return (
-      `No project is chosen: name one as \`project\` (${found.names.join(', ') || 'none visible'}), ` +
-      "or set it in the clodolt mod's options"
-    )
+    return found.canImport
+      ? 'This folder is not in CloDolt yet: /clodolt init imports it'
+      : `No project lives in this folder: name one as \`project\` (${found.names.join(', ') || 'none visible'}), ` +
+          "or set it in the clodolt mod's options"
   return found.kind === 'down' ? notAnswering(found.why) : ''
 }
 
@@ -150,23 +184,37 @@ export async function makeChange($: $, parent: string, description: string): Pro
 }
 
 /** The session's change: the one kept, else a new one on the base branch. */
+let making: Promise<SessionChange | null> | null = null
+
 export async function current($: $): Promise<SessionChange | null> {
   if (found.kind !== 'project') return null
   const kept = await read($, sessionChange)
   if (kept && kept.project === found.name) return kept
-  const base = await changeAt($, `{:branch/name ${ednString(baseBranch)}}`)
-  if ('deny' in base) return null
-  const made = await makeChange($, asString(base.value[':change/id'])!, 'Claude Code session')
-  if ('deny' in made) return null
-  await update($, sessionChange, () => made)
-  return made
+  // one change is made, however many ask at once
+  making ??= (async () => {
+    const base = await changeAt($, `{:branch/name ${ednString(baseBranch)}}`)
+    if ('deny' in base) return null
+    const made = await makeChange($, asString(base.value[':change/id'])!, 'Claude Code session')
+    if ('deny' in made) return null
+    await update($, sessionChange, () => made)
+    return made
+  })().finally(() => {
+    making = null
+  })
+  return making
 }
 
 export const short = (id: string) => id.slice(0, 12)
 
 export async function showStatus($: $) {
   if (found.kind !== 'project') {
-    $.ui.status(found.kind === 'choose' ? 'clodolt · no project chosen' : 'clodolt · not answering')
+    $.ui.status(
+      found.kind === 'choose'
+        ? found.canImport
+          ? 'clodolt · not imported: /clodolt init'
+          : 'clodolt · no project here'
+        : 'clodolt · not answering: /clodolt start',
+    )
     return
   }
   const c = await read($, sessionChange)

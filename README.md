@@ -26,6 +26,23 @@ CloDolt is an application:
 
 
 
+## Using it from Claude Code
+
+The mod in `claude-mod/` (docs/ai.md) lets Claude Code work on a Clojure
+project through CloDolt. In a clone of the project:
+
+```sh
+cd ~/work/my-clojure-repo
+claude --plugin-dir ~/workspace/clodolt/claude-mod
+```
+
+then `/clodolt init` once: it starts Dolt and `clodolt serve` (shared,
+detached, data in `~/.clodolt`), imports the folder and links it. Ask for
+changes as usual; the model makes them in CloDolt, `export` writes them
+into the folder for git to commit and push, and `/clodolt sync` brings a
+`git pull` back in. `/clodolt` lists the rest; `/clodolt stop` stops the
+servers. It needs this checkout's devenv (`devenv`, `nix`) on the PATH.
+
 ## Development
 
 The dev environment is managed by [devenv](https://devenv.sh) (`devenv.nix`). It provides JDK 21, the Clojure CLI, clojure-lsp, clj-kondo, babashka and Dolt.

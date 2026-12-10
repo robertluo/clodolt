@@ -13,9 +13,15 @@
 
   A view keeps, under .clodolt/: what it is a view of (`working-copy.edn`:
   project, change, commit, branch) and the entities it was taken from
-  (`base.transit`)."
+  (`base.transit`).
+
+  A view is exported (`checkout!`) or linked (`link!`): a directory the
+  project already lives in, a Git clone say, made a view of a change whose
+  files it holds. A linked view keeps its own layout: what is written into
+  it is only what a change makes differ (`update!`, and `sync!`'s refresh)."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
+            [clojure.string :as str]
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.api.unshape :as unshape]
             [robertluo.clodolt.api.views :as views]
@@ -108,6 +114,31 @@
 
 (defn- read-base [dir] (format/decode transit (slurp (io/file dir base-path))))
 
+(defn- exclude-from-git!
+  "Keeps .clodolt/ out of the Git repository `dir` is the root of, if any."
+  [dir]
+  (let [f (io/file dir ".git" "info" "exclude")]
+    (when (.isDirectory (io/file dir ".git"))
+      (let [text (if (.isFile f) (slurp f) "")]
+        (when-not (some #{".clodolt/"} (str/split-lines text))
+          (io/make-parents f)
+          (spit f (str text (when (and (seq text) (not (str/ends-with? text "\n"))) "\n") ".clodolt/\n")))))))
+
+(defn- edits
+  "What the files of view `dir` say that the entities `base` (its change's,
+  as it was taken) do not, for change `change`: {:entities :removed}, both
+  empty when nothing was edited."
+  [dir change base]
+  (let [{:keys [graph]} (project/rebuild dir (unshape/graph base) {})]
+    (views/delta base (shape/entities change graph))))
+
+(defn- edited? [{:keys [entities removed]}]
+  (boolean (or (some seq (vals entities)) (some seq (vals removed)))))
+
+(defn- edit-summary [{:keys [entities removed]}]
+  (str/join ", " (concat (for [[k es] entities :when (seq es)] (str (count es) " " (name k) " written"))
+                         (for [[k ids] removed :when (seq ids)] (str (count ids) " " (name k) " removed")))))
+
 ;; ---------------------------------------------------------------------------
 ;; Checking out and syncing
 
@@ -129,6 +160,48 @@
                         server (assoc :server server)))
       (write-base! d es)
       (project/write-view! d (unshape/graph es) (or options view/default-options)))))
+
+(defn link!
+  "Makes directory `dir`, where the project lives already (the directory it
+  was imported from, a Git clone say), a view of change `change` of
+  `project` (full id): refused unless its files say what the change says.
+  Nothing in it is rewritten; `.clodolt/` is kept out of its Git repository.
+  `branch` and `server` as for `checkout!`."
+  [pull {:keys [project change branch dir server]}]
+  (let [{c :change es :entities} (read-change pull project change)]
+    (when-not c (throw (ex-info (str "No change " change) {:change change})))
+    (let [base (update-vals es (fn [xs] (mapv #(dissoc % :change/id) xs)))
+          d (edits dir change base)]
+      (when (edited? d)
+        (throw (ex-info (str "The files of " dir " do not say what change " change " says (" (edit-summary d) ")")
+                        {:dir (str dir)})))
+      (write-state! dir (cond-> {:project project :change (:change/id c) :commit (:change/commit c) :linked? true}
+                          branch (assoc :branch branch)
+                          server (assoc :server server)))
+      (write-base! dir es)
+      (exclude-from-git! dir)
+      {:change (:change/id c) :commit (:change/commit c)})))
+
+(defn update!
+  "Brings linked view `dir` to change `change` (full id) of its project:
+  writes what that change makes differ from what the view showed, and
+  nothing else. Refused, writing nothing, when the view holds edits not
+  written back (`sync!` them first). Answers {:change :commit :written},
+  the paths written or removed."
+  [pull dir change]
+  (let [{:keys [project linked?] :as st} (read-state dir)
+        base (read-base dir)]
+    (when-not linked? (throw (ex-info (str dir " is an exported view: export the change to a new directory") {})))
+    (let [d (edits dir (:change st) base)]
+      (when (edited? d)
+        (throw (ex-info (str dir " holds edits not in change " (:change st) " (" (edit-summary d) "): sync them first")
+                        {:dir (str dir)}))))
+    (let [{c :change es :entities} (read-change pull project change)]
+      (when-not c (throw (ex-info (str "No change " change) {:change change})))
+      (let [written (project/refresh-linked-view! dir (unshape/graph base) (unshape/graph es))]
+        (write-state! dir (-> st (assoc :change (:change/id c) :commit (:change/commit c)) (dissoc :branch)))
+        (write-base! dir es)
+        {:change (:change/id c) :commit (:change/commit c) :written written}))))
 
 (defn sync!
   "Writes the edits of the view in `dir` into its change, as one operation,
@@ -157,7 +230,7 @@
                                                                               :op/removed removed}
                                                                        branch (assoc :op/branch branch))}})))
              {c :change es :entities} (read-change pull project (:op/change op))
-             rewritten (project/refresh-view! dir old (unshape/graph es))
+             rewritten ((if (:linked? st) project/refresh-linked-view! project/refresh-view!) dir old (unshape/graph es))
              known (set (map :conflict/id (:conflicts base)))]
          (write-state! dir (assoc st :change (:change/id c) :commit (:change/commit c)))
          (write-base! dir es)

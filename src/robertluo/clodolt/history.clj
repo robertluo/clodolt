@@ -4,7 +4,7 @@
   rewriting a commit rebases every commit some branch reaches that descends
   from it, and moves the branches along. A change no named branch reaches is
   kept by a hidden branch, `clodolt/change/<id>`. Commits a protected branch
-  (`main` by default) reaches cannot be rewritten."
+  (`main` by default) or a remote's reaches cannot be rewritten."
   (:require [clojure.string :as str]
             [robertluo.clodolt.merge :as merge]
             [robertluo.clodolt.ops :as ops]
@@ -30,6 +30,19 @@
 
 (def ^:private hidden-prefix "clodolt/change/")
 (defn hidden? [branch] (str/starts-with? branch hidden-prefix))
+(defn remote-branch?
+  "Whether `branch` is where a remote's was when last seen: `main@origin`."
+  [branch]
+  (str/includes? branch "@"))
+
+(defn check-branch-name!
+  "Throws unless `branch` is one a person may make and move."
+  [branch]
+  (when-let [why (cond (str/blank? branch) "A branch needs a name"
+                       (hidden? branch) "Hidden branches are CloDolt's own"
+                       (remote-branch? branch) (str "Branch " branch " follows a remote: only fetch and push move it"))]
+    (throw (ex-info why {:type :forbidden}))))
+
 (defn- hidden-name [change] (str hidden-prefix change))
 
 (defn commits
@@ -43,7 +56,7 @@
         (let [x (ops/commit conn c)] (recur (into (pop todo) (:parents x)) (assoc dag c x))))
       dag)))
 
-(defn- ancestors-of
+(defn ancestors-of
   "The commits of `dag` reachable from `hs`, `hs` included."
   [dag hs]
   (loop [todo (vec hs), seen #{}]
@@ -65,7 +78,7 @@
       (recur (into (vec more) (remove seen (kids x))) (conj seen x))
       seen)))
 
-(defn- topo
+(defn topo
   "Commits `cs` of `dag`, parents before children."
   [dag cs]
   (let [cs (set cs), out (volatile! []), seen (volatile! #{})]
@@ -79,10 +92,12 @@
 
 (defn immutable
   "The commits that cannot be rewritten: those a protected branch reaches,
-  and root commits."
+  or a remote's, since others have them, and root commits."
   [repo dag]
   (into (set (keep (fn [[h c]] (when (empty? (:parents c)) h)) dag))
-        (ancestors-of dag (keep (ops/heads (:conn repo)) (:immutable repo)))))
+        (ancestors-of dag (for [[b h] (ops/heads (:conn repo))
+                                :when (or (contains? (:immutable repo) b) (remote-branch? b))]
+                            h))))
 
 (defn resolve-rev
   "The commit `rev` names: a branch, a change id (or a prefix of one) or a
@@ -234,7 +249,7 @@
             :when (not= :abandon e)]
       (let [parents (vec (distinct (mapcat subst (or (:parents e) (:parents old)))))
             ;; the same code below it, whatever commits hold it
-            same-base? (= (mapv #(snapshot-of repo %) parents) (mapv #(snapshot-of repo %) (:parents old)))
+            same-base? (= (map (comp :code #(ops/commit conn %)) parents) (map (comp :code #(ops/commit conn %)) (:parents old)))
             content (cond
                       (:graph e) {:graph (:graph e)}
                       (:same-as e) {:same-as (:same-as e)}
@@ -264,6 +279,7 @@
   "Within an operation: a new change holding graph `g` on top of `branch`,
   which moves to it. Answers {:change :commit}."
   [repo branch g description]
+  (check-branch-name! branch)
   (let [conn (:conn repo)
         change (new-change-id)
         c (write-commit! repo {:parents [(get (ops/heads conn) branch)] :graph g :change change :description description})]
@@ -282,7 +298,8 @@
       (let [change (new-change-id)
             nc (write-commit! repo {:parents [c] :graph g :change change})]
         (ops/move-branch! conn (hidden-name change) nc)
-        (when (and branch (= c ((ops/heads conn) branch)) (not (contains? (:immutable repo) branch)))
+        (when (and branch (= c ((ops/heads conn) branch)) (not (contains? (:immutable repo) branch))
+                   (not (remote-branch? branch)))
           (ops/move-branch! conn branch nc))
         (normalize-hidden! conn)
         {:change change :commit nc})
@@ -389,7 +406,7 @@
         (let [conn (:conn repo)
               [dag c {:keys [change]}] (the repo rev)
               now ((ops/heads conn) branch)]
-          (when (hidden? branch) (throw (ex-info "Hidden branches are CloDolt's own" {})))
+          (check-branch-name! branch)
           (when (and now (contains? (:immutable repo) branch)
                      (not ((ancestors-of dag [c]) now)))
             (throw (ex-info (str "Branch " branch " is protected: it only moves forward") {})))
@@ -404,6 +421,7 @@
       (fn []
         (let [conn (:conn repo)
               dag (commits conn)
+              _ (check-branch-name! branch)
               h (or ((ops/heads conn) branch) (throw (ex-info (str "No branch " branch) {})))]
           (when (contains? (:immutable repo) branch)
             (throw (ex-info (str "Branch " branch " is protected") {})))

@@ -24,7 +24,8 @@
 (def ^:private schema
   (for [[ident type & flags]
         [[:commit/id :string :id]
-         [:commit/snapshot :uuid]        ; its code (robertluo.clodolt.store)
+         [:commit/code :string]          ; its code, by what it says (store/code-id),
+         [:commit/snapshot :uuid]        ; and where this database holds it
          [:commit/parent :ref]           ; its first parent,
          [:commit/merged :ref]           ; and a merge's second
          [:commit/change :string :index] [:commit/description :string]
@@ -56,7 +57,7 @@
   (into {} (for [c (d/q '[:find [(pull ?c [* {:commit/parent [:commit/id] :commit/merged [:commit/id]}]) ...]
                           :where [?c :commit/id]] db)]
              [(:commit/id c)
-              {:commit (:commit/id c) :snapshot (:commit/snapshot c)
+              {:commit (:commit/id c) :code (:commit/code c) :snapshot (:commit/snapshot c)
                :parents (into [] (keep :commit/id) [(:commit/parent c) (:commit/merged c)])
                :change (:commit/change c) :description (:commit/description c)
                :author (:commit/author c) :email (:commit/email c) :date (:commit/date c)}])))
@@ -110,7 +111,7 @@
   (if-let [op (own conn)] @(:heads op) @(:heads (current conn))))
 
 (defn commit
-  "Commit `id`, whether a branch reaches it or not, or nil: {:commit
+  "Commit `id`, whether a branch reaches it or not, or nil: {:commit :code
   :snapshot :parents :change :description :author :email :date}."
   [conn id]
   (or (when-let [op (own conn)] (get @(:commits op) id))
@@ -142,17 +143,21 @@
   (or (own conn) (throw (ex-info "Branches move within an operation only" {}))))
 
 (defn- commit-id
-  "A hash of what commit `c` says, its code and its parents included."
-  [{:keys [snapshot parents change description author email ^Date date]}]
+  "A hash of what commit `c` says, its code and its parents included, and
+  nothing of how it is stored: the same on every machine."
+  [{:keys [code parents change description author email ^Date date]}]
   (let [text (binding [*print-length* nil, *print-level* nil]
-               (pr-str [(str snapshot) (vec parents) change description author email (.getTime date)]))]
+               (pr-str [code (vec parents) change description author email (.getTime date)]))]
     (.formatHex (HexFormat/of) (.digest (MessageDigest/getInstance "SHA-1") (.getBytes ^String text "UTF-8")))))
 
 (defn add-commit!
-  "Makes a commit of `c`, all of `commit`'s keys but :commit. Answers its id."
+  "Makes a commit of `c`, all of `commit`'s keys but :commit and :code, which
+  follow. Answers its id."
   [conn c]
-  (let [id (commit-id c)]
-    (swap! (:commits (the-op conn)) assoc id (assoc c :commit id))
+  (let [c (assoc c :code (store/code-id conn (:snapshot c)))
+        id (commit-id c)]
+    ;; one there already is the same, wherever it is stored
+    (when-not (commit conn id) (swap! (:commits (the-op conn)) assoc id (assoc c :commit id)))
     id))
 
 (defn move-branch!
@@ -183,19 +188,24 @@
           (seen id) (recur more seen)
           :else (recur (into (vec more) (filter made (:parents (made id)))) (assoc seen id (made id))))))
 
+(defn- known [m] (into {} (remove (comp nil? val)) m))
+
+(defn- commit-tx
+  "Commit `c` as an entity; `at` answers how another is referred to."
+  [{:keys [commit code snapshot parents change description author email date]} at]
+  (known {:db/id (at commit) :commit/id commit :commit/code code :commit/snapshot snapshot
+          :commit/parent (at (first parents)) :commit/merged (at (second parents))
+          :commit/change change :commit/description description
+          :commit/author author :commit/email email :commit/date date}))
+
 (defn- operation-tx
   "The transaction recording operation `entry`, which took the branches from
   `before` to `after`, with those of the commits it made that they reach."
   [{:keys [id seq kind description user undoes restores change]} before after made]
   (let [new (reached made (vals after))
-        at #(when % (if (contains? new %) (str "commit " %) [:commit/id %]))
-        known (fn [m] (into {} (remove (comp nil? val)) m))]
+        at #(when % (if (contains? new %) (str "commit " %) [:commit/id %]))]
     (concat
-     (for [{:keys [commit snapshot parents change description author email date]} (vals new)]
-       (known {:db/id (at commit) :commit/id commit :commit/snapshot snapshot
-               :commit/parent (at (first parents)) :commit/merged (at (second parents))
-               :commit/change change :commit/description description
-               :commit/author author :commit/email email :commit/date date}))
+     (map #(commit-tx % at) (vals new))
      (for [[b _ to] (moves before after)]
        (if to {:branch/name b :branch/commit (at to)} [:db/retractEntity [:branch/name b]]))
      [(known {:op/id id :op/seq seq :op/kind kind :op/description description :op/user user :op/time (Date.)
@@ -203,6 +213,25 @@
               :op/change change
               :op/moves (vec (for [[b from to] (moves before after)]
                                (known {:move/branch b :move/from (at from) :move/to (at to)})))})])))
+
+(defn keep-commit!
+  "Stores commit `c` (as `commit` answers it), made on another machine, whose
+  parents are here, before any branch reaches it: no operation, since no
+  branch moves. Its code comes from `(write-code)`, which answers the
+  snapshot. Throws, storing nothing, unless its id is what it says. Answers
+  whether it was new."
+  [conn {:keys [parents] id :commit :as c} write-code]
+  (let [refuse #(throw (ex-info % {:type :invalid-mutation :commit id}))]
+    (db/with-lock (db/name-of conn)
+      (fn []
+        (cond
+          (commit conn id) false
+          (not= id (commit-id c)) (refuse (str "Commit " id " is not what it says it is"))
+          (not (<= 1 (count parents) 2)) (refuse (str "Commit " id " needs one or two parents"))
+          (not-every? #(commit conn %) parents) (refuse (str "The parents of commit " id " are not here"))
+          :else (let [c (assoc c :snapshot (write-code))]
+                  (d/transact conn {:tx-data [(commit-tx c #(when % (if (= id %) "commit" [:commit/id %])))]})
+                  true))))))
 
 (defn- next-seq [conn] (inc (or (d/q '[:find (max ?s) . :where [_ :op/seq ?s]] @conn) 0)))
 
@@ -307,10 +336,11 @@
 
 (defn- init!
   "Gives a new database its schema and its first commit, which holds no
-  code: `main` is there."
+  code: `main` is there. It is the same commit in every database, so any
+  two have a common ancestor."
   [conn]
   (d/transact conn (vec store/schema))
-  (let [root {:snapshot (versioning/commit-id @conn) :parents [] :change (apply str (repeat 32 "z"))
+  (let [root {:code store/no-code :snapshot (versioning/commit-id @conn) :parents [] :change (apply str (repeat 32 "z"))
               :description "" :author "CloDolt" :email "" :date (Date. 0)}
         id (commit-id root)]
     (d/transact conn (vec schema))

@@ -11,6 +11,7 @@
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.project :as project]
+            [robertluo.clodolt.remote :as remote]
             [robertluo.clodolt.store :as store]
             [robertluo.clodolt.working-copy :as working-copy]
             [robertluo.clodolt.api :as api]
@@ -109,6 +110,32 @@
 
 (defn undo! [repo] (ops/undo! (:conn repo)))
 (defn restore! [repo op] (ops/restore! (:conn repo) op))
+
+;; ---------------------------------------------------------------------------
+;; Other machines (see `robertluo.clodolt.remote`)
+
+(defn clone!
+  "A repo in new database `db`, a clone of project `:project` at `:url`, where
+  another CloDolt serves its API. `opts` may hold `:headers`, the credentials
+  it takes. Answers {:repo :commits :branches}."
+  [db opts]
+  (let [r (remote/clone-to-database! #(repo {:db %}) db opts)]
+    (assoc r :repo (repo {:db db}))))
+
+(defn remotes [repo] (remote/remotes repo))
+(defn set-remote! [repo name opts] (remote/set-remote! repo name opts))
+
+(defn fetch!
+  "Gets what is new in a remote; `main` moves along when nothing was added
+  to it here, and is `main@origin` as the remote has it."
+  ([repo] (remote/fetch! repo))
+  ([repo opts] (remote/fetch! repo opts)))
+
+(defn push!
+  "Sends a remote what `:branches` ([\"main\"]) hold, and moves its branches
+  forward to it."
+  ([repo] (remote/push! repo))
+  ([repo opts] (remote/push! repo opts)))
 
 ;; ---------------------------------------------------------------------------
 ;; Projects and views

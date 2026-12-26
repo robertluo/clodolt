@@ -42,6 +42,13 @@
     (doseq [k [:namespaces :vars :requires :files :units]]
       (is (= (k g) (k g2)) (str k " survive graph -> Datahike -> graph, ids included")))
     (is (= id (save! id g2)) "the same graph is the same snapshot")
+    (testing "sent to another machine"
+      (let [other (do (db/drop! "clodolt_test_other") (ops/open "clodolt_test_other"))
+            root (:snapshot (ops/commit other (get (ops/heads other) "main")))
+            pack (store/pack *conn* (empty-snapshot) id)
+            there (db/with-lock "clodolt_test_other" #(store/unpack! other root pack (store/code-id *conn* id)))]
+        (is (= (store/code-id *conn* id) (store/code-id other there)))
+        (is (= g2 (store/graph-of other there)))))
     (testing "the view printed from the stored graph"
       (let [[id f] (first (filter #(= "src/robertluo/clodolt/graph.clj" (:path (val %))) (:files g)))]
         (is (some? f))
@@ -98,3 +105,31 @@
     (is (= id (save! id (assoc g :assets loaded))) "unchanged assets change nothing")
     (is (= {:asset/path {:added 0 :removed 1} :asset/content {:added 0 :removed 1} :asset/executable? {:added 0 :removed 1}}
            (store/changes *conn* id (save! id (assoc g :assets (dissoc loaded "README.md"))))))))
+
+(deftest what-code-is-does-not-depend-on-how-it-was-made
+  (let [g (assoc (apply graph-of two-files) :assets {"a.txt" {:path "a.txt" :content (.getBytes "a") :executable? false}})
+        named (fn [nm] (assoc-in g [:vars (var-named g "f") :name] nm))
+        code #(store/code-id *conn* %)
+        direct (save! (named "f3"))
+        steps (reduce save! (empty-snapshot) [(dissoc g :assets) (named "f2") (named "f3")])]
+    (is (not= direct steps) "two snapshots")
+    (is (= (code direct) (code steps)) "of one code")
+    (is (not= (code direct) (code (save! direct g))))
+    (is (= store/no-code (code (save! direct {})) (code (empty-snapshot))) "nothing left is nothing")))
+
+(deftest packs-are-not-trusted
+  (let [g (apply graph-of two-files)
+        id (save! g)
+        code (store/code-id *conn* id)
+        pack (store/pack *conn* (empty-snapshot) id)
+        unpack (fn [bytes code] (db/with-lock test-db #(store/unpack! *conn* (empty-snapshot) bytes code)))]
+    (is (= code (store/code-id *conn* (unpack pack code))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not what its commit says" (unpack pack store/no-code)))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Not a pack" (unpack (.getBytes "x") code)))))
+
+(deftest paths-stay-inside-a-project
+  (doseq [path ["../x" "/etc/x" "a/../../x" ".git/hooks/pre-commit" "a/.GIT/config" ".clodolt/x" "a//b" "C:\\x" "a\\..\\b"]]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Not a path in a project"
+                          (save! {:assets {path {:path path :content (.getBytes "x") :executable? false}}}))
+        path))
+  (is (uuid? (save! {:assets {".github/a..b" {:path ".github/a..b" :content (.getBytes "x") :executable? false}}}))))

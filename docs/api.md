@@ -1,6 +1,6 @@
 # CloDolt API: the schema
 
-**Status:** schema version 7, built: projects and grants (`registry`),
+**Status:** schema version 8, built: projects and grants (`registry`),
 reads, writes on history and on code, diffs, serving over HTTP, and change
 paths for sync (`robertluo.clodolt.api`; shapes in `api.shape`, writes on
 code in `api.edit`, code as text in `api.code`, the Malli schemas, read and write, in `api.schema`,
@@ -76,7 +76,7 @@ forms), and the collection takes those and no others:
 | Role | Its tree |
 |---|---|
 | reader | every collection, taking no writes |
-| member | the same, its changes, branches and code taking writes; `:operations` takes squash |
+| member | the same, its changes, branches and code taking writes; sending commits; `:operations` takes squash, push and sync |
 | admin | what a member's holds, protected branches writable, `:operations` taking undo and restore too (jj-exact: they move every branch); `:project` taking writes; and `:grants` |
 
 A reader's write finds no writable collection (`:invalid-collection`);
@@ -183,12 +183,34 @@ and a parent is one operation. Rebasing onto two parents is not supported yet.
 |---|---|---|
 | `:branch/name` | string | key |
 | `:branch/change` | change id | |
+| `:branch/commit` | commit id | read-only: the commit it is at |
 | `:branch/protected?` | boolean | read-only |
 
 Create, point elsewhere (`{:branch/change c}`), delete (its changes stay). A
-protected branch only moves forward. Hidden branches are not in the schema.
+protected branch only moves forward. A branch named `main@origin` is where a
+remote's was when last seen, and is no one's to write. Hidden branches are not in the schema.
 A member writing a protected branch is `:forbidden`; creating one that exists
 is `:invalid-mutation`. A write answers the branch.
+
+### `:commits`
+
+Commits as another CloDolt takes them (docs/data-model.md, Other machines).
+They are for clone, fetch and push; everything else works with changes.
+
+| Attribute | Type | |
+|---|---|---|
+| `:commit/id` | commit id | key: a hash of the rest, the same on every machine |
+| `:commit/code` | string | a hash of all its code says |
+| `:commit/parents` | `[commit-id]` | |
+| `:commit/change` | change id | |
+| `:commit/description` `:commit/author` `:commit/date` | as a change's | |
+| `:commit/pack` | bytes | what its code changes from its first parent |
+
+Looked up only: `{:commit/id c}` answers one with its pack; `{:branch/name b
+:commit/since [c …]}` answers those `b` reaches and none of `since` does,
+parents first, without packs. A member creates one, `{nil commit}`, its
+parents being there: it is refused unless it is what its id says. It is on no
+branch until an operation of kind `:push` moves one to it.
 
 ### `:operations`
 
@@ -211,13 +233,14 @@ here, as records of what they do:
 |---|---|---|
 | `{nil {:op/kind :squash :op/change c}}` | member | fold `c` into its parent |
 | `{nil {:op/kind :sync :op/change c :op/base commit :op/entities {...} :op/removed {...}}}` | member | write a directory view into `c` (below) |
+| `{nil {:op/kind :push :op/moves {branch {:from commit-or-nil :to commit}}}}` | member | move branches forward to commits sent before, all or none; refused when one is no longer at `:from`. A protected branch is an admin's to push |
 | `{nil {:op/kind :undo}}` | admin | every branch back to before the last operation not undone yet |
 | `{nil {:op/kind :restore :op/restores o}}` | admin | every branch where operation `o` left them |
 
 A write answers the operation recorded. Operations are only created: updating
 or deleting one is `:invalid-mutation`. The writes a collection takes are in
 its schema (section 2), checked with lasagna's `validated` before anything
-runs: a member's `:operations` takes squash and sync only.
+runs: a member's `:operations` takes squash, push and sync only.
 
 **A view written back.** A directory view of a change is files, but what it
 sends is entities: `:op/entities` holds, by collection, the entities it

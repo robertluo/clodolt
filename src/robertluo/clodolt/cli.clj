@@ -41,6 +41,18 @@
   op log [--limit <n>] the operations, newest first
   undo                 undo the last operation not undone yet
   op restore <op>      put every branch where an operation left them
+  clone <url> <project>
+                       get a project another CloDolt serves (http://host:port)
+                       into a new database: CLODOLT_DATABASE, or one named
+                       as the project
+  fetch [--remote <r>] get what is new there (origin); main moves along when
+                       nothing was added to it here, and main@origin is where
+                       it is there
+  push [--branch <b>] [--remote <r>]
+                       send a branch (main) and move it forward there
+  remote               the remotes
+  remote <name> <url> --project <p>
+                       name a project served elsewhere
   serve [--port <p>] [--user <u>] [--email <e>]
                        serve the API (/api), live editing
                        (/live/<project>/<change>) and the web client (/,
@@ -62,7 +74,8 @@
    "--user" [:user identity]
    "--email" [:email identity]
    "--server" [:server identity]
-   "--project" [:project identity]})
+   "--project" [:project identity]
+   "--remote" [:remote identity]})
 
 (defn- parse [args]
   (loop [[a & more] args, out {:positional []}]
@@ -125,10 +138,21 @@
                   (for [p rewritten] (str "Rewritten in the view: " p))
                   (for [e expansion-errors] (str "Not expanded: " e)))))
 
+(defn- fetch-text [remote {:keys [commits branches]}]
+  (str/join "\n" (cons (str "Got " commits " commits")
+                       (for [{:keys [branch commit local]} branches]
+                         (str "  " branch "@" remote " " (subs commit 0 8) ": "
+                              (case local
+                                :same (str branch " is the same")
+                                :moved (str branch " moved along")
+                                :ahead (str branch " is ahead: push it")
+                                :diverged (str branch " went on here too: merge " branch "@" remote " into it")
+                                :untracked (str "no branch " branch " here")))))))
+
 (defn run
   "Runs a command; answers [exit-code message]."
   [args]
-  (let [{:keys [positional branch error expand? limit message port user email server project]} (parse args)
+  (let [{:keys [positional branch error expand? limit message port user email server project remote]} (parse args)
         repo (delay (clodolt/repo))
         [cmd a b & extra] positional
         done (fn [verb {:keys [change commit]}] [0 (str verb " change " (short-change change) (when commit (str ", commit " commit)))])]
@@ -197,6 +221,23 @@
       (let [{:keys [restored changes]} (clodolt/restore! @repo b)]
         [0 (str/join "\n" (cons (str "Restored to " (subs (:id restored) 0 8) ": " (:description restored))
                                 (change-lines changes)))])
+      (and (= "clone" cmd) b)
+      (let [dbname (or (System/getenv "CLODOLT_DATABASE") b)
+            r (clodolt/clone! dbname {:url a :project b})]
+        [0 (str "Cloned " b " into database " dbname "\n" (fetch-text "origin" r))])
+      (and (= "fetch" cmd) (nil? a))
+      (let [remote (or remote "origin")] [0 (fetch-text remote (clodolt/fetch! @repo {:remote remote}))])
+      (and (= "push" cmd) (nil? a))
+      (let [{:keys [commits branches]} (clodolt/push! @repo {:remote (or remote "origin") :branches [(or branch "main")]})]
+        [0 (if (seq branches)
+             (str/join "\n" (cons (str "Sent " commits " commits") (change-lines (map (juxt :branch :from :to) branches))))
+             "Nothing to push")])
+      (and (= "remote" cmd) (nil? a))
+      [0 (str/join "\n" (for [[n {:keys [url project]}] (sort (clodolt/remotes @repo))] (str n " " url " " project)))]
+      (and (= "remote" cmd) b (not project)) [2 (str "remote needs --project\n\n" usage)]
+      (and (= "remote" cmd) b)
+      (let [{:keys [url]} (clodolt/set-remote! @repo a {:url b :project project})]
+        [0 (str a " is project " project " at " url)])
       (and (= "serve" cmd) (nil? a))
       (let [start! (requiring-resolve 'robertluo.clodolt.server/start!)
             port-of (requiring-resolve 'robertluo.clodolt.server/port)

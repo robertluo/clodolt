@@ -8,7 +8,7 @@
   (:require [malli.core :as m]
             [malli.util :as mu]))
 
-(def version "7")
+(def version "8")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -118,7 +118,17 @@
                     [:change/immutable? :boolean]
                     [:change/branches [:vector :string]]
                     [:change/conflicted? :boolean])
-   ::branch (closed [:branch/name :string] [:branch/change change-id] [:branch/protected? :boolean])
+   ::branch (closed [:branch/name :string] [:branch/change change-id] [:branch/commit :string]
+                    [:branch/protected? :boolean])
+   ::commit (closed [:commit/id :string]
+                    [:commit/code :string]
+                    [:commit/parents [:vector :string]]
+                    [:commit/change change-id]
+                    [:commit/description :string]
+                    [:commit/author (closed [:author/name :string] [:author/email :string])]
+                    [:commit/date inst?]
+                    ;; what it changes from its first parent, for another CloDolt
+                    (opt :commit/pack bytes?))
    ::operation (closed [:op/id :string]
                        [:op/kind :keyword]
                        [:op/description :string]
@@ -217,6 +227,11 @@
 
 (def ^:private squash (closed [:op/kind [:= :squash]] [:op/change change-id]))
 
+(def ^:private push
+  "Branches moved to commits sent before, from where the sender saw them."
+  (closed [:op/kind [:= :push]]
+          [:op/moves [:map-of {:min 1} [:string {:min 1}] (closed [:from [:maybe :string]] [:to :string])]]))
+
 (def ^:private view-sync
   "A directory view written into its change: what it changed since commit
   :op/base, as entities, and the ids of what it removed."
@@ -299,15 +314,19 @@
       :reader {}
       :member (merge code
                      {:changes change-writes
+                      :commits {:create [:ref ::commit]}
                       :branches branch-writes
                       :operations {:create [:multi {:dispatch :op/kind}
                                             [:squash squash]
+                                            [:push push]
                                             [:sync view-sync]]}})
       :admin (merge code
                     {:changes change-writes
+                     :commits {:create [:ref ::commit]}
                      :branches branch-writes
                      :operations {:create [:multi {:dispatch :op/kind}
                                            [:squash squash]
+                                           [:push push]
                                            [:sync view-sync]
                                            [:undo (closed [:op/kind [:= :undo]])]
                                            [:restore (closed [:op/kind [:= :restore]] [:op/restores :string])]]}
@@ -322,6 +341,9 @@
   [[:project [:vector {:ilookup (closed [:project/name :string])} [:ref ::project]]]
    [:changes [:vector {:ilookup (closed (opt :change/id change-id) (opt :branch/name :string))} [:ref ::change]]]
    [:branches [:vector {:ilookup (closed [:branch/name :string])} [:ref ::branch]]]
+   [:commits [:map-of {:ilookup true} [:or (closed [:commit/id :string])
+                                           (closed [:branch/name :string] (opt :commit/since [:vector :string]))]
+              [:or [:ref ::commit] [:vector [:ref ::commit]]]]]
    [:operations [:vector {:ilookup (closed [:op/id :string])} [:ref ::operation]]]
    [:namespaces (code ::namespace [[:ns/id :uuid] [:ns/name :string]])]
    [:vars (code ::var [[:var/id :uuid] [:var/ns :string] [:var/name :string]])]

@@ -59,6 +59,8 @@ clodolt export main DIR  # write a change out as an editable view (--server URL 
 clodolt sync DIR    # amend the view's change (a new change above main), renames inferred
 clodolt log         # changes; new, describe, abandon, squash, rebase, branch, merge
 clodolt op log      # every operation; clodolt undo, clodolt op restore OP
+clodolt clone URL P # get project P another CloDolt serves, into a new database
+clodolt fetch       # what is new there: main moves along, or merge main@origin; clodolt push sends main
 clodolt serve       # the API over HTTP, and the web client, on 127.0.0.1:8080
 web-build           # compile the web client (docs/web.md) into resources/public/js
 web-dev             # watch it, hot reloaded, at http://localhost:8280 (with `clodolt serve` running)
@@ -91,6 +93,17 @@ Events) and the web interface (`/`, once built with `web-build`) on 127.0.0.1, e
 user. In the browser a person reads a project's code, works its history as in jj, reviews changes and
 resolves conflicts, and edits code structurally (docs/web.md). The database becomes a project, the user its admin (and the server's admin
 when it has none).
+
+Projects on other machines, by the API they serve (docs/data-model.md, Other machines):
+
+```clojure
+(require '[robertluo.clodolt :as clodolt])
+(def opts {:headers {"Authorization" "…"}})                   ; if its server asks; never stored
+(def repo (:repo (clodolt/clone! "mine" (assoc opts :url "https://code.example.com" :project "clodolt"))))
+(clodolt/fetch! repo opts)                                    ; :branches says :moved, :ahead, :diverged …
+(clodolt/merge! repo "main" "main@origin")                    ; when both sides went on
+(clodolt/push! repo (assoc opts :branches ["main"]))
+```
 
 The lasagna libraries come from a `lasagna-pattern` checkout next to this one (`../lasagna-pattern`)
 until lasagna-sync is released.

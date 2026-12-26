@@ -19,6 +19,7 @@
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.api.views :as views]
             [robertluo.clodolt.db :as db]
+            [robertluo.clodolt.exchange :as exchange]
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.registry :as registry]
@@ -107,10 +108,22 @@
                       :when (not (history/hidden? b))
                       :let [e {:branch/name b
                                :branch/change (:change (dag h))
-                               :branch/protected? (contains? (:immutable repo) b)}]
+                               :branch/commit h
+                               ;; a remote's branch is no one's to move here
+                               :branch/protected? (or (contains? (:immutable repo) b) (history/remote-branch? b))}]
                       :when (pred e)]
                   e)))]
     (listed all (fn [{:branch/keys [name]}] (some #(when (= name (:branch/name %)) %) (all))))))
+
+(defn- commits
+  "Commits as another CloDolt takes them: one, packed; or those a branch
+  reaches and none of `:commit/since` do, parents first, without packs."
+  [repo]
+  (lookup (fn [{:commit/keys [id since] :branch/keys [name]}]
+            (if id
+              (some->> ((history/commits (:conn repo)) id) (exchange/packed repo))
+              (when-let [tip (when-not (history/hidden? name) ((ops/heads (:conn repo)) name))]
+                (mapv exchange/commit-entity (exchange/missing repo tip since)))))))
 
 (defn- commit-change
   "The change id of commit `c`, visible or not."
@@ -445,6 +458,7 @@
   [repo role]
   (merge {:changes (changes repo)
           :branches (branches repo (constantly true))
+          :commits (commits repo)
           :operations (operations repo)
           :references (lookup (fn [q] (at-change repo q (fn [_ _ g] (references @g (:var/id q))))))
           :files/text (lookup (fn [q] (at-change repo q
@@ -503,6 +517,14 @@
                     (or (change-now repo id) (error :not-found (str "No change " id))))
         :else (do (history/abandon! repo (:change/id q)) true)))))
 
+(defn- write-commits
+  "Receive a commit made elsewhere."
+  [repo]
+  (fn [_ q v]
+    (if (some? q)
+      (error :invalid-mutation "Commits do not change")
+      (guarded #(do (exchange/receive! repo v) (dissoc v :commit/pack))))))
+
 (defn- write-branches
   "Create, point and delete branches; with `protected?` false, only those
   that are not protected."
@@ -530,14 +552,16 @@
           :else (do (history/delete-branch! repo nm) true))))))
 
 (defn- write-operations
-  "Operations that are verbs, created as records of what they do."
-  [repo]
+  "Operations that are verbs, created as records of what they do. With
+  `protected?` false, a push moves only branches that are not protected."
+  [repo protected?]
   (fn [_ q v]
     (if (some? q)
       (error :invalid-mutation "Operations are records: they are only created")
       (guarded
        #(do (case (:op/kind v)
               :squash (history/squash! repo (:op/change v))
+              :push (exchange/move! repo (:op/moves v) protected?)
               :sync (views/sync-view! repo (get-in repo [:author :user/name])
                                       {:change (:op/change v) :base (:op/base v) :branch (:op/branch v)
                                        :entities (:op/entities v) :removed (:op/removed v)})
@@ -666,7 +690,8 @@
   (let [s (schema/trees role)
         fs (merge {:changes (write-changes repo)
                    :branches (write-branches repo (= :admin role))
-                   :operations (write-operations repo)}
+                   :commits (write-commits repo)
+                   :operations (write-operations repo (= :admin role))}
                   fs)]
     (reduce-kv (fn [t k c]
                  (if-let [w (schema/writes s k)]

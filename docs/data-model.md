@@ -471,11 +471,50 @@ The attributes of code (`store/schema`), each entity known by its first:
 - **Two parts of Datahike's API are not settled**: branching (`beta`), on
   which `snapshot!` rests, and `diff` (experimental), used by
   `store/changes` alone.
-- **No push or clone yet.** Dolt had remotes; a way to exchange changes
-  between machines is to be designed.
+- **Databases are never copied between machines.** What travels is commits
+  (below), so each side may store them as it likes.
 
 On the corpus (4.7k units, 197k nodes): an import takes ~12 s, a rename of a
 var 0.2–0.4 s, a load ~0.7 s. With Dolt, 13.4 s, 11.4 s and 1.1 s.
+
+## Other machines
+
+Clone, fetch and push (`robertluo.clodolt.remote`; the serving end is
+`robertluo.clodolt.exchange`) go through the API another CloDolt serves,
+so a role there decides who may read and who may push.
+
+- **A commit is the same everywhere.** Its id is a hash of what it says: its
+  code, parents, change, description, author and date. The code counts by
+  `store/code-id`, a hash of all it states (derived edges left out), not by
+  the snapshot's id, which depends on how the snapshot was made. The first
+  commit is the same in every database, so any two share an ancestor.
+- **`code-id` is kept up to date by difference**: each entity weighs a
+  2048-bit hash, and the weights are summed, so an edit costs what it
+  changes. Changing what `store/stated` answers changes every commit's id.
+- **A pack** is what a commit's code changes from its first parent
+  (`store/pack`): entities with their order keys and asset bytes, gzipped
+  EDN. Whoever receives one makes the snapshot itself, checks it like any
+  other, and refuses it unless it adds up to the id the commit names.
+- **Remote branches**, `main@origin`, are where a remote's branches were when
+  last seen. Only fetch and push move them, and what they reach is
+  immutable: others have it.
+- **Fetch** stores commits first, then moves branches as one operation, so
+  one cut short goes on where it was. A local branch moves along when
+  nothing was added to it here; otherwise it stays, and `main@origin` is
+  merged into it like any branch.
+- **Push** only moves branches forward, from where they were last seen, all
+  or none. A change with open conflicts is refused.
+- **What stays home**: the operation log, settings, and changes on no pushed
+  branch. Undoing a push takes back what is noted here, not what the remote
+  has; the next fetch notes it again.
+- **Paths are checked** (`store/check!`), since code now comes from
+  elsewhere: none leads out of a view's directory, or into `.git`, `.jj` or
+  `.clodolt`.
+
+`clodolt serve` answers only its own machine and asks no one who they are.
+To reach it from another, tunnel (`ssh -L 8080:127.0.0.1:8080 host`), or
+serve `api/handler` from an application that authenticates, passing
+`:headers` to `clone!`, `fetch!` and `push!`; they are never stored.
 
 ## Roadmap for the core
 

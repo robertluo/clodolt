@@ -138,7 +138,8 @@
       (is (= main (get-in (pull {:reader {:changes {{:change/id (subs main 0 12)} '?c}}}) ['c :change/id]))
           "a prefix is enough"))
     (testing "branches and operations"
-      (is (= [{:branch/name "main" :branch/change main :branch/protected? true}]
+      (is (= [{:branch/name "main" :branch/change main :branch/protected? true
+               :branch/commit (:change/commit ('c (pull '{:reader {:changes {{:branch/name "main"} ?c}}})))}]
              ('bs (pull '{:reader {:branches ?bs}}))))
       (is (= ('bs (pull '{:reader {:branches ?bs}})) ('bs (pull '{:member {:branches ?bs}})))
           "a member reads every branch")
@@ -289,7 +290,8 @@
         pull (puller repo)
         main (:change/id ('c (pull '{:reader {:changes {{:branch/name "main"} ?c}}})))
         x (:change/id ('changes (pull {:member {:changes {nil {:change/parents [main]}}}})))]
-    (is (= {:branch/name "feature" :branch/change x :branch/protected? false}
+    (is (= {:branch/name "feature" :branch/change x :branch/protected? false
+            :branch/commit (:change/commit ('c (pull {:member {:changes {{:change/id x} '?c}}})))}
            ('branches (pull {:member {:branches {nil {:branch/name "feature" :branch/change x}}}}))))
     (is (= :invalid-mutation (code-of (pull {:member {:branches {nil {:branch/name "feature" :branch/change x}}}})))
         "it exists")

@@ -8,13 +8,18 @@
   it, so \"who uses this var\" is a query. Snapshots share what they have in
   common: writing one costs what it changes."
   (:require [clojure.edn :as edn]
+            [clojure.java.io :as io]
             [clojure.set :as set]
+            [clojure.string :as str]
             [datahike.api :as d]
             [datahike.blob :as blob]
             [datahike.experimental.diff :as diff]
             [datahike.versioning :as versioning]
             [konserve.core :as k]
-            [robertluo.clodolt.order :as order]))
+            [robertluo.clodolt.order :as order])
+  (:import (java.math BigInteger)
+           (java.security MessageDigest)
+           (java.util HexFormat)))
 
 ;; ---------------------------------------------------------------------------
 ;; Schema
@@ -46,7 +51,10 @@
 
          [:conflict/id :uuid :id] [:conflict/kind :keyword] [:conflict/unit :ref] [:conflict/var :ref]
          [:conflict/item :string]        ; the conflict, as EDN
-         [:conflict/units :ref :many]]   ; its sides
+         [:conflict/units :ref :many]    ; its sides
+
+         ;; one entity: what all of it adds up to (see `code-id`)
+         [:code/key :keyword :id] [:code/sum :string]]
         :let [flags (set flags)]]
     (cond-> {:db/ident ident
              :db/valueType (keyword "db.type" (name type))
@@ -80,9 +88,19 @@
                   n)
       (or (seq children) (may-be-empty (:tag n))) (assoc :children children))))
 
+(defn- sorted
+  "`x` with its maps and sets in one order, so that equal data is written
+  equal, on any machine."
+  [x]
+  (cond (map? x) (into (sorted-map) (map (fn [[k v]] [k (sorted v)])) x)
+        (set? x) (into (sorted-set-by #(compare (pr-str %1) (pr-str %2))) (map sorted) x)
+        (sequential? x) (mapv sorted x)
+        :else x))
+
 (defn- write-edn [x]
-  (binding [*print-length* nil, *print-level* nil, *print-meta* false, *print-namespace-maps* false]
-    (pr-str x)))
+  (binding [*print-length* nil, *print-level* nil, *print-meta* false, *print-namespace-maps* false
+            *print-dup* false, *print-readably* true]
+    (pr-str (sorted x))))
 
 (defn- unit-edges
   "The edges in a unit's tree: {:defines :uses :uses-ns}, sets of ids."
@@ -97,6 +115,15 @@
 
 ;; ---------------------------------------------------------------------------
 ;; Consistency
+
+(defn- outside?
+  "Whether `path` is not one a project may hold: it leads out of a view's
+  directory, or into what a tool keeps there and may run."
+  [path]
+  (let [parts (str/split path #"[/\\\\]" -1)]
+    (or (some #{"" "." ".."} parts)
+        (re-find #"^[A-Za-z]:|\p{Cntrl}" path)
+        (some #{".git" ".jj" ".clodolt"} (map str/lower-case parts)))))
 
 (defn- check!
   "Throws unless every edge of graph `g` leads to something in it and every
@@ -113,6 +140,8 @@
                     (when-let [[k] (first (filter #(> (val %) 1) (frequencies ks)))]
                       (fail (str "Two " what " are named " (pr-str k)) {:name k})))
         gone? (some (fn [k] (some #(not (contains? (k g) %)) (keys (k base)))) [:namespaces :vars])]
+    (doseq [path (concat (map :path (vals files)) (keys (:assets g)))]
+      (when (outside? path) (fail (str "Not a path in a project: " (pr-str path)) {:path path})))
     (distinct! "namespaces" (map :name (vals namespaces)))
     (distinct! "vars of a namespace" (map (juxt :ns :name) (vals vars)))
     (distinct! "files" (map :path (vals files)))
@@ -190,34 +219,91 @@
              (= (dissoc a :content) (dissoc b :content)))
         (= a b))))
 
-(defn- entity
-  "The attributes of the entity storing `thing`."
+(defn- said [m] (into {} (remove (fn [[_ v]] (or (nil? v) (and (set? v) (empty? v))))) m))
+
+(defn- stated
+  "What `thing` says, as attributes: all that is told of it to another
+  machine, and what the id of the code is a hash of. Changing what this
+  answers changes the id of every commit."
   [[attr id] thing]
-  (into {attr id}
-        (remove (fn [[_ v]] (or (nil? v) (and (set? v) (empty? v)))))
-        (case attr
-          :ns/id {:ns/name (:name thing) :ns/external? (boolean (:external? thing))}
-          :var/id {:var/ns (ref-to :ns/id (:ns thing)) :var/name (:name thing)
-                   :var/macro? (boolean (:macro? thing)) :var/external? (boolean (:external? thing))
-                   :var/unit (ref-to :unit/id (:unit thing))}
-          :file/id {:file/path (:path thing) :file/dialect (:dialect thing) :file/ns (ref-to :ns/id (:ns thing))}
-          :unit/id (let [[u pos] thing
-                         {:keys [defines uses uses-ns]} (unit-edges u)]
-                     {:unit/file (ref-to :file/id (:file u)) :unit/pos pos :unit/kind (:kind u)
-                      :unit/var (ref-to :var/id (:var u)) :unit/ns (ref-to :ns/id (:ns u))
-                      :unit/anchor (some-> (:anchor u) long)
-                      :unit/body (write-edn (mapv canonical-node (:items u)))
-                      :unit/defines (refs-to :var/id defines) :unit/uses (refs-to :var/id uses)
-                      :unit/uses-ns (refs-to :ns/id uses-ns) :unit/macros (refs-to :var/id (:macros u))})
-          :require/id (let [[ns-id item pos] thing, edge (:edge item)]
-                        {:require/ns (ref-to :ns/id ns-id) :require/pos pos
-                         :require/target (ref-to :ns/id (:target edge))
-                         :require/item (write-edn item)
-                         :require/refers (refs-to :var/id (filter uuid? (:refers edge)))})
-          :asset/path {:asset/content (blob/blob-id (:content thing)) :asset/executable? (boolean (:executable? thing))}
-          :conflict/id {:conflict/kind (:kind thing) :conflict/unit (ref-to :unit/id (:unit thing))
-                        :conflict/var (ref-to :var/id (:var thing)) :conflict/item (write-edn thing)
-                        :conflict/units (refs-to :unit/id (remove nil? (vals (:sides thing))))})))
+  (said
+   (assoc
+    (case attr
+      :ns/id {:ns/name (:name thing) :ns/external? (boolean (:external? thing))}
+      :var/id {:var/ns (ref-to :ns/id (:ns thing)) :var/name (:name thing)
+               :var/macro? (boolean (:macro? thing)) :var/external? (boolean (:external? thing))
+               :var/unit (ref-to :unit/id (:unit thing))}
+      :file/id {:file/path (:path thing) :file/dialect (:dialect thing) :file/ns (ref-to :ns/id (:ns thing))}
+      :unit/id (let [[u pos] thing]
+                 {:unit/file (ref-to :file/id (:file u)) :unit/pos pos :unit/kind (:kind u)
+                  :unit/var (ref-to :var/id (:var u)) :unit/ns (ref-to :ns/id (:ns u))
+                  :unit/anchor (some-> (:anchor u) long)
+                  :unit/body (write-edn (mapv canonical-node (:items u)))
+                  :unit/macros (refs-to :var/id (:macros u))})
+      :require/id (let [[ns-id item pos] thing]
+                    {:require/ns (ref-to :ns/id ns-id) :require/pos pos
+                     :require/target (ref-to :ns/id (:target (:edge item)))
+                     :require/item (write-edn item)})
+      :asset/path {:asset/content (blob/blob-id (:content thing)) :asset/executable? (boolean (:executable? thing))}
+      :conflict/id {:conflict/kind (:kind thing) :conflict/unit (ref-to :unit/id (:unit thing))
+                    :conflict/var (ref-to :var/id (:var thing)) :conflict/item (write-edn thing)})
+    attr id)))
+
+(defn- entity
+  "The attributes of the entity storing `thing`: what it says, and the edges
+  in it."
+  [[attr :as k] thing]
+  (merge (stated k thing)
+         (said (case attr
+                 :unit/id (let [{:keys [defines uses uses-ns]} (unit-edges (first thing))]
+                            {:unit/defines (refs-to :var/id defines) :unit/uses (refs-to :var/id uses)
+                             :unit/uses-ns (refs-to :ns/id uses-ns)})
+                 :require/id {:require/refers (refs-to :var/id (filter uuid? (:refers (:edge (second thing)))))}
+                 :conflict/id {:conflict/units (refs-to :unit/id (remove nil? (vals (:sides thing))))}
+                 nil))))
+
+(defn- differing
+  "The identities at which `old` and `new` (`things`) differ: {:put :drop}."
+  [old new]
+  {:put (for [[k x] new :when (not (and (contains? old k) (same? x (old k))))] k)
+   :drop (for [k (keys old) :when (not (contains? new k))] k)})
+
+;; ---------------------------------------------------------------------------
+;; What code adds up to
+
+(def ^:private modulus (.shiftLeft BigInteger/ONE 2048))
+
+(defn- weight
+  "A number of 2048 bits standing for `thing`: hashes of what it says."
+  ^BigInteger [k thing]
+  (let [plain (update-vals (stated k thing)
+                           (fn [v] (cond (instance? Ref v) (:id v) (set? v) (into #{} (map :id) v) :else v)))
+        text (.getBytes ^String (write-edn plain) "UTF-8")
+        out (byte-array 256)]
+    (dotimes [i 4]
+      (let [md (MessageDigest/getInstance "SHA-512")]
+        (.update md (byte i))
+        (System/arraycopy (.digest md text) 0 out (* 64 i) 64)))
+    (BigInteger. 1 out)))
+
+(defn- sum-of
+  "The sum for `new`, given `sum`, that of `old`: the weights of all things
+  added up, so that it takes only those that differ to tell."
+  ^BigInteger [^BigInteger sum old new]
+  (let [{:keys [put drop]} (differing old new)
+        add (fn [^BigInteger a k x] (.add a (weight k x)))]
+    (.mod ^BigInteger (as-> sum sum
+                        (reduce (fn [s k] (add s k (get new k))) sum put)
+                        (reduce (fn [^BigInteger s k] (.subtract s (weight k (old k)))) sum
+                                (concat drop (filter #(contains? old %) put))))
+          modulus)))
+
+(defn- id-of-sum [^BigInteger sum]
+  (.formatHex (HexFormat/of) (.digest (MessageDigest/getInstance "SHA-256") (.getBytes (.toString sum 16) "UTF-8"))))
+
+(def no-code
+  "The `code-id` of a snapshot holding nothing."
+  (id-of-sum BigInteger/ZERO))
 
 (defn- transaction
   "The transaction taking what `old` holds to what `new` holds (`things`)."
@@ -267,7 +353,8 @@
         [ns-id var-id file-id unit-id] (map id-of [:ns/id :var/id :file/id :unit/id])
         units-in (group-by :unit/file (sort-by :unit/pos (filter :unit/pos (having :unit/id))))
         conflicts (into {} (map (fn [c] [(:conflict/id c) (edn/read-string (:conflict/item c))])) (having :conflict/id))]
-    {:units (into {} (map (juxt :unit/id :unit/pos)) (filter :unit/pos (having :unit/id)))
+    {:sum (BigInteger. ^String (or (:code/sum (first (having :code/key))) "0") 16)
+     :units (into {} (map (juxt :unit/id :unit/pos)) (filter :unit/pos (having :unit/id)))
      :requires (into {} (map (juxt :require/id :require/pos)) (having :require/id))
      :graph
      (cond->
@@ -320,36 +407,138 @@
   [conn id]
   (:graph (loaded conn id)))
 
+(defn code-id
+  "What the code in snapshot `id` is, whoever stored it and how: a hash of
+  all it says, the same on every machine."
+  [conn id]
+  (let [sum (some-> (first (d/datoms (snapshot-db conn id) :aevt :code/sum)) :v)]
+    (id-of-sum (BigInteger. ^String (or sum "0") 16))))
+
+(defn- write-snapshot!
+  "Writes graph `g`, whose things are `new`, as a snapshot made from `base`,
+  whose are `old`. `expected`, when given, is the `code-id` it must have."
+  [conn base {old-graph :graph sum :sum} old new g expected]
+  (check! g old-graph)
+  (let [base-db (snapshot-db conn base)
+        missing (remove #(contains? (d/schema base-db) (:db/ident %)) schema)
+        tx (transaction old new)
+        sum (sum-of sum old new)]
+    (when (and expected (not= expected (id-of-sum sum)))
+      (throw (ex-info "The code is not what its commit says it is" {:type :invalid-mutation :expected expected})))
+    (if (and (empty? tx) (empty? missing))
+      base
+      (let [store (:store @conn)]
+        (doseq [[path {:keys [^bytes content]}] (:assets g)
+                :when (not (identical? content (get-in old-graph [:assets path :content])))
+                :let [id (blob/blob-id content)]
+                :when (not (k/exists? store id {:sync? true}))]
+          (k/bassoc store id content {:sync? true}))
+        (versioning/force-branch! (cond-> base-db
+                                    (seq missing) (d/db-with (vec missing))
+                                    true (d/db-with (conj (vec tx) {:code/key :code :code/sum (.toString sum 16)})))
+                                  scratch #{base})
+        (versioning/commit-id (versioning/branch-as-db store scratch))))))
+
 (defn snapshot!
   "Writes graph `g` as a snapshot made from snapshot `base`, and answers its
   id: `base` when they hold the same. Throws, writing nothing, when `g` is
   not consistent (see `check!`). Within the lock of the database
   (`db/with-lock`)."
   [conn base g]
-  (let [{old :graph :as existing} (loaded conn base)
-        _ (check! g old)
-        base-db (snapshot-db conn base)
-        missing (remove #(contains? (d/schema base-db) (:db/ident %)) schema)
-        tx (transaction (things old existing) (things g existing))]
-    (if (and (empty? tx) (empty? missing))
-      base
-      (let [store (:store @conn)]
-        (doseq [[path {:keys [^bytes content]}] (:assets g)
-                :when (not (identical? content (get-in old [:assets path :content])))
-                :let [id (blob/blob-id content)]
-                :when (not (k/exists? store id {:sync? true}))]
-          (k/bassoc store id content {:sync? true}))
-        (versioning/force-branch! (cond-> base-db
-                                    (seq missing) (d/db-with (vec missing))
-                                    true (d/db-with (vec tx)))
-                                  scratch #{base})
-        (versioning/commit-id (versioning/branch-as-db store scratch))))))
+  (let [{old :graph :as existing} (loaded conn base)]
+    (write-snapshot! conn base existing (things old existing) (things g existing) g nil)))
+
+;; ---------------------------------------------------------------------------
+;; Between machines
+
+(def ^:private pack-format 1)
+
+(defn- sent
+  "`thing` as another machine is told it: plain data, an asset's bytes in."
+  [[attr] thing]
+  (case attr
+    :unit/id (update-in thing [0 :items] #(mapv canonical-node %))
+    :asset/path (update thing :content #(.encodeToString (java.util.Base64/getEncoder) ^bytes %))
+    thing))
+
+(defn- received [[attr] thing]
+  (case attr
+    :asset/path (update thing :content #(.decode (java.util.Base64/getDecoder) ^String %))
+    thing))
+
+(defn pack
+  "What snapshot `id` changes from snapshot `base`, as bytes `unpack!` takes
+  on another machine."
+  ^bytes [conn base id]
+  (let [[old new] (map #(let [x (loaded conn %)] (things (:graph x) x)) [base id])
+        {:keys [put drop]} (differing old new)
+        out (java.io.ByteArrayOutputStream.)]
+    (with-open [w (io/writer (java.util.zip.GZIPOutputStream. out) :encoding "UTF-8")]
+      (.write w ^String (write-edn {:format pack-format
+                                    :put (into {} (map (fn [k] [k (sent k (get new k))])) put)
+                                    :drop (vec drop)})))
+    (.toByteArray out)))
+
+(defn- graph-from
+  "The graph made of `things`."
+  [things]
+  (let [of (fn [attr] (keep (fn [[[a id] x]] (when (= attr a) [id x])) things))
+        units (of :unit/id)
+        in-file (update-vals (group-by (comp :file first second) (sort-by (comp second second) (filter (comp second second) units)))
+                             #(mapv first %))
+        requires (group-by first (sort-by peek (map second (of :require/id))))
+        conflicts (into {} (of :conflict/id))]
+    (cond-> {:namespaces (into {} (of :ns/id))
+             :vars (into {} (of :var/id))
+             :files (into {} (for [[id f] (of :file/id)] [id (assoc f :units (get in-file id []))]))
+             :units (into {} (for [[id [u]] units] [id u]))
+             :requires (update-vals requires #(mapv second %))
+             :assets (into {} (of :asset/path))}
+      (seq conflicts) (assoc :conflicts conflicts))))
+
+(defn- check-things!
+  "Throws unless every thing in `put` is one its identity may name: a pack
+  comes from outside."
+  [put]
+  (doseq [[[attr id :as k] x] put]
+    (when-not (and (vector? k) (= 2 (count k))
+                   (case attr
+                     (:ns/id :var/id :file/id :conflict/id) (and (uuid? id) (map? x) (= id (:id x)))
+                     :unit/id (and (uuid? id) (vector? x) (= id (:id (first x))) (or (nil? (second x)) (string? (second x))))
+                     :require/id (and (string? id) (vector? x) (= 3 (count x)) (uuid? (first x)) (string? (peek x)))
+                     :asset/path (and (string? id) (map? x) (= id (:path x)) (bytes? (:content x)))
+                     false)
+                   (case attr
+                     (:ns/id :var/id) (string? (:name x))
+                     :file/id (string? (:path x))
+                     true))
+      (throw (ex-info "Not a pack CloDolt reads" {:type :invalid-mutation :thing k})))))
+
+(defn unpack!
+  "Writes the snapshot that `pack` (bytes) makes of snapshot `base`, and
+  answers its id. Throws, writing nothing, unless its `code-id` is `code`.
+  Within the lock of the database."
+  [conn base ^bytes pack code]
+  (let [{:keys [put drop] :as p}
+        (try (with-open [r (java.io.PushbackReader. (io/reader (java.util.zip.GZIPInputStream. (java.io.ByteArrayInputStream. pack))
+                                                               :encoding "UTF-8"))]
+               (edn/read {:eof nil} r))
+             (catch Exception e (throw (ex-info "Not a pack CloDolt reads" {:type :invalid-mutation} e))))
+        _ (when (not= pack-format (:format p))
+            (throw (ex-info (str "A pack of format " (:format p) ": this CloDolt reads " pack-format) {:type :invalid-mutation})))
+        put (into {} (map (fn [[k x]] [k (received k x)])) put)
+        _ (check-things! put)
+        existing (loaded conn base)
+        old (things (:graph existing) existing)
+        new (into (apply dissoc old drop) put)]
+    (write-snapshot! conn base existing old new (graph-from new) code)))
 
 (defn changes
   "How snapshot `b` differs from snapshot `a`: {attribute {:added n :removed
-  n}}. A value replaced counts on both sides. Reads only what differs."
+  n}}, their sums aside. A value replaced counts on both sides. Reads only what differs."
   [conn a b]
-  (let [{:keys [added removed]} (diff/diff (snapshot-db conn a) (snapshot-db conn b))
+  (let [{:keys [added removed]} (update-vals (diff/diff (snapshot-db conn a) (snapshot-db conn b))
+                                              (fn [datoms] (remove #(contains? #{:code/key :code/sum} (:a %)) datoms)))
         count-by (fn [side datoms] (update-vals (group-by :a datoms) #(hash-map side (count %))))]
     (merge-with merge
                 (update-vals (group-by :a (concat added removed)) (constantly {:added 0 :removed 0}))

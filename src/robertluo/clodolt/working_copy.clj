@@ -60,7 +60,7 @@
               (catch Exception _
                 {:errors [{:code :http :reason (str "HTTP " (.statusCode res) " from " url)}]})))))))
 
-(defn- ask
+(defn ask
   "The bindings of `pattern`; an ex-info for its first error."
   [pull pattern]
   (let [r (pull pattern)]
@@ -68,7 +68,10 @@
       (throw (ex-info (str (:reason e)) {:type (:code e) :errors (:errors r)})))
     r))
 
-(defn- in-project [project tree] {:projects {(keyword project) tree}})
+(defn in-project
+  "`tree` as a pattern inside `project`."
+  [project tree]
+  {:projects {(keyword project) tree}})
 
 (defn resolve-rev
   "The change `rev` names in `project`: a branch, or a change id or a prefix

@@ -1,4 +1,4 @@
-# CloDolt - Clojure code in Dolt Database as the source of truth
+# CloDolt - Clojure code in a database as the source of truth
 
 ## Rationale
 
@@ -21,7 +21,7 @@ CloDolt is an application:
   
 ## Underlying tech stack
 
-- DoltDb is a versioned database for data (and for code).
+- [Datahike](https://github.com/replikativ/datahike) is a database of immutable values queried with Datalog: every commit is one. (CloDolt began on Dolt, hence its name.)
 - rewriteclj is a good library for code parsing and printing.
 
 
@@ -37,7 +37,7 @@ mkdir -p ~/work/hello && cd ~/work/hello
 claude --plugin-dir ~/workspace/clodolt/claude-mod
 ```
 
-then `/clodolt init` once: it starts Dolt and `clodolt serve` (shared,
+then `/clodolt init` once: it starts `clodolt serve` (shared,
 detached, data in `~/.clodolt`), makes the folder a project and links it.
 Ask for changes as usual: the model makes them in a change of its own,
 runs the tests, and delivers by moving `main` when you agree. `export`
@@ -45,17 +45,15 @@ writes a change into the folder's files when something needs them, and
 `/clodolt sync` reads edits made there back in. Where the folder is also a
 Git clone, that is how its work reaches GitHub: export, then commit and
 push; sync after a `git pull`. `/clodolt` lists the rest; `/clodolt stop`
-stops the servers. It needs this checkout's devenv (`devenv`, `nix`) on
+stops the server. It needs this checkout's devenv (`devenv`, `nix`) on
 the PATH.
 
 ## Development
 
-The dev environment is managed by [devenv](https://devenv.sh) (`devenv.nix`). It provides JDK 21, the Clojure CLI, clojure-lsp, clj-kondo, babashka and Dolt.
+The dev environment is managed by [devenv](https://devenv.sh) (`devenv.nix`). It provides JDK 21, the Clojure CLI, clojure-lsp, clj-kondo and babashka.
 
 ```sh
-devenv shell        # enter the environment (creates the Dolt db in .devenv/state/dolt on first run)
-devenv up           # start Dolt sql-server on 127.0.0.1:3307, database `clodolt`
-dolt-sql            # SQL client against the running server (dolt-sql -q "select ...")
+devenv shell        # enter the environment (databases in .devenv/state/clodolt)
 clodolt import .    # read this project onto main (--expand: expand unknown macros, runs its code)
 clodolt export main DIR  # write a change out as an editable view (--server URL --project P: from a served API)
 clodolt sync DIR    # amend the view's change (a new change above main), renames inferred
@@ -65,12 +63,12 @@ clodolt serve       # the API over HTTP, and the web client, on 127.0.0.1:8080
 web-build           # compile the web client (docs/web.md) into resources/public/js
 web-dev             # watch it, hot reloaded, at http://localhost:8280 (with `clodolt serve` running)
 repl                # Clojure REPL with :dev and :test aliases
-devenv test         # start Dolt, run the test suite (with `devenv up` running: `clojure -X:test`)
+devenv test         # run the test suite (`clojure -X:test`)
 lint                # clj-kondo over src and test
 ```
 
 As a library, CloDolt is an API in the lasagna-pattern style (docs/api.md). One server serves
-many projects, each a Dolt database; a registry database (`clodolt_registry`) says who holds
+many projects, each a database; a registry database (`clodolt_registry`) says who holds
 which role in each. A caller's tree, and its schema, hold the projects it has a role in:
 
 ```clojure
@@ -97,6 +95,6 @@ when it has none).
 The lasagna libraries come from a `lasagna-pattern` checkout next to this one (`../lasagna-pattern`)
 until lasagna-sync is released.
 
-Connection settings come from the `DOLT_*` env vars set in `devenv.nix` and are read by `robertluo.clodolt.db`.
-
-The storage tests need the Dolt server; each run recreates the database `clodolt_test`.
+Databases are directories under `CLODOLT_DATA` (`~/.clodolt/data` by default), opened in process: there is
+no server to start. `CLODOLT_DATABASE` names the one the `clodolt` command works on. `devenv.nix` sets both.
+The tests keep theirs in `target/test-data`.

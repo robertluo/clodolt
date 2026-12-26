@@ -170,7 +170,7 @@
      :handler (sse/handler hub {:client-id client-id})}))
 
 (defn- change-exists? [repo change]
-  (some #(= change (:change %)) (vals (history/commits (:ds repo)))))
+  (some #(= change (:change %)) (vals (history/commits (:conn repo)))))
 
 (defn- client-of
   "The default client id: who the request is from and its `client` query

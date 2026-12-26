@@ -1,6 +1,5 @@
 (ns robertluo.clodolt.expansion-test
-  "Macro expansion on a small project, in an ephemeral JVM. The storage part
-  needs the Dolt server (`devenv up`)."
+  "Macro expansion on a small project, in an ephemeral JVM."
   (:require [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing use-fixtures]]
             [robertluo.clodolt.db :as db]
@@ -8,11 +7,10 @@
             [robertluo.clodolt.expansion :as expansion]
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.project :as project]
+            [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.store :as store]
             [robertluo.clodolt.syntax :as syntax]
-            [robertluo.clodolt.view :as view]
-            [next.jdbc]
-            [next.jdbc.result-set])
+            [robertluo.clodolt.view :as view])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
 
@@ -118,13 +116,13 @@
             id (some (fn [[id f]] (when (= core (:path f)) id)) (:files g))]
         (is (= (syntax/parse (get files core)) (syntax/parse (view/render g id))))))))
 
-(deftest expanded-graph-in-dolt
-  (db/recreate-database! "clodolt_expansion_test")
-  (let [ds (db/datasource "clodolt_expansion_test")
-        g (build *expansion*)]
-    (store/migrate! ds)
-    (store/save! ds g "expanded")
-    (is (= (dissoc g :assets) (dissoc (store/load-graph ds) :assets)) "resolved_by and unit_macros survive")
-    (is (pos? (count (filter #(= "expansion" (:resolved_by %))
-                             (next.jdbc/execute! ds ["SELECT resolved_by FROM nodes"]
-                                                 {:builder-fn next.jdbc.result-set/as-unqualified-lower-maps})))))))
+(deftest expanded-graph-stored
+  (db/drop! "clodolt_expansion_test")
+  (let [conn (ops/open "clodolt_expansion_test")
+        g (build *expansion*)
+        root (:snapshot (ops/commit conn (get (ops/heads conn) "main")))
+        id (db/with-lock "clodolt_expansion_test" #(store/snapshot! conn root g))
+        stored (store/graph-of conn id)]
+    (is (= (dissoc g :assets) (dissoc stored :assets)) "how edges were resolved and the macros used survive")
+    (is (some #(= :expansion (:resolved-by %))
+              (mapcat #(tree-seq :children :children %) (mapcat :items (vals (:units stored))))))))

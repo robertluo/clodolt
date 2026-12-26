@@ -1,12 +1,11 @@
 (ns robertluo.clodolt
-  "CloDolt: Clojure code kept as a graph in Dolt, worked on as in jj.
+  "CloDolt: Clojure code kept as a graph in Datahike, worked on as in jj.
 
   Every function takes a repository handle (`repo`). A revision (`rev`) is a
   branch, a change id or a commit hash, or a prefix of one. Every function
   that changes something is one operation of the operation log: all or
   nothing, undone by `undo!`. See docs/data-model.md."
   (:require [clojure.java.io :as io]
-            [next.jdbc :as jdbc]
             [robertluo.clodolt.db :as db]
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.history :as history]
@@ -18,15 +17,15 @@
             [robertluo.clodolt.view :as view]))
 
 (defn repo
-  "A handle on the repository in Dolt database `:db` (the configured one by
-  default). `:immutable` names the protected branches, #{\"main\"} by default:
+  "A handle on the repository in database `:db` (the configured one by
+  default), made when missing. `:immutable` names the protected branches, #{\"main\"} by default:
   the commits they reach cannot be rewritten, and they only move forward."
   ([] (repo {}))
   ([{:keys [db immutable] :or {immutable #{"main"}}}]
    (let [db (or db (db/database-name))]
-     {:db db :ds (db/datasource db) :immutable (set immutable)})))
+     {:db db :conn (ops/open db) :immutable (set immutable)})))
 
-(defn- dag [repo] (history/commits (:ds repo)))
+(defn- dag [repo] (history/commits (:conn repo)))
 
 ;; ---------------------------------------------------------------------------
 ;; Reading
@@ -41,6 +40,13 @@
   "The graph of the change at `rev`."
   [repo rev]
   (history/graph-at repo (history/resolve-rev repo (dag repo) rev)))
+
+(defn database
+  "The code of the change at `rev` as a Datahike database value, to be
+  queried with Datalog, joined with another's if need be. Its attributes are
+  `robertluo.clodolt.store/schema`."
+  [repo rev]
+  (store/snapshot-db (:conn repo) (history/snapshot-of repo (history/resolve-rev repo (dag repo) rev))))
 
 (defn conflicts
   "The conflicts open in the change at `rev`: [{:id :kind :subject}]."
@@ -67,7 +73,7 @@
 (defn amend!
   "Makes `(f graph)` the content of the change at `rev`; its descendants are
   rebased. `f` must answer a consistent graph (see docs/data-model.md, The
-  graph): one whose rows break a foreign key is refused."
+  graph): one with an edge to nothing is refused."
   [repo rev f]
   (history/amend! repo rev f))
 
@@ -82,7 +88,7 @@
   "Merges `from` into branch `into`: a new change with both as parents, and
   `into` pointed at it. Answers new!'s answer."
   [repo into from]
-  (ops/op! (:ds repo)
+  (ops/op! (:conn repo)
            (fn [_] {:kind :merge :description (str "Merge " from " into " into)})
            #(let [r (history/new! repo [into from] {:description (str "Merge " from " into " into)})]
               (history/set-branch! repo into (:change r))
@@ -91,7 +97,7 @@
 (defn transact
   "Calls `(f repo)` as one operation: what it does is undone together."
   [repo description f]
-  (ops/op! (:ds repo) (constantly {:kind :transact :description description}) #(f repo)))
+  (ops/op! (:conn repo) (constantly {:kind :transact :description description}) #(f repo)))
 
 ;; ---------------------------------------------------------------------------
 ;; Operation log
@@ -99,10 +105,10 @@
 (defn op-log
   "The operations, newest first, at most `limit`."
   ([repo] (op-log repo 20))
-  ([repo limit] (ops/log (:ds repo) limit)))
+  ([repo limit] (ops/log (:conn repo) limit)))
 
-(defn undo! [repo] (ops/undo! (:ds repo)))
-(defn restore! [repo op] (ops/restore! (:ds repo) op))
+(defn undo! [repo] (ops/undo! (:conn repo)))
+(defn restore! [repo op] (ops/restore! (:conn repo) op))
 
 ;; ---------------------------------------------------------------------------
 ;; Projects and views
@@ -117,19 +123,18 @@
   ([repo root] (import! repo root {}))
   ([repo root {:keys [branch expand?] :or {branch "main"}}]
    (let [title (str "Import " (.getName (.getCanonicalFile (io/file root))))
-         r (ops/op! (:ds repo) (constantly {:kind :import :description title})
+         r (ops/op! (:conn repo) (constantly {:kind :import :description title})
                      (fn []
-                       (let [ds (db/datasource (str (:db repo) "/" branch))
-                             _ (store/migrate! ds)
-                             _ (when (jdbc/execute-one! ds ["SELECT 1 FROM files LIMIT 1"])
+                       (let [tip (get (ops/heads (:conn repo)) branch)
+                             _ (when (seq (:files (history/graph-at repo (or tip (throw (ex-info (str "No branch " branch) {}))))))
                                  (throw (ex-info "The branch already holds a graph; import needs an empty one" {})))
                              {srcs :sources :keys [assets]} (project/read-project root)
                              cp (project/classpath root)
                              ex (when expand? (project/expansion root cp srcs))
                              g (assoc (graph/build srcs {:externals (project/externals root cp) :expansion ex}) :assets assets)
-                             change (history/new-change-id)]
+                             {:keys [change commit]} (history/commit-on! repo branch g title)]
                          {:change change
-                          :commit (store/save! ds g (history/message title change))
+                          :commit commit
                           :files (count (:files g))
                           :assets (count assets)
                           :units (count (:units g))
@@ -137,7 +142,7 @@
                                                 (vals (:units g))))
                           :expansion-errors (vec (for [[path {:keys [errors]}] ex, e errors] (str path ": " e)))})))]
      ;; where its tests run beside (robertluo.clodolt.test-run)
-     (ops/set-setting! (:ds repo) :directory (.getCanonicalPath (io/file root)))
+     (ops/set-setting! (:conn repo) :directory (.getCanonicalPath (io/file root)))
      r)))
 
 (defn export!
@@ -150,7 +155,7 @@
   ([repo rev dir options]
    (let [d (dag repo)
          c (history/resolve-rev repo d rev)
-         branch? (and (contains? (ops/heads (:ds repo)) rev) (not (history/hidden? rev)))]
+         branch? (and (contains? (ops/heads (:conn repo)) rev) (not (history/hidden? rev)))]
      (working-copy/checkout! (api/local repo (:author repo))
                              (cond-> {:project (:db repo) :change (:change (d c)) :dir dir :options options}
                                branch? (assoc :branch rev))))))

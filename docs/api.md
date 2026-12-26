@@ -58,10 +58,10 @@ data shapes, not operations.
  :registry …}                          ; a server admin's root only
 ```
 
-A project is one Dolt database: its code, its files, its history (and its
-operation log, `<database>_ops`). Its name is a key of `:projects`:
+A project is one database: its code, its files, its history and its
+operation log. Its name is a key of `:projects`:
 lowercase letters, digits, `-` and `_`, starting with a letter. The
-registry, a Dolt database of its own (`clodolt_registry`, or
+registry, a database of its own (`clodolt_registry`, or
 CLODOLT_REGISTRY), says who holds which role in each, so every change to it
 is a commit.
 
@@ -128,7 +128,7 @@ Who a request is from is the application's to say, as an identity:
 Its name finds its roles. What it writes is done on its behalf:
 
 - a commit it makes, a new change or a merge, has it as author, name and
-  email (Dolt needs both);
+  email;
 - a rewrite (amend, describe, rebase, squash) keeps the author, as in jj:
   the change is still its author's;
 - every operation records the name of who did it, `:op/user`, so the
@@ -158,7 +158,7 @@ asset content is bytes, carried by transit (EDN cannot carry it).
 | `:change/description` | string | |
 | `:change/author` | `{:author/name :author/email}` | read-only |
 | `:change/date` | instant | read-only |
-| `:change/commit` | string | read-only: the Dolt commit now |
+| `:change/commit` | string | read-only: the commit now |
 | `:change/immutable?` | boolean | read-only: a protected or remote branch reaches it |
 | `:change/branches` | `[string]` | read-only: the named branches on it |
 | `:change/conflicted?` | boolean | read-only |
@@ -195,7 +195,7 @@ is `:invalid-mutation`. A write answers the branch.
 | Attribute | Type | |
 |---|---|---|
 | `:op/id` | operation id | key |
-| `:op/kind` | `:init :import :new :change :amend :describe :abandon :squash :rebase :branch :sync :merge :undo :restore :external …` | `:change`: an update of `:changes` (describe and rebase, as one) |
+| `:op/kind` | `:init :import :new :change :amend :describe :abandon :squash :rebase :branch :sync :merge :undo :restore …` | `:change`: an update of `:changes` (describe and rebase, as one) |
 | `:op/description` | string | read-only |
 | `:op/user` | string | read-only |
 | `:op/time` | instant | read-only |
@@ -289,7 +289,7 @@ row; `:ns/doc`; explicit requires; clauses), delete (refused while used).
 | `:var/external?` | boolean | read-only |
 | `:var/definition` | definition id | read-only, project vars |
 
-Writes: update `:var/name` (an exact rename: one row; every reference follows).
+Writes: update `:var/name` (an exact rename: one datom; every reference follows).
 Vars come and go with the definitions that define them.
 
 ### `:definitions`

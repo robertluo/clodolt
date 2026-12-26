@@ -89,11 +89,11 @@
   holds it, and `branch`, when it pointed at it, moves along. Answers
   {:change :commit}."
   [repo who {:keys [change base branch entities removed]}]
-  (ops/op! (:ds repo)
+  (ops/op! (:conn repo)
            (fn [r] {:kind :sync :description (str "Sync view into change " (history/short-id (:change r)))
                     :change (:change r)})
            (fn []
-             (let [now (current (history/commits (:ds repo)) change)
+             (let [now (current (history/commits (:conn repo)) change)
                    old (history/graph-at repo base)
                    view (patched old change entities removed)
                    m (when (not= now base)

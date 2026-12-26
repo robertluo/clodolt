@@ -1,10 +1,8 @@
 (ns robertluo.clodolt.ops-test
-  "Needs the Dolt sql-server (`devenv up`); each test recreates database
-  clodolt_ops_test and its operation log."
+  "The operation log. Each test makes database clodolt_ops_test anew."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
-            [next.jdbc :as jdbc]
             [robertluo.clodolt :as clodolt]
             [robertluo.clodolt.db :as db]
             [robertluo.clodolt.ops :as ops])
@@ -25,89 +23,84 @@
                          "src/a/core.clj" "(ns a.core)\n\n(defn f [x] (inc x))\n\n(defn g [x] (f x))\n"}]
       (io/make-parents (io/file root path))
       (spit (io/file root path) text))
-    (db/recreate-database! dbname)
+    (db/drop! dbname)
     (let [repo (clodolt/repo {:db dbname})]
       (clodolt/import! repo root)
       (clodolt/export! repo "main" view)
-      {:repo repo :ds (:ds repo) :view view})))
+      {:repo repo :conn (:conn repo) :view view})))
 
 (defn- edit! [view f]
   (let [file (io/file view "src/a/core.clj")] (spit file (f (slurp file)))))
 
-(defn- main [ds] (get (ops/heads ds) "main"))
+(defn- main [conn] (get (ops/heads conn) "main"))
 
-(defn- kinds [ds] (map :kind (ops/log ds 100)))
+(defn- kinds [conn] (map :kind (ops/log conn 100)))
 
 (deftest operations-are-logged-and-undone
-  (let [{:keys [repo ds view]} (setup)
-        imported (ops/heads ds)]
+  (let [{:keys [repo conn view]} (setup)
+        imported (ops/heads conn)]
     (edit! view #(str/replace % "(inc x)" "(+ x 2)"))
     (let [{:keys [change]} (clodolt/sync! repo view)
-          synced (ops/heads ds)]
-      (is (= [:sync :import :init] (kinds ds)))
+          synced (ops/heads conn)]
+      (is (= [:sync :import :init] (kinds conn)))
       (is (= [[(str "clodolt/change/" change) nil (synced (str "clodolt/change/" change))]]
-             (:changes (first (ops/log ds 1))))
+             (:changes (first (ops/log conn 1))))
           "main is protected: the edit is a new change on top of it")
       (testing "a sync that changes nothing is no operation"
         (clodolt/sync! repo view)
-        (is (= [:sync :import :init] (kinds ds))))
+        (is (= [:sync :import :init] (kinds conn))))
       (testing "undo goes back one operation, then further"
-        (is (str/starts-with? (:description (:undone (ops/undo! ds))) "Sync view into change"))
-        (is (= imported (ops/heads ds)))
-        (ops/undo! ds)
-        (is (not= (imported "main") (main ds)) "before the import")
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Nothing to undo" (ops/undo! ds)))
-        (is (= [:undo :undo :sync :import :init] (kinds ds))))
+        (is (str/starts-with? (:description (:undone (ops/undo! conn))) "Sync view into change"))
+        (is (= imported (ops/heads conn)))
+        (ops/undo! conn)
+        (is (not= (imported "main") (main conn)) "before the import")
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Nothing to undo" (ops/undo! conn)))
+        (is (= [:undo :undo :sync :import :init] (kinds conn))))
       (testing "restore goes to where any operation left the branches"
-        (let [sync-op (:id (nth (ops/log ds 100) 2))]
-          (ops/restore! ds (subs sync-op 0 8))
-          (is (= synced (ops/heads ds)))
-          (is (= :restore (first (kinds ds))))))
+        (let [sync-op (:id (nth (ops/log conn 100) 2))]
+          (ops/restore! conn (subs sync-op 0 8))
+          (is (= synced (ops/heads conn)))
+          (is (= :restore (first (kinds conn))))))
       (testing "a restore is undone like any operation"
-        (ops/undo! ds)
-        (is (not= synced (ops/heads ds)))))))
-
-(deftest branches-moved-outside-are-recorded
-  (let [{:keys [ds]} (setup)
-        imported (main ds)]
-    (jdbc/execute! ds ["CALL DOLT_COMMIT('--allow-empty', '-m', 'by hand')"])
-    (jdbc/execute! ds ["CALL DOLT_BRANCH('feature')"])
-    (ops/undo! ds)
-    (is (= [:undo :external :import :init] (kinds ds)))
-    (is (= "Outside CloDolt: feature created, main moved" (:description (second (ops/log ds 100)))))
-    (is (= imported (main ds)) "the change outside was undone")
-    (is (nil? (get (ops/heads ds) "feature")))))
+        (ops/undo! conn)
+        (is (not= synced (ops/heads conn)))))))
 
 (deftest operations-are-atomic
-  (let [{:keys [ds]} (setup)
-        before (ops/heads ds)]
+  (let [{:keys [repo conn]} (setup)
+        before (ops/heads conn)]
     (testing "an operation that fails leaves every branch as it was"
-      (is (thrown? clojure.lang.ExceptionInfo
-                   (ops/op! ds (constantly {:kind :sync :description "x"})
-                            #(do (jdbc/execute! ds ["CALL DOLT_COMMIT('--allow-empty', '-m', 'half way')"])
-                                 (jdbc/execute! ds ["CALL DOLT_BRANCH('half')"])
-                                 (throw (ex-info "boom" {}))))))
-      (is (= before (ops/heads ds)))
-      (is (= [:import :init] (kinds ds))))
-    (testing "an operation that died half way is rolled back by the next"
-      (let [ops-ds (db/datasource (ops/ops-name dbname))]
-        (jdbc/execute! ops-ds ["INSERT INTO operations (op_id, kind, description, started_at, state)
-                                VALUES ('dead', 'running', '', NOW(6), 'running')"])
-        (jdbc/execute! ds ["CALL DOLT_COMMIT('--allow-empty', '-m', 'died')"])
-        (ops/op! ds (constantly {:kind :sync :description "after"})
-                 #(jdbc/execute! ds ["CALL DOLT_BRANCH('next')"]))
-        (is (= (assoc before "next" (get before "main")) (ops/heads ds)))
-        (is (= [:sync :import :init] (kinds ds)))))))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"boom"
+                            (clodolt/transact repo "x"
+                                              (fn [repo]
+                                                (clodolt/new! repo ["main"])
+                                                (clodolt/set-branch! repo "half" "main")
+                                                (is (not= before (ops/heads conn)) "it sees what it did")
+                                                (is (= before @(future (binding [ops/*op* nil] (ops/heads conn)))) "no one else does")
+                                                (throw (ex-info "boom" {}))))))
+      (is (= before (ops/heads conn)))
+      (is (= [:import :init] (kinds conn))))
+    (testing "several calls are one operation"
+      (clodolt/transact repo "two" (fn [repo] (clodolt/set-branch! repo "a" "main") (clodolt/set-branch! repo "b" "main")))
+      (is (= [:transact :import :init] (kinds conn)))
+      (is (= [["a" nil (main conn)] ["b" nil (main conn)]] (:changes (first (ops/log conn 1)))))
+      (ops/undo! conn)
+      (is (= before (ops/heads conn))))))
+
+(deftest branches-move-within-operations-only
+  (let [{:keys [conn]} (setup)]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"within an operation" (ops/move-branch! conn "x" (main conn))))))
+
+(deftest operations-wait-for-each-other
+  (let [{:keys [repo conn]} (setup)
+        n (count (ops/heads conn))]
+    (run! deref (doall (for [i (range 8)] (future (clodolt/set-branch! repo (str "b" i) "main")))))
+    (is (= (+ n 8) (count (ops/heads conn))))
+    (is (= 8 (count (filter #{:branch} (kinds conn)))))))
 
 (deftest a-view-of-an-undone-commit-is-refused
-  (let [{:keys [repo ds view]} (setup)]
+  (let [{:keys [repo conn view]} (setup)]
     (edit! view #(str/replace % "(inc x)" "(+ x 2)"))
     (clodolt/sync! repo view)
-    (ops/undo! ds)
+    (ops/undo! conn)
     (edit! view #(str/replace % "(+ x 2)" "(+ x 3)"))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"is gone" (clodolt/sync! repo view)))))
-
-(deftest the-log-shows-changes-made-outside-at-once
-  (let [{:keys [ds]} (setup)]
-    (jdbc/execute! ds ["CALL DOLT_BRANCH('spike')"])
-    (is (= [:external :import :init] (kinds ds)))))

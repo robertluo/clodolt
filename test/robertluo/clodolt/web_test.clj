@@ -1,6 +1,6 @@
 (ns robertluo.clodolt.web-test
   "The web client's pure parts, on the JVM: routes, state, actions and
-  pages; and serving its files. Needs no Dolt server."
+  pages; and serving its files."
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [malli.core :as m]

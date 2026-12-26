@@ -1,14 +1,11 @@
 (ns robertluo.clodolt.api-test
   "The API: shapes, reads, writes, serving and changed paths. The shape
-  tests are pure; the others need the Dolt server (`devenv up`) and
-  recreate databases clodolt_api_test and clodolt_api_test_registry: one
+  tests are pure; the others make anew databases clodolt_api_test and clodolt_api_test_registry: one
   project, t, where ann is admin, max a member and rita a reader."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [malli.core :as m]
-            [next.jdbc]
-            [next.jdbc.result-set]
             [malli.error :as me]
             [robertluo.clodolt :as clodolt]
             [robertluo.clodolt.api :as api]
@@ -17,8 +14,10 @@
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.db :as db]
             [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.history :as history]
             [robertluo.clodolt.project :as project]
             [robertluo.clodolt.registry :as registry]
+            [robertluo.clodolt.store :as store]
             [robertluo.clodolt.server :as server]
             [sg.flybot.pullable.remote.client :as client])
   (:import (java.nio.file Files)
@@ -103,8 +102,8 @@
                                extra)]
       (io/make-parents (io/file root path))
       (spit (io/file root path) text))
-    (db/recreate-database! dbname)
-    (db/recreate-database! regname)
+    (db/drop! dbname)
+    (db/drop! regname)
     (let [repo (doto (clodolt/repo {:db dbname}) (clodolt/import! root))
           reg (registry/open {:db regname})]
       (registry/create! reg {:name "t" :database dbname :admin "ann"} "root")
@@ -352,7 +351,7 @@
      :text #('t (pull {:reader {:files/text {{:change/id x :file/path %} '?t}}}))}))
 
 (deftest writing-vars-and-definitions
-  (let [{:keys [pull x var-of text main]} (work-on)
+  (let [{:keys [repo pull x var-of text main]} (work-on)
         helper (var-of "a.util" "helper")]
     (testing "an exact rename"
       (is (= "assist" (:var/name ('vars (pull {:member {:vars {{:change/id x :var/id (:var/id helper)}
@@ -360,12 +359,9 @@
       (is (str/includes? (text "src/a/core.clj") "(u/assist x)") "every reference follows")
       (let [{:change/keys [commit]} ('c (pull {:reader {:changes {{:change/id x} '?c}}}))
             main-commit (:change/commit ('c (pull {:reader {:changes {{:change/id main} '?c}}})))]
-        (is (= [{:table_name "vars" :rows_modified 1 :rows_added 0 :rows_deleted 0}]
-               (mapv #(select-keys % [:table_name :rows_modified :rows_added :rows_deleted])
-                     (next.jdbc/execute! (:ds (clodolt/repo {:db dbname}))
-                                         ["SELECT * FROM dolt_diff_stat(?, ?)" main-commit commit]
-                                         {:builder-fn next.jdbc.result-set/as-unqualified-lower-maps})))
-            "one row"))
+        (is (= {:var/name {:added 1 :removed 1}}
+               (apply store/changes (:conn repo) (map #(history/snapshot-of repo %) [main-commit commit])))
+            "one datom"))
       (is (str/includes? (text "src/a/util.clj") "(defn other [x] (assist x))")))
     (testing "a new definition, after another"
       (let [d ('definitions (pull {:member {:definitions {nil {:change/id x
@@ -516,10 +512,10 @@
           (is (some #{[:projects :t :definitions {:change/id x}]} (:changes made)) "code of the new change")
           (is (some #{[:projects :t :changes]} (:changes described)))
           (is (some #{[:projects :t :files/text {:change/id x}]} (:changes described)) "a rewrite changes its commit"))
-        (testing "a branch moved outside CloDolt is told too"
-          (next.jdbc/execute! (:ds repo) ["CALL DOLT_BRANCH('elsewhere', 'main')"])
+        (testing "so is a named branch moved"
+          (clodolt/set-branch! repo "elsewhere" "main")
           (wait 3)
-          (is (= :external (get-in (nth @seen 2) [:op :kind])))
+          (is (= :branch (get-in (nth @seen 2) [:op :kind])))
           (is (= [[:projects :t :changes] [:projects :t :branches] [:projects :t :operations]] (take 3 (:changes (nth @seen 2)))))
           (is (some #{[:projects :t :definitions {:change/id main}]} (:changes (nth @seen 2)))
               "the code of the change a named branch moved to")))

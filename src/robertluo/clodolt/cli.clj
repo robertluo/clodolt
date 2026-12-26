@@ -3,6 +3,7 @@
   (:require [clojure.string :as str]
             [robertluo.clodolt :as clodolt]
             [robertluo.clodolt.api :as api]
+            [robertluo.clodolt.db :as db]
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.registry :as registry]
             [robertluo.clodolt.working-copy :as working-copy]
@@ -46,7 +47,7 @@
                        built with web-build) on 127.0.0.1 (8080), every
                        request from the user (you, with git's user.email),
                        the server's admin when it has none; with
-                       DOLT_DATABASE set, that database becomes a project, the
+                       CLODOLT_DATABASE set, that database becomes a project, the
                        user its admin
 
   A revision is a branch, a change id or a commit hash, or a prefix of one.
@@ -128,7 +129,7 @@
   "Runs a command; answers [exit-code message]."
   [args]
   (let [{:keys [positional branch error expand? limit message port user email server project]} (parse args)
-        repo (clodolt/repo)
+        repo (delay (clodolt/repo))
         [cmd a b & extra] positional
         done (fn [verb {:keys [change commit]}] [0 (str verb " change " (short-change change) (when commit (str ", commit " commit)))])]
     (cond
@@ -136,7 +137,7 @@
       (seq extra) [2 usage]
       (and (= "import" cmd) a (nil? b))
       (let [{:keys [change files assets units nodes expansion-errors]}
-            (clodolt/import! repo a (cond-> {:expand? expand?} branch (assoc :branch branch)))]
+            (clodolt/import! @repo a (cond-> {:expand? expand?} branch (assoc :branch branch)))]
         [0 (str (format "Imported %d Clojure files (%d units, %d nodes) and %d other files as change %s"
                         files units nodes assets (short-change change))
                 (when (seq expansion-errors)
@@ -149,15 +150,15 @@
                    (count (working-copy/checkout! pull {:project project :change (:change/id change) :branch branch
                                                         :dir b :server server}))
                    b)])
-      (and (= "export" cmd) b) [0 (format "Exported %d files to %s" (count (clodolt/export! repo a b)) b)]
+      (and (= "export" cmd) b) [0 (format "Exported %d files to %s" (count (clodolt/export! @repo a b)) b)]
       (and (= "sync" cmd) a (nil? b))
       [0 (sync-text (if-let [url (:server (working-copy/read-state a))]
                       (working-copy/sync! (working-copy/remote url) a {:expand? expand?})
-                      (clodolt/sync! repo a {:expand? expand?})))]
+                      (clodolt/sync! @repo a {:expand? expand?})))]
       (and (= "link" cmd) b server (not project)) [2 (str "--server needs --project\n\n" usage)]
       (and (= "link" cmd) b)
-      (let [pull (if server (working-copy/remote server) (api/local repo))
-            project (or project (:db repo))
+      (let [pull (if server (working-copy/remote server) (api/local @repo))
+            project (or project (db/database-name))
             {:keys [change branch]} (working-copy/resolve-rev pull project b)
             {:keys [change]} (working-copy/link! pull (cond-> {:project project :change (:change/id change) :dir a
                                                                :branch branch}
@@ -166,34 +167,34 @@
       (and (= "checkout" cmd) b)
       (let [{:keys [project]} (working-copy/read-state b)
             url (:server (working-copy/read-state b))
-            pull (if url (working-copy/remote url) (api/local repo))
+            pull (if url (working-copy/remote url) (api/local @repo))
             {:keys [change]} (working-copy/resolve-rev pull project a)
             {:keys [written]} (working-copy/update! pull b (:change/id change))]
         [0 (str/join "\n" (cons (str b " is a view of change " (short-change (:change/id change))
                                       ", " (count written) " files written")
                                  (for [p written] (str "  " p))))])
-      (and (= "log" cmd) (nil? a)) [0 (log-text repo)]
+      (and (= "log" cmd) (nil? a)) [0 (log-text @repo)]
       (and (= "new" cmd) a)
-      (let [{:keys [conflicts] :as r} (clodolt/new! repo (remove nil? [a b]) {:description message})]
+      (let [{:keys [conflicts] :as r} (clodolt/new! @repo (remove nil? [a b]) {:description message})]
         (update (done "New" r) 1 #(str/join "\n" (cons % (conflict-lines conflicts)))))
-      (and (= "describe" cmd) a (nil? b) message) (done "Described" (clodolt/describe! repo a message))
-      (and (= "abandon" cmd) a (nil? b)) (done "Abandoned" (clodolt/abandon! repo a))
-      (and (= "squash" cmd) a (nil? b)) (done "Squashed" (clodolt/squash! repo a))
-      (and (= "rebase" cmd) b) (done "Rebased" (clodolt/rebase! repo a b))
-      (and (= "branch" cmd) b) (done (str "Branch " a " points at") (clodolt/set-branch! repo a b))
+      (and (= "describe" cmd) a (nil? b) message) (done "Described" (clodolt/describe! @repo a message))
+      (and (= "abandon" cmd) a (nil? b)) (done "Abandoned" (clodolt/abandon! @repo a))
+      (and (= "squash" cmd) a (nil? b)) (done "Squashed" (clodolt/squash! @repo a))
+      (and (= "rebase" cmd) b) (done "Rebased" (clodolt/rebase! @repo a b))
+      (and (= "branch" cmd) b) (done (str "Branch " a " points at") (clodolt/set-branch! @repo a b))
       (and (= "merge" cmd) a (nil? b))
-      (let [{:keys [conflicts repairs] :as r} (clodolt/merge! repo (or branch "main") a)]
+      (let [{:keys [conflicts repairs] :as r} (clodolt/merge! @repo (or branch "main") a)]
         (update (done "Merged as" r) 1
                 #(str/join "\n" (concat [%] (conflict-lines conflicts) (for [x repairs] (str "Repaired: " x))))))
       (and (= "status" cmd) a (nil? b))
-      (let [cs (clodolt/conflicts repo a)]
+      (let [cs (clodolt/conflicts @repo a)]
         [0 (if (seq cs) (str/join "\n" (conflict-lines cs)) "No conflicts")])
-      (and (= "op" cmd) (= "log" a) (nil? b)) [0 (op-log-text repo (or limit 20))]
+      (and (= "op" cmd) (= "log" a) (nil? b)) [0 (op-log-text @repo (or limit 20))]
       (and (= "undo" cmd) (nil? a))
-      (let [{:keys [undone changes]} (clodolt/undo! repo)]
+      (let [{:keys [undone changes]} (clodolt/undo! @repo)]
         [0 (str/join "\n" (cons (str "Undid " (subs (:id undone) 0 8) ": " (:description undone)) (change-lines changes)))])
       (and (= "op" cmd) (= "restore" a) b)
-      (let [{:keys [restored changes]} (clodolt/restore! repo b)]
+      (let [{:keys [restored changes]} (clodolt/restore! @repo b)]
         [0 (str/join "\n" (cons (str "Restored to " (subs (:id restored) 0 8) ": " (:description restored))
                                 (change-lines changes)))])
       (and (= "serve" cmd) (nil? a))
@@ -202,9 +203,9 @@
             user (or user (System/getProperty "user.name"))
             email (or email (git-email) (str user "@localhost"))
             reg (registry/open)
-            project (when (System/getenv "DOLT_DATABASE")
-                      (or (some #(when (= (:db repo) (:db %)) %) (registry/projects reg))
-                          (registry/create! reg {:name (:db repo) :admin user} user)))
+            project (when (System/getenv "CLODOLT_DATABASE")
+                      (or (some #(when (= (db/database-name) (:db %)) %) (registry/projects reg))
+                          (registry/create! reg {:name (db/database-name) :admin user} user)))
             _ (when (empty? (registry/server-admins reg)) (registry/add-server-admin! reg user))
             server (start! reg {:port (or port 8080) :user {:user/name user :user/email email}})]
         (println (str "Serving the API at http://127.0.0.1:" (port-of server) "/api as " user " <" email ">"

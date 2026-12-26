@@ -1,324 +1,329 @@
 (ns robertluo.clodolt.ops
-  "The operation log, as in jj (see docs/data-model.md, Operation log): every
-  command that moves branches is one operation, recorded in database
-  `<db>_ops` with where every branch of `<db>` is after it. Operations are
-  atomic: one that fails, or dies half way, leaves every branch as it was."
+  "Commits, branches and the operation log, as in jj (see
+  docs/data-model.md, Operation log): what a project's database holds
+  besides the snapshots of its code.
+
+  Every command that moves branches is one operation. Its commits, where it
+  moved the branches and its record in the log are one Datahike
+  transaction, so an operation happens whole or not at all: until then
+  what it does is seen by itself only."
   (:require [clojure.edn :as edn]
             [clojure.string :as str]
-            [next.jdbc :as jdbc]
-            [next.jdbc.result-set :as rs]
-            [robertluo.clodolt.db :as db]))
+            [datahike.api :as d]
+            [datahike.versioning :as versioning]
+            [robertluo.clodolt.db :as db]
+            [robertluo.clodolt.store :as store])
+  (:import (java.security MessageDigest)
+           (java.util Date HexFormat)))
 
 (def ^:dynamic *op*
-  "The operation running in this thread: {:id :ops :root}, or nil."
+  "The operation running in this thread: {:conn :heads atom :commits atom},
+  the branches as it moved them and the commits it made; or nil."
   nil)
 
-(defn ops-name [dbname] (str dbname "_ops"))
-
 (def ^:private schema
-  ["CREATE TABLE IF NOT EXISTS operations (
-      seq BIGINT AUTO_INCREMENT PRIMARY KEY,
-      op_id CHAR(36) NOT NULL UNIQUE,
-      kind VARCHAR(16) NOT NULL,     -- init import sync merge undo restore external
-      description TEXT NOT NULL,
-      user VARCHAR(255),
-      started_at DATETIME(6) NOT NULL,
-      finished_at DATETIME(6),
-      state VARCHAR(16) NOT NULL,    -- running done
-      undoes CHAR(36),               -- undo: the operation undone
-      restores CHAR(36),             -- restore: the operation whose state it restores
-      change_id VARCHAR(64)          -- the change an operation is about, when one
-    )"
-   "CREATE TABLE IF NOT EXISTS op_heads (
-      op_id CHAR(36) NOT NULL,
-      branch VARCHAR(255) NOT NULL,
-      commit_hash CHAR(32) NOT NULL,
-      PRIMARY KEY (op_id, branch))"
-   ;; the project's own, outside its history: its directory, its test command
-   "CREATE TABLE IF NOT EXISTS settings (
-      name VARCHAR(64) PRIMARY KEY,
-      value TEXT NOT NULL)"])
+  (for [[ident type & flags]
+        [[:commit/id :string :id]
+         [:commit/snapshot :uuid]        ; its code (robertluo.clodolt.store)
+         [:commit/parent :ref]           ; its first parent,
+         [:commit/merged :ref]           ; and a merge's second
+         [:commit/change :string :index] [:commit/description :string]
+         [:commit/author :string] [:commit/email :string] [:commit/date :instant]
 
-(defn- q [ds sql-params]
-  (jdbc/execute! ds sql-params {:builder-fn rs/as-unqualified-lower-maps}))
+         [:branch/name :string :id] [:branch/commit :ref]
 
-(defn- commit! [ops message]
-  (when (seq (q ops ["SELECT 1 FROM dolt_status LIMIT 1"]))
-    (jdbc/execute! ops ["CALL DOLT_COMMIT('-Am', ?)" message])))
+         [:op/id :string :id] [:op/seq :long :index] [:op/kind :keyword] [:op/description :string]
+         [:op/user :string] [:op/time :instant]
+         [:op/undoes :ref] [:op/restores :ref]
+         [:op/change :string]            ; the change it is about, when one
+         [:op/moves :ref :many :component]
+         [:move/branch :string] [:move/from :ref] [:move/to :ref]
 
-(defn- ensure!
-  "The datasource of the operation log of `dbname`, created when missing."
-  [dbname]
-  (jdbc/execute! (db/datasource nil) [(str "CREATE DATABASE IF NOT EXISTS `" (ops-name dbname) "`")])
-  (let [ops (db/datasource (ops-name dbname))]
-    (doseq [s schema] (jdbc/execute! ops [s]))
-    ;; columns added since the log was first made
-    (doseq [[col ddl] [["restores" "CHAR(36)"] ["change_id" "VARCHAR(64)"]]
-            :when (empty? (q ops ["SELECT 1 FROM information_schema.columns
-                                   WHERE table_schema = DATABASE() AND table_name = 'operations' AND column_name = ?" col]))]
-      (jdbc/execute! ops [(str "ALTER TABLE operations ADD COLUMN " col " " ddl)]))
-    (commit! ops "Create the operation log")
-    ops))
+         ;; the project's own, outside its history: its directory, its test command
+         [:setting/name :keyword :id] [:setting/value :string]]
+        :let [flags (set flags)]]
+    (cond-> {:db/ident ident
+             :db/valueType (keyword "db.type" (name type))
+             :db/cardinality (if (flags :many) :db.cardinality/many :db.cardinality/one)}
+      (flags :id) (assoc :db/unique :db.unique/identity)
+      (flags :index) (assoc :db/index true)
+      (flags :component) (assoc :db/isComponent true))))
+
+;; ---------------------------------------------------------------------------
+;; What is stored
+
+(defn- read-commits [db]
+  (into {} (for [c (d/q '[:find [(pull ?c [* {:commit/parent [:commit/id] :commit/merged [:commit/id]}]) ...]
+                          :where [?c :commit/id]] db)]
+             [(:commit/id c)
+              {:commit (:commit/id c) :snapshot (:commit/snapshot c)
+               :parents (into [] (keep :commit/id) [(:commit/parent c) (:commit/merged c)])
+               :change (:commit/change c) :description (:commit/description c)
+               :author (:commit/author c) :email (:commit/email c) :date (:commit/date c)}])))
+
+(defn- read-heads [db]
+  (into (sorted-map) (d/q '[:find ?n ?h :where [?b :branch/name ?n] [?b :branch/commit ?c] [?c :commit/id ?h]] db)))
+
+(defn- before-moves [heads changes]
+  (reduce (fn [m [b from _]] (if from (assoc m b from) (dissoc m b))) heads changes))
+
+(defn- read-ops
+  "The operations, newest first, each with where the branches were after it."
+  [db heads]
+  (let [ops (sort-by (comp - :op/seq)
+                     (d/q '[:find [(pull ?o [* {:op/undoes [:op/id] :op/restores [:op/id]
+                                                :op/moves [:move/branch {:move/from [:commit/id] :move/to [:commit/id]}]}]) ...]
+                            :where [?o :op/id]] db))]
+    (loop [[o & more] ops, heads heads, out []]
+      (if-not o
+        out
+        (let [changes (vec (sort-by first (map (fn [m] [(:move/branch m) (get-in m [:move/from :commit/id])
+                                                        (get-in m [:move/to :commit/id])])
+                                               (:op/moves o))))]
+          (recur more (before-moves heads changes)
+                 (conj out {:id (:op/id o) :kind (:op/kind o) :description (:op/description o)
+                            :user (:op/user o) :time (some-> ^Date (:op/time o) .toInstant)
+                            :heads heads :changes changes
+                            :undoes (get-in o [:op/undoes :op/id]) :restores (get-in o [:op/restores :op/id])
+                            :change (:op/change o)})))))))
+
+;; connection -> [transaction, what it left], read when asked for
+(defonce ^:private stored (java.util.Collections/synchronizedMap (java.util.WeakHashMap.)))
+
+(defn- current
+  "What is stored now: {:heads :commits :ops}, delays."
+  [conn]
+  (let [db @conn
+        [tx state] (.get ^java.util.Map stored conn)]
+    (if (= tx (:max-tx db))
+      state
+      (let [heads (delay (read-heads db))
+            state {:heads heads :commits (delay (read-commits db)) :ops (delay (read-ops db @heads))}]
+        (.put ^java.util.Map stored conn [(:max-tx db) state])
+        state))))
+
+(defn- own [conn] (when (and *op* (identical? conn (:conn *op*))) *op*))
+
+(defn heads
+  "Where every branch of the database at `conn` is: {branch commit}."
+  [conn]
+  (if-let [op (own conn)] @(:heads op) @(:heads (current conn))))
+
+(defn commit
+  "Commit `id`, whether a branch reaches it or not, or nil: {:commit
+  :snapshot :parents :change :description :author :email :date}."
+  [conn id]
+  (or (when-let [op (own conn)] (get @(:commits op) id))
+      (get @(:commits (current conn)) id)))
 
 ;; ---------------------------------------------------------------------------
 ;; Settings
 
 (defn settings
-  "The settings of the database of `root`, which no operation records and
+  "The settings of the database at `conn`, which no operation records and
   undo does not touch: {name value}, keywords to EDN values."
-  [root]
-  (let [ops (db/datasource (ops-name (db/root-name root)))]
-    (try
-      (into {} (for [{:keys [name value]} (q ops ["SELECT name, value FROM settings"])]
-                 [(keyword name) (edn/read-string value)]))
-      ;; no log yet, or one made before settings
-      (catch java.sql.SQLException _ {}))))
+  [conn]
+  (into {} (map (fn [[k v]] [k (edn/read-string v)]))
+        (d/q '[:find ?k ?v :where [?s :setting/name ?k] [?s :setting/value ?v]] @conn)))
 
 (defn set-setting!
-  "Sets setting `k` (a keyword) of the database of `root` to `v`, an EDN
+  "Sets setting `k` (a keyword) of the database at `conn` to `v`, an EDN
   value; nil removes it."
-  [root k v]
-  (let [ops (ensure! (db/root-name root))]
-    (if (nil? v)
-      (jdbc/execute! ops ["DELETE FROM settings WHERE name = ?" (name k)])
-      (jdbc/execute! ops ["REPLACE INTO settings (name, value) VALUES (?, ?)" (name k) (pr-str v)]))
-    (commit! ops (str "Set " (name k)))))
+  [conn k v]
+  (cond
+    (some? v) (d/transact conn [{:setting/name k :setting/value (pr-str v)}])
+    (contains? (settings conn) k) (d/transact conn [[:db/retractEntity [:setting/name k]]]))
+  nil)
 
 ;; ---------------------------------------------------------------------------
-;; Branch states
+;; Making commits and moving branches, within an operation
 
-(defn heads
-  "Where every branch of the database of `root` is: {branch commit}."
-  [root]
-  (into (sorted-map) (map (juxt :name :hash)) (q root ["SELECT name, hash FROM dolt_branches"])))
+(defn- the-op [conn]
+  (or (own conn) (throw (ex-info "Branches move within an operation only" {}))))
 
-(defn- changes
-  "How branches go from state `a` to state `b`: [[branch from to]], nil for
-  a branch missing on that side."
-  [a b]
-  (for [br (sort (distinct (concat (keys a) (keys b))))
-        :when (not= (get a br) (get b br))]
-    [br (get a br) (get b br)]))
+(defn- commit-id
+  "A hash of what commit `c` says, its code and its parents included."
+  [{:keys [snapshot parents change description author email ^Date date]}]
+  (let [text (binding [*print-length* nil, *print-level* nil]
+               (pr-str [(str snapshot) (vec parents) change description author email (.getTime date)]))]
+    (.formatHex (HexFormat/of) (.digest (MessageDigest/getInstance "SHA-1") (.getBytes ^String text "UTF-8")))))
 
-(defn- short-hash [h] (if h (subs h 0 8) "(none)"))
+(defn add-commit!
+  "Makes a commit of `c`, all of `commit`'s keys but :commit. Answers its id."
+  [conn c]
+  (let [id (commit-id c)]
+    (swap! (:commits (the-op conn)) assoc id (assoc c :commit id))
+    id))
 
-(defn- describe-changes [cs]
-  (str/join ", " (for [[br from to] cs]
-                   (cond (nil? from) (str br " created")
-                         (nil? to) (str br " deleted")
-                         :else (str br " moved")))))
-
-(defn- set-heads!
-  "Moves, creates and deletes branches of `root` so that they are as in
-  `target`. Refuses to move or delete a branch with uncommitted changes."
-  [root target]
-  (let [dbname (db/root-name root)
-        cs (changes (heads root) target)]
-    (doseq [[br from] cs
-            :when from
-            :when (seq (q (db/datasource (str dbname "/" br)) ["SELECT 1 FROM dolt_status LIMIT 1"]))]
-      (throw (ex-info (str "Branch " br " has uncommitted changes; commit or discard them first") {:branch br})))
-    (doseq [[br from to] cs]
-      (cond (nil? from) (jdbc/execute! root ["CALL DOLT_BRANCH(?, ?)" br to])
-            (nil? to) (jdbc/execute! root ["CALL DOLT_BRANCH('-D', ?)" br])
-            :else (jdbc/execute! root ["CALL DOLT_BRANCH('-f', ?, ?)" br to])))
-    cs))
+(defn move-branch!
+  "Points `branch` at commit `c`, making it when missing; nil deletes it."
+  [conn branch c]
+  (when (and c (nil? (commit conn c))) (throw (ex-info (str "No commit " c) {:commit c})))
+  (swap! (:heads (the-op conn)) #(if c (assoc % branch c) (dissoc % branch)))
+  nil)
 
 ;; ---------------------------------------------------------------------------
 ;; The log
 
 (defn- user [] (System/getProperty "user.name"))
 
-(defn- done
-  "The operations done, newest first."
-  [ops]
-  (q ops ["SELECT * FROM operations WHERE state = 'done' ORDER BY seq DESC"]))
+(defn- moves
+  "How branches go from `a` to `b`: [[branch from to]], nil for a branch
+  missing on that side."
+  [a b]
+  (for [br (sort (distinct (concat (keys a) (keys b))))
+        :when (not= (get a br) (get b br))]
+    [br (get a br) (get b br)]))
 
-(defn- heads-of [ops id]
-  (into (sorted-map) (map (juxt :branch :commit_hash))
-        (q ops ["SELECT branch, commit_hash FROM op_heads WHERE op_id = ?" id])))
+(defn- reached
+  "The commits of `made` ({id commit}) reached from commits `ids`."
+  [made ids]
+  (loop [[id & more :as todo] (filter made ids), seen {}]
+    (cond (empty? todo) seen
+          (seen id) (recur more seen)
+          :else (recur (into (vec more) (filter made (:parents (made id)))) (assoc seen id (made id))))))
 
-(defn- record!
-  "Records a finished operation with the branches as in `hs`."
-  [ops {:keys [id kind description undoes restores change]} hs]
-  (let [id (or id (str (random-uuid)))]
-    (jdbc/execute! ops ["INSERT INTO operations (op_id, kind, description, user, started_at, finished_at, state,
-                                                 undoes, restores, change_id)
-                         VALUES (?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), 'done', ?, ?, ?)
-                         ON DUPLICATE KEY UPDATE kind = VALUES(kind), description = VALUES(description),
-                           finished_at = UTC_TIMESTAMP(6), state = 'done', undoes = VALUES(undoes),
-                           restores = VALUES(restores), change_id = VALUES(change_id)"
-                        id (name kind) description (user) undoes restores change])
-    (doseq [[br h] hs]
-      (jdbc/execute! ops ["INSERT INTO op_heads (op_id, branch, commit_hash) VALUES (?, ?, ?)" id br h]))
-    (commit! ops description)
-    id))
+(defn- operation-tx
+  "The transaction recording operation `entry`, which took the branches from
+  `before` to `after`, with those of the commits it made that they reach."
+  [{:keys [id seq kind description user undoes restores change]} before after made]
+  (let [new (reached made (vals after))
+        at #(when % (if (contains? new %) (str "commit " %) [:commit/id %]))
+        known (fn [m] (into {} (remove (comp nil? val)) m))]
+    (concat
+     (for [{:keys [commit snapshot parents change description author email date]} (vals new)]
+       (known {:db/id (at commit) :commit/id commit :commit/snapshot snapshot
+               :commit/parent (at (first parents)) :commit/merged (at (second parents))
+               :commit/change change :commit/description description
+               :commit/author author :commit/email email :commit/date date}))
+     (for [[b _ to] (moves before after)]
+       (if to {:branch/name b :branch/commit (at to)} [:db/retractEntity [:branch/name b]]))
+     [(known {:op/id id :op/seq seq :op/kind kind :op/description description :op/user user :op/time (Date.)
+              :op/undoes (when undoes [:op/id undoes]) :op/restores (when restores [:op/id restores])
+              :op/change change
+              :op/moves (vec (for [[b from to] (moves before after)]
+                               (known {:move/branch b :move/from (at from) :move/to (at to)})))})])))
 
-(defn- recover!
-  "Rolls back an operation that died half way: the branches go back to where
-  the last operation done left them. Answers the changes undone."
-  [ops root]
-  (when-let [running (seq (q ops ["SELECT op_id FROM operations WHERE state = 'running'"]))]
-    (let [cs (when-let [last-done (first (done ops))]
-               (set-heads! root (heads-of ops (:op_id last-done))))]
-      (doseq [{:keys [op_id]} running]
-        (jdbc/execute! ops ["DELETE FROM operations WHERE op_id = ?" op_id]))
-      cs)))
-
-(defn- catch-up!
-  "Records the branches as they are when the log is new, or when they were
-  moved outside CloDolt since the last operation."
-  [ops root]
-  (let [now (heads root)]
-    (if-let [last-done (first (done ops))]
-      (let [cs (changes (heads-of ops (:op_id last-done)) now)]
-        (when (seq cs)
-          (record! ops {:kind :external :description (str "Outside CloDolt: " (describe-changes cs))} now)))
-      (record! ops {:kind :init :description "Start the operation log"} now))))
-
-(defn- locked
-  "Calls `f` with the operation log of database `dbname` and a datasource on
-  the database, under a server-wide lock, once an operation that died half
-  way is rolled back and branches moved outside CloDolt are recorded."
-  [dbname f]
-  (let [lock (str "clodolt:" dbname)
-        root (db/datasource dbname)]
-    (with-open [conn (jdbc/get-connection (db/datasource nil))]
-      (when-not (= 1 (-> (jdbc/execute-one! conn ["SELECT GET_LOCK(?, 30) AS l" lock]) :l))
-        (throw (ex-info (str "Another CloDolt operation is running on " dbname) {})))
-      (try
-        (let [ops (ensure! dbname)]
-          (recover! ops root)
-          (catch-up! ops root)
-          (f ops root))
-        (finally
-          (jdbc/execute! conn ["SELECT RELEASE_LOCK(?)" lock]))))))
+(defn- next-seq [conn] (inc (or (d/q '[:find (max ?s) . :where [_ :op/seq ?s]] @conn) 0)))
 
 (defn op!
-  "Runs `f` as an operation on the database of datasource `root-or-branch`,
-  under a server-wide lock, on behalf of user `who` (a name; the process's
-  user by default). `entry` takes what `f` answers and answers {:kind
-  :description :undoes}. An operation that moves no branch is not
-  recorded. When `f` throws, every branch goes back to where it was. Within
-  an operation, `f` is just called."
-  ([root-or-branch entry f] (op! root-or-branch entry f nil))
-  ([root-or-branch entry f who]
-  (if *op*
-    (f)
-    (locked
-     (db/root-name root-or-branch)
-     (fn [ops root]
-       (let [before (heads root)
-             id (str (random-uuid))
-             _ (jdbc/execute! ops ["INSERT INTO operations (op_id, kind, description, user, started_at, state)
-                                    VALUES (?, 'running', '', ?, UTC_TIMESTAMP(6), 'running')" id (or who (user))])
-             result (try
-                      (binding [*op* {:id id :ops ops :root root}] (f))
-                      (catch Throwable t
-                        (try (set-heads! root before)
-                             (catch Throwable t2 (.addSuppressed t t2)))
-                        (jdbc/execute! ops ["DELETE FROM operations WHERE op_id = ?" id])
-                        (throw t)))
-             after (heads root)]
-         (if (seq (changes before after))
-           (record! ops (assoc (entry result) :id id) after)
-           (jdbc/execute! ops ["DELETE FROM operations WHERE op_id = ?" id]))
-         result))))))
+  "Runs `f` as an operation on the database at `conn`, under its lock, on
+  behalf of user `who` (a name; the process's user by default). `entry`
+  takes what `f` answers and answers {:kind :description :undoes :restores
+  :change}. An operation that moves no branch is not recorded. When `f`
+  throws, nothing happened. Within an operation, `f` is just called."
+  ([conn entry f] (op! conn entry f nil))
+  ([conn entry f who]
+   (if (own conn)
+     (f)
+     (db/with-lock (db/name-of conn)
+       (fn []
+         (let [before (heads conn)
+               op {:conn conn :heads (atom before) :commits (atom {})}
+               result (binding [*op* op] (f))
+               after @(:heads op)]
+           (when (not= before after)
+             (d/transact conn {:tx-data (vec (operation-tx (assoc (entry result) :id (str (random-uuid)) :seq (next-seq conn)
+                                                                  :user (or who (user)))
+                                                           before after @(:commits op)))}))
+           result))))))
+
+(defn log
+  "The operations on the database at `conn`, newest first, at most `limit`:
+  [{:id :kind :description :user :time :heads :changes :undoes :restores
+  :change}]: :time an Instant, :heads where every branch is after it,
+  :changes how branches moved, [[branch from to]]."
+  [conn limit]
+  (vec (take limit @(:ops (current conn)))))
+
+(defn since
+  "The operations on the database at `conn` done after operation `id`,
+  oldest first, as `log` answers them; with nil `id`, only the newest."
+  [conn id]
+  (let [ops @(:ops (current conn))]
+    (vec (reverse (if id (take-while #(not= id (:id %)) ops) (take 1 ops))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Commands
 
-(defn- entries
-  "Log entries of `pairs`, each [operation the-one-before-it]."
-  [ops pairs]
-  (vec (for [[op prev] pairs]
-         {:id (:op_id op)
-          :kind (keyword (:kind op))
-          :description (:description op)
-          :user (:user op)
-          :time (some-> ^java.time.LocalDateTime (:finished_at op) (.toInstant java.time.ZoneOffset/UTC))
-          :heads (heads-of ops (:op_id op))
-          :changes (vec (changes (if prev (heads-of ops (:op_id prev)) {})
-                                 (heads-of ops (:op_id op))))
-          :undoes (:undoes op)
-          :restores (:restores op)
-          :change (:change_id op)})))
-
-(defn log
-  "The operations on the database of `ds`, newest first, at most `limit`:
-  [{:id :kind :description :user :time :heads :changes :undoes :restores
-  :change}]: :time an Instant, :heads where every branch is after it,
-  :changes how branches moved, [[branch from to]]."
-  [ds limit]
-  (locked
-   (db/root-name ds)
-   (fn [ops _]
-     (let [all (done ops)]
-       (entries ops (take limit (map vector all (concat (rest all) [nil]))))))))
-
-(defn since
-  "The operations on the database of `ds` done after operation `id`, oldest
-  first, as `log` answers them; with nil `id`, only the newest. Branches
-  moved outside CloDolt are recorded first, so they show here too."
-  [ds id]
-  (locked
-   (db/root-name ds)
-   (fn [ops _]
-     (let [all (done ops)
-           n (if id (count (take-while #(not= id (:op_id %)) all)) (min 1 (count all)))]
-       (vec (rseq (entries ops (take n (map vector all (concat (rest all) [nil]))))))))))
+(defn- set-heads!
+  "Puts every branch where `target` has it. Answers how they moved."
+  [conn target]
+  (let [ms (vec (moves (heads conn) target))]
+    (doseq [[b _ to] ms] (move-branch! conn b to))
+    ms))
 
 (defn- undo-target
   "The operation an undo undoes: the newest not undone yet, so that undoing
   again walks further back, as in jj."
   [ops]
-  (loop [[o & more] (done ops), undone #{}]
+  (loop [[o & more] ops, undone #{}]
     (cond (nil? o) nil
-          (undone (:op_id o)) (recur more undone)
-          (= "undo" (:kind o)) (recur more (conj undone (:undoes o)))
-          (= "init" (:kind o)) nil
+          (undone (:id o)) (recur more undone)
+          (= :undo (:kind o)) (recur more (conj undone (:undoes o)))
+          (= :init (:kind o)) nil
           :else o)))
 
-(defn- before [ops op]
-  (let [prev (first (q ops ["SELECT op_id FROM operations WHERE state = 'done' AND seq < ? ORDER BY seq DESC LIMIT 1"
-                            (:seq op)]))]
-    (heads-of ops (:op_id prev))))
+(defn- short-id [id] (subs id 0 8))
 
 (defn undo!
-  "Puts every branch of the database of `ds` back to where it was before the
-  last operation not undone yet, on behalf of `who` (see `op!`). Answers
-  {:undone {:id :description} :changes}."
-  ([ds] (undo! ds nil))
-  ([ds who]
-  (op! ds
-       (fn [{:keys [undone]}]
-         {:kind :undo :undoes (:id undone)
-          :description (str "Undo " (short-hash (:id undone)) ": " (:description undone))})
-       (fn []
-         (let [{:keys [ops root]} *op*
-               target (or (undo-target ops) (throw (ex-info "Nothing to undo" {})))]
-           {:undone {:id (:op_id target) :description (:description target)}
-            :changes (vec (set-heads! root (before ops target)))}))
-       who)))
+  "Puts every branch of the database at `conn` back to where it was before
+  the last operation not undone yet, on behalf of `who` (see `op!`).
+  Answers {:undone {:id :description} :changes}."
+  ([conn] (undo! conn nil))
+  ([conn who]
+   (op! conn
+        (fn [{:keys [undone]}]
+          {:kind :undo :undoes (:id undone)
+           :description (str "Undo " (short-id (:id undone)) ": " (:description undone))})
+        (fn []
+          (let [target (or (undo-target (log conn Long/MAX_VALUE)) (throw (ex-info "Nothing to undo" {})))]
+            {:undone (select-keys target [:id :description])
+             :changes (set-heads! conn (before-moves (:heads target) (:changes target)))}))
+        who)))
 
 (defn restore!
-  "Puts every branch of the database of `ds` where operation `prefix` (its id
-  or a prefix of it) left them, on behalf of `who` (see `op!`). Answers
+  "Puts every branch of the database at `conn` where operation `prefix` (its
+  id or a prefix of it) left them, on behalf of `who` (see `op!`). Answers
   {:restored {:id :description} :changes}."
-  ([ds prefix] (restore! ds prefix nil))
-  ([ds prefix who]
-  (op! ds
-       (fn [{:keys [restored]}]
-         {:kind :restore :restores (:id restored)
-          :description (str "Restore to " (short-hash (:id restored)) ": " (:description restored))})
-       (fn []
-         (let [{:keys [ops root]} *op*
-               found (q ops ["SELECT * FROM operations WHERE state = 'done' AND op_id LIKE ?" (str prefix "%")])]
-           (case (count found)
-             0 (throw (ex-info (str "No operation " prefix) {}))
-             1 nil
-             (throw (ex-info (str "Operation " prefix " is ambiguous") {})))
-           (let [op (first found)]
-             {:restored {:id (:op_id op) :description (:description op)}
-              :changes (vec (set-heads! root (heads-of ops (:op_id op))))})))
-       who)))
+  ([conn prefix] (restore! conn prefix nil))
+  ([conn prefix who]
+   (op! conn
+        (fn [{:keys [restored]}]
+          {:kind :restore :restores (:id restored)
+           :description (str "Restore to " (short-id (:id restored)) ": " (:description restored))})
+        (fn []
+          (let [found (filter #(str/starts-with? (:id %) prefix) (log conn Long/MAX_VALUE))]
+            (case (count found)
+              0 (throw (ex-info (str "No operation " prefix) {}))
+              1 nil
+              (throw (ex-info (str "Operation " prefix " is ambiguous") {})))
+            {:restored (select-keys (first found) [:id :description])
+             :changes (set-heads! conn (:heads (first found)))}))
+        who)))
+
+;; ---------------------------------------------------------------------------
+;; A project's database
+
+(defn- init!
+  "Gives a new database its schema and its first commit, which holds no
+  code: `main` is there."
+  [conn]
+  (d/transact conn (vec store/schema))
+  (let [root {:snapshot (versioning/commit-id @conn) :parents [] :change (apply str (repeat 32 "z"))
+              :description "" :author "CloDolt" :email "" :date (Date. 0)}
+        id (commit-id root)]
+    (d/transact conn (vec schema))
+    (d/transact conn {:tx-data (vec (operation-tx {:id (str (random-uuid)) :seq 1 :kind :init :user (user)
+                                                   :description "Start the operation log"}
+                                                  {} {"main" id} {id (assoc root :commit id)}))})))
+
+(defn open
+  "The connection to project database `dbname`, made when missing."
+  [dbname]
+  (db/ensure! dbname init!))
+
+(defn project-database?
+  "Whether the database at `conn` holds a project."
+  [conn]
+  (contains? (d/schema @conn) :commit/id))

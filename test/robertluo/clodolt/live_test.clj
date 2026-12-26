@@ -1,6 +1,5 @@
 (ns robertluo.clodolt.live-test
-  "Editing a change live, over HTTP with the JVM client. Needs the Dolt
-  server (`devenv up`); recreates databases clodolt_live_test and
+  "Editing a change live, over HTTP with the JVM client. Makes anew databases clodolt_live_test and
   clodolt_live_test_registry: project t, max a member, rita a reader."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
@@ -27,8 +26,8 @@
                          "src/a/core.clj" "(ns a.core\n  (:require [a.util :as u]))\n\n(defn run [x] (u/helper x))\n"}]
       (io/make-parents (io/file root path))
       (spit (io/file root path) text))
-    (db/recreate-database! dbname)
-    (db/recreate-database! (str dbname "_registry"))
+    (db/drop! dbname)
+    (db/drop! (str dbname "_registry"))
     (clodolt/import! (clodolt/repo {:db dbname}) root)
     (doto (registry/open {:db (str dbname "_registry")})
       (registry/create! {:name "t" :database dbname :admin "max"} "root")

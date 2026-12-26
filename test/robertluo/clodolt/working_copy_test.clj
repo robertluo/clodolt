@@ -1,6 +1,6 @@
 (ns robertluo.clodolt.working-copy-test
   "A directory view over HTTP: checked out from a served project, edited,
-  synced back. Needs the Dolt server (`devenv up`); recreates databases
+  synced back. Makes anew databases
   clodolt_wc_test and clodolt_wc_test_registry: project t, ann its admin,
   rita a reader."
   (:require [clojure.java.io :as io]
@@ -26,8 +26,8 @@
                          "src/a/core.clj" "(ns a.core\n  (:require [a.util :as u]))\n\n(defn run [x] (u/helper x))\n"}]
       (io/make-parents (io/file root path))
       (spit (io/file root path) text))
-    (db/recreate-database! dbname)
-    (db/recreate-database! (str dbname "_registry"))
+    (db/drop! dbname)
+    (db/drop! (str dbname "_registry"))
     (clodolt/import! (clodolt/repo {:db dbname}) root)
     (doto (registry/open {:db (str dbname "_registry")})
       (registry/create! {:name "t" :database dbname :admin "ann"} "root")
@@ -88,7 +88,7 @@
 (deftest a-new-project
   (let [reg (setup)
         root (temp-dir "clodolt-new")
-        _ (db/recreate-database! "clodolt_wc_new")
+        _ (db/drop! "clodolt_wc_new")
         r (clodolt/import! (clodolt/repo {:db "clodolt_wc_new"}) root)
         _ (registry/create! reg {:name "n" :database "clodolt_wc_new" :admin "ann"} "root")
         srv (server/start! reg {:port 0 :identity-of who})
@@ -123,7 +123,7 @@
             (io/make-parents (io/file root path))
             (spit (io/file root path) text))
         _ (.waitFor (.start (ProcessBuilder. ["git" "init" "-q" root])))
-        _ (db/recreate-database! "clodolt_wc_clone")
+        _ (db/drop! "clodolt_wc_clone")
         _ (clodolt/import! (clodolt/repo {:db "clodolt_wc_clone"}) root)
         _ (registry/create! reg {:name "c" :database "clodolt_wc_clone" :admin "ann"} "root")
         srv (server/start! reg {:port 0 :identity-of who})

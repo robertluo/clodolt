@@ -525,7 +525,7 @@ function guide(c: SessionChange | null): string {
     : 'Work in a change of your own: `{:changes {nil {:change/parents [base-change-id] :change/description "what and why"}}}` makes one and answers it.'
   return `# CloDolt
 
-This session works on the code of ${where}: a Clojure code graph in Dolt, where every reference is an edge to what it names and work is done in changes (as in jj), each write an operation that can be undone. Read and change the code with the clodolt tools \`pull\` and \`write\`, never by editing files: files are only exported from the graph.
+This session works on the code of ${where}: a Clojure code graph in a database, where every reference is an edge to what it names and work is done in changes (as in jj), each write an operation that can be undone. Read and change the code with the clodolt tools \`pull\` and \`write\`, never by editing files: files are only exported from the graph.
 
 ${change}${clone}
 

@@ -1,12 +1,12 @@
 # Data Model
 
-Design record for how CloDolt stores Clojure source in Dolt.
+Design record for how CloDolt stores Clojure source in Datahike.
 
 ## Principles
 
 - **The graph is the source of truth; source text is a derived view.** A name
   is stored once, on what it names. Every use of it is an edge to that
-  definition, not a copy of its text. Renaming a var or an alias changes one row.
+  definition, not a copy of its text. Renaming a var or an alias changes one fact.
 - **Syntactic fidelity, not textual fidelity.** The view reproduces what was
   written: token spelling (`0x10` vs `16`, `A`, string escapes), reader
   shorthands (`'x` vs `(quote x)`, `#(...)`, `@x`, `#'x`), metadata forms
@@ -263,7 +263,7 @@ to a change, and sync amends it** (see Changes and rewriting).
   `bar` when the references moved (where the base had an edge to `foo`, in
   units that match, the view now has one to `bar` at the same place), or when
   its definition is the same apart from the name, and no other pairing fits.
-  A rename keeps the var's id: one changed row. Each is listed in the sync
+  A rename keeps the var's id: one changed datom. Each is listed in the sync
   report and commit message; anything ambiguous is a deletion plus an
   addition, reported as such.
 - **Renames cascade.** A unit whose text was not edited is kept as stored, its
@@ -296,12 +296,11 @@ is recorded in the graph with all its sides, to be resolved later, in any
 later commit. Every commit stays a valid graph.
 
 - **The merge is computed on the graph**, three-way, from the merge base and
-  both branches (they share ids), not by Dolt's row merge, which knows nothing
-  of trees. It is committed as a real Dolt merge commit, both branches its
-  parents, so Dolt keeps the history and finds the next merge base.
+  both branches (they share ids), and committed with both as its parents.
+  The merge base is the nearest commit both descend from; of several, the
+  latest.
 - **The unit is the unit of merging.** A unit changed on one side only takes
-  that side; changed on both sides, differently, it is a conflict, even when
-  the rows would have merged. A merge holds as many conflicts as units in
+  that side; changed on both sides, differently, it is a conflict. A merge holds as many conflicts as units in
   conflict; they are resolved one by one.
 - **Conflicts**:
   - *unit*: both sides changed a unit, or one deleted it while the other
@@ -343,23 +342,25 @@ rewritten freely until they are published, and rewriting a change rebases
 everything built on it. CloDolt is used as an API (`robertluo.clodolt`); the
 `clodolt` command is a thin layer over it.
 
-- **A change keeps its id while its commit is rewritten**: a `Change-Id:` line
-  in the commit message, which travels with the commit through Dolt pushes and
-  clones. A rewritten commit keeps its author and date. A commit made outside
-  CloDolt has a change id derived from its hash. Change ids are written with
-  the letters k–z, so they never read as commit hashes.
-- **Revisions** are branches, change ids or commit hashes, or prefixes of them.
+- **A change keeps its id while its commit is rewritten.** A rewritten commit
+  keeps its author and date. Change ids are written with the letters k–z, so
+  they never read as commit ids.
+- **A commit is a small record**: the snapshot holding its code (see
+  Storage), its parents in order, its change, description, author and date.
+  Its id is a hash of all that, so the same commit made twice is one.
+  Describing a change, or rebasing one over the same code, writes no code.
+- **Revisions** are branches, change ids or commit ids, or prefixes of them.
 - **Visible changes** are those some branch reaches. A change no named branch
   reaches is kept by a hidden branch, `clodolt/change/<id>`, managed by
-  CloDolt (Dolt would collect an unreached commit). Hidden branches are
+  CloDolt. Hidden branches are
   ordinary branches, so the operation log and undo cover them.
 - **Immutable** are the commits a protected branch (`main` by default, the
-  repo's `:immutable`) or a remote branch reaches: they cannot be rewritten,
+  repo's `:immutable`) reaches: they cannot be rewritten,
   and a protected branch only moves forward. Work happens in changes above
   `main`; `set-branch!` publishes them by moving `main` up.
 - **Operations**: `new!` (one parent, or two for a merge), `amend!` (the
   content of a change becomes `(f graph)`; the result must be a consistent
-  graph, checked by the storage's foreign keys), `describe!`, `abandon!`
+  graph, checked before it is stored), `describe!`, `abandon!`
   (children move to the parent), `squash!` (into the parent, descriptions
   joined), `rebase!`, `set-branch!`, `delete-branch!` (its changes stay
   visible), `transact` (several calls as one operation). Each is one
@@ -378,104 +379,109 @@ everything built on it. CloDolt is used as an API (`robertluo.clodolt`); the
 ## Operation log
 
 As in jj, every CloDolt command that moves branches is an operation, recorded
-with the state of every branch after it: import, sync, merge, undo, restore.
-`clodolt op log` lists them; `clodolt undo` restores every branch as it was
-before the last operation (again: before the one before it), as jj does;
-`clodolt op restore <op>` restores every branch as it was after any operation.
-An undo is itself an operation, so it can be restored over too.
+with how it moved them: import, sync, merge, undo, restore. `clodolt op log`
+lists them; `clodolt undo` restores every branch as it was before the last
+operation (again: before the one before it), as jj does; `clodolt op restore
+<op>` restores every branch as it was after any operation. An undo is itself
+an operation, so it can be restored over too.
 
-- **Where.** A database next to the project's on the same Dolt server
-  (`<db>_ops`): a log inside a branch would be undone with it. Dolt versions
-  the log itself; everyone using the server sees the same log.
-- **Atomic.** Operations take a server-wide lock (`GET_LOCK`), so two never
-  interleave. An operation that fails puts every branch back where it was
-  (branches it created are deleted). An operation is recorded as running
-  before it moves anything; one that dies half way is found by the next
-  command, which puts the branches back where the last operation left them.
-  An operation that moves no branch (a sync with nothing to sync) is not
-  recorded.
-- **Outside changes.** Every command, `op log` too, first compares the
-  branches with where the last operation left them, and records any
-  difference (plain `dolt` commits, branches made by hand) as an operation of
-  its own, which can be undone like any other.
-- **Uncommitted changes.** Moving a branch discards its uncommitted changes,
-  so undo and restore refuse to move a branch that has some.
+- **Where.** In the project's database, beside the commits and the branches,
+  not in the code's snapshots: undoing an operation does not undo the log.
+- **Atomic.** An operation's commits, the branches it moves and its record
+  are one transaction, so it happens whole or not at all. Until then what it
+  does is seen by itself only; one that fails, or dies half way, leaves at
+  most snapshots no commit names. Operations on a database take its lock, in
+  this process and between processes, so two never interleave. One that
+  moves no branch (a sync with nothing to sync) is not recorded.
+- **No other way.** Branches move within operations only, so the log is
+  complete: where the branches are is where the last operation left them.
 - **Views after an undo.** A view whose change an undo removed is refused by
   sync: export it again. A view whose change an undo took back to an earlier
   commit merges its edits into that one, as after any rewrite.
 
-## Tables
+## Storage
 
-The schema is `resources/robertluo/clodolt/schema.sql`; `store/migrate!`
-creates it. In outline:
+[Datahike](https://github.com/replikativ/datahike), in process: no server.
+It replaced Dolt on 2026-12-26, for three reasons: Datalog as the query
+engine, the database as a value, and being native to Clojure. A database is
+a directory under `CLODOLT_DATA` (`~/.clodolt/data`), one per project. More
+than one process may have it open: `clodolt serve` and the `clodolt` command
+work side by side.
 
-```sql
-namespaces     (ns_id PK, name UNIQUE, external)
-vars           (var_id PK, ns_id FK, name, UNIQUE (ns_id, name), macro, external,
-                unit_id FK NULL)                  -- NULL for external vars
-files          (file_id PK, path UNIQUE, dialect, ns_id FK NULL)
-units          (unit_id PK, file_id FK, pos NULL,  -- NULL: a version a conflict holds
-                kind,                             -- head ns def method extend
-                var_id FK NULL, ns_id FK NULL, anchor)
-nodes          (unit_id FK, node_id, PK (unit_id, node_id),
-                parent_id,                        -- FK to nodes; NULL = top-level item
-                pos, tag, value, ns, name, auto_resolved,
-                role, target_var_id FK, target_ns_id FK, spelling,
-                resolved_by,                      -- static | expansion
-                trailing_comment)
-derived_vars   (unit_id, node_id) FK nodes, pos, var_id FK   -- ->R, map->R
-requires       (ns_id FK, pos, PK (ns_id, pos), target_ns_id FK NULL,
-                UNIQUE (ns_id, target_ns_id), alias, alias_kind, refer_all,
-                extra, origin, literal)
-require_refers ((ns_id, target_ns_id) FK requires, pos, var_id FK NULL, name NULL)
-unit_macros    (unit_id FK, var_id FK)            -- for macro expansion
-assets         (path PK, content LONGBLOB, executable)  -- other files, whole
-conflicts      (conflict_id PK, kind, unit_id FK NULL, var_id FK NULL, path NULL,
-                ours, theirs, detail)             -- open conflicts
-conflict_sides (conflict_id FK, side, unit_id FK NULL)  -- base ours theirs
+- **A snapshot is the code of a commit**: a database value of its own, which
+  never changes (`robertluo.clodolt.store`). Snapshots share what they have
+  in common, so one costs what it changes.
+- **The log** holds the rest (`robertluo.clodolt.ops`): commits, branches,
+  operations and the project's settings, on Datahike's main branch. CloDolt's
+  branches are entities there, not Datahike's branches: that is what makes an
+  operation that moves many of them one transaction.
+
+`robertluo.clodolt/database` answers the code of a change as a value, for
+Datalog, across versions if need be:
+
+```clojure
+(require '[datahike.api :as d])
+;; who uses clojure.string/join
+(d/q '[:find ?ns ?name
+       :where [?s :ns/name "clojure.string"] [?v :var/ns ?s] [?v :var/name "join"]
+              [?u :unit/uses ?v] [?u :unit/var ?w] [?w :var/name ?name] [?w :var/ns ?n] [?n :ns/name ?ns]]
+     (clodolt/database repo "main"))
+;; what a change renamed
+(d/q '[:find ?was ?is :in $a $b
+       :where [$a ?v :var/name ?was] [$b ?v :var/name ?is] [(not= ?was ?is)]]
+     (clodolt/database repo "main") (clodolt/database repo change))
 ```
 
-- **Ids** are UUIDs as `CHAR(36)`, readable in `dolt diff`.
-- **Fractional index keys** for every `pos` (`robertluo.clodolt.order`), in
-  binary collation, so inserting a sibling touches one row.
-- **Node ids** are tree order within a unit. A changed unit replaces its node
-  rows; node-level matching across edits (GumTree-style) comes later.
-- **Every edge is a column with a foreign key**: node targets, derived vars,
-  refers, requires, a unit's var. A merge that leaves one dangling is a
-  constraint violation.
-- **A `:refer` name that names no known var** is kept as a `name`, not a `var_id`.
-- **Asset bytes travel as hex** (`UNHEX(?)` in, `HEX(content)` out): Dolt
-  (2.8.0) reports a blob column as text, so the driver reads it as a string;
-  2.5.0 also refused a byte-array parameter.
-- **The schema is additive**: every table is created if missing, so
-  `migrate!` brings an older database up to date.
-- **A literal require entry** (`#?(...)`, an unparsable libspec) and a libspec's
-  other options (`:rename {...}`) are stored as the EDN of their syntax: they
-  hold no edges.
+The attributes of code (`store/schema`), each entity known by its first:
 
-### Writing
+```
+:ns/id        :ns/name :ns/external?
+:var/id       :var/ns> :var/name :var/macro? :var/external? :var/unit>
+:file/id      :file/path :file/dialect :file/ns>
+:unit/id      :unit/file> :unit/pos :unit/kind :unit/var> :unit/ns> :unit/anchor
+              :unit/body                      its tree, EDN
+              :unit/defines>> :unit/uses>> :unit/uses-ns>> :unit/macros>>
+:require/id   :require/ns> :require/pos :require/target> :require/item :require/refers>>
+:asset/path   :asset/content :asset/executable?
+:conflict/id  :conflict/kind :conflict/unit> :conflict/var> :conflict/item :conflict/units>>
+                                              > a reference, >> many
+```
 
-`store/save!` replaces the branch's graph whole and makes one Dolt commit
-(`store/write!` writes without committing, in the caller's transaction when
-given a connection: a merge commit is made that way). Unchanged rows are
-written identical: ids come from the graph, node ids from tree order, and the
-order keys of units and requires already stored are kept as long as the order
-allows; a new unit gets a key between its neighbours, with two random digits
-so that two branches inserting at one place rarely make the same key. So Dolt
-records only what changed: renaming a var is one modified `vars` row, adding
-a function one added `units` row. Saving an unchanged graph makes no commit.
+- **A unit's tree is one value, its edges are datoms.** One entity per node
+  made the corpus (4.7k units, 1.5M datoms) take over two minutes to import,
+  against seconds. So Datalog reaches everything between definitions; what is
+  inside a body is asked of the graph in Clojure. The edges are derived from
+  the body whenever it is written, never written apart from it.
+- **Edges are checked by CloDolt** before a snapshot is written
+  (`store/check!`), and names are unique where they must be. Datahike does
+  neither: it takes a reference to nothing, and retracting an entity silently
+  drops the references to it.
+- **Ids** are UUIDs. A snapshot's is a hash of its content (`:crypto-hash?`).
+- **Fractional index keys** order units and requires
+  (`robertluo.clodolt.order`), so inserting one touches it alone: the keys
+  stored are kept as long as the order allows, and a new one gets two random
+  digits so that two branches inserting at one place rarely make the same.
+- **Asset bytes** are kept once per content, beside the datoms, by hash.
+- **The schema is additive**: attributes missing from an older snapshot are
+  added when the next is made from it.
+- **Nothing is collected.** Datahike's garbage collector knows its own
+  branches only, and would take every snapshot but the last: do not run
+  `gc-storage` on a project's database. Collecting is to root the snapshots
+  of the commits the log names first.
+- **Two parts of Datahike's API are not settled**: branching (`beta`), on
+  which `snapshot!` rests, and `diff` (experimental), used by
+  `store/changes` alone.
+- **No push or clone yet.** Dolt had remotes; a way to exchange changes
+  between machines is to be designed.
 
-Rows are inserted with foreign keys checked, in dependency order (a var's unit
-is set once the units exist); a violation fails its statement and the
-transaction rolls back. `DOLT_VERIFY_CONSTRAINTS` is avoided: in Dolt 2.5.0 and
-2.8.0, rolling back after it has found a violation leaves the database failing later
-large writes with "dangling ref".
-
-On the corpus (3.5k units, 197k nodes): a save takes ~9.5 s, a load ~0.8 s.
+On the corpus (4.7k units, 197k nodes): an import takes ~12 s, a rename of a
+var 0.2–0.4 s, a load ~0.7 s. With Dolt, 13.4 s, 11.4 s and 1.1 s.
 
 ## Roadmap for the core
 
-### ✔ Milestone 0: a Clojure repo in Dolt
+### ✔ Milestone 0: a Clojure repo in a database
+
+Built on Dolt, moved to Datahike since.
 
 1. ✔ Syntax: rewrite-clj → whitespace-free tree with lexical leaves; printer
    with zprint layout. `parse → print → parse` is the identity over a corpus.
@@ -484,8 +490,7 @@ On the corpus (3.5k units, 197k nodes): a save takes ~9.5 s, a load ~0.8 s.
    origin, docstring and comment links; the view printed from the graph.
    Property: `graph → view → graph` is the identity, and the view of the
    corpus re-parses to the same tree as its source (the `:require` clause aside).
-3. ✔ Schema and storage in Dolt: `save!` and `load-graph`. Property:
-   `graph → Dolt → graph` is the identity, ids included.
+3. ✔ Schema and storage. Property: `graph → database → graph` is the identity, ids included.
 4. ✔ Import a directory; export a branch as a file view. Property: the export
    of an imported project re-parses to the same trees as its sources (the
    `:require` clause aside), and imports to the same graph.
@@ -493,7 +498,7 @@ On the corpus (3.5k units, 197k nodes): a save takes ~9.5 s, a load ~0.8 s.
    arguments resolve where expansion says what they are; 75% of what the
    static rules left literal on the corpus.
 6. ✔ Sync from the file view, with rename inference: `clodolt sync`. A rename
-   made in a `defn` only is one changed `vars` row; unedited callers follow.
+   made in a `defn` only is one changed datom; unedited callers follow.
 7. ✔ Merge with first-class conflicts (see Diff and merge); conflicts are
    resolved in a view.
 8. ✔ An operation log, with undo, as in jj (see Operation log):
@@ -506,7 +511,7 @@ writes on history and on code, served over HTTP, with change paths for sync
 from the operation log, live editing of a change (`:replica`), and the
 directory view as a client of the API (`working-copy`).
 
-Reached: a Clojure repo is kept as a graph in Dolt, one database per
+Reached: a Clojure repo is kept as a graph in a database, one database per
 project, worked on as in jj, through a programmable API, from a directory
 view or live.
 

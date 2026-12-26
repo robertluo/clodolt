@@ -261,6 +261,7 @@ test('in a linked clone, editing code is refused, and export writes the change t
   expect(r.result).toBe('written src/a/u.clj')
   expect(ran.at(-1)).toContain("'clodolt' 'checkout' 'sess1111sess1111' '/w'")
   expect(ran.at(-1)).toContain('devenv shell --')
+  expect(ran.at(-1)).toContain("CLODOLT_DATA='/home/me/.clodolt/data'")
 })
 
 test('a linked folder is under CloDolt even when it is a Git clone', async ($, on) => {

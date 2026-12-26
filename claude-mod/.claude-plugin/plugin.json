@@ -1,6 +1,6 @@
 {
   "name": "clodolt",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Work on Clojure code through CloDolt: import a Git clone, change its code as a graph in a change of the session's own, export it back for git",
   "types": "./types/index.d.ts",
   "userConfig": {
@@ -39,16 +39,10 @@
       "description": "The CloDolt checkout whose devenv runs CloDolt; empty for the folder above the mod",
       "default": ""
     },
-    "doltPort": {
-      "type": "string",
-      "title": "Dolt port",
-      "description": "Where the mod's Dolt server listens (its data in ~/.clodolt)",
-      "default": "3317"
-    },
     "manage": {
       "type": "string",
-      "title": "Start servers",
-      "description": "Whether the mod starts Dolt and clodolt serve when they are not running",
+      "title": "Start the server",
+      "description": "Whether the mod starts clodolt serve when it is not running",
       "options": [
         "on",
         "off"

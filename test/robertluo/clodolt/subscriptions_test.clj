@@ -1,6 +1,5 @@
 (ns robertluo.clodolt.subscriptions-test
-  "Subscriptions over HTTP with the JVM client, and diffs. Needs the Dolt
-  server (`devenv up`); recreates databases clodolt_subs_test and
+  "Subscriptions over HTTP with the JVM client, and diffs. Makes anew databases clodolt_subs_test and
   clodolt_subs_test_registry: project t, max a member."
   (:require [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
@@ -28,8 +27,8 @@
                          "src/a/core.clj" "(ns a.core\n  (:require [a.util :as u]))\n\n(defn run [x] (u/helper x))\n"}]
       (io/make-parents (io/file root path))
       (spit (io/file root path) text))
-    (db/recreate-database! dbname)
-    (db/recreate-database! (str dbname "_registry"))
+    (db/drop! dbname)
+    (db/drop! (str dbname "_registry"))
     (clodolt/import! (clodolt/repo {:db dbname}) root)
     (doto (registry/open {:db (str dbname "_registry")})
       (registry/create! {:name "t" :database dbname :admin "max"} "root"))))

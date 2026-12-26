@@ -196,14 +196,13 @@ not needed; where the folder is also a Git clone, git is one more thing
 that reads the files: what is exported can be committed and pushed, and
 a `git pull` synced in.
 
-- **Servers.** The mod starts what is not running, detached, and shares it
-  between sessions: a Dolt server (port 3317, data in `~/.clodolt/dolt`)
-  and `clodolt serve` (8180; the API, `/sync`, the web client), both
-  through devenv in the CloDolt checkout (userConfig `home`, the folder
+- **The server.** The mod starts it when it is not running, detached, and shares it
+  between sessions: `clodolt serve` (8180; the API, `/sync`, the web
+  client; data in `~/.clodolt/data`), through devenv in the CloDolt checkout (userConfig `home`, the folder
   above the mod by default), with no project of its own (`serve` makes
-  `DOLT_DATABASE` a project only when it is set). In a Clojure folder or a
-  linked one they start with the session, in the background; `/clodolt
-  start` and `stop` otherwise. Logs in `~/.clodolt/*.log`.
+  `CLODOLT_DATABASE` a project only when it is set). In a Clojure folder or a
+  linked one it starts with the session, in the background; `/clodolt
+  start` and `stop` otherwise. Its log is `~/.clodolt/server.log`.
 - **`/clodolt init [name]`** makes the folder a project: the project made
   in the registry (named after the folder), what the folder holds read
   onto its `main` (an empty folder starts an empty project), the folder

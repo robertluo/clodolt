@@ -5,7 +5,7 @@
             [clojure.string :as str])
   (:import (java.util.jar JarFile)))
 
-(def ^:private jar-pattern #"/(clojure-1\.|rewrite-clj-|zprint-|next\.jdbc-)[^/]*\.jar$")
+(def ^:private jar-pattern #"/(clojure-1\.|rewrite-clj-|zprint-)[^/]*\.jar$")
 (def ^:private source-pattern #".*\.clj[cs]?$")
 
 (defn- jar-sources [path]

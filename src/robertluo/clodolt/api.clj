@@ -13,7 +13,6 @@
   from its operation log, as lasagna-sync's `notify` takes it."
   (:require [clojure.string :as str]
             [malli.core :as m]
-            [next.jdbc :as jdbc]
             [robertluo.clodolt.api.code :as qcode]
             [robertluo.clodolt.api.edit :as edit]
             [robertluo.clodolt.api.schema :as schema]
@@ -23,6 +22,7 @@
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.registry :as registry]
+            [robertluo.clodolt.store :as store]
             [robertluo.clodolt.test-run :as test-run]
             [robertluo.clodolt.view :as view]
             [sg.flybot.pullable.collection :as coll]
@@ -58,20 +58,14 @@
 ;; ---------------------------------------------------------------------------
 ;; History
 
-(defn- instant
-  "UTC time `t` as a java.util.Date: what transit and EDN carry (#inst)."
-  [^java.time.LocalDateTime t]
-  (some-> t (.toInstant java.time.ZoneOffset/UTC) java.util.Date/from))
-
 (defn- conflicted? [repo commit]
-  (try (some? (jdbc/execute-one! (:ds repo) [(str "SELECT 1 FROM `" (:db repo) "/" commit "`.conflicts LIMIT 1")]))
-       (catch java.sql.SQLException _ false)))
+  (store/conflicts? (:conn repo) (history/snapshot-of repo commit)))
 
 (defn- history-state
   "What the history collections are read from, now."
   [repo]
-  (let [dag (history/commits (:ds repo))
-        heads (ops/heads (:ds repo))]
+  (let [dag (history/commits (:conn repo))
+        heads (ops/heads (:conn repo))]
     {:dag dag
      :frozen (history/immutable repo dag)
      :branches (reduce (fn [m [b h]] (if (history/hidden? b) m (update m h (fnil conj []) b))) {} heads)
@@ -83,7 +77,7 @@
      :change/parents (mapv #(:change (dag %)) (:parents x))
      :change/description (:description x)
      :change/author {:author/name (str (:author x)) :author/email (str (:email x))}
-     :change/date (instant (:date x))
+     :change/date (:date x)
      :change/commit c
      :change/immutable? (contains? frozen c)
      :change/branches (vec (sort (branches c)))
@@ -108,8 +102,8 @@
 
 (defn- branches [repo pred]
   (let [all (fn []
-              (let [dag (history/commits (:ds repo))]
-                (for [[b h] (ops/heads (:ds repo))
+              (let [dag (history/commits (:conn repo))]
+                (for [[b h] (ops/heads (:conn repo))
                       :when (not (history/hidden? b))
                       :let [e {:branch/name b
                                :branch/change (:change (dag h))
@@ -121,16 +115,13 @@
 (defn- commit-change
   "The change id of commit `c`, visible or not."
   [repo dag c]
-  (or (:change (dag c))
-      (when-let [r (jdbc/execute-one! (:ds repo) ["SELECT message FROM dolt_log(?) LIMIT 1" c])]
-        (or (:change (history/parse-message (:message r)))
-            (subs c 0 (min 32 (count c)))))))
+  (:change (or (dag c) (ops/commit (:conn repo) c))))
 
 (defn- op-entities
   "The operation log, newest first."
   [repo]
-  (let [dag (history/commits (:ds repo))]
-    (for [{:keys [id kind description user time heads undoes restores change]} (ops/log (:ds repo) 1000)]
+  (let [dag (history/commits (:conn repo))]
+    (for [{:keys [id kind description user time heads undoes restores change]} (ops/log (:conn repo) 1000)]
       (cond-> {:op/id id :op/kind kind :op/description description :op/user user :op/time (some-> ^java.time.Instant time java.util.Date/from)
                :op/branches (into {} (for [[b h] heads :when (not (history/hidden? b))]
                                        [b (commit-change repo dag h)]))}
@@ -204,7 +195,7 @@
   "Calls `(f change-id graph)` for the change a lookup names, or answers nil."
   [repo q f]
   (when-let [prefix (:change/id q)]
-    (let [dag (history/commits (:ds repo))]
+    (let [dag (history/commits (:conn repo))]
       (when-let [c (change-commit dag prefix)]
         (f (:change (dag c)) c (delay (history/graph-at repo c)))))))
 
@@ -277,7 +268,7 @@
   per collection, the entities added, removed and changed, both sides in
   their full shape."
   [repo change c g]
-  (let [dag (history/commits (:ds repo))
+  (let [dag (history/commits (:conn repo))
         p (first (:parents (dag c)))
         base (some-> p dag :change)
         pg (when base (try (history/graph-at repo p) (catch Exception _ nil)))]
@@ -359,7 +350,7 @@
   [repo q]
   (at-change repo q
              (fn [_ c _]
-               (let [dag (history/commits (:ds repo))]
+               (let [dag (history/commits (:conn repo))]
                  (vec (for [a (ancestors-of dag c)
                             :let [change (:change (dag a))
                                   {:keys [diff paths]} (diff-at repo change a (delay (history/graph-at repo a)))
@@ -438,7 +429,7 @@
   [repo q]
   (at-change repo q
              (fn [_ c g]
-               (let [dag (history/commits (:ds repo))
+               (let [dag (history/commits (:conn repo))
                      b (:diff/base q)
                      base (if b (change-commit dag b) (first (:parents (dag c))))]
                  (when (or base (nil? b))
@@ -502,7 +493,7 @@
         (nil? q) (change-now repo (:change (history/new! repo (:change/parents v)
                                                          {:description (:change/description v)})))
         (some? v) (let [id (:change/id q)]
-                    (ops/op! (:ds repo) (fn [_] {:kind :change :description (str "Change " id) :change id})
+                    (ops/op! (:conn repo) (fn [_] {:kind :change :description (str "Change " id) :change id})
                              (fn []
                                (when (contains? v :change/description)
                                  (history/describe! repo id (:change/description v)))
@@ -518,7 +509,7 @@
   [repo protected?]
   (fn [_ q v]
     (guarded
-     #(let [heads (ops/heads (:ds repo))
+     #(let [heads (ops/heads (:conn repo))
             nm (or (:branch/name q) (:branch/name v))
             shown? (and (contains? heads nm) (not (history/hidden? nm))
                         (or protected? (not (contains? (:immutable repo) nm))))]
@@ -550,8 +541,8 @@
               :sync (views/sync-view! repo (get-in repo [:author :user/name])
                                       {:change (:op/change v) :base (:op/base v) :branch (:op/branch v)
                                        :entities (:op/entities v) :removed (:op/removed v)})
-              :undo (ops/undo! (:ds repo) (get-in repo [:author :user/name]))
-              :restore (ops/restore! (:ds repo) (:op/restores v) (get-in repo [:author :user/name])))
+              :undo (ops/undo! (:conn repo) (get-in repo [:author :user/name]))
+              :restore (ops/restore! (:conn repo) (:op/restores v) (get-in repo [:author :user/name])))
             (first (op-entities repo)))))))
 
 ;; ---------------------------------------------------------------------------
@@ -610,7 +601,7 @@
 
 (defn- project-entity [reg name]
   (let [{:keys [description created]} (registry/project reg name)
-        {:keys [directory test-command]} (ops/settings (:ds (registry/repo reg name)))]
+        {:keys [directory test-command]} (ops/settings (:conn (registry/repo reg name)))]
     (cond-> {:project/name name :project/description description :project/created created}
       directory (assoc :project/directory directory)
       test-command (assoc :project/test-command test-command))))
@@ -642,7 +633,7 @@
                 (when (contains? v :project/description)
                   (registry/describe! reg name (:project/description v) user))
                 (doseq [[k setting] settings :when (contains? v k)]
-                  (ops/set-setting! (:ds repo) setting (get v k)))
+                  (ops/set-setting! (:conn repo) setting (get v k)))
                 (project-entity reg name))))))
 
 (defn- grant-entity [{:keys [user role]}] {:grant/user user :grant/role role})
@@ -699,7 +690,7 @@
                 :grants (write-grants reg name user)})))
 
 (defn- registered-entity [{:keys [name db description created deleted?]}]
-  (let [{:keys [directory]} (ops/settings (db/datasource db))]
+  (let [{:keys [directory]} (ops/settings (db/connect db))]
     (cond-> {:project/name name :project/description description :project/created created
              :project/database db :project/deleted? deleted?}
       directory (assoc :project/directory directory))))
@@ -844,21 +835,20 @@
   "Watches the operation log of project `project` of registry `reg`, every
   `interval` ms (1000 by default), and calls `(f {:op op :changes paths})`
   for each operation done since, oldest first, in this process or any
-  other, `paths` as `changed-paths` answers. Branches moved outside CloDolt
-  are noticed too. Answers a function that stops watching. An exception
+  other, `paths` as `changed-paths` answers. Answers a function that stops watching. An exception
   from `f` or the database is passed to `on-error` (printed by default)
   and watching goes on; an operation whose `f` threw is told again."
   ([reg project f] (watch reg project f {}))
   ([reg project f {:keys [interval on-error] :or {interval 1000 on-error #(.printStackTrace ^Throwable %)}}]
    (let [repo (or (registry/repo reg project) (throw (ex-info (str "No project " project) {:project project})))
          running (atom true)
-         seen (atom (:id (first (ops/since (:ds repo) nil))))
+         seen (atom (:id (first (ops/since (:conn repo) nil))))
          t (Thread.
             (fn []
               (while @running
                 (try
-                  (doseq [op (ops/since (:ds repo) @seen)
-                          :let [dag (delay (history/commits (:ds repo)))]]
+                  (doseq [op (ops/since (:conn repo) @seen)
+                          :let [dag (delay (history/commits (:conn repo)))]]
                     (f {:op op :changes (changed-paths project op #(:change (@dag %)))})
                     (reset! seen (:id op)))
                   (catch Throwable e (on-error e)))

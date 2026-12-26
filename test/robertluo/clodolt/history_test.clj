@@ -1,6 +1,6 @@
 (ns robertluo.clodolt.history-test
-  "Changes and rewriting, as in jj. Needs the Dolt server (`devenv up`); each
-  test recreates database clodolt_history_test."
+  "Changes and rewriting, as in jj. Each test
+  makes database clodolt_history_test anew."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
@@ -24,7 +24,7 @@
                          "src/a/core.clj" "(ns a.core\n  (:require [a.util :as u]))\n\n(defn run [x] (u/helper x))\n"}]
       (io/make-parents (io/file root path))
       (spit (io/file root path) text))
-    (db/recreate-database! dbname)
+    (db/drop! dbname)
     (doto (clodolt/repo {:db dbname}) (clodolt/import! root))))
 
 (defn- text
@@ -57,7 +57,7 @@
 (deftest new-changes-are-kept-by-hidden-branches
   (let [repo (setup)
         [x y] (two-changes repo)
-        hidden (filter #(str/starts-with? % "clodolt/change/") (keys (ops/heads (:ds repo))))]
+        hidden (filter #(str/starts-with? % "clodolt/change/") (keys (ops/heads (:conn repo))))]
     (is (= [(str "clodolt/change/" y)] hidden) "X is reached through Y: only Y needs one")
     (is (= [y x] (map :change (take 2 (clodolt/log repo)))))
     (is (= "Add thrice" (:description (change-of repo y))))))
@@ -89,7 +89,7 @@
 (deftest abandoning-rebases-children-onto-the-parent
   (let [repo (setup)
         [x y] (two-changes repo)
-        main (get (ops/heads (:ds repo)) "main")]
+        main (get (ops/heads (:conn repo)) "main")]
     (clodolt/abandon! repo x)
     (is (nil? (change-of repo x)))
     (is (= [main] (:parents (change-of repo y))))
@@ -118,7 +118,7 @@
 
 (deftest protected-changes
   (let [repo (setup)
-        main (get (ops/heads (:ds repo)) "main")
+        main (get (ops/heads (:conn repo)) "main")
         [x _] (two-changes repo)]
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"immutable" (clodolt/amend! repo "main" (rename-var "helper" "assist"))))
     (clodolt/set-branch! repo "main" x)
@@ -132,11 +132,11 @@
 (deftest a-rewrite-is-undone-whole
   (let [repo (setup)
         [x _] (two-changes repo)
-        before (ops/heads (:ds repo))]
+        before (ops/heads (:conn repo))]
     (clodolt/amend! repo x (rename-var "helper" "assist"))
-    (is (not= before (ops/heads (:ds repo))))
+    (is (not= before (ops/heads (:conn repo))))
     (clodolt/undo! repo)
-    (is (= before (ops/heads (:ds repo))))))
+    (is (= before (ops/heads (:conn repo))))))
 
 (deftest a-conflict-flows-down
   (let [repo (setup)

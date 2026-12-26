@@ -183,7 +183,7 @@
   (future
     (let [r (try
               (.acquire slots)
-              (try (run-tests (ops/settings (:ds repo)) g nses) (finally (.release slots)))
+              (try (run-tests (ops/settings (:conn repo)) g nses) (finally (.release slots)))
               (catch Throwable t {:test/passed? false :test/error (or (ex-message t) (str t))}))]
       (deliver finished (java.util.Date.))
       (deliver result r))))
@@ -202,7 +202,7 @@
       (and (nil? kept) (:test/run? q) (not may-run?))
       {:error {:type :forbidden :message "Running tests is for members and admins"}}
 
-      (and (nil? kept) (:test/run? q) (nil? (:directory (ops/settings (:ds repo)))))
+      (and (nil? kept) (:test/run? q) (nil? (:directory (ops/settings (:conn repo)))))
       {:error {:type :not-found
                :message (str "Project " (:db repo) " has no directory to run its tests beside: "
                              "a server admin sets :project/directory")}}

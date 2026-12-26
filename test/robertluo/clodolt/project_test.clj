@@ -1,6 +1,6 @@
 (ns robertluo.clodolt.project-test
-  "Needs the Dolt server (`devenv up`). Each run recreates database
-  clodolt_import_test."
+  "Importing and exporting this repo. Each run makes database
+  clodolt_import_test anew."
   (:require [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing use-fixtures]]
             [robertluo.clodolt :as clodolt]
@@ -18,7 +18,7 @@
 
 (use-fixtures :once
   (fn [run]
-    (db/recreate-database! test-db)
+    (db/drop! test-db)
     (binding [*repo* (clodolt/repo {:db test-db})] (run))))
 
 (defn- temp-dir []
@@ -35,7 +35,7 @@
     (is (not-any? #(re-find #"^\.(devenv|cpcache|jj|git)/" %) paths) "nothing git ignores"))
   (let [{:keys [sources assets]} (project/read-project ".")]
     (is (every? (set (keys assets)) ["README.md" "docs/data-model.md" "devenv.nix" ".gitignore"
-                                     "resources/robertluo/clodolt/schema.sql"])
+                                     "resources/public/index.html"])
         "other files are assets, hidden ones git tracks included")
     (is (not-any? #(re-find #"\.(clj|cljc|cljs|edn)$" %) (keys assets)) "no Clojure file is stored as text")
     (is (not-any? #(re-find #"^\.(devenv|cpcache|jj|git)/" %) (keys assets)) "ignored files are not")
@@ -69,8 +69,8 @@
 
 (deftest dependencies-are-known
   (let [ex (project/externals ".")]
-    (is (= {:macro? true} (get ex "next.jdbc/with-transaction")) "a library macro")
-    (is (= {:macro? false} (get ex "next.jdbc/execute!")) "a library function")
+    (is (= {:macro? true} (get ex "clojure.core.async/go")) "a library macro")
+    (is (= {:macro? false} (get ex "malli.core/validate")) "a library function")
     (is (not (contains? ex "robertluo.clodolt.graph/build")) "the project's own vars are not external")))
 
 (deftest command-line

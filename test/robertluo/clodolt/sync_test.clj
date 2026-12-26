@@ -1,13 +1,13 @@
 (ns robertluo.clodolt.sync-test
-  "Editing through the file view: export, edit, sync. Needs the Dolt server
-  (`devenv up`); each test recreates database clodolt_sync_test."
+  "Editing through the file view: export, edit, sync. Each test
+  makes database clodolt_sync_test anew."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
-            [next.jdbc :as jdbc]
-            [next.jdbc.result-set :as rs]
+            [datahike.api :as d]
             [robertluo.clodolt :as clodolt]
             [robertluo.clodolt.db :as db]
+            [robertluo.clodolt.store :as store]
             [robertluo.clodolt.ops :as ops])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
@@ -49,32 +49,37 @@
      (doseq [[path text] files]
        (io/make-parents (io/file root path))
        (spit (io/file root path) text))
-     (db/recreate-database! dbname)
+     (db/drop! dbname)
      (let [repo (clodolt/repo {:db dbname})]
        (clodolt/import! repo root opts)
        (clodolt/export! repo "main" view)
-       {:repo repo :ds (:ds repo) :view view}))))
+       {:repo repo :conn (:conn repo) :view view}))))
 
 (defn- at
-  "A datasource on commit `c`, or the commit of `r` (an answer with :commit)."
-  [c]
-  (db/datasource (str dbname "/" (if (map? c) (:commit c) c))))
+  "The code of `rev`, or of the commit of `rev` (an answer with :commit), as
+  a database value."
+  [repo rev]
+  (clodolt/database repo (if (map? rev) (:commit rev) rev)))
 
 (defn- edit! [view path f] (let [file (io/file view path)] (spit file (f (slurp file)))))
 
-(defn- q [ds sql-params] (jdbc/execute! ds sql-params {:builder-fn rs/as-unqualified-lower-maps}))
-
-(defn- parents-of [ds c]
-  (mapv :parent_hash (q ds ["SELECT parent_hash FROM dolt_commit_ancestors WHERE commit_hash = ? ORDER BY parent_index" c])))
+(defn- parents-of [conn c] (:parents (ops/commit conn c)))
 
 (defn- diff-stat
-  "What commit `c` changed from its first parent, by table."
-  [ds c]
-  (into {} (map (fn [r] [(:table_name r) (select-keys r [:rows_modified :rows_added :rows_deleted])]))
-        (q ds ["SELECT * FROM dolt_diff_stat(?, ?)" (first (parents-of ds c)) c])))
+  "What commit `c` changed from its first parent, by attribute."
+  [conn c]
+  (let [snapshot #(:snapshot (ops/commit conn %))]
+    (store/changes conn (snapshot (first (parents-of conn c))) (snapshot c))))
 
-(defn- var-ids [ds]
-  (into {} (map (juxt :name :var_id)) (q ds ["SELECT name, var_id FROM vars WHERE NOT external"])))
+(defn- var-ids [db]
+  (into {} (d/q '[:find ?n ?id :where [?v :var/external? false] [?v :var/name ?n] [?v :var/id ?id]] db)))
+
+(defn- refs-to
+  "How many units use the var named `nm`."
+  [db nm]
+  (count (d/q '[:find ?u :in $ ?n :where [?v :var/name ?n] [?u :unit/uses ?v]] db nm)))
+
+(defn- ns-id [db nm] (d/q '[:find ?id . :in $ ?n :where [?e :ns/name ?n] [?e :ns/id ?id]] db nm))
 
 (deftest nothing-to-sync
   (let [{:keys [repo view]} (setup)]
@@ -85,42 +90,44 @@
     (is (nil? (:commit (clodolt/sync! repo view))) "layout is not a change")))
 
 (deftest an-edited-body
-  (let [{:keys [repo ds view]} (setup)
-        before (var-ids ds)]
+  (let [{:keys [repo conn view]} (setup)
+        before (var-ids (at repo "main"))]
     (edit! view "src/a/util.clj" #(str/replace % "(inc x)" "(+ x 2)"))
     (let [{:keys [commit units] :as r} (clodolt/sync! repo view)]
       (is (string? commit))
       (is (= {:kept 6 :changed 1 :added 0 :removed 0 :re-resolved 0} units) "deps.edn is a unit too")
-      (is (= before (var-ids (at r))) "ids stay")
-      (is (= {:rows_modified 0 :rows_added 1 :rows_deleted 1} (get (diff-stat ds commit) "vars"))
+      (is (= before (var-ids (at repo r))) "ids stay")
+      (is (= {:added 1 :removed 1} (:var/id (diff-stat conn commit)))
           "clojure.core/+ is used now, clojure.core/inc no longer")
-      (is (= #{"nodes" "vars"} (set (keys (diff-stat ds commit)))) "otherwise, only the edited unit's nodes"))))
+      (is (= #{:unit/body :unit/uses :var/id :var/ns :var/name :var/macro? :var/external?} (set (keys (diff-stat conn commit))))
+          "otherwise, only the edited unit's body")
+      (is (= {:added 1 :removed 1} (:unit/body (diff-stat conn commit)))))))
 
 (deftest syncing-again-amends-the-change
-  (let [{:keys [repo ds view]} (setup)
-        main (get (ops/heads ds) "main")]
+  (let [{:keys [repo conn view]} (setup)
+        main (get (ops/heads conn) "main")]
     (edit! view "src/a/util.clj" #(str/replace % "(inc x)" "(+ x 2)"))
     (let [first-sync (clodolt/sync! repo view)]
-      (is (= [main] (parents-of ds (:commit first-sync))) "main is protected: a new change on top of it")
-      (is (= main (get (ops/heads ds) "main")) "main stays")
+      (is (= [main] (parents-of conn (:commit first-sync))) "main is protected: a new change on top of it")
+      (is (= main (get (ops/heads conn) "main")) "main stays")
       (edit! view "src/a/util.clj" #(str/replace % "(+ x 2)" "(+ x 3)"))
       (let [second-sync (clodolt/sync! repo view)]
         (is (= (:change first-sync) (:change second-sync)) "the same change, amended")
-        (is (= [main] (parents-of ds (:commit second-sync))))
+        (is (= [main] (parents-of conn (:commit second-sync))))
         (is (= [(:change first-sync)] (map :change (remove :immutable? (clodolt/log repo))))
             "one change above main: no second commit")))))
 
 (deftest a-rename-cascades
-  (let [{:keys [repo ds view]} (setup)
-        before (var-ids ds)]
+  (let [{:keys [repo conn view]} (setup)
+        before (var-ids (at repo "main"))]
     ;; renamed in its defn and in one caller; the docstring link and a.core untouched
     (edit! view "src/a/util.clj" #(-> % (str/replace "(defn helper" "(defn assist")
                                       (str/replace "(helper x))" "(assist x))")))
     (let [{:keys [renamed rewritten commit] :as r} (clodolt/sync! repo view)]
       (is (= [["a.util/helper" "a.util/assist"]] renamed))
-      (is (= {"vars" {:rows_modified 1 :rows_added 0 :rows_deleted 0}} (diff-stat ds commit))
-          "a rename is one row")
-      (is (= (get before "helper") (get (var-ids (at r)) "assist")) "the var keeps its id")
+      (is (= {:var/name {:added 1 :removed 1}} (diff-stat conn commit))
+          "a rename is one datom")
+      (is (= (get before "helper") (get (var-ids (at repo r)) "assist")) "the var keeps its id")
       (is (= ["src/a/core.clj" "src/a/util.clj"] rewritten) "files the rename reached are rewritten")
       (is (str/includes? (slurp (io/file view "src/a/core.clj")) "(u/assist (u/assist x))"))
       (is (str/includes? (slurp (io/file view "src/a/util.clj")) "See [[assist]]"))
@@ -132,30 +139,29 @@
     (is (= [["a.util/other" "a.util/another"]] (:renamed (clodolt/sync! repo view))))))
 
 (deftest deleting-a-used-var-is-refused
-  (let [{:keys [repo ds view]} (setup)
-        heads (ops/heads ds)]
+  (let [{:keys [repo conn view]} (setup)
+        heads (ops/heads conn)]
     (edit! view "src/a/util.clj" #(str/replace % #"(?s)\(defn helper.*?\(inc x\)\)" ""))
     (let [e (try (clodolt/sync! repo view) nil (catch clojure.lang.ExceptionInfo e e))]
       (is (some? e))
       (is (re-find #"a\.util/helper" (ex-message e)))
       (is (= #{"src/a/core.clj" "src/a/util.clj"} (set (map :path (:uses (ex-data e)))))))
-    (is (= heads (ops/heads ds)) "nothing was committed")))
+    (is (= heads (ops/heads conn)) "nothing was committed")))
 
 (deftest adding-and-renaming-a-namespace
-  (let [{:keys [repo ds view]} (setup)
-        before (jdbc/execute-one! ds ["SELECT ns_id FROM namespaces WHERE name = 'a.util'"])]
+  (let [{:keys [repo view]} (setup)
+        before (ns-id (at repo "main") "a.util")]
     (edit! view "src/a/util.clj" #(-> % (str/replace "(ns a.util)" "(ns a.helpers)")
                                       (str/replace "(defn other" "(defn more [] 1)\n\n(defn other")))
     (edit! view "src/a/core.clj" #(str/replace % "[a.util :as u]" "[a.helpers :as u]"))
     (let [{:keys [namespaces-renamed units] :as r} (clodolt/sync! repo view)]
       (is (= [["a.util" "a.helpers"]] namespaces-renamed))
       (is (= 1 (:added units)))
-      (is (= (:ns_id before)
-             (:ns_id (jdbc/execute-one! (at r) ["SELECT ns_id FROM namespaces WHERE name = 'a.helpers'"])))
+      (is (= before (ns-id (at repo r) "a.helpers"))
           "the namespace keeps its id"))))
 
 (deftest a-changed-macro-re-resolves-its-users
-  (let [{:keys [repo ds view]} (setup {"deps.edn" "{:paths [\"src\"]}\n"
+  (let [{:keys [repo view]} (setup {"deps.edn" "{:paths [\"src\"]}\n"
                                   "src/m/core.clj" "(ns m.core)
 
 (defmacro m [x] `(quote ~x))
@@ -165,23 +171,20 @@
 (defn f [] (m helper))
 "}
                                  {:expand? true})
-        refs-to-helper #(-> (jdbc/execute-one! % ["SELECT COUNT(*) n FROM nodes n JOIN vars v ON n.target_var_id = v.var_id
-                                                   WHERE v.name = 'helper' AND n.role = 'reference'"])
-                            vals first)]
-    (is (zero? (refs-to-helper ds)) "m quotes its argument: helper is data")
+        refs-to-helper #(refs-to (at repo %) "helper")]
+    (is (zero? (refs-to-helper "main")) "m quotes its argument: helper is data")
     ;; only the macro is edited: now it evaluates its argument
     (edit! view "src/m/core.clj" #(str/replace % "`(quote ~x)" "x"))
     (let [{:keys [units] :as r} (clodolt/sync! repo view)]
       (is (= 1 (:re-resolved units)) "f was expanded through m")
-      (is (= 1 (refs-to-helper (at r))) "and its helper now refers to the var"))))
+      (is (= 1 (refs-to-helper r)) "and its helper now refers to the var"))))
 
 (deftest adding-a-unit-touches-only-its-rows
-  (let [{:keys [repo ds view]} (setup)]
+  (let [{:keys [repo conn view]} (setup)]
     (edit! view "src/a/util.clj" #(str/replace % "(defn other" "(defn first-new [] 1)\n\n(defn other"))
-    (let [stat (diff-stat ds (:commit (clodolt/sync! repo view)))]
-      (is (= {:rows_modified 0 :rows_added 1 :rows_deleted 0} (get stat "units"))
-          "the units after it keep their order keys")
-      (is (every? #(zero? (:rows_modified %)) (vals stat))))))
+    (let [stat (diff-stat conn (:commit (clodolt/sync! repo view)))]
+      (is (= {:added 1 :removed 0} (:unit/pos stat)) "the units after it keep their order keys")
+      (is (every? #(zero? (:removed %)) (vals stat))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Merging
@@ -198,17 +201,17 @@
   (let [out (new-view)] (clodolt/export! repo rev out) out))
 
 (deftest a-clean-merge
-  (let [{:keys [repo ds view]} (setup)
+  (let [{:keys [repo conn view]} (setup)
         feature (branch! repo "feature")]
     (edit! feature "src/a/util.clj" #(str/replace % "(defn helper" "(defn assist"))
     (let [f (clodolt/sync! repo feature)]
-      (is (= (:commit f) (get (ops/heads ds) "feature")) "a branch that is not protected moves along"))
+      (is (= (:commit f) (get (ops/heads conn) "feature")) "a branch that is not protected moves along"))
     (edit! view "src/a/util.clj" #(str/replace % "(inc x)" "(+ x 2)"))
     (let [m (clodolt/sync! repo view)
           {:keys [commit conflicts]} (clodolt/new! repo [(:change m) "feature"])
           out (export-of repo commit)]
       (is (empty? conflicts))
-      (is (= 2 (count (parents-of ds commit))) "a Dolt merge commit")
+      (is (= 2 (count (parents-of conn commit))) "a merge commit")
       (is (str/includes? (slurp (io/file out "src/a/util.clj")) "(defn assist \"Helps. See [[assist]].\" [x] (+ x 2))"))
       (is (str/includes? (slurp (io/file out "src/a/core.clj")) "(u/assist x)")))))
 
@@ -265,9 +268,7 @@
 "}
                                    {})
         feature (branch! repo "feature")
-        refs-to-helper #(-> (jdbc/execute-one! (at %) ["SELECT COUNT(*) n FROM nodes n JOIN vars v ON n.target_var_id = v.var_id
-                                                         WHERE v.name = 'helper' AND n.role = 'reference'"])
-                            vals first)]
+        refs-to-helper #(refs-to (at repo %) "helper")]
     ;; feature turns m into a macro that quotes its argument; the other side edits g
     (edit! feature "src/m/core.clj" #(str/replace % "(defn m [x] x)" "(defmacro m [x] `(quote ~x))"))
     (clodolt/sync! repo feature)

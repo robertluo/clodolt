@@ -8,7 +8,6 @@
   That is checked each time a rule runs, not only when it is written."
   (:require [clojure.set :as set]
             [clojure.string :as str]
-            [datahike.api :as d]
             [datalog.parser :as parser]
             [robertluo.clodolt.syntax :as syntax]))
 
@@ -167,11 +166,12 @@
          id)))
 
 (defn found
-  "What rule `where` finds in code database `db`, that of graph `g`: a set of
-  {:unit/id :var/id :ns/id}, each with what it bound."
-  [db g where]
+  "What rule `where` finds in the code of graph `g`: a set of {:unit/id :var/id
+  :ns/id}, each with what it bound. `ask` answers a Datalog query, taking rules,
+  on that code as a database (`store/asking`)."
+  [ask g where]
   (let [[q attrs] (query where)
         rules (cond-> vocabulary
                 (some #{'private} (mapcat #(filter symbol? (tree-seq coll? seq %)) where))
                 (conj [(list 'private '?v) '[?v :var/id ?id] [(list 'contains? (privates g) '?id)]]))]
-    (into #{} (map #(zipmap attrs %)) (d/q {:query q :args [db rules]}))))
+    (into #{} (map #(zipmap attrs %)) (ask q rules))))

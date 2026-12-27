@@ -6,7 +6,6 @@
   `robertluo.clodolt.directory` does the rest."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
-            [clojure.string :as str]
             [sg.flybot.lasagna.remote.format :as format]))
 
 (def state-path ".clodolt/working-copy.edn")
@@ -82,10 +81,3 @@
     (spit f (format/encode transit (update-vals es (fn [xs] (mapv #(dissoc % :change/id) xs)))))))
 
 (defn read-base [dir] (format/decode transit (slurp (io/file dir base-path))))
-
-(defn edited? [{:keys [entities removed]}]
-  (boolean (or (some seq (vals entities)) (some seq (vals removed)))))
-
-(defn edit-summary [{:keys [entities removed]}]
-  (str/join ", " (concat (for [[k es] entities :when (seq es)] (str (count es) " " (name k) " written"))
-                         (for [[k ids] removed :when (seq ids)] (str (count ids) " " (name k) " removed")))))

@@ -5,8 +5,8 @@
             [datahike.api :as d]
             [robertluo.clodolt :as clodolt]
             [robertluo.clodolt.db :as db]
-            [robertluo.clodolt.ops :as ops]
-            [robertluo.clodolt.project :as project])
+            [robertluo.clodolt.layout :as layout]
+            [robertluo.clodolt.ops :as ops])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
 
@@ -51,7 +51,7 @@
    :files (into {}
                 (for [[path ^String text] files]
                   [path
-                   (if (project/graph-file? path)
+                   (if (layout/graph-file? path)
                      {:text text}
                      {:content (.getBytes text "UTF-8")
                       :executable? false})]))})

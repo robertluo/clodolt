@@ -1,13 +1,12 @@
 (ns robertluo.clodolt.project
-  "Project directories and file views: reading a project's files, writing a
-  graph as a view, and reading an edited view back (used by
-  `robertluo.clodolt/import!` and `robertluo.clodolt.working-copy`).
+  "Project directories on this machine: their files read and written, and what
+  is known of the code they need. What the files say is `robertluo.clodolt.layout`'s.
 
   What is imported: the project's files, as what else keeps the folder tells
   them (`robertluo.clodolt.folder`: with git-interop, those git tracks or
-  would track), or else every file outside hidden directories. Every Clojure file (.clj .cljc .cljs .edn), where ever
-  it is, goes into the graph; every other file is stored whole, as an asset.
-  Paths are stored relative to the root.
+  would track), or else every file outside hidden directories. Every Clojure
+  file (.clj .cljc .cljs .edn), where ever it is, goes into the graph; every
+  other file is stored whole, as an asset. Paths are relative to the root.
 
   What is known about dependencies (which of their vars are macros) comes from
   analyzing the project's classpath, `clojure -Spath`, when it has a deps.edn."
@@ -16,113 +15,72 @@
             [clojure.java.shell :as shell]
             [clojure.string :as str]
             [robertluo.clodolt.analysis :as analysis]
-            [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.expansion :as expansion]
             [robertluo.clodolt.folder :as folder]
             [robertluo.clodolt.graph :as graph]
-            [robertluo.clodolt.sync :as sync]
-            [robertluo.clodolt.syntax :as syntax]
-            [robertluo.clodolt.view :as view]
-            [rewrite-clj.node :as rn]
-            [rewrite-clj.parser :as rp])
+            [robertluo.clodolt.layout :as layout])
   (:import (java.io File)
-           (java.nio.file Files)))
+           (java.nio.file Files)
+           (java.nio.file.attribute FileAttribute)))
 
 ;; ---------------------------------------------------------------------------
-;; Reading a directory
+;; Files
 
-(def ^:private source-pattern #".*\.(clj|cljc|cljs|edn)$")
+(defn- walked
+  "Paths of the files under directory `at` of `root` (\"\" for it), entering and
+  taking what is `shown?`."
+  [root at shown?]
+  (->> (sort (.list (io/file root at)))
+       (map #(if (= "" at) % (str at "/" %)))
+       (filter shown?)
+       (mapcat #(if (.isDirectory (io/file root %)) (walked root % shown?) [%]))))
+
+(defn project-files
+  "Paths of the project's files under `root`, sorted. A view's own records
+  (.clodolt/) and the Clojure CLI's cache (.cpcache/) are not among them.
+  When nothing else tells them, hidden files are left out, but for those in
+  `keep-hidden` (a view keeps the hidden files of its branch)."
+  ([root] (project-files root #{}))
+  ([root keep-hidden]
+   (->> (or (folder/files (io/file root)) (walked root "" (layout/shown? keep-hidden)))
+        (filter #(.isFile (io/file root %)))
+        layout/projects)))
+
+(defn read-files
+  "What is at those of `paths` under `root` where something is: {path {:text} or
+  {:content :executable?}}, {:directory? true} for a directory."
+  [root paths]
+  (into {} (for [path paths, :let [f (io/file root path)], :when (.exists f)]
+             [path (cond (.isDirectory f) {:directory? true}
+                         (layout/graph-file? path) {:text (slurp f)}
+                         :else {:content (Files/readAllBytes (.toPath f)) :executable? (.canExecute f)})])))
+
+(defn write-file!
+  "Writes `file` ({:text} or {:content :executable?}) at `path` under `dir`, or
+  with nil removes what is there."
+  [dir path {:keys [text content executable?] :as file}]
+  (let [f (io/file dir path)]
+    (cond
+      (nil? file) (.delete f)
+      text (do (io/make-parents f) (spit f text))
+      :else (do (io/make-parents f)
+                (io/copy ^bytes content f)
+                (when (not= (boolean executable?) (.canExecute f)) (.setExecutable f (boolean executable?)))))
+    path))
+
+;; ---------------------------------------------------------------------------
+;; What is known of code
 
 (defn- deps-edn [root]
   (let [f (io/file root "deps.edn")]
     (when (.isFile f) (edn/read-string (slurp f)))))
 
-(defn- usable-aliases
-  "Aliases adding paths or dependencies, without replacing the project's own."
-  [deps]
-  (sort (for [[k a] (:aliases deps)
-              :when (and (map? a) (or (:extra-paths a) (:extra-deps a))
-                         (not (or (:replace-paths a) (:replace-deps a)))
-                         (every? string? (:extra-paths a)))]
-          k)))
-
-(defn- relative [^File root ^File f]
-  (str/replace (str (.relativize (.toPath (.getCanonicalFile root)) (.toPath (.getCanonicalFile f))))
-               File/separatorChar \/))
-
-(defn- walked-files
-  "Paths of the files under `root`, hidden files and directories left out
-  unless their path is in `keep-hidden`."
-  [^File root keep-hidden]
-  (let [hidden-dirs (set (for [p keep-hidden
-                               :let [parts (str/split p #"/")]
-                               i (range 1 (count parts))]
-                           (str/join "/" (take i parts))))]
-    (letfn [(walk [^File dir]
-              (mapcat (fn [^File f]
-                        (let [path (relative root f)]
-                          (cond
-                            (and (str/starts-with? (.getName f) ".")
-                                 (not (contains? keep-hidden path))
-                                 (not (contains? hidden-dirs path))) nil
-                            (.isDirectory f) (walk f)
-                            (.isFile f) [path])))
-                      (sort (.listFiles dir))))]
-      (walk root))))
-
-(def ^:private never-project
-  "What tools leave in a project, never part of it, whatever is ignored: a
-  view's own records, and the Clojure CLI's cache (written by
-  `classpath`, in the very directory it reads)."
-  [".clodolt/" ".cpcache/"])
-
-(defn project-files
-  "Paths of the project's files under `root`, sorted. A view's own records
-  (.clodolt/) and the Clojure CLI's cache (.cpcache/) are not among them.
-  When nothing else tells them, hidden files are left out, but for those in `keep-hidden` (a
-  view keeps the hidden files of its branch)."
-  ([root] (project-files root #{}))
-  ([root keep-hidden]
-  (let [root (io/file root)]
-    (->> (or (folder/files root) (walked-files root keep-hidden))
-         (remove (fn [p] (some #(str/starts-with? p %) never-project)))
-         (filter #(.isFile (io/file root %)))
-         distinct sort vec))))
-
-(defn graph-file?
-  "Whether the file at `path` goes into the graph: every Clojure file, where
-  ever it is, so a Clojure file's one record is its code."
-  [path]
-  (boolean (re-matches source-pattern path)))
-
-(defn read-project
-  "The files of the project at `root`: {:sources [{:path :text}] :assets
-  {path {:path :content :executable?}}}. `keep-hidden` as in `project-files`."
-  ([root] (read-project root #{}))
-  ([root keep-hidden]
-  (let [paths (project-files root keep-hidden)
-        {graph-paths true asset-paths false} (group-by graph-file? paths)]
-    {:sources (mapv (fn [p] {:path p :text (slurp (io/file root p))}) graph-paths)
-     :assets (into (sorted-map)
-                   (for [p asset-paths :let [f (io/file root p)]]
-                     [p {:path p
-                         :content (Files/readAllBytes (.toPath f))
-                         :executable? (.canExecute f)}]))})))
-
-(defn sources
-  "The project's Clojure files that go into the graph, as [{:path :text}]
-  sorted by path."
-  [root]
-  (:sources (read-project root)))
-
 (defn classpath
-  "The project's classpath entries, from `clojure -Spath` with its usable
-  aliases; nil without a deps.edn."
+  "The project's classpath entries (`layout/classpath-command`); nil without a
+  deps.edn."
   [root]
   (when-let [deps (deps-edn root)]
-    (let [aliases (usable-aliases deps)
-          args (cond-> ["clojure" "-Spath"] (seq aliases) (conj (str "-A" (str/join aliases))))
-          {:keys [exit out err]} (apply shell/sh (concat args [:dir (str root)]))]
+    (let [{:keys [exit out err]} (apply shell/sh (concat (layout/classpath-command deps) [:dir (str root)]))]
       (when-not (zero? exit)
         (throw (ex-info (str "clojure -Spath failed: " err) {:root (str root) :exit exit})))
       (str/split (str/trim out) (re-pattern File/pathSeparator)))))
@@ -152,189 +110,16 @@
   (expansion/expand root classpath sources
                     (into {} (keep (fn [src] (when-let [n (graph/source-ns src)] [(:path src) n]))) sources)))
 
-;; ---------------------------------------------------------------------------
-;; Views
+(defn known
+  "The `known` (`robertluo.clodolt.layout`) of the project at `root`."
+  [root]
+  (fn [sources expand?]
+    (let [cp (classpath root)]
+      {:externals (externals root cp) :expansion (when expand? (expansion root cp sources))})))
 
-(defn files-of
-  "The files graph `g` says there are, of those whose path is `wanted?`: {path
-  {:text} or {:content :executable?}}, code laid out with zprint `options`."
-  [g wanted? options]
-  (into {}
-        (concat
-         (for [[id {:keys [path]}] (:files g) :when (wanted? path)] [path {:text (view/render g id options)}])
-         (when-let [text (when (wanted? decisions/path) (decisions/text g view/conflict-tag))]
-           [[decisions/path {:text text}]])
-         (for [[path a] (:assets g) :when (wanted? path)] [path (select-keys a [:content :executable?])]))))
-
-(declare write-file!)
-
-(defn write-view!
-  "Writes the files of graph `g`, and its assets, under `dir`, laid out with
-  zprint `options`. Answers the paths written."
-  [dir g options]
-  (vec (sort (for [[path file] (files-of g any? options)] (write-file! dir path file)))))
-
-;; ---------------------------------------------------------------------------
-;; Reading a view back
-
-(defn expanded?
-  "Whether graph `g` was built with macro expansion."
-  [g]
-  (some (fn [u] (or (:macros u)
-                    (some :resolved-by (mapcat #(tree-seq :children :children %) (:items u)))))
-        (vals (:units g))))
-
-(defn- strip-conflicts
-  "The text of a view file with the conflicts of `conflicts` still marked in
-  it left out (a unit conflict's whole region, a rename's or clash's marker
-  line), and the ids of those conflicts."
-  [text conflicts]
-  (let [trailing (if (str/ends-with? text "\n") "\n" "")
-        starts? (fn [line prefix] (str/starts-with? (str/triml line) prefix))]
-    (update
-     (reduce
-      (fn [{:keys [lines open] :as acc} c]
-        (let [tag (view/conflict-tag (:id c))]
-          (case (:kind c)
-            :unit (if-let [i (first (keep-indexed #(when (starts? %2 (str ";; <<<<<<< " tag)) %1) lines))]
-                    (let [j (first (keep-indexed #(when (and (> %1 i) (starts? %2 (str ";; >>>>>>> " tag))) %1) lines))]
-                      (when-not j
-                        (throw (ex-info (str "The markers of " tag " are broken: no end marker") {})))
-                      {:lines (vec (concat (subvec lines 0 i) (subvec lines (inc j)))) :open (conj open (:id c))})
-                    acc)
-            (:rename :name-clash) (let [kept (vec (remove #(starts? % (str ";; " tag ":")) lines))]
-                                    (if (= (count kept) (count lines)) acc {:lines kept :open (conj open (:id c))}))
-            acc)))
-      {:lines (vec (str/split-lines text)) :open #{}}
-      (vals conflicts))
-     :lines #(str (str/join "\n" %) trailing))))
-
-(defn read-view
-  "The files of the view in `dir` of a graph holding files at `paths`, as
-  `read-project` answers them: hidden ones among `paths` are the view's."
-  [dir paths]
-  (read-project dir (set paths)))
-
-(defn- marked
-  "What was read of a view of graph `old`, with what conflicts are still marked:
-  {:sources :assets :open}."
-  [{:keys [sources assets]} old]
-  (let [[_ decided] (decisions/taken sources)
-        stripped (mapv #(strip-conflicts (:text %) (:conflicts old)) sources)
-        open-assets (for [c (vals (:conflicts old)) :when (= :asset (:kind c))
-                          :let [a (get assets (:path c))]
-                          :when (and a (str/includes? (String. ^bytes (:content a) "UTF-8")
-                                                      (str "<<<<<<< " (view/conflict-tag (:id c)))))]
-                      (:id c))]
-    {:sources (mapv (fn [src {:keys [lines]}] (assoc src :text lines)) sources stripped)
-     :assets assets
-     :open (-> (set open-assets)
-               (into (mapcat :open stripped))
-               (into (for [c (vals (:conflicts old))
-                           :when (and decided (= :decision (:kind c)) (str/includes? decided (str (view/conflict-tag (:id c)) ":")))]
-                       (:id c))))}))
-
-(defn rebuild-from
-  "Reconciles graph `old` with `files`, what was read (`read-view`) of the view
-  of it in `dir`: reconcile's answer, with :expansion-errors."
-  [dir files old {:keys [expand? re-resolve]}]
-  (let [{:keys [sources assets open]} (marked files old)
-        [sources decided] (decisions/taken sources)
-        cp (classpath dir)
-        ex (when (or expand? (expanded? old)) (expansion dir cp sources))
-        new (assoc (graph/build sources {:externals (externals dir cp) :expansion ex}) :assets assets)
-        r (sync/reconcile old new {:open open :re-resolve (or re-resolve #{})})]
-    (assoc (update r :graph #(decisions/with-decisions % (decisions/read-back decided old %)))
-           :expansion-errors (vec (for [[path {:keys [errors]}] ex, e errors] (str path ": " e))))))
-
-(defn paths-of
-  "The paths of the files and assets of graph `g`."
-  [g]
-  (cond-> (into (set (keys (:assets g))) (map :path (vals (:files g))))
-    (seq (:decisions g)) (conj decisions/path)))
-
-(defn rebuild
-  "`rebuild-from` the files in `dir` now."
-  [dir old opts]
-  (rebuild-from dir (read-view dir (paths-of old)) old opts))
-
-(defn- keep-layout
-  "Text `theirs` with each top-level form that text `ours` holds too, the
-  same code, written as `ours` writes it: what the forms that did not change
-  look like in the directory. Nil when `ours` does not read."
-  [ours theirs]
-  (try
-    (let [nodes #(rn/children (rp/parse-string-all %))
-          code? #(not (#{:whitespace :newline :comma :comment} (rn/tag %)))
-          pool (reduce (fn [m node]
-                         (let [t (rn/string node)]
-                           (update m (syntax/parse t) (fnil conj []) t)))
-                       {} (filter code? (nodes ours)))]
-      (->> (nodes theirs)
-           (reduce (fn [[out pool] node]
-                     (let [t (rn/string node)
-                           k (when (code? node) (syntax/parse t))
-                           [hit & more] (get pool k)]
-                       (if hit
-                         [(conj out hit) (assoc pool k more)]
-                         [(conj out t) pool])))
-                   [[] pool])
-           first
-           (apply str)))
-    (catch Exception _ nil)))
-
-(defn view-writes
-  "What is to be written for a directory holding `disk`, {path {:text} or
-  {:content :executable?}}, to say what graph `g` says: {path file}, as
-  `disk` has them, nil for one to be removed (`previous`, the graph the
-  directory showed, had it and `g` has not). A file whose code says it
-  already is left as written; one that does not is written as `g` prints it
-  with zprint `options`. With `keep-layout?`, for a directory CloDolt did not
-  write, its top-level forms that the file held already keep their text."
-  [disk previous g {:keys [keep-layout? options] :or {options view/default-options}}]
-  (let [files (for [[id {:keys [path]}] (:files g)
-                    :let [here (:text (disk path))
-                          text (view/render g id options)
-                          says (when here (syntax/parse text))]
-                    :when (or (nil? here) (not= (syntax/parse here) says))]
-                (let [merged (when (and here keep-layout?) (keep-layout here text))]
-                  [path {:text (if (and merged (= says (syntax/parse merged))) merged text)}]))
-        assets (for [[path {:keys [content executable?]}] (:assets g)
-                     :let [here (disk path)]
-                     :when (not (and (:content here)
-                                     (java.util.Arrays/equals ^bytes (:content here) ^bytes content)
-                                     (= (boolean executable?) (boolean (:executable? here)))))]
-                 [path {:content content :executable? (boolean executable?)}])
-        decided (decisions/text g view/conflict-tag)
-        here (:text (disk decisions/path))
-        now (paths-of g)]
-    (-> (into {} (for [path (paths-of previous) :when (and (not (now path)) (disk path))] [path nil]))
-        (into files)
-        (into (when (and decided (not (and here (decisions/same-text? here decided)))) {decisions/path {:text decided}}))
-        (into assets))))
-
-(defn write-file!
-  "Writes `file` ({:text} or {:content :executable?}) at `path` under `dir`, or
-  with nil removes what is there."
-  [dir path {:keys [text content executable?] :as file}]
-  (let [f (io/file dir path)]
-    (cond
-      (nil? file) (.delete f)
-      text (do (io/make-parents f) (spit f text))
-      :else (do (io/make-parents f)
-                (io/copy ^bytes content f)
-                (when (not= (boolean executable?) (.canExecute f)) (.setExecutable f (boolean executable?)))))
-    path))
-
-(defn as-disk
-  "What was read of a directory (`read-project`), by path."
-  [{:keys [sources assets]}]
-  (into (update-vals assets #(select-keys % [:content :executable?]))
-        (map (fn [{:keys [path text]}] [path {:text text}])) sources))
-
-(defn re-resolve
-  "Graph `g` with units `ids` resolved again from its own view."
-  [g ids]
-  (let [dir (.toFile (Files/createTempDirectory "clodolt-merge" (make-array java.nio.file.attribute.FileAttribute 0)))]
-    (write-view! dir g view/default-options)
-    (:graph (rebuild dir g {:re-resolve ids}))))
+(defn known-of
+  "The `known` of files on no disk, `disk`: they are written to a directory for it."
+  [disk]
+  (let [dir (.toFile (Files/createTempDirectory "clodolt-merge" (make-array FileAttribute 0)))]
+    (run! (fn [[path file]] (write-file! dir path file)) disk)
+    (known dir)))

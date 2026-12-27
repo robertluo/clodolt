@@ -4,7 +4,7 @@
   changes: stale uses, and what is against its decisions."
   (:require [robertluo.clodolt.affected :as affected]
             [robertluo.clodolt.changes :as changes]
-            [robertluo.clodolt.merge :as merge]
+            [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.project :as project]
             [robertluo.clodolt.rules :as rules]
@@ -56,15 +56,6 @@
   [repo c]
   (store/graph-of (:conn repo) (snapshot-of repo c)))
 
-(defn merge-graphs
-  "Three-way merge of graphs, with units re-resolved where the merge needs it:
-  merge3's answer."
-  [base ours theirs opts]
-  (let [{:keys [graph report] :as r} (merge/merge3 base ours theirs opts)]
-    (if (seq (:re-resolve report))
-      (assoc r :graph (project/re-resolve graph (:re-resolve report)))
-      r)))
-
 (declare violations)
 
 (defn env
@@ -77,7 +68,7 @@
      :hold (fn [s c g]
              (let [[s id] (store/hold (value/->Value db s) (snapshot-of (at s) c) g)]
                [s {:snapshot id :code (store/code-id (value/->Value db s) id)}]))
-     :merge merge-graphs
+     :merge (partial layout/merged project/known-of)
      :violations (fn [s bases c] (violations (at s) bases c))
      :no-code store/no-code
      :new-change-id new-change-id
@@ -176,7 +167,7 @@
   [repo c where]
   (if (= store/no-code (:code (ops/commit (:conn repo) c)))
     #{}
-    (rules/found (store/snapshot-db (:conn repo) (snapshot-of repo c)) (graph-at repo c) where)))
+    (rules/found (store/asking (store/snapshot-db (:conn repo) (snapshot-of repo c))) (graph-at repo c) where)))
 
 (defn- against-decisions
   "What in graph `g` its decisions are against, `find` answering what a rule
@@ -218,7 +209,7 @@
   against."
   [g]
   (if (some :where (vals (:decisions g)))
-    (let [db (store/memory-db g)] (against-decisions g #(rules/found db g %)))
+    (let [ask (store/asking (store/memory-db g))] (against-decisions g #(rules/found ask g %)))
     []))
 
 (def ^:private against

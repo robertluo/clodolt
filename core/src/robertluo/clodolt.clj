@@ -22,6 +22,7 @@
             [robertluo.clodolt.effects :as effects]
             [robertluo.clodolt.exchange :as exchange]
             [robertluo.clodolt.history :as history]
+            [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.project :as project]
             [robertluo.clodolt.registry :as registry]
@@ -288,7 +289,7 @@
   ([db rev] (files db rev any?))
   ([db rev wanted?]
    (here! db "The files of a project elsewhere are not read")
-   (project/files-of (graph db rev) wanted? view/default-options)))
+   (layout/files-of (graph db rev) wanted? view/default-options)))
 
 (defn classpath
   "The classpath of the project in directory `path`, as `clojure -Spath` has it

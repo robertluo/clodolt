@@ -6,6 +6,7 @@
             [robertluo.clodolt.expander :as expander]
             [robertluo.clodolt.expansion :as expansion]
             [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.project :as project]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.store :as store]
@@ -57,13 +58,13 @@
       (doseq [[path text] files]
         (io/make-parents (io/file root path))
         (spit (io/file root path) text))
-      (let [{:keys [sources]} (project/read-project root)]
+      (let [{:keys [sources]} (layout/sources-and-assets (project/read-files root (project/project-files root)))]
         (binding [*root* root
                   *expansion* (project/expansion root (project/classpath root) sources)]
           (run))))))
 
 (defn- build [expansion]
-  (let [{:keys [sources]} (project/read-project *root*)]
+  (let [{:keys [sources]} (layout/sources-and-assets (project/read-files *root* (project/project-files *root*)))]
     (graph/build sources {:externals (project/externals *root*) :expansion expansion})))
 
 (defn- unit-of

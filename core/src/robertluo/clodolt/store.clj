@@ -10,13 +10,13 @@
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.set :as set]
-            [clojure.string :as str]
             [datahike.api :as d]
             [datahike.blob :as blob]
             [datahike.experimental.diff :as diff]
             [datahike.versioning :as versioning]
             [konserve.core :as k]
             [robertluo.clodolt.order :as order]
+            [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.value :as value])
   (:import (java.math BigInteger)
            (java.security MessageDigest)
@@ -124,15 +124,6 @@
 ;; ---------------------------------------------------------------------------
 ;; Consistency
 
-(defn outside?
-  "Whether `path` is not one a project may hold: it leads out of a view's
-  directory, or into what a tool keeps there and may run."
-  [path]
-  (let [parts (str/split path #"[/\\\\]" -1)]
-    (or (some #{"" "." ".."} parts)
-        (re-find #"^[A-Za-z]:|\p{Cntrl}" path)
-        (some #{".git" ".jj" ".clodolt"} (map str/lower-case parts)))))
-
 (defn- check!
   "Throws unless every edge of graph `g` leads to something in it and every
   name is one thing's. Datahike checks neither. `base` is a graph known to
@@ -149,7 +140,7 @@
                       (fail (str "Two " what " are named " (pr-str k)) {:name k})))
         gone? (some (fn [k] (some #(not (contains? (k g) %)) (keys (k base)))) [:namespaces :vars])]
     (doseq [path (concat (map :path (vals files)) (keys (:assets g)))]
-      (when (outside? path) (fail (str "Not a path in a project: " (pr-str path)) {:path path})))
+      (when (layout/outside? path) (fail (str "Not a path in a project: " (pr-str path)) {:path path})))
     (distinct! "namespaces" (map :name (vals namespaces)))
     (distinct! "vars of a namespace" (map (juxt :ns :name) (vals vars)))
     (distinct! "files" (map :path (vals files)))
@@ -424,6 +415,12 @@
   (or (some-> (pending conn id) :db force)
       (versioning/commit-as-db (:store @conn) id)
       (throw (ex-info (str "No snapshot " id) {:snapshot id}))))
+
+(defn asking
+  "What answers queries that take rules on code database `db`, as `rules/found`
+  asks them."
+  [db]
+  (fn [query rules] (d/q {:query query :args [db rules]})))
 
 (defn memory-db
   "The database value a snapshot of graph `g` would be, in memory and in no

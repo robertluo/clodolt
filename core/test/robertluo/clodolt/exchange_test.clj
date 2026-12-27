@@ -226,15 +226,15 @@
         _ (rename a "main" "helper" "assist")
         good (exchange/packed a (ops/commit (:conn a) ((heads a) "main")))
         other (exchange/packed a (ops/commit (:conn a) ((heads a) "main@origin")))
-        refused? (fn [c] (try (exchange/receive! server c) false (catch ExceptionInfo _ true)))]
+        refused? (fn [c] (try (api/receive! server c) false (catch ExceptionInfo _ true)))]
     (is (refused? (assoc good :commit/author {:author/name "someone" :author/email "else"})))
     (is (refused? (assoc good :commit/code store/no-code)))
     (is (refused? (assoc good :commit/pack (:commit/pack other))))
     (is (refused? (dissoc good :commit/pack)))
     (is (refused? (assoc good :commit/parents ["0000000000000000000000000000000000000000"])))
     (is (nil? (ops/commit (:conn server) (:commit/id good))) "and none of it is kept")
-    (is (true? (exchange/receive! server good)))
-    (is (false? (exchange/receive! server good)) "twice is once")
+    (is (true? (api/receive! server good)))
+    (is (false? (api/receive! server good)) "twice is once")
     (testing "a push from where the branch no longer is"
       (is (thrown-with-msg? ExceptionInfo #"has moved"
                             (history/push! server {"main" {:from nil :to (:commit/id good)}} true))))))

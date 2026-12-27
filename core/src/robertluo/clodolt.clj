@@ -27,7 +27,8 @@
             [robertluo.clodolt.registry :as registry]
             [robertluo.clodolt.remote :as remote]
             [robertluo.clodolt.store :as store]
-            [robertluo.clodolt.view :as view]))
+            [robertluo.clodolt.view :as view]
+            [robertluo.clodolt.writes :as writes]))
 
 (defn- dag [repo] (history/commits (:conn repo)))
 
@@ -448,7 +449,7 @@
   {:query :create :update :delete}}, those there are, Malli schemas; those
   that take no writes aside."
   [role]
-  (into {} (for [k (cons :commits (concat [:project :grants :changes :branches :operations] (keys api/code-key)))
+  (into {} (for [k (cons :commits (concat [:project :grants :changes :branches :operations] (keys writes/code-key)))
                  :let [w (schema/writes role k)] :when w]
              [k w])))
 

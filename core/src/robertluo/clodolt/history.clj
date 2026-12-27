@@ -67,7 +67,7 @@
 
 (declare violations)
 
-(defn- env
+(defn env
   "What `changes` needs of the world, for `repo`, whose database is `db`."
   [repo db]
   (let [user (System/getProperty "user.name")

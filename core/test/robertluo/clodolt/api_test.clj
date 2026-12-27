@@ -17,7 +17,6 @@
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.corpus :as corpus]
             [robertluo.clodolt.registry :as registry]
-            [robertluo.clodolt.store :as store]
             [sg.flybot.lasagna.collection :as coll]))
 
 (def ^:private shapes
@@ -239,228 +238,36 @@
             (is (true? ('registry (pull "root" '{:registry {[{:project/name "fresh"} nil] ?registry}}))) "purged")))
         (is (nil? (registry/project reg "fresh")))))))
 
-(deftest writes-are-done-on-behalf-of-the-caller
-  (let [repo (setup)
-        pull (puller repo)
-        main (:change/id ('c (pull '{:reader {:changes {{:branch/name "main"} ?c}}})))
-        x (:change/id ('changes (pull {:member {:changes {[nil {:change/parents [main] :change/description "Work"}] '?changes}}})))
-        author #(:change/author ('c (pull {:reader {:changes {{:change/id x} '?c}}})))
-        last-op #(first ('os (pull '{:reader {:operations ?os}})))]
-    (is (= {:author/name "max" :author/email "max@example.com"} (author)) "a new change is its maker's")
-    (is (= "max" (:op/user (last-op))))
-    (pull {:admin {:changes {[{:change/id x} {:change/description "Reworded"}] '?changes}}})
-    (is (= "max" (:author/name (author))) "a rewrite keeps the author, as in jj")
-    (is (= "ann" (:op/user (last-op))) "the operation is the rewriter's")
-    (pull {:admin {:operations {[nil {:op/kind :undo}] '?operations}}})
-    (is (= ["ann" :undo] ((juxt :op/user :op/kind) (last-op))))
-    (is (:errors (api/pull (:reg repo) "ann" '{:projects ?ps})) "an identity is a name and an email")))
-
 ;; ---------------------------------------------------------------------------
 ;; Writing history
 
 (defn- code-of [r] (get-in r [:errors 0 :code]))
 
-(deftest writing-changes
+(deftest writes-are-connected
+  ;; what each does is tested in `writes-test` and `api.edits-test`
   (let [repo (setup)
         pull (puller repo)
+        written (fn [role k q v] (let [r (pull {role {k {[q v] '?w}}})] (get r 'w (code-of r))))
         main (:change/id ('c (pull '{:reader {:changes {{:branch/name "main"} ?c}}})))
-        x ('changes (pull {:member {:changes {[nil {:change/parents [main] :change/description "Work"}] '?changes}}}))]
-    (testing "create: a new change, answered whole"
-      (is (fits? ::schema/change x))
-      (is (= [main] (:change/parents x)))
-      (is (= "Work" (:change/description x)))
-      (is (not (:change/immutable? x))))
-    (testing "update: describe, rebase"
-      (let [y ('changes (pull {:member {:changes {[nil {:change/parents [main]}] '?changes}}}))
-            r ('changes (pull {:member {:changes {[{:change/id (:change/id y)}
-                                                   {:change/description "Moved" :change/parents [(:change/id x)]}] '?changes}}}))]
-        (is (= "Moved" (:change/description r)))
-        (is (= [(:change/id x)] (:change/parents r)))
-        (is (= :change (:op/kind (first ('os (pull '{:reader {:operations ?os}})))))
-            "describe and rebase are one operation")
-        (testing "delete: abandon"
-          (is (true? ('changes (pull {:member {:changes {[{:change/id (:change/id r)} nil] '?changes}}}))))
-          (is (nil? ('c (pull {:reader {:changes {{:change/id (:change/id r)} '?c}}})))))))
-    (testing "refusals are data"
-      (is (= :invalid-mutation (code-of (pull {:member {:changes {[{:change/id main} {:change/description "No"}] '?changes}}})))
-          "an immutable change")
-      (is (= :schema-violation (code-of (pull {:member {:changes {[nil {:change/parents [main] :change/oops 1}] '?changes}}})))
-          "the write schema is closed")
-      (is (:errors (pull {:reader {:changes {[nil {:change/parents [main]}] '?changes}}})) "a reader writes nothing"))
-    (testing "a request of several parts"
-      (let [n #(count ('os (pull '{:reader {:operations ?os}})))
-            before (n)
-            r (pull {:member {:changes {[nil {:change/parents [main]}] {:change/id '?id}}
-                              :branches {[{:branch/name "main"} {:branch/change (:change/id x)}] '?b}
-                              :operations '?os}})]
-        (is (= [:forbidden] (map :code (:errors r))) "says what failed")
-        (is (= ('id r) (:op/change (first ('os r)))) "beside what did not, a read seeing the write")
-        (is (= (inc before) (n)))
-        (is (= :schema-violation (code-of (pull {:member {:changes {[nil {:change/parents [main]}] '?c} :oops '?o}}))))
-        (is (= (inc before) (n)) "one not in the schema writes nothing")))))
-
-(deftest writing-branches
-  (let [repo (setup)
-        pull (puller repo)
-        main (:change/id ('c (pull '{:reader {:changes {{:branch/name "main"} ?c}}})))
-        x (:change/id ('changes (pull {:member {:changes {[nil {:change/parents [main]}] '?changes}}})))]
-    (is (= {:branch/name "feature" :branch/change x :branch/protected? false
-            :branch/commit (:change/commit ('c (pull {:member {:changes {{:change/id x} '?c}}})))}
-           ('branches (pull {:member {:branches {[nil {:branch/name "feature" :branch/change x}] '?branches}}}))))
-    (is (= :invalid-mutation (code-of (pull {:member {:branches {[nil {:branch/name "feature" :branch/change x}] '?branches}}})))
-        "it exists")
-    (is (= :forbidden (code-of (pull {:member {:branches {[{:branch/name "main"} {:branch/change x}] '?branches}}})))
-        "a member cannot move a protected branch")
-    (is (= x (:branch/change ('branches (pull {:admin {:branches {[{:branch/name "main"} {:branch/change x}] '?branches}}}))))
-        "an admin can, forward")
-    (is (= :invalid-mutation (code-of (pull {:admin {:branches {[{:branch/name "main"} {:branch/change main}] '?branches}}})))
-        "never backwards")
-    (is (true? ('branches (pull {:member {:branches {[{:branch/name "feature"} nil] '?branches}}}))))
-    (is (= :not-found (code-of (pull {:member {:branches {[{:branch/name "feature"} {:branch/change x}] '?branches}}}))))))
-
-(deftest writing-operations
-  (let [repo (setup)
-        pull (puller repo)
-        main (:change/id ('c (pull '{:reader {:changes {{:branch/name "main"} ?c}}})))
-        x (:change/id ('changes (pull {:member {:changes {[nil {:change/parents [main] :change/description "X"}] '?changes}}})))
-        y (:change/id ('changes (pull {:member {:changes {[nil {:change/parents [x] :change/description "Y"}] '?changes}}})))
-        heads-before (:op/branches (first ('os (pull '{:reader {:operations ?os}}))))]
-    (testing "a member squashes"
-      (let [op ('operations (pull {:member {:operations {[nil {:op/kind :squash :op/change y}] '?operations}}}))]
-        (is (fits? ::schema/operation op))
-        (is (= [:squash y] [(:op/kind op) (:op/change op)]))
-        (is (nil? ('c (pull {:reader {:changes {{:change/id y} '?c}}}))))
-        (is (= "X\n\nY" (:change/description ('c (pull {:reader {:changes {{:change/id x} '?c}}})))))))
-    (testing "only an admin undoes"
-      (is (= :invalid-pattern (code-of (pull {:member {:operations {[nil {:op/kind :undo}] '?operations}}}))))
-      (let [op ('operations (pull {:admin {:operations {[nil {:op/kind :undo}] '?operations}}}))]
-        (is (= :undo (:op/kind op)))
-        (is (= heads-before (:op/branches op)) "back to before the squash")
-        (is (some? ('c (pull {:reader {:changes {{:change/id y} '?c}}}))))
-        (testing "and restores"
-          (let [squash (some #(when (= :squash (:op/kind %)) %) ('os (pull '{:reader {:operations ?os}})))
-                r ('operations (pull {:admin {:operations {[nil {:op/kind :restore :op/restores (:op/id squash)}] '?operations}}}))]
-            (is (= [:restore (:op/id squash)] [(:op/kind r) (:op/restores r)]))
-            (is (nil? ('c (pull {:reader {:changes {{:change/id y} '?c}}}))))))))
-    (is (= :schema-violation (code-of (pull {:admin {:operations {[{:op/id "x"} nil] '?operations}}})))
-        "operations are records")))
-
-;; ---------------------------------------------------------------------------
-;; Writing code
-
-(defn- lst [& items] {:node/kind :list :node/items (vec items)})
-(defn- vect [& items] {:node/kind :vector :node/items (vec items)})
-(defn- sym [s] {:node/kind :symbol :symbol/name s})
-(defn- ref-to [s] {:node/kind :ref :ref/name s})
-(defn- ref-id [id] {:node/kind :ref :ref/var id})
-(defn- new-name [s] {:node/kind :name :name/new s})
-
-(defn- work-on
-  "A repo with a mutable change on main: [repo pull change ids]."
-  []
-  (let [repo (setup)
-        pull (puller repo)
-        main (:change/id ('c (pull '{:reader {:changes {{:branch/name "main"} ?c}}})))
-        x (:change/id ('changes (pull {:member {:changes {[nil {:change/parents [main]}] '?changes}}})))
-        var-of (fn [ns nm] ('v (pull {:reader {:vars {{:change/id x :var/ns ns :var/name nm} '?v}}})))]
-    {:repo repo :pull pull :main main :x x :var-of var-of
-     :text #('t (pull {:reader {:files/text {{:change/id x :file/path %} '?t}}}))}))
-
-(deftest writing-vars-and-definitions
-  (let [{:keys [repo pull x var-of text main]} (work-on)
-        helper (var-of "a.util" "helper")]
-    (testing "an exact rename"
-      (is (= "assist" (:var/name ('vars (pull {:member {:vars {[{:change/id x :var/id (:var/id helper)}
-                                                                   {:var/name "assist"}] '?vars}}})))))
-      (is (str/includes? (text "src/a/core.clj") "(u/assist x)") "every reference follows")
-      (let [{:change/keys [commit]} ('c (pull {:reader {:changes {{:change/id x} '?c}}}))
-            main-commit (:change/commit ('c (pull {:reader {:changes {{:change/id main} '?c}}})))]
-        (is (= {:var/name {:added 1 :removed 1}}
-               (apply store/changes (:conn repo) (map #(history/snapshot-of repo %) [main-commit commit])))
-            "one datom"))
-      (is (str/includes? (text "src/a/util.clj") "(defn other [x] (assist x))")))
-    (testing "a new definition, after another"
-      (let [d ('definitions (pull {:member {:definitions {[nil {:change/id x
-                                                               :definition/file "src/a/util.clj"
-                                                               :definition/follows (:var/definition helper)
-                                                               :definition/form (lst (ref-to "clojure.core/defn") (new-name "twice")
-                                                                                     (vect (sym "x"))
-                                                                                     (lst (ref-id (:var/id helper))
-                                                                                          (lst (ref-id (:var/id helper)) (sym "x"))))}] '?definitions}}}))]
-        (is (fits? ::schema/definition d))
-        (is (= 1 (count (:definition/vars d))))
-        (is (re-find #"(?s)defn assist.*\(defn twice \[x\] \(assist \(assist x\)\)\).*defn other" (text "src/a/util.clj")))
-        (testing "a reference to another namespace brings its require, and takes it away"
-          (let [w ('definitions (pull {:member {:definitions {[nil {:change/id x
-                                                                   :definition/file "src/a/util.clj"
-                                                                   :definition/form (lst (ref-to "clojure.core/defn") (new-name "joined")
-                                                                                         (vect (sym "xs"))
-                                                                                         (lst (ref-to "clojure.string/join") (sym "xs")))}] '?definitions}}}))]
-            (is (str/includes? (text "src/a/util.clj") "(:require [clojure.string :as string])"))
-            (is (str/includes? (text "src/a/util.clj") "(defn joined [xs] (string/join xs))"))
-            (is (true? ('definitions (pull {:member {:definitions {[{:change/id x :definition/id (:definition/id w)} nil] '?definitions}}}))))
-            (is (not (str/includes? (text "src/a/util.clj") "clojure.string")) "no reference needs it")))
-        (testing "a symbol stays a symbol"
-          (let [u ('definitions (pull {:member {:definitions {[{:change/id x :definition/id (:definition/id d)}
-                                                               {:definition/form (lst (ref-to "clojure.core/defn") {:node/kind :name :name/var (first (:definition/vars d))}
-                                                                                      (vect (sym "x")) (lst (sym "inc") (sym "x")))}] '?definitions}}}))]
-            (is (= (sym "inc") (get-in u [:definition/form :node/items 3 :node/items 0])))))))
-    (testing "refusals"
-      (is (= :invalid-mutation (code-of (pull {:member {:definitions {[{:change/id x :definition/id (:var/definition helper)} nil] '?definitions}}})))
-          "deleting a var still used")
-      (is (= :invalid-mutation (code-of (pull {:member {:vars {[{:change/id main :var/id (:var/id helper)} {:var/name "z"}] '?vars}}})))
-          "an immutable change")
-      (is (= :invalid-mutation (code-of (pull {:member {:vars {[{:change/id x :var/id (:var/id helper)} {:var/name "other"}] '?vars}}})))
-          "a name taken")
-      (is (= :schema-violation (code-of (pull {:member {:vars {[{:change/id x :var/id (:var/id helper)} {:var/nom "z"}] '?vars}}})))
-          "the write schema is closed"))))
-
-(deftest writing-namespaces-files-and-assets
-  (let [{:keys [pull x text]} (work-on)]
-    (testing "a namespace and its file"
-      (let [n ('namespaces (pull {:member {:namespaces {[nil {:change/id x :ns/name "a.fresh" :ns/file "src/a/fresh.clj"
-                                                             :ns/doc {:node/kind :doc :node/segments nil :doc/segments [{:doc/text "New."}]}}] '?namespaces}}}))]
-        (is (nil? n) "a node with an unknown attribute is refused by the schema"))
-      (let [n ('namespaces (pull {:member {:namespaces {[nil {:change/id x :ns/name "a.fresh" :ns/file "src/a/fresh.clj"
-                                                             :ns/doc {:node/kind :doc :doc/segments [{:doc/text "New."}]}}] '?namespaces}}}))]
-        (is (fits? ::schema/namespace n))
-        (is (= "(ns a.fresh \"New.\")\n" (text "src/a/fresh.clj")) "no empty :require")
-        (pull {:member {:namespaces {[{:change/id x :ns/id (:ns/id n)} {:ns/name "a.fresher"}] '?namespaces}}})
-        (is (str/starts-with? (text "src/a/fresh.clj") "(ns a.fresher"))
-        (is (true? ('namespaces (pull {:member {:namespaces {[{:change/id x :ns/id (:ns/id n)} nil] '?namespaces}}}))))
-        (is (nil? (text "src/a/fresh.clj")))))
-    (testing "reordering a file"
-      (let [f ('f (pull {:reader {:files {{:change/id x :file/path "src/a/util.clj"} '?f}}}))
-            [ns-id helper other] (:file/order f)
-            f2 ('files (pull {:member {:files {[{:change/id x :file/path "src/a/util.clj"}
-                                                {:file/order [ns-id other helper]}] '?files}}}))]
-        (is (= [ns-id other helper] (:file/order f2)))
-        (is (re-find #"(?s)defn other.*defn helper" (text "src/a/util.clj")))))
-    (testing "assets"
-      (let [a ('assets (pull {:member {:assets {[nil {:change/id x :asset/path "NOTES" :asset/content (.getBytes "hi")}] '?assets}}}))]
-        (is (fits? ::schema/asset a))
-        (is (= "ho" (String. ^bytes (:asset/content ('assets (pull {:member {:assets {[{:change/id x :asset/path "NOTES"}
-                                                                                     {:asset/content (.getBytes "ho")}] '?assets}}}))))))
-        (is (true? ('assets (pull {:member {:assets {[{:change/id x :asset/path "NOTES"} nil] '?assets}}}))))))))
-
-(deftest resolving-conflicts
-  (let [{:keys [pull main var-of text x]} (work-on)
-        helper (:var/id (var-of "a.util" "helper"))
-        y (:change/id ('changes (pull {:member {:changes {[nil {:change/parents [main]}] '?changes}}})))
-        body (fn [n] (lst (ref-to "clojure.core/defn") {:node/kind :name :name/var helper} (vect (sym "x"))
-                          (lst (ref-to "clojure.core/+") (sym "x") {:node/kind :number :literal/text (str n)})))
-        d (:var/definition (var-of "a.util" "helper"))]
-    (pull {:member {:definitions {[{:change/id x :definition/id d} {:definition/form (body 1)}] '?definitions}}})
-    (pull {:member {:definitions {[{:change/id y :definition/id d} {:definition/form (body 2)}] '?definitions}}})
-    (let [m (:change/id ('changes (pull {:member {:changes {[nil {:change/parents [x y]}] '?changes}}})))
-          [c] ('cs (pull {:reader {:conflicts {{:change/id m} '?cs}}}))]
-      (is (= :unit (:conflict/kind c)))
-      (is (true? ('conflicts (pull {:member {:conflicts {[{:change/id m :conflict/id (:conflict/id c)}
-                                                          {:conflict/take :theirs}] '?conflicts}}}))))
-      (is (empty? ('cs (pull {:reader {:conflicts {{:change/id m} '?cs}}}))))
-      (is (str/includes? ('t (pull {:reader {:files/text {{:change/id m :file/path "src/a/util.clj"} '?t}}}))
-                         "(defn helper [x] (+ x 2))")))
-    (is (some? text))))
+        {x :change/id :as change} (written :member :changes nil {:change/parents [main] :change/description "Work"})
+        helper ('v (pull {:reader {:vars {{:change/id x :var/ns "a.util" :var/name "helper"} '?v}}}))]
+    (testing "each answers what is there now"
+      (is (fits? ::schema/change change))
+      (is (= {:author/name "max" :author/email "max@example.com"} (:change/author change)) "on behalf of the caller")
+      (is (= "Named" (:change/description (written :admin :changes {:change/id x} {:change/description "Named"}))))
+      (is (= x (:branch/change (written :member :branches nil {:branch/name "b" :branch/change x}))))
+      (is (= "assist" (:var/name (written :member :vars {:change/id x :var/id (:var/id helper)} {:var/name "assist"}))))
+      (is (fits? ::schema/definition (written :member :definitions nil {:change/id x :definition/file "src/a/util.clj" :definition/code "(defn more [x] (assist x))"})))
+      (is (fits? ::schema/asset (written :member :assets nil {:change/id x :asset/path "NOTES" :asset/content (.getBytes "hi")})))
+      (is (true? (written :member :branches {:branch/name "b"} nil)))
+      (is (= [:undo "ann"] ((juxt :op/kind :op/user) (written :admin :operations nil {:op/kind :undo})))))
+    (testing "a refusal is an error of its type"
+      (is (= :forbidden (written :member :branches {:branch/name "main"} {:branch/change x})))
+      (is (= :invalid-mutation (written :member :changes {:change/id main} {:change/description "No"})))
+      (is (= :schema-violation (written :member :changes nil {:change/parents [main] :change/oops 1}))))
+    (testing "in a request of several parts, a read sees the write"
+      (let [r (pull {:member {:changes {[nil {:change/parents [main]}] {:change/id '?id}} :operations '?os}})]
+        (is (= ('id r) (:op/change (first ('os r)))))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Over HTTP, and where data changed
@@ -509,36 +316,6 @@
               "the code of the change a named branch moved to")))
       (finally (stop)))))
 
-(deftest writing-code
-  (let [{:keys [pull x text var-of]} (work-on)
-        helper (var-of "a.util" "helper")
-        read-code #(:definition/code ('d (pull {:reader {:definitions {{:change/id x :definition/id %} '?d}}})))]
-    (testing "a definition reads as code"
-      (is (= "(defn helper [x] (inc x))" (read-code (:var/definition helper))))
-      (is (every? :definition/code ('ds (pull {:reader {:definitions {{:change/id x} '?ds}}}))) "listed too"))
-    (testing "and is written so"
-      (let [d ('definitions (pull {:member {:definitions {[{:change/id x :definition/id (:var/definition helper)}
-                                                           {:definition/code "(defn helper\n  \"Helps.\"\n  [x]\n  (+ x 2))"}] '?definitions}}}))]
-        (is (fits? ::schema/definition d))
-        (is (= "(defn helper \"Helps.\" [x] (+ x 2))" (:definition/code d)))
-        (is (str/includes? (text "src/a/util.clj") "(defn helper \"Helps.\" [x] (+ x 2))"))
-        (testing "and its file's text, before and after"
-          (let [[d & more] ('d (pull {:reader {:files/diffs {{:change/id x} '?d}}}))]
-            (is (empty? more))
-            (is (= "src/a/util.clj" (:file/path d)))
-            (is (str/includes? (:text/old d) "(defn helper [x] (inc x))"))
-            (is (str/includes? (:text/new d) "(+ x 2)"))))))
-    (testing "a new one"
-      (let [d ('definitions (pull {:member {:definitions {[nil {:change/id x :definition/file "src/a/core.clj"
-                                                               :definition/code "(defn twice [x] (u/helper (u/helper x)))"}] '?definitions}}}))]
-        (is (= ["twice"] (mapv #(:var/name ('v (pull {:reader {:vars {{:change/id x :var/id %} '?v}}}))) (:definition/vars d))))
-        (is (str/includes? (text "src/a/core.clj") "(defn twice [x] (u/helper (u/helper x)))"))))
-    (testing "a refusal says what to fix"
-      (let [r (pull {:member {:definitions {[nil {:change/id x :definition/file "src/a/core.clj"
-                                                  :definition/code "(defn bad [x] (u/nope x))"}] '?definitions}}})]
-        (is (= :invalid-mutation (code-of r)))
-        (is (= "No var a.util/nope" (get-in r [:errors 0 :reason])))))))
-
 (deftest text-diffs-of-files
   (let [g (graph/build [{:path "src/a/util.clj" :text "(ns a.util)\n\n(defn helper [x] (inc x))\n"}
                         {:path "src/a/core.clj" :text "(ns a.core\n  (:require [a.util :as u]))\n\n(defn run [x] (u/helper x))\n"}
@@ -580,30 +357,3 @@
     (is (some #{[:projects :t :counts {:change/id "x"}]}
               (api/changed-paths "t" {:changes [["clodolt/change/x" nil "c"]]} (constantly nil) [:counts])))))
 
-(deftest moving-a-definition
-  (let [repo (setup {"src/a/text.clj" "(ns a.text)\n"})
-        pull (puller repo)
-        main (get-in (pull '{:member {:changes {{:branch/name "main"} ?c}}}) ['c :change/id])
-        c (get-in (pull {:member {:changes {[nil {:change/parents [main]}] '?c}}}) ['c :change/id])
-        d (get-in (pull {:member {:vars {{:change/id c :var/ns "a.util" :var/name "helper"} '?v}}}) ['v :var/definition])
-        move (fn [role file] (pull {role {:definitions {[{:change/id c :definition/id d} {:definition/file file}] '?d}}}))
-        text (fn [path] ('t (pull {:reader {:files/text {{:change/id c :file/path path} '?t}}})))]
-    (is (seq (:errors (move :reader "src/a/text.clj"))) "not by a reader")
-    (is (= :invalid-mutation
-           (-> (move :member "conf.edn")
-               :errors
-               first
-               :code)))
-    (is (= ["src/a/text.clj" d]
-           ((juxt :definition/file :definition/id)
-             ('d (move :member "src/a/text.clj")))))
-    (is (= "(ns a.text)\n\n(defn helper [x] (inc x))\n"
-           (text "src/a/text.clj")))
-    (is
-      (=
-        "(ns a.core\n  (:require [a.text :as text]))\n\n(defn run [x] (text/helper x))\n"
-        (text "src/a/core.clj")))
-    (is
-      (=
-        "(ns a.util\n  (:require [a.text :as text]))\n\n(defn other [x] (text/helper x))\n"
-        (text "src/a/util.clj")))))

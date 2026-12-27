@@ -5,7 +5,6 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
-            [datahike.api :as d]
             [robertluo.clodolt :as clodolt]
             [robertluo.clodolt.db :as db]
             [robertluo.clodolt.files :as files]
@@ -54,87 +53,35 @@
    [:vars {:change/id :fix :var/id (var-id db "helper")} {:var/name nm}]
    [:branches {:branch/name "main"} {:branch/change :fix}]])
 
-(deftest trying-effects
+(deftest effects-are-connected
+  ;; what they do is tested in `writes-test`
   (let [conn (setup)
         db (clodolt/db conn)
         was (main db)
+        effects (conj (rename-on-main db "assist") [:project {:project/name dbname} {:project/test-command ["true"]}])
+        told (fn [db] [(text db (main db) "src/a/core.clj") (:test-command (ops/settings (:conn db))) (count (ops db))])
         on-disk (files)
-        {:keys [db-before db-after tempids operation]} (clodolt/with db (rename-on-main db "assist"))]
-    (testing "the value after holds what they did"
-      (is (= (:fix tempids) (main db-after)))
-      (is (= "Rename helper" (:change/description (change-of db-after "main"))))
-      (is (= {:author/name "ann" :author/email "ann@example.com"} (:change/author (change-of db-after "main"))))
-      (is (str/includes? (text db-after (:fix tempids) "src/a/core.clj") "(u/assist x)")))
-    (testing "as one operation"
-      (is (= operation (first (ops db-after))))
-      (is (= [:transact "ann" (:fix tempids)] ((juxt :op/kind :op/user :op/change) operation)))
-      (is (= (count (ops db-after)) (inc (count (ops db))))))
-    (testing "its code is queried like any other"
-      (is (= #{["helper" "assist"]}
-             (d/q '[:find ?was ?is :in $a $b
-                    :where [$a ?v :var/name ?was] [$b ?v :var/name ?is] [(not= ?was ?is)]]
-                  (clodolt/code db "main") (clodolt/code db-after "main")))))
-    (testing "more is tried on it"
-      (let [again (:db-after (clodolt/with db-after (rename-on-main db "aid")))]
-        (is (str/includes? (text again (main again) "src/a/util.clj") "(defn aid"))
-        (is (str/includes? (text db-after (main db-after) "src/a/util.clj") "(defn assist"))
-        (is (= (+ 2 (count (ops db))) (count (ops again))))))
-    (testing "nothing is written, and no value changed"
+        tried (clodolt/with db effects)]
+    (testing "tried, nothing is written"
+      (is (= (:fix (:tempids tried)) (main (:db-after tried))))
+      (is (str/includes? (first (told (:db-after tried))) "(u/assist x)"))
       (is (= on-disk (files)))
-      (is (= was (main db) (main db-before) (main (clodolt/db conn))))
-      (is (str/includes? (text db was "src/a/util.clj") "(defn helper")))))
-
-(deftest a-value-stays
-  (let [conn (setup)
-        db (clodolt/db conn)
-        was (main db)
-        n (count (ops db))]
-    (clodolt/transact conn (rename-on-main db "assist"))
-    (is (= was (main db)))
-    (is (= n (count (ops db))))
-    (is (not= was (main (clodolt/db conn))))
-    (testing "and takes no commands"
+      (is (refusal #(clodolt/transact conn (conj effects [:branches nil {:branch/name "b" :branch/change "nope"}]))))
+      (is (= on-disk (files)) "nor when one is refused"))
+    (testing "done, it is what was tried, as one operation"
+      (let [{:keys [db-before db-after operation tempids]} (clodolt/transact conn {:tx-data effects :tx-meta {:description "Helpers"}})]
+        (reset! @#'store/cache {})
+        (is (= (told (:db-after tried)) (told db-after) (told (clodolt/db conn))))
+        (is (= [(:fix tempids) operation] [(main db-after) (first (ops (clodolt/db conn)))]))
+        (is (= [:transact "Helpers" "ann"] ((juxt :op/kind :op/description :op/user) operation)))
+        (is (= was (main db) (main db-before)) "a value stays")))
+    (testing "a value takes no commands"
       (is (= :forbidden (:type (refusal #(history/describe! db was "x")))))
-      (is (= :forbidden (:type (refusal #(clodolt/transact db (rename-on-main db "x")))))))
-    (is (:errors (clodolt/pull db {:branches {[nil {:branch/name "b" :branch/change was}] '?branches}})) "a pull writes nothing")))
-
-(deftest doing-effects
-  (let [conn (setup)
-        db (clodolt/db conn)
-        was (main db)
-        {:keys [db-before db-after tempids operation]}
-        (clodolt/transact conn {:tx-data (into (rename-on-main db "assist")
-                                               [[:changes nil {:change/id :next :change/parents [:fix]}]
-                                                [:definitions nil {:change/id :next :definition/file "src/a/util.clj"
-                                                                   :definition/code "(defn more [x] (assist x))"}]
-                                                [:assets {:change/id :next :asset/path "NOTES"} {:asset/content (.getBytes "more\n")}]
-                                                [:branches nil {:branch/name "next" :branch/change :next}]])
-                                :tx-meta {:description "Helpers"}})
-        now (clodolt/db conn)]
-    (is (= was (main db-before)))
-    (is (= (:fix tempids) (main db-after) (main now)))
-    (is (= [:transact "Helpers"] ((juxt :op/kind :op/description) operation)))
-    (is (= operation (first (ops db-after)) (first (ops now))))
-    (is (= (inc (count (ops db))) (count (ops now))) "one operation")
-    (testing "what is stored is what was held"
-      (reset! @#'store/cache {})
-      (is (str/includes? (text now (:next tempids) "src/a/util.clj") "(defn more [x] (assist x))"))
-      (is (str/includes? (text now (:fix tempids) "src/a/core.clj") "(u/assist x)"))
-      (is (= "more\n" (String. ^bytes (:asset/content ('a (clodolt/pull now {:assets {{:change/id (:next tempids) :asset/path "NOTES"} '?a}}))))))
-      (is (= #{["helper" "assist"]}
-             (d/q '[:find ?was ?is :in $a $b
-                    :where [$a ?v :var/name ?was] [$b ?v :var/name ?is] [(not= ?was ?is)]]
-                  (clodolt/code db "main") (clodolt/code now "main")))))
-    (testing "undone as one"
+      (is (= :forbidden (:type (refusal #(clodolt/transact db effects))))))
+    (testing "undone as one; what changes nothing is no operation"
       (clodolt/transact conn [[:operations nil {:op/kind :undo}]])
       (is (= was (main (clodolt/db conn))))
-      (is (nil? (change-of (clodolt/db conn) "next")))
-      (is (= [:undo (:op/id operation)] ((juxt :op/kind :op/undoes) (first (ops (clodolt/db conn)))))))
-    (testing "effects changing nothing are no operation"
-      (let [n (count (ops (clodolt/db conn)))]
-        (is (nil? (:operation (clodolt/transact conn [[:branches {:branch/name "main"} {:branch/change "main"}]]))))
-        (is (nil? (:operation (clodolt/transact conn []))))
-        (is (= n (count (ops (clodolt/db conn)))))))))
+      (is (nil? (:operation (clodolt/transact conn [])))))))
 
 (deftest a-held-snapshot-is-what-is-read-back
   (let [conn (setup)
@@ -159,61 +106,6 @@
       (reset! @#'store/cache {})
       (is (= (names held) (names (clodolt/graph db-after change)))))))
 
-(deftest refusals
-  (let [conn (setup)
-        db (clodolt/db conn)
-        was (main db)
-        commit (:change/commit (change-of db "main"))
-        on-disk (files)
-        refused (fn [& effects] (dissoc (refusal #(clodolt/transact conn (vec effects))) :effect))
-        create [:changes nil {:change/id :x :change/parents ["main"]}]]
-    (testing "one refused, none done; it says which"
-      (let [bad [:branches nil {:branch/name "b" :branch/change "nope"}]
-            r (refusal #(clodolt/transact conn [create bad]))]
-        (is (= [1 bad] ((juxt :index :effect) r)))
-        (is (str/includes? (:message r) "nope"))))
-    (testing "not effects"
-      (is (= :invalid-mutation (:type (refused [:changes nil nil]))))
-      (is (= :invalid-mutation (:type (refused [:changes nil {:change/parents ["main"] :change/colour 1}]))))
-      (is (= :forbidden (:type (refused [:colours nil {:x 1}]))))
-      (is (= :invalid-mutation (:type (refusal #(clodolt/transact conn (constantly nil)))))))
-    (testing "temporary ids"
-      (is (re-find #"creates :y" (:message (refused create [:branches nil {:branch/name "b" :branch/change :y}]))))
-      (is (re-find #"Two effects" (:message (refused create create)))))
-    (testing "undo stands alone"
-      (is (re-find #"of their own" (:message (refused create [:operations nil {:op/kind :undo}])))))
-    (is (= on-disk (files)) "nothing was written")
-    (testing "computed from what is not there any more"
-      (let [at [:branches {:branch/name "main" :branch/commit commit} {:branch/change :fix}]
-            effects (conj (pop (rename-on-main db "assist")) at)
-            x (get-in (clodolt/transact conn [create]) [:tempids :x])
-            x-commit (:change/commit ('c (clodolt/pull (clodolt/db conn) {:changes {{:change/id x} '?c}})))
-            describe [:changes {:change/id x :change/commit x-commit} {:change/description "once"}]]
-        (is (:operation (clodolt/transact conn [describe [:vars {:change/id x :change/commit x-commit :var/id (var-id db "other")} {:var/name "o"}]]))
-            "it is about before the transaction, not between its effects")
-        (is (= :conflict (:type (refused describe))))
-        (is (:operation (clodolt/transact conn effects)))
-        (is (= :conflict (:type (refused [:branches {:branch/name "main" :branch/commit commit} {:branch/change was}]))))))))
-
-(deftest how-a-project-is-kept
-  (let [conn (setup)
-        db (clodolt/db conn)
-        settings #(ops/settings (:conn %))
-        command [:project {:project/name dbname} {:project/test-command ["true"]}]
-        {:keys [db-after operation]} (clodolt/with db [command])]
-    (is (= ["true"] (:test-command (settings db-after))))
-    (is (nil? operation) "it is outside the history")
-    (is (nil? (:test-command (settings (clodolt/db conn)))) "tried, not done")
-    (testing "with others, all or none"
-      (is (refusal #(clodolt/transact conn [command [:branches nil {:branch/name "b" :branch/change "nope"}]])))
-      (is (nil? (:test-command (settings (clodolt/db conn)))))
-      (clodolt/transact conn [command [:branches nil {:branch/name "b" :branch/change "main"}]])
-      (is (= ["true"] (:test-command (settings (clodolt/db conn)))))
-      (is (= (main db) (:change/id (change-of (clodolt/db conn) "b")))))
-    (clodolt/transact conn [[:project {:project/name dbname} {:project/test-command nil}]])
-    (is (nil? (:test-command (settings (clodolt/db conn)))))
-    (is (= :forbidden (:type (refusal #(clodolt/transact conn [[:project {:project/name dbname} {:project/description "x"}]])))))))
-
 (deftest by-the-registry
   (setup)
   (db/drop! regname)
@@ -237,33 +129,6 @@
       (let [conn (as "max")]
         (registry/revoke! reg "t" "max" "ann")
         (is (= :forbidden (:type (refusal #(clodolt/transact conn create)))))))))
-
-(deftest effects-on-one-change
-  (let [conn (setup)
-        db (clodolt/db conn)
-        x (get-in (clodolt/transact conn [[:changes nil {:change/id :x :change/parents ["main"]}]]) [:tempids :x])
-        id (random-uuid)
-        code (fn [id text] [:definitions nil {:definition/id id :change/id x :definition/file "src/a/util.clj" :definition/code text}])
-        rename (fn [from to] [:vars {:change/id x :var/id (var-id db from)} {:var/name to}])]
-    (testing "that follow each other are one amend, each seeing those before it"
-      (let [{:keys [operation db-after tempids]}
-            (clodolt/transact conn [(rename "helper" "assist")
-                                    (code id "(defn given [x] (a.util/assist x))")
-                                    (code :d "(defn more [x] (a.util/given x))")
-                                    [:definitions {:change/id x :definition/id :d} {:definition/code "(defn more [x] (a.util/given (a.util/given x)))"}]])]
-        (is (= [:amend x] ((juxt :op/kind :op/change) operation)))
-        (is (str/starts-with? (:op/description operation) "4 writes (Write var, Create definition, Write definition)"))
-        (is (str/includes? (text db-after x "src/a/util.clj") "(defn more [x] (a.util/given (a.util/given x)))"))
-        (is (str/starts-with? (text db-after x "src/a/util.clj") "(ns a.util)\n") "a namespace does not require itself")
-        (is (= id (:definition/id ('d (clodolt/pull db-after {:definitions {{:change/id x :definition/id id} '?d}})))) "a UUID is the id it gets")
-        (is (uuid? (:d tempids)))))
-    (testing "a refusal says which"
-      (let [r (refusal #(clodolt/transact conn [(rename "helper" "a") (rename "helper" "b") [:definitions {:change/id x :definition/id (random-uuid)} nil]]))]
-        (is (= [:not-found 2] ((juxt :type :index) r))))
-      (let [r (refusal #(clodolt/transact conn [(rename "helper" "a") (code :e "(defn e [])") (assoc-in (rename "helper" "b") [2 :var/id] id)]))]
-        (is (= [:invalid-mutation 2] ((juxt :type :index) r)) "what is not written"))
-      (is (= :not-found (:type (refusal #(clodolt/transact conn [[:vars {:change/id "zzz" :var/id id} {:var/name "b"}]])))))
-      (is (str/includes? (text (clodolt/db conn) x "src/a/util.clj") "(defn assist")))))
 
 (deftest a-server-and-what-it-keeps
   (let [_ (setup)

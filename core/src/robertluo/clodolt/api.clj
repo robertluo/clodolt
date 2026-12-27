@@ -15,8 +15,7 @@
             [malli.core :as m]
             [robertluo.clodolt.affected :as affected]
             [robertluo.clodolt.api.code :as qcode]
-            [robertluo.clodolt.api.edit :as edit]
-            [robertluo.clodolt.api.move :as move]
+            [robertluo.clodolt.api.edits :as edits]
             [robertluo.clodolt.api.schema :as schema]
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.api.views :as views]
@@ -28,7 +27,9 @@
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.registry :as registry]
             [robertluo.clodolt.store :as store]
+            [robertluo.clodolt.value :as value]
             [robertluo.clodolt.view :as view]
+            [robertluo.clodolt.writes :as writes]
             [sg.flybot.lasagna.collection :as coll]
             sg.flybot.lasagna.pattern.malli
             [sg.flybot.lasagna.remote :as remote]
@@ -262,11 +263,6 @@
                                        e))
                                    es)))))))))
 
-(def code-key
-  "The id key of each collection of a change's code."
-  {:vars :var/id :namespaces :ns/id :definitions :definition/id :methods :method/id
-   :extensions :extension/id :files :file/path :assets :asset/path :decisions :decision/id :conflicts :conflict/id})
-
 (def ^:private diffed
   "The collections a diff compares, in the order it lists them."
   [:namespaces :files :vars :definitions :methods :extensions :assets :decisions])
@@ -292,7 +288,7 @@
      :diff/base (when pg base)
      :diff/entries
      (vec (for [k diffed
-                :let [key (code-key k)
+                :let [key (writes/code-key k)
                       by-key #(into {} (map (juxt key identity)) %)
                       now (by-key (entities-at repo c k change g))
                       was (if pg (by-key (entities-at repo p k base pg)) {})]
@@ -353,7 +349,7 @@
                      :files (any? #(= n (:file/ns %)))
                      :vars (any? #(= n (:var/ns %)))
                      (:definitions :methods :extensions)
-                     (let [file (keyword (namespace (code-key collection)) "file")]
+                     (let [file (keyword (namespace (writes/code-key collection)) "file")]
                        (any? #(contains? paths (get % file))))
                      false))
       (:asset/path q) (and (= :assets collection) (any? #(= (:asset/path q) (:asset/path %))))
@@ -557,12 +553,25 @@
          (into {} (for [k (keys code-keys)] [k (code repo k)]))))
 
 ;; ---------------------------------------------------------------------------
-;; Writes on history
-(defn error-type
-  "The type of error `e`, an ex-info."
-  [e]
-  (or (:type (ex-data e))
-      (if (re-find #"^No (branch|operation|change)" (str (ex-message e))) :not-found :invalid-mutation)))
+;; Writes
+(defn env
+  "What `writes` needs of the world, for `repo`, whose database is `db`."
+  [{:keys [name server-admin?] :as repo} db]
+  (assoc (history/env repo db)
+         :edit edits/edited
+         :unpack (fn [s commit pack code]
+                   (let [v (value/->Value db s)]
+                     (store/unpacked v (history/snapshot-of (assoc repo :conn v) commit) pack code)))
+         :synced views/synced
+         :new-id random-uuid
+         :project name
+         :server-admin? (boolean (when server-admin? (server-admin?)))))
+
+(defn receive!
+  "Stores the commit made elsewhere that `v` tells of (docs/api.md, Commits), on
+  no branch yet. Answers whether it was new."
+  [repo v]
+  (ops/keep-commits! (:conn repo) (fn [db s] (writes/receive (env repo db) s v))))
 
 (defn- guarded
   "Calls `f`; a refusal (ex-info) is answered as an error value, as lasagna
@@ -570,59 +579,7 @@
   [f]
   (try (f)
        (catch clojure.lang.ExceptionInfo e
-         (coll/error (error-type e) (ex-message e)))))
-
-(defn- change-now [repo id]
-  (let [{:keys [dag] :as st} (history-state repo)]
-    (some->> (change-commit dag id) (change-entity repo st))))
-
-(defn- write-changes
-  "Create a change, describe or rebase one, abandon one."
-  [repo]
-  (fn [_ q v]
-    (guarded
-     #(cond
-        (nil? q) (change-now repo (:change (history/new! repo (:change/parents v)
-                                                         {:description (:change/description v)})))
-        (some? v) (let [id (:change/id q)]
-                    (history/edit! repo id (when (contains? v :change/description) (str (:change/description v)))
-                                   (first (:change/parents v)))
-                    (or (change-now repo id) (coll/error :not-found (str "No change " id))))
-        :else (do (history/abandon! repo (:change/id q)) true)))))
-
-(defn- write-commits
-  "Receive a commit made elsewhere."
-  [repo]
-  (fn [_ q v]
-    (if (some? q)
-      (coll/error :invalid-mutation "Commits do not change")
-      (guarded #(do (exchange/receive! repo v) (dissoc v :commit/pack))))))
-
-(defn- write-branches
-  "Create, point and delete branches; with `protected?` false, only those
-  that are not protected."
-  [repo protected?]
-  (fn [_ q v]
-    (guarded
-     #(let [heads (ops/heads (:conn repo))
-            nm (or (:branch/name q) (:branch/name v))
-            shown? (and (contains? heads nm) (not (changes/hidden? nm))
-                        (or protected? (not (contains? (:immutable repo) nm))))]
-        (cond
-          (and (not protected?) (contains? (:immutable repo) nm))
-          (coll/error :forbidden (str "Branch " nm " is protected"))
-
-          (nil? q) (if (contains? heads nm)
-                     (coll/error :invalid-mutation (str "Branch " nm " exists"))
-                     (do (history/set-branch! repo nm (:branch/change v))
-                         (get (branches repo (constantly true)) {:branch/name nm})))
-
-          (not shown?) (coll/error :not-found (str "No branch " nm))
-
-          (some? v) (do (history/set-branch! repo nm (:branch/change v))
-                        (get (branches repo (constantly true)) {:branch/name nm}))
-
-          :else (do (history/delete-branch! repo nm) true))))))
+         (coll/error (writes/error-type e) (ex-message e)))))
 
 (defmulti operate!
   "Does operation `v`, created in `repo` by one of `role`, where that takes more
@@ -630,103 +587,27 @@
   Answers the operation."
   (fn [_repo _role v] (:op/kind v)))
 
-(defn- write-operations
-  "Operations that are verbs, created as records of what they do. With
-  `protected?` false, a push moves only branches that are not protected."
-  [repo protected?]
-  (fn [_ q v]
-    (if (some? q)
-      (coll/error :invalid-mutation "Operations are records: they are only created")
-      (guarded
-       #(if (= :transact (:op/kind v))
-          (operate! repo (if protected? :admin :member) v)
-          (do
-            (case (:op/kind v)
-              :squash (history/squash! repo (:op/change v))
-              :push (history/push! repo (:op/moves v) protected?)
-              :fetch (do (exchange/checked-remotes {(:op/remote v) {:url "http://localhost" :project ""}}) ; its name
-                         (history/fetch! repo (:op/remote v) (:op/seen v) (:op/moves v)))
-              :sync (history/op! repo (fn [env s]
-                                         (views/synced env s {:change (:op/change v) :base (:op/base v) :branch (:op/branch v)
-                                                              :entities (:op/entities v) :removed (:op/removed v)})))
-              :undo (ops/undo! (:conn repo) (get-in repo [:author :user/name]))
-              :restore (ops/restore! (:conn repo) (:op/restores v) (get-in repo [:author :user/name])))
-            (first (project-operations repo))))))))
+(defn- written
+  "What is answered to write `[k q v]`, whose result is `r`: the entity now."
+  [repo [k _ v] {:keys [id change branch]}]
+  (cond
+    (or (nil? v) (= :conflicts k)) true
+    (= :changes k) (get (changes repo) {:change/id id})
+    (= :branches k) (get (branches repo (constantly true)) {:branch/name branch})
+    (= :operations k) (first (project-operations repo))
+    :else (get (code repo k) {:change/id change (writes/code-key k) (get v :file/path id)})))
 
-;; ---------------------------------------------------------------------------
-;; Writes on code
-(def ^:private unit-prefix {:definitions "definition" :methods "method" :extensions "extension"})
-
-(defn- moved
-  "Definition `id` in the file `v` names, and what else `v` says written there."
-  [g id {:definition/keys [file follows] :as v}]
-  (let [here? (= file (get-in g [:files (get-in g [:units id :file]) :path]))
-        g (if here? g (move/definition g id file follows))
-        v (cond-> (dissoc v :definition/file) (not here?) (dissoc :definition/follows))]
-    (if (seq (dissoc v ::edit/id)) (edit/put-unit g "definition" id v) g)))
-
-(defn- edit-graph
-  "Graph `g` with the write `q` `v` to collection `k` done; `id` names the
-  entity (made up for a new one)."
-  [k g q v id]
-  (let [create? (nil? q), delete? (nil? v)
-        v (when v (assoc v ::edit/id id))]
-    (case k
-      :vars (edit/rename-var g id (:var/name v))
-      :namespaces (cond create? (edit/put-namespace g nil v)
-                        delete? (edit/delete-namespace g id)
-                        :else (edit/put-namespace g id v))
-      (:definitions :methods :extensions) (let [p (unit-prefix k)]
-                                            (cond create? (edit/put-unit g p nil v)
-                                                  delete? (edit/delete-unit g p id)
-                                                  (:definition/file v) (moved g id v)
-                                                  :else (edit/put-unit g p id v)))
-      :files (cond create? (edit/put-file g nil v)
-                   delete? (edit/delete-file g id)
-                   :else (edit/put-file g id v))
-      :assets (cond create? (edit/create-asset g id v)
-                    delete? (edit/delete-asset g id)
-                    :else (edit/put-asset g id v))
-      :decisions (if delete? (decisions/delete g id) (decisions/put g id v))
-      :conflicts (if delete? (edit/resolve-as-is g id) (edit/take-side g id (:conflict/take v))))))
-
-(defn write-code!
-  "Writes `edits` on the code of change `change` as one amend, described as
-  `description`, or as what they do. An edit is [collection query value id],
-  as a write on the collection: query nil creates (`id` then names the new
-  entity), value nil deletes. Throws as the writes do, `:edit` being which."
-  [repo change edits description]
-  (let [what (fn [[k q v]] (str (cond (nil? q) "Create " (nil? v) "Delete " :else "Write ")
-                                (subs (name k) 0 (dec (count (name k))))))
-        whats (distinct (map what edits))]
-    (history/amend! repo change
-                    (fn [g]
-                      (reduce-kv (fn [g i [k q v id]]
-                                   (try (edit-graph k g q v id)
-                                        (catch clojure.lang.ExceptionInfo e
-                                          (throw (ex-info (ex-message e) (assoc (ex-data e) :edit i) e)))))
-                                 g (vec edits)))
-                    {:description (or description
-                                      (if (next edits)
-                                        (str (count edits) " writes (" (str/join ", " (take 3 whats)) (when (next (drop 2 whats)) ", …") ")")
-                                        (first whats)))})))
-
-(defn- write-code
-  "Writes on collection `k` of a change's code: each amends the change."
-  [repo k]
+(defn- writer
+  "Writes on collection `k` of `repo`, by one of `role`."
+  [repo role k]
   (fn [_ q v]
     (guarded
-     #(let [key (code-key k)
-            change (:change/id (or q v))
-            id (cond q (get q key)
-                     (#{:files :assets} k) (get v key)
-                     :else (random-uuid))
-            r (write-code! repo change [[k q v id]] nil)]
-        (cond
-          (nil? v) true
-          (= :conflicts k) true
-          :else (get (code repo k) {:change/id (:change r)
-                                    key (if (= :files k) (get v :file/path id) id)}))))))
+     #(cond
+        (and (= :commits k) (nil? q)) (do (receive! repo v) (dissoc v :commit/pack))
+        (and (= :operations k) (nil? q) (= :transact (:op/kind v))) (operate! repo role v)
+        :else (written repo [k q v]
+                       (ops/op! (:conn repo) (get-in repo [:author :user/name])
+                                (fn [db s] (writes/write (env repo db) s role [k q v]))))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Projects
@@ -745,15 +626,6 @@
   (let [one #(project-entity reg name)]
     (listed #(vector (one)) (fn [q] (when (= name (:project/name q)) (one))))))
 
-(def settings
-  "Project attributes kept as settings, outside its history, by setting."
-  {:project/directory :directory :project/test-command :test-command :project/remotes :remotes})
-
-(defn set-setting!
-  "Sets project attribute `k`, one of `settings`, of the project at `conn`."
-  [conn k v]
-  (ops/set-setting! conn (settings k) (if (= :project/remotes k) (exchange/checked-remotes v) v)))
-
 (defn- write-project
   "Describe the project, set where it lives and how its tests run (a server
   admin: they run commands on the server's machine), or delete it."
@@ -764,13 +636,12 @@
         (nil? q) (coll/error :invalid-mutation "Projects are created in the registry")
         (not= name (:project/name q)) (coll/error :not-found (str "No project " (:project/name q)))
         (nil? v) (registry/delete! reg name user)
-        (and (some (set (keys settings)) (keys v)) (not (registry/server-admin? reg user)))
+        (and (some writes/settings (keys v)) (not (registry/server-admin? reg user)))
         (coll/error :forbidden "A project's directory, test command and remotes are a server admin's to set")
         :else (let [repo (registry/repo reg name)]
                 (when (contains? v :project/description)
                   (registry/describe! reg name (:project/description v) user))
-                (doseq [k (keys settings) :when (contains? v k)]
-                  (set-setting! (:conn repo) k (get v k)))
+                (doseq [[k x] (writes/kept v)] (ops/set-setting! (:conn repo) k x))
                 (project-entity reg name))))))
 
 (defn- grant-entity [{:keys [user role]}] {:grant/user user :grant/role role})
@@ -800,17 +671,8 @@
   else the project holds), each taking the writes the role's schema says,
   written by `fs` (by collection) or as code."
   [repo role t fs]
-  (let [fs (merge {:changes (write-changes repo)
-                   :branches (write-branches repo (= :admin role))
-                   :commits (write-commits repo)
-                   :operations (write-operations repo (= :admin role))}
-                  fs)]
-    (reduce-kv (fn [t k c]
-                 (if-let [f (when (schema/writes role k)
-                              (get fs k (when (code-key k) (write-code repo k))))]
-                   (assoc t k (coll/wrap-mutable c f))
-                   t))
-               t t)))
+  (reduce (fn [t k] (assoc t k (coll/wrap-mutable (t k) (or (fs k) (writer repo role k)))))
+          t (filter #(and (t %) (schema/writes role %)) (keys t))))
 
 (defn- extra-tree
   "The collections the server was given besides its own (`api-fn`), on `repo`
@@ -924,17 +786,11 @@
                       :schema (schema/root {p :admin} false)})]
      (fn [pattern] (executed api pattern {})))))
 
-(defn project-tree-of
-  "`repo`'s collections as `role` holds them, history and code: each taking
-  the writes the role may make, or none of them any, with `read-only?`."
-  [repo role read-only?]
-  (if read-only? (tree repo) (repo-tree repo role (tree repo) {})))
-
 (defn pull-project
   "Runs `pattern` on `repo`'s own collections as `role` holds them, reading
   only: the bindings, or {:errors [...]}."
   [repo role pattern]
-  (executed (fn [_] {:data (project-tree-of repo role true) :schema (schema/trees role)}) pattern {}))
+  (executed (fn [_] {:data (tree repo) :schema (schema/trees role)}) pattern {}))
 
 (defn code-entities
   "The entities of code collection `k` (as in `code-keys`) of the change

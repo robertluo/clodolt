@@ -102,7 +102,7 @@
   (if (value/value? conn) conn (let [db @conn] (value/->Value db (stored-in conn db)))))
 
 (defn state
-  "What `changes` reads of the database at `conn`, or of a value or draft."
+  "What `changes` reads of the database at `conn`, or of a value."
   [conn]
   (current conn))
 
@@ -145,10 +145,8 @@
   "Sets setting `k` (a keyword) of the database at `conn` to `v`, an EDN
   value; nil removes it."
   [conn k v]
-  (if (value/draft? conn)
-    (value/update-draft! conn assoc-in [:settings k] v)
-    (do (value/writable! conn)
-        (some->> (setting-tx conn k v) (d/transact conn))))
+  (value/writable! conn)
+  (some->> (setting-tx conn k v) (d/transact conn))
   nil)
 
 ;; ---------------------------------------------------------------------------
@@ -182,24 +180,19 @@
               :op/moves (vec (for [[b from to] (changes/moves before after)]
                                (known {:move/branch b :move/from (at from) :move/to (at to)})))})])))
 
-(defn keep-commit!
-  "Stores commit `c`, made on another machine, before any branch reaches it: no
-  operation, since no branch moves. `(hold value)` answers [state snapshot],
-  the state of the project with the commit's code in it. Throws, storing
-  nothing, as `changes/received?` does. Answers whether it was new."
-  [conn {id :commit :as c} hold]
-  (letfn [(received [v store!]
-            (let [new? (changes/received? (value/state-of v) c)]
-              (when new? (let [[s snapshot] (hold v)] (store! s (assoc c :snapshot snapshot))))
-              new?))]
-    (if (value/draft? conn)
-      (received conn (fn [s c] (value/set-draft! conn (assoc (first (changes/with-commit s c)) :received? true))))
-      (do (value/writable! conn)
-          (db/with-lock (db/name-of conn)
-            #(received (value conn)
-                       (fn [s c]
-                         (let [c (update c :snapshot (partial store/write-held! conn s))]
-                           (d/transact conn {:tx-data [(commit-tx c (fn [p] (when p (if (= id p) "commit" [:commit/id p]))))]})))))))))
+(defn keep-commits!
+  "Stores the commits that `(f value state)` adds to the state of the database at
+  `conn`, before any branch reaches them: no operation, since no branch moves.
+  Answers whether there were any."
+  [conn f]
+  (value/writable! conn)
+  (db/with-lock (db/name-of conn)
+    #(let [v (value conn)
+           s (f @v (value/state-of v))]
+       (doseq [{id :commit :as c} (sort-by :at (vals (:made s)))]
+         (d/transact conn {:tx-data [(commit-tx (update c :snapshot (partial store/write-held! conn s))
+                                                (fn [p] (when p (if (= id p) "commit" [:commit/id p]))))]}))
+       (boolean (seq (:made s))))))
 
 (defn- next-seq [conn] (inc (or (d/q '[:find (max ?s) . :where [_ :op/seq ?s]] @conn) 0)))
 
@@ -222,13 +215,13 @@
 ;; Values
 
 (defn finish
-  "What draft `conn`, made from value `before`, has become, what was done to it
-  one operation by `who`: [value operation], as `changes/finished` has it."
-  [conn before who description]
+  "What value `before` is with state `s`, what was done to get there one operation
+  by `who`: [value operation], as `changes/finished` has it."
+  [before s who description]
   (let [was (value/state-of before)
-        [s op] (changes/finished was (value/state-of conn) {:id (str (random-uuid)) :time (.toInstant (Date.))
-                                                            :user (or who (user)) :description description})]
-    [(if (identical? s was) before (value/->Value @conn s)) op]))
+        [s op] (changes/finished was s {:id (str (random-uuid)) :time (.toInstant (Date.))
+                                        :user (or who (user)) :description description})]
+    [(if (identical? s was) before (value/->Value @before s)) op]))
 
 (defn record!
   "Makes what value `after` says so in the database at `conn`: `op` is the
@@ -250,24 +243,16 @@
 ;; Operations
 
 (defn op!
-  "Does operation `f` of `changes`, `(f value state)`, on behalf of user `who` (a
-  name; the process's user by default), and answers its result. In a draft it
-  is one of the things done to it."
+  "Does operation `f` of `changes`, `(f database-value state)`, on behalf of user
+  `who` (a name; the process's user by default), and answers its result."
   [conn who f]
-  (letfn [(step! [draft]
-            (let [{:keys [state result]} (changes/step (value/state-of draft) #(f @draft %))]
-              (value/set-draft! draft state)
-              result))]
-    (if (value/draft? conn)
-      (step! conn)
-      (do (value/writable! conn)
-          (db/with-lock (db/name-of conn)
-            #(let [before (value conn)
-                   draft (value/draft before)
-                   result (step! draft)
-                   [after op] (finish draft before who nil)]
-               (when op (record! conn before after op))
-               result))))))
+  (value/writable! conn)
+  (db/with-lock (db/name-of conn)
+    #(let [before (value conn)
+           {:keys [state result]} (changes/step (value/state-of before) (partial f @before))
+           [after op] (finish before state who nil)]
+       (when-not (identical? before after) (record! conn before after op))
+       result)))
 
 (defn undo!
   "`changes/undo` on the database at `conn`, on behalf of `who` (see `op!`)."

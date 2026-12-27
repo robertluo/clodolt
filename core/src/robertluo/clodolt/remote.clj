@@ -11,7 +11,8 @@
             [robertluo.clodolt.changes :as changes]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.store :as store]
-            [robertluo.clodolt.working-copy :as working-copy]))
+            [robertluo.clodolt.working-copy :as working-copy]
+            [robertluo.clodolt.writes :as writes]))
 
 (defn- refuse [msg] (throw (ex-info msg {:type :invalid-mutation})))
 
@@ -49,7 +50,7 @@
   it: its projects and its registry. `:headers` are the credentials it takes;
   `:pull`, how its API is reached, may stand in for HTTP."
   [{:keys [url project headers pull]}]
-  (let [url (when url (exchange/api-url url))
+  (let [url (when url (writes/api-url url))
         pull (or pull (working-copy/remote url {:headers headers}))]
     (if project
       {:remote {:url url :project project}

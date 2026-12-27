@@ -413,7 +413,7 @@
   :clodolt/snapshot)
 
 (defn- pending
-  "Snapshot `id` as value or draft `conn` holds it, written nowhere: {:db (a
+  "Snapshot `id` as value `conn` holds it, written nowhere: {:db (a
   delay) :loaded :base :blobs}; nil for one that is stored."
   [conn id]
   (get-in (value/state-of conn) [:snapshots id]))
@@ -556,7 +556,7 @@
               :requires (into {} (keep (fn [[[a id] x]] (when (= :require/id a) [id (peek x)]))) new)}}))
 
 (defn write-held!
-  "Writes snapshot `id`, which `state` (a value's or a draft's) may hold, to
+  "Writes snapshot `id`, which `state` (a value's) may hold, to
   connection `conn`. Answers the id it is stored under. Within the lock of the
   database."
   [conn state id]

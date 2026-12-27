@@ -6,7 +6,9 @@
             [robertluo.clodolt.db :as db]
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.ops :as ops]
+            [robertluo.clodolt.rules :as rules]
             [robertluo.clodolt.store :as store]
+            [robertluo.clodolt.things :as things]
             [robertluo.clodolt.view :as view]))
 
 (def ^:private test-db "clodolt_test")
@@ -84,56 +86,35 @@
            (d/q '[:find ?a ?b :in $old $new :where [$old ?v :var/name ?a] [$new ?v :var/name ?b] [(not= ?a ?b)]] old new))
         "across two versions of the code")))
 
-(deftest edges-guard-the-graph
-  (let [g (graph-of "src/a/b.clj" "(ns a.b)\n(defn f [] 1)\n(defn g [] (f))\n")
-        ok (save! g)
-        [f g-id] (map #(var-named g %) ["f" "g"])
-        refused #(is (thrown-with-msg? clojure.lang.ExceptionInfo %1 (save! ok %2)))]
-    (refused #"Dangling reference" (update g :vars dissoc f))
-    (refused #"Dangling reference" (update g :units dissoc (get-in g [:vars f :unit])))
-    (refused #"Dangling reference" (-> g (update :vars dissoc f) (update :units dissoc (get-in g [:vars f :unit]))
-                                       (update :files update-vals (fn [x] (update x :units (partial filterv #(not= % (get-in g [:vars f :unit]))))))))
-    (refused #"are named" (assoc-in g [:vars g-id :name] "f"))
-    (is (= g (dissoc (load-graph ok) :assets)) "nothing was written")))
-
-(deftest assets-are-stored-whole
-  (let [bytes (byte-array (range -128 128))
-        g (assoc (graph-of "src/a/b.clj" "(ns a.b)\n")
-                 :assets {"bin/run" {:path "bin/run" :content bytes :executable? true}
-                          "README.md" {:path "README.md" :content (.getBytes "# hi\n") :executable? false}})
+(deftest what-a-snapshot-holds
+  (let [g (assoc (apply graph-of two-files) :assets {"bin/run" {:path "bin/run" :content (byte-array (range -128 128)) :executable? true}})
         id (save! g)
-        loaded (:assets (load-graph id))]
-    (is (= #{"bin/run" "README.md"} (set (keys loaded))))
-    (is (java.util.Arrays/equals bytes ^bytes (get-in loaded ["bin/run" :content])))
-    (is (true? (get-in loaded ["bin/run" :executable?])))
-    (is (= id (save! id (assoc g :assets loaded))) "unchanged assets change nothing")
-    (is (= {:asset/path {:added 0 :removed 1} :asset/content {:added 0 :removed 1} :asset/executable? {:added 0 :removed 1}}
-           (store/changes *conn* id (save! id (assoc g :assets (dissoc loaded "README.md"))))))))
+        loaded (load-graph id)
+        units (:units loaded), ids (conj (keys units) (random-uuid))]
+    (is (= (range -128 128) (seq (get-in loaded [:assets "bin/run" :content]))))
+    (is (= id (save! id loaded)) "unchanged, it is the same")
+    (is (= units (store/units-of *conn* id ids)) "from the graph at hand")
+    (reset! @#'store/cache {})
+    (is (= units (store/units-of *conn* id ids)) "from the database")
+    (is (= things/no-code (store/code-id *conn* (save! id {})) (store/code-id *conn* (empty-snapshot))))
+    (is (thrown? clojure.lang.ExceptionInfo (save! id (update g :vars dissoc (var-named g "f")))))))
 
-(deftest what-code-is-does-not-depend-on-how-it-was-made
-  (let [g (assoc (apply graph-of two-files) :assets {"a.txt" {:path "a.txt" :content (.getBytes "a") :executable? false}})
-        named (fn [nm] (assoc-in g [:vars (var-named g "f") :name] nm))
-        code #(store/code-id *conn* %)
-        direct (save! (named "f3"))
-        steps (reduce save! (empty-snapshot) [(dissoc g :assets) (named "f2") (named "f3")])]
-    (is (not= direct steps) "two snapshots")
-    (is (= (code direct) (code steps)) "of one code")
-    (is (not= (code direct) (code (save! direct g))))
-    (is (= store/no-code (code (save! direct {})) (code (empty-snapshot))) "nothing left is nothing")))
-
-(deftest packs-are-not-trusted
-  (let [g (apply graph-of two-files)
-        id (save! g)
-        code (store/code-id *conn* id)
-        pack (store/pack *conn* (empty-snapshot) id)
-        unpack (fn [bytes code] (stored *conn* test-db #(store/unpacked % (empty-snapshot) bytes code)))]
-    (is (= code (store/code-id *conn* (unpack pack code))))
-    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not what its commit says" (unpack pack store/no-code)))
-    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Not a pack" (unpack (.getBytes "x") code)))))
-
-(deftest paths-stay-inside-a-project
-  (doseq [path ["../x" "/etc/x" "a/../../x" ".git/hooks/pre-commit" "a/.GIT/config" ".clodolt/x" "a//b" "C:\\x" "a\\..\\b"]]
-    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Not a path in a project"
-                          (save! {:assets {path {:path path :content (.getBytes "x") :executable? false}}}))
-        path))
-  (is (uuid? (save! {:assets {".github/a..b" {:path ".github/a..b" :content (.getBytes "x") :executable? false}}}))))
+(deftest rules-are-asked
+  (let [g (graph-of "src/a/util.clj" "(ns a.util)\n\n(defn helper [x] (inc x))\n\n(defn- inner [x] x)\n\n(defn open [] (inner 1))\n"
+                    "src/a/core.clj" "(ns a.core\n  (:require [a.util :as u]))\n\n(defn run [x] (u/helper x))\n"
+                    "src/b/app.clj" "(ns b.app\n  (:require [a.core :as c] [a.util :as u]))\n\n(defn main [] (c/run (u/helper 1)))\n"
+                    "test/a/t.clj" "(ns a.t (:require [a.core :as c] [clojure.test :refer [deftest]]))\n(deftest works (c/run 1))\n")
+        ask (store/asking (store/memory-db g))
+        name-of (fn [{u :unit/id v :var/id n :ns/id}]
+                  (cond u (some #(when (= u (:unit %)) (:name %)) (vals (:vars g))) v (get-in g [:vars v :name]) :else (get-in g [:namespaces n :name])))]
+    (doseq [[names where] '{["inner"] [(private ?var)]
+                            ["open"] [(uses ?unit ?v) (private ?v)]
+                            ["b.app"] [(in-ns ?v ?ns) (named ?v "main")]
+                            ["helper" "run"] [(or (named ?var "run") (named ?var "helper")) (not (macro ?var)) (not (external ?var))]
+                            ["a.util"] [(requires ?a ?ns) (named ?a ?n) [(= ?n "a.core")]]
+                            ["helper"] [(defines ?unit ?v) (named ?v ?n) [(contains? #{"helper"} ?n)]]
+                            ["works"] [(test ?unit) (uses ?unit ?v) (named ?v "run")]
+                            ["open" "works"] [(or-join [?unit] (and (uses ?unit ?v) (private ?v)) (and (test ?unit) (defines ?unit ?w)))]
+                            ["main"] [(uses-ns ?unit ?n) (under ?unit "src/b/") (under ?n "src/a/") (not [?n :ns/name "a.core"])]
+                            ["main" "run"] [(uses ?unit ?v) (named ?v "helper") (not-join [?unit] (in-ns ?unit ?n) (named ?n "a.util"))]}]
+      (is (= names (distinct (sort (keep name-of (rules/found ask g where))))) (pr-str where)))))

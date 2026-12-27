@@ -5,6 +5,7 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [datahike.api :as d]
             [robertluo.clodolt :as clodolt]
             [robertluo.clodolt.db :as db]
             [robertluo.clodolt.files :as files]
@@ -12,6 +13,7 @@
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.registry :as registry]
             [robertluo.clodolt.store :as store]
+            [robertluo.clodolt.things :as things]
             [robertluo.clodolt.api :as api])
   (:import (clojure.lang ExceptionInfo)))
 
@@ -97,8 +99,7 @@
         snapshot (history/snapshot-of db-after (:commit (first (filter #(= (:fix tempids) (:change %)) (clodolt/log db-after)))))]
     ;; the Datahike value has the bytes' hash only: compare the rest, then all once stored
     (is (= (dissoc held :assets)
-           (dissoc (:graph (with-redefs-fn {#'store/read-blob (constantly nil)}
-                             #(#'store/load-snapshot (:store @(:conn db)) (store/snapshot-db (:conn db-after) snapshot))))
+           (dissoc (:graph (things/read-back (constantly nil) (d/datoms (store/snapshot-db (:conn db-after) snapshot) :eavt)))
                    :assets)))
     (let [{:keys [db-after tempids]} (clodolt/transact conn effects)
           change (:fix tempids)

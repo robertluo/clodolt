@@ -2,13 +2,15 @@
   "The operations of `robertluo.clodolt.changes`, where their logic is, done to a
   project `repo` ({:conn :immutable :author}); and what is told of its
   changes: stale uses, and what is against its decisions."
-  (:require [robertluo.clodolt.affected :as affected]
-            [robertluo.clodolt.changes :as changes]
+  (:require [robertluo.clodolt.changes :as changes]
+            [robertluo.clodolt.exchange :as exchange]
+            [robertluo.clodolt.findings :as findings]
             [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.project :as project]
             [robertluo.clodolt.rules :as rules]
             [robertluo.clodolt.store :as store]
+            [robertluo.clodolt.things :as things]
             [robertluo.clodolt.value :as value]))
 
 ;; ---------------------------------------------------------------------------
@@ -25,8 +27,6 @@
 
 ;; ---------------------------------------------------------------------------
 ;; Branches and commits
-
-(defn- state [repo] (ops/state (:conn repo)))
 
 (defn commits
   "Every commit some branch of the database at `conn` reaches: {id commit}."
@@ -56,10 +56,8 @@
   [repo c]
   (store/graph-of (:conn repo) (snapshot-of repo c)))
 
-(declare violations)
-
-(defn env
-  "What `changes` needs of the world, for `repo`, whose database is `db`."
+(defn- world
+  "What `findings` needs of the world, for `repo`, whose database is `db`."
   [repo db]
   (let [user (System/getProperty "user.name")
         {:user/keys [name email]} (:author repo)
@@ -69,161 +67,78 @@
              (let [[s id] (store/hold (value/->Value db s) (snapshot-of (at s) c) g)]
                [s {:snapshot id :code (store/code-id (value/->Value db s) id)}]))
      :merge (partial layout/merged project/known-of)
-     :violations (fn [s bases c] (violations (at s) bases c))
-     :no-code store/no-code
+     :units-at (fn [s c ids] (store/units-of (value/->Value db s) (snapshot-of (at s) c) ids))
+     :found (fn [s c where] (rules/found (store/asking (store/snapshot-db (value/->Value db s) (snapshot-of (at s) c))) (graph-at (at s) c) where))
+     :no-code things/no-code
      :new-change-id new-change-id
      :author {:name (or name user) :email (or email (str user "@localhost"))}
      :now (java.util.Date.)
      :immutable (set (:immutable repo))}))
 
-(defn- merge-base [repo a b]
-  (changes/merge-base #(ops/commit (:conn repo) %) a b))
+(defn env
+  "What `changes` needs of the world, for `repo`, whose database is `db`."
+  [repo db]
+  (let [world (world repo db)]
+    (assoc world :violations (partial findings/violations world))))
 
-(defn- merged [repo ps]
-  (changes/merged (env repo @(:conn repo)) (state repo) ps))
+(defn- told
+  "`f` of `findings`, `(f env state …)`, of `repo` as it is."
+  [{:keys [conn] :as repo} f & args]
+  (apply f (world repo @conn) (ops/state conn) args))
+
+(defn- remembering
+  "`f`, `(f repo commit)`, asked once for a commit: it never changes, nor do the
+  versions before it."
+  [f]
+  (let [known (atom {})]
+    (fn [repo c]
+      (let [k [(:db repo) c]]
+        (or (@known k)
+            (let [r (f repo c)]
+              (swap! known #(assoc (if (> (count %) 512) {} %) k r))
+              r))))))
+
+;; ---------------------------------------------------------------------------
+;; What is told of changes
 
 (defn stale-uses
-  "`affected/stale-uses` of merging commits `a` and `b`, `:side` being the change
-  at the one that added the uses; with `merged`, a commit made of their
-  merge, those still in it."
-  [repo dag a b merged]
-  (let [base (merge-base repo a b)]
-    (mapv #(update % :side (fn [s] (:change (dag (case s :ours a :theirs b)))))
-          (affected/stale-uses (if base (graph-at repo base) {}) (graph-at repo a) (graph-at repo b)
-                               (some->> merged (graph-at repo))))))
+  "`findings/stale-uses` of merging commits `a` and `b`."
+  [repo a b]
+  (told repo findings/stale-uses a b nil))
 
-(defn- grounds
-  "The versions change `x` (a commit) had here up to it, the last of each
-  stretch in which it sat on the same code: a rebase begins another."
-  [repo x]
-  (let [conn (:conn repo)]
-    (->> (ops/versions conn (:change x))
-         (filter #(and (<= (:at %) (:at x)) (seq (:parents %))))
-         (partition-by (fn [v] (mapv #(:code (ops/commit conn %)) (:parents v))))
-         (mapv last))))
-
-(defn- rebased-stale-uses
-  "The stale uses the rebases of the change at commit `c` made, `:side` :theirs
-  for its own. What it did was written for what it sat on when it first did
-  that: its versions, which are kept, tell. Of those only the units that
-  matter are read."
-  [repo dag c]
-  (let [x (dag c)
-        vs (grounds repo x)]
-    (when (next vs)
-      (let [conn (:conn repo)
-            units-at (fn [commit ids] (store/units-of conn (snapshot-of repo commit) ids))
-            g (graph-at repo c)
-            under (:graph (merged repo (:parents x)))
-            ;; {version units}, what it did by the version that has it first
-            written (loop [[v & more] vs, left (affected/done-in under g), written []]
-                      (if (or (nil? v) (empty? left))
-                        written
-                        (let [there (units-at (:commit v) left)
-                              ids (set (filter #(affected/same? g (there %) (get-in g [:units %])) left))]
-                          (recur more (reduce disj left ids) (cond-> written (seq ids) (conj [v ids]))))))]
-        (for [[v ids] written
-              :when (not= v (peek vs))
-              :let [around (affected/around under g ids)
-                    then (if-let [[p] (when-not (next (:parents v)) (:parents v))]
-                           (units-at p around)
-                           (select-keys (:units (:graph (merged repo (:parents v)))) around))]
-              stale (affected/stale-since under g ids around then)]
-          stale)))))
-
-(def ^:private stale-in
-  "The stale uses in a change, by [database commit]: a commit never changes,
-  nor do the versions before it."
-  (atom {}))
-
-(defn stale-uses-in
-  "The stale uses in the change at commit `c`: what is left of those its merge
-  made, and its rebases. A rebase merges what the change did with what it
-  sits on now."
-  [repo dag c]
-  (let [k [(:db repo) c]
-        {[a b] :parents :keys [change]} (dag c)
-        side {:ours (:change (dag a)) :theirs change}]
-    (or (@stale-in k)
-        (let [r (vec (distinct (concat (when b (stale-uses repo dag a b c))
-                                       (map #(update % :side side) (rebased-stale-uses repo dag c)))))]
-          (swap! stale-in #(assoc (if (> (count %) 512) {} %) k r))
-          r))))
+(def ^{:arglists '([repo c])} stale-uses-in
+  "`findings/stale-uses-in` the change at commit `c`."
+  (remembering (fn [repo c] (told repo findings/stale-uses-in c))))
 
 (defn open-stale-uses
   "The stale uses in every change that can be rewritten, `:change` being the one
   they are in."
   [repo]
-  (let [dag (commits (:conn repo))
-        frozen (immutable repo dag)]
-    (vec (for [c (changes/topo dag (remove frozen (keys dag))), s (stale-uses-in repo dag c)]
-           (assoc s :change (:change (dag c)))))))
-
-;; ---------------------------------------------------------------------------
-;; Decisions, and what is against them
-
-(defn- found-at
-  "What `where` finds in commit `c`, as `rules/found` answers it."
-  [repo c where]
-  (if (= store/no-code (:code (ops/commit (:conn repo) c)))
-    #{}
-    (rules/found (store/asking (store/snapshot-db (:conn repo) (snapshot-of repo c))) (graph-at repo c) where)))
-
-(defn- against-decisions
-  "What in graph `g` its decisions are against, `find` answering what a rule
-  finds: [{:decision :name :why :enforced? :found [{:in :name :file :with}]}],
-  those of which something was found, or whose rule does not run, `:error`
-  saying why."
-  [g find]
-  (let [named (fn [[kind id]]
-                (case kind
-                  :unit (affected/entry g (get-in g [:units id]))
-                  :var (let [v (get-in g [:vars id])]
-                         {:in {:var/id id} :name (str (get-in g [:namespaces (:ns v) :name]) "/" (:name v))
-                          :file (get-in g [:files (get-in g [:units (:unit v) :file]) :path])})
-                  :ns {:in {:ns/id id} :name (get-in g [:namespaces id :name])
-                       :file (some #(when (= id (:ns %)) (:path %)) (vals (:files g)))}))
-        kinds [[:unit :unit/id] [:var :var/id] [:ns :ns/id]]
-        entry (fn [x]
-                (let [[one & more] (for [[kind k] kinds :when (x k)] (named [kind (x k)]))]
-                  (cond-> one (seq more) (assoc :with (mapv :name more)))))]
-    (vec (for [{:keys [id name why where enforced?]} (sort-by :name (vals (:decisions g)))
-               :when where
-               :let [r (try {:found (find where)}
-                            (catch Exception e {:found [] :error (or (ex-message e) (str (class e)))}))]
-               :when (or (:error r) (seq (:found r)))]
-           (assoc r :decision id :name name :why why :enforced? (boolean enforced?)
-                  :found (vec (sort-by (juxt (comp str :file) :name (comp str :with)) (map entry (:found r)))))))))
+  (vec (for [c (told repo findings/open-changes), s (stale-uses-in repo c)]
+         (assoc s :change (:change (ops/commit (:conn repo) c))))))
 
 (defn violations
-  "What in commit `c` the decisions there are against (`against-decisions`), and
-  is in none of the commits `bases` by the same rules."
+  "`findings/violations` of commit `c` that are in none of `bases`."
   [repo bases c]
-  (against-decisions (graph-at repo c)
-                     (fn [where]
-                       (reduce (fn [left b] (if (seq left) (reduce disj left (found-at repo b where)) left))
-                               (found-at repo c where) bases))))
+  (told repo findings/violations bases c))
+
+(def ^{:arglists '([repo c])} violations-in
+  "The `violations` the change at commit `c` adds to what it sits on."
+  (remembering (fn [repo c] (violations repo (:parents (ops/commit (:conn repo) c)) c))))
 
 (defn graph-violations
   "All that is in graph `g`, which need be in no project, that its decisions are
   against."
   [g]
-  (if (some :where (vals (:decisions g)))
-    (let [ask (store/asking (store/memory-db g))] (against-decisions g #(rules/found ask g %)))
-    []))
+  (let [ask (delay (store/asking (store/memory-db g)))]
+    (findings/against-decisions g #(rules/found @ask g %))))
 
-(def ^:private against
-  "What a change has against its decisions, by [database commit]."
-  (atom {}))
-
-(defn violations-in
-  "The `violations` the change at commit `c` adds to what it sits on."
-  [repo dag c]
-  (let [k [(:db repo) c]]
-    (or (@against k)
-        (let [r (violations repo (:parents (dag c)) c)]
-          (swap! against #(assoc (if (> (count %) 512) {} %) k r))
-          r))))
+(defn packed
+  "`exchange/commit-entity` of `c` with what another machine needs to make it:
+  `:commit/pack`."
+  [repo {:keys [parents snapshot] :as c}]
+  (cond-> (exchange/commit-entity c)
+    (seq parents) (assoc :commit/pack (store/pack (:conn repo) (snapshot-of repo (first parents)) snapshot))))
 
 ;; ---------------------------------------------------------------------------
 ;; Operations
@@ -251,4 +166,4 @@
 (defn log
   "The changes some branch reaches, newest first (`changes/log`)."
   [repo]
-  (changes/log (state repo) (:immutable repo)))
+  (changes/log (ops/state (:conn repo)) (:immutable repo)))

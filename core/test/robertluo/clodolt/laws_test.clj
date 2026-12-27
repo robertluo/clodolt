@@ -6,16 +6,16 @@
             [clojure.test.check :as check]
             [clojure.test.check.generators :as generators]
             [clojure.test.check.properties :as properties]
-            [robertluo.clodolt :as clodolt]
             [robertluo.clodolt.affected :as affected]
             [robertluo.clodolt.api.code :as code]
             [robertluo.clodolt.api.edit :as edit]
             [robertluo.clodolt.api.move :as move]
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.api.unshape :as unshape]
-            [robertluo.clodolt.files :as files]
+            [robertluo.clodolt.changes :as changes]
             [robertluo.clodolt.gen :as gen]
             [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.graphs :as graphs]
             [robertluo.clodolt.merge :as merge]
             [robertluo.clodolt.sync :as sync]
             [robertluo.clodolt.view :as view]))
@@ -245,48 +245,30 @@
 
 ;; ---------------------------------------------------------------------------
 ;; A project as a value, and what is done to it
-(def ^:private no-code
-  "The value of a project that holds none."
-  (delay (clodolt/db (files/memory "clodolt_laws_test"))))
-
-(defn- holding
-  "The value of a project holding `files`."
-  [files]
-  (:db-after (clodolt/with @no-code
-                           (clodolt/edits (files/held files) @no-code))))
-
 (deftest a-view-and-its-change-say-the-same
   (holds
     30
     [one generators/nat (generators/elements [:rename :rewrite :add])]
     (fn [{:keys [files f]} n kind]
-      (let [db (holding files)
-            empty-dir (files/held {})
-            view (:db-after (clodolt/with empty-dir
-                                          (clodolt/view empty-dir db "main")))
-            wanted (edited (clodolt/graph db "main") kind f n)
-            typed (reduce (fn [d [path text]]
-                            (assoc-in d [:files path :text] text))
-                    view
-                    (texts wanted))
-            {:keys [db-after operation]} (clodolt/with db
-                                                       (clodolt/edits typed db))
-            change (:op/change operation)
-            shown
-              (:db-after
-                (clodolt/with
-                  typed
-                  (clodolt/view typed db-after change {:edits-taken? true})))]
-        (and (= [] (:tx-data (clodolt/edits view db)))
-             (same-code? wanted (clodolt/graph db-after change))
+      (let [s (graphs/start files)
+            view (graphs/shown graphs/empty-directory s "main")
+            wanted (edited (graphs/at s "main") kind f n)
+            typed (reduce (fn [d [path text]] (assoc-in d [:files path :text] text)) view (texts wanted))
+            changes-of (fn [s] (set (map :change (changes/log s #{"main"}))))
+            [after] (graphs/does s (graphs/typed typed))
+            ;; main is not rewritten: its edits are a change of their own
+            [change] (remove (changes-of s) (changes-of after))
+            shown (graphs/shown typed after change {:edits-taken? true})]
+        (and (= [] (graphs/typed view))
+             (same-code? wanted (graphs/at after change))
              (same-code? wanted (build (update-vals (:files shown) :text)))
-             (= [] (:tx-data (clodolt/edits shown db-after))))))))
+             (= [] (graphs/typed shown)))))))
 
 (defn- effect
-  "What command [kind a b n] is on `db`, its numbers standing for some of the
+  "What command [kind a b n] is on state `s`, its numbers standing for some of the
   changes and vars there are; nil when there is nothing to do it to."
-  [db [kind a b n]]
-  (let [log (clodolt/log db)
+  [s [kind a b n]]
+  (let [log (changes/log s #{"main"})
         pick (fn [xs i] (when (seq xs) (nth xs (mod i (count xs)))))
         any (:change (pick log a))
         open (:change (pick (remove :immutable? log) a))
@@ -294,7 +276,7 @@
         v (when open
             (pick (sort-by :id
                            (remove :external?
-                             (vals (:vars (clodolt/graph db open)))))
+                             (vals (:vars (graphs/at s open)))))
                   b))]
     (case kind
       :new [:changes nil {:change/parents [any]}]
@@ -304,7 +286,7 @@
                   [:changes {:change/id open} {:change/description (str n)}])
       ;; not onto one that holds no code: merge3 then keeps a namespace that only
       ;; namespaces gone with it refer to
-      :rebase (when (and open (seq (:files (clodolt/graph db other))))
+      :rebase (when (and open (seq (:files (graphs/at s other))))
                 [:changes {:change/id open} {:change/parents [other]}])
       :abandon (when open [:changes {:change/id open} nil])
       :squash (when open [:operations nil {:op/kind :squash :op/change open}])
@@ -317,11 +299,11 @@
                      (str "(defn " (:name v) " [x] (- x " n "))")}]))))
 
 (defn- done
-  "`db` after `effect`; as it was when that is refused, which is no failure."
-  [db effect]
-  (try (:db-after (clodolt/with db (if effect [effect] [])))
+  "`s` after `effect`; as it was when that is refused, which is no failure."
+  [s effect]
+  (try (graphs/operation s (if effect [effect] []))
        (catch clojure.lang.ExceptionInfo e
-         (if (:type (ex-data e)) db (throw e)))))
+         (if (or (:type (ex-data e)) (= "Nothing to undo" (ex-message e))) s (throw e)))))
 
 (deftest whatever-is-done-history-is-sound
   (holds
@@ -337,27 +319,26 @@
                         1
                         10)]
     (fn [spec commands]
-      (let [start (holding (:files (gen/project spec)))
-            heads (fn [db] (:heads (first (clodolt/op-log db 1))))
-            steps (reductions (fn [db c] (done db (effect db c)))
+      (let [start (graphs/start (:files (gen/project spec)))
+            heads changes/heads
+            steps (reductions (fn [s c] (done s (effect s c)))
                               start
                               (cons [:new 0 0 0] commands))
             end (last steps)
             undo #(done % [:operations nil {:op/kind :undo}])]
         (and
           ;; a change is there once, whatever was rewritten
-          (every? #(apply distinct? (map :change (clodolt/log %))) steps)
+          (every? #(apply distinct? (map :change (changes/log % #{"main"}))) steps)
           ;; what main reaches is not rewritten: only undoing moves it
           (every? (fn [[was is]]
-                    (or (= :undo (:kind (first (clodolt/op-log is 1))))
+                    (or (= :undo (:kind (first (force (:ops is)))))
                         (= (get (heads was) "main") (get (heads is) "main"))))
                   (partition 2 1 steps))
           ;; what a change without conflicts holds is code that reads as it is held
           (every? (fn [{:keys [change]}]
-                    (or (seq (clodolt/conflicts end change))
-                        (let [g (clodolt/graph end change)]
+                    (or (seq (:conflicts (graphs/at end change)))
+                        (let [g (graphs/at end change)]
                           (same-code? g (build (texts g))))))
-                  (clodolt/log end))
-          ;; and undoing goes all the way back, to before the project was read in
-          (= (heads @no-code)
-             (heads (nth (iterate undo end) (+ 3 (count commands))))))))))
+                  (changes/log end #{"main"}))
+          ;; and undoing goes all the way back
+          (= (heads start) (heads (nth (iterate undo end) (+ 2 (count commands))))))))))

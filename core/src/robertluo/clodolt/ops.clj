@@ -9,6 +9,7 @@
             [robertluo.clodolt.changes :as changes]
             [robertluo.clodolt.db :as db]
             [robertluo.clodolt.store :as store]
+            [robertluo.clodolt.things :as things]
             [robertluo.clodolt.value :as value])
   (:import (java.util Date)))
 
@@ -135,6 +136,11 @@
         (merge (into {} (map (fn [[k v]] [k (edn/read-string v)]))
                      (d/q '[:find ?k ?v :where [?s :setting/name ?k] [?s :setting/value ?v]] @conn))
                (:settings (value/state-of conn)))))
+
+(defn remotes
+  "The remotes of the project at `conn`: {name {:url :project}}."
+  [conn]
+  (or (:remotes (settings conn)) {}))
 
 (defn- setting-tx [conn k v]
   (cond
@@ -272,8 +278,8 @@
   code: `main` is there. It is the same commit in every database, so any
   two have a common ancestor."
   [conn]
-  (d/transact conn (vec store/schema))
-  (let [root {:code store/no-code :snapshot (versioning/commit-id @conn) :parents [] :change (apply str (repeat 32 "z"))
+  (d/transact conn (vec things/schema))
+  (let [root {:code things/no-code :snapshot (versioning/commit-id @conn) :parents [] :change (apply str (repeat 32 "z"))
               :description "" :author "CloDolt" :email "" :date (Date. 0)}
         id (changes/commit-id root)]
     (d/transact conn (vec schema))

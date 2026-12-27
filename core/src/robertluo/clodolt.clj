@@ -20,7 +20,6 @@
             [robertluo.clodolt.db :as db]
             [robertluo.clodolt.directory :as directory]
             [robertluo.clodolt.effects :as effects]
-            [robertluo.clodolt.exchange :as exchange]
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.ops :as ops]
@@ -345,10 +344,10 @@
   `affected`."
   ([db] (history/open-stale-uses db))
   ([db rev]
-   (let [d (dag db)] (history/stale-uses-in db d (history/resolve-rev db d rev))))
+   (history/stale-uses-in db (history/resolve-rev db (dag db) rev)))
   ([db a b]
    (let [d (dag db)]
-     (history/stale-uses db d (history/resolve-rev db d a) (history/resolve-rev db d b) nil))))
+     (history/stale-uses db (history/resolve-rev db d a) (history/resolve-rev db d b)))))
 
 (defn violations
   "What the change at `rev` adds that its decisions (`:decisions`) are against:
@@ -367,7 +366,7 @@
   the decisions in them are against, in no project."
   ([directory] (directory/violations directory))
   ([db rev]
-   (let [d (dag db)] (history/violations-in db d (history/resolve-rev db d rev))))
+   (history/violations-in db (history/resolve-rev db (dag db) rev)))
   ([db base rev]
    (let [d (dag db)]
      (history/violations db (when base [(history/resolve-rev db d base)]) (history/resolve-rev db d rev)))))
@@ -440,7 +439,7 @@
   "The projects elsewhere that project `db` knows: {name {:url :project}}, each to
   be connected to."
   [db]
-  (exchange/remotes db))
+  (ops/remotes (:conn db)))
 
 ;; ---------------------------------------------------------------------------
 ;; Serving

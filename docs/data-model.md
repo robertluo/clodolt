@@ -522,7 +522,7 @@ Datalog, across versions if need be:
      (clodolt/code repo "main") (clodolt/code repo change))
 ```
 
-The attributes of code (`store/schema`), each entity known by its first:
+The attributes of code (`things/schema`), each entity known by its first:
 
 ```
 :ns/id        :ns/name :ns/external?
@@ -545,7 +545,7 @@ The attributes of code (`store/schema`), each entity known by its first:
   inside a body is asked of the graph in Clojure. The edges are derived from
   the body whenever it is written, never written apart from it.
 - **Edges are checked by CloDolt** before a snapshot is written
-  (`store/check!`), and names are unique where they must be. Datahike does
+  (`things/check`), and names are unique where they must be. Datahike does
   neither: it takes a reference to nothing, and retracting an entity silently
   drops the references to it.
 - **Ids** are UUIDs. A snapshot's is a hash of its content (`:crypto-hash?`).
@@ -571,20 +571,20 @@ var 0.2–0.4 s, a load ~0.7 s. With Dolt, 13.4 s, 11.4 s and 1.1 s.
 
 ## Other machines
 
-Clones, fetches and pushes (`robertluo.clodolt.remote`; the serving end is
-`robertluo.clodolt.exchange`) go through the API another CloDolt serves,
+Clones, fetches and pushes (`robertluo.clodolt.remote`; what they bring is
+`robertluo.clodolt.exchange`'s) go through the API another CloDolt serves,
 so a role there decides who may read and who may push.
 
 - **A commit is the same everywhere.** Its id is a hash of what it says: its
   code, parents, change, description, author and date. The code counts by
-  `store/code-id`, a hash of all it states (derived edges left out), not by
+  `things/id-of-sum`, a hash of all it states (derived edges left out), not by
   the snapshot's id, which depends on how the snapshot was made. The first
   commit is the same in every database, so any two share an ancestor.
-- **`code-id` is kept up to date by difference**: each entity weighs a
+- **That sum is kept up to date by difference**: each entity weighs a
   2048-bit hash, and the weights are summed, so an edit costs what it
-  changes. Changing what `store/stated` answers changes every commit's id.
+  changes. Changing what `things/stated` answers changes every commit's id.
 - **A pack** is what a commit's code changes from its first parent
-  (`store/pack`): entities with their order keys and asset bytes, gzipped
+  (`things/pack`): entities with their order keys and asset bytes, gzipped
   EDN. Whoever receives one makes the snapshot itself, checks it like any
   other, and refuses it unless it adds up to the id the commit names.
 - **Remote branches**, `main@origin`, are where a remote's branches were when
@@ -599,7 +599,7 @@ so a role there decides who may read and who may push.
 - **What stays home**: the operation log, settings, and changes on no pushed
   branch. Undoing a push takes back what is noted here, not what the remote
   has; the next fetch notes it again.
-- **Paths are checked** (`store/check!`), since code now comes from
+- **Paths are checked** (`things/check`), since code now comes from
   elsewhere: none leads out of a view's directory, or into `.git`, `.jj` or
   `.clodolt`.
 

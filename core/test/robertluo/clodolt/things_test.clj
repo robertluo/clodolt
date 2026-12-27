@@ -1,0 +1,132 @@
+(ns robertluo.clodolt.things-test
+  "What a database is told of a graph, and another machine; what is told is read
+  back here by a database that is a map."
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [datahike.blob :as blob]
+            [robertluo.clodolt.graphs :as graphs]
+            [robertluo.clodolt.layout :as layout]
+            [robertluo.clodolt.things :as things]
+            [robertluo.clodolt.toy :refer [refused]]))
+
+;; ---------------------------------------------------------------------------
+;; A database: {entity {attribute value-or-set}}, an entity being its identity
+
+(def ^:private many? (set (for [a things/schema :when (= :db.cardinality/many (:db/cardinality a))] (:db/ident a))))
+(def ^:private id? (set (for [a things/schema :when (:db/unique a)] (:db/ident a))))
+
+(defn- transacted
+  "Database `db` after transaction `tx`, as Datahike would have it."
+  [db tx]
+  (let [names (into {} (for [e tx :when (:db/id e)] [(:db/id e) (first (filter (comp id? key) e))]))
+        entity (fn [x] (let [e (or (names x) x)] (vec e)))
+        value (fn [a v] (if (= :db.type/ref (:db/valueType (first (filter #(= a (:db/ident %)) things/schema)))) (entity v) v))
+        add (fn [e a v] (if (many? a) (update e a (fnil conj #{}) (value a v)) (assoc e a (value a v))))]
+    (reduce (fn [db op]
+              (if (map? op)
+                (let [k (if (:db/id op) (entity (:db/id op)) (vec (first (filter (comp id? key) op))))]
+                  (assoc db k (reduce (fn [e [a v]] (if (many? a) (reduce #(add %1 a %2) e v) (add e a v))) (get db k {}) (dissoc op :db/id))))
+                (let [[kind k a v] op]
+                  (case kind
+                    :db/add (update db k add a v)
+                    :db/retract (update db k (fn [e] (if (many? a) (update e a disj (value a v)) (dissoc e a))))
+                    :db/retractEntity (dissoc db k)))))
+            db tx)))
+
+(defn- datoms [db] (for [[k e] db, [a v] e, v (if (many? a) v [v])] {:e k :a a :v v}))
+
+(def ^:private nothing (things/read-back nil []))
+(defn- stored
+  "What a database says that `graphs` were written to, one after the other: the
+  database and that."
+  [& graphs]
+  (reduce (fn [[db said] g]
+            (let [{:keys [tx blobs]} (things/made said g)
+                  db (transacted db tx)
+                  contents (into {} (map (juxt blob/blob-id identity)) (concat blobs (map :content (vals (:assets (:graph said))))))]
+              [db (things/read-back contents (datoms db))]))
+          [{} nothing] graphs))
+(defn- said [& graphs] (peek (apply stored graphs)))
+(defn- id [said] (things/id-of-sum (:sum said)))
+(defn- plain [said] (-> said (update-in [:graph :assets] update-vals #(update % :content vec))))
+
+(def ^:private files
+  {"src/a/b.clj" "(ns a.b (:require [x.y :as z :refer [stuff]] [clojure.string :as str]))\n(defn f [] (z/stuff))\n(defn g [] (f))\n"
+   "src/x/y.clj" "(ns x.y)\n;; Stuff.\n(defn stuff \"See [[stuff]].\" [] {:a #{1 2}})\n"
+   "bin/run" (byte-array (range -128 128))})
+(def ^:private g
+  (let [g (graphs/graph files), side #(:graph (layout/rebuilt graphs/known (update-in (layout/files-of g any? {}) ["src/a/b.clj" :text] str/replace "(f)" %) g {}))]
+    (-> (:graph (layout/merged (constantly graphs/known) g (side "(f 1)") (side "(f 2)") {}))
+        (assoc-in [:assets "bin/run" :executable?] true)
+        (assoc-in [:units (graphs/unit-id g "a.b" "g") :macros] #{(graphs/var-id g "x.y" "stuff")})
+        (assoc :decisions (let [id (random-uuid)]
+                            {id {:id id :name "d" :why "Why." :about #{[:var (graphs/var-id g "a.b" "f")] [:ns (graphs/ns-id g "x.y")]} :enforced? true
+                                 :where '[(uses ?unit ?v) (not [(contains? #{"x" "a"} ?v)])]}})))))
+(defn- unit [nm] (graphs/unit-id g "a.b" nm))
+(defn- renamed [nm] (assoc-in g [:vars (graphs/var-id g "a.b" "f") :name] nm))
+
+(deftest what-is-written-is-what-is-read
+  (is (seq (:conflicts g)) "of everything there may be")
+  (let [there (said g)]
+    (is (= (plain (:loaded (things/made nothing g))) (plain there)) "what is held before is what is read back")
+    (is (= (dissoc (:graph (plain {:graph g})) :units) (dissoc (:graph (plain there)) :units)))
+    (is (= (set (keys (:units g))) (set (keys (:units (:graph there))))))
+    (is (nil? (things/made there (:graph there))) "the same is nothing to write")
+    (is (= (plain nothing) (plain (said g {}))) "and nothing is left of what is gone")))
+
+(deftest only-what-differs-is-written
+  (let [there (said g), tx (fn [g2] (remove :code/key (:tx (things/made there g2))))]
+    (is (= [[:db/add [:var/id (graphs/var-id g "a.b" "f")] :var/name "f2"]] (tx (renamed "f2"))) "a rename is one datom")
+    (testing "one more in a file: the others keep their order keys"
+      (let [new (random-uuid), file (get-in g [:units (unit "f") :file])
+            g2 (-> g (assoc-in [:units new] {:id new :file file :kind :form :items []})
+                   (update-in [:files file :units] #(vec (mapcat (fn [u] (if (= u (unit "f")) [u new] [u])) %))))]
+        (is (= [new] (map :unit/id (tx g2))))
+        (is (= (get-in g2 [:files file :units]) (get-in (said g g2) [:graph :files file :units])))))
+    (testing "a content only when it is another"
+      (is (= [] (:blobs (things/made there (assoc (renamed "f2") :assets (:assets (:graph there)))))))
+      (is (= [[1]] (map vec (:blobs (things/made there (assoc-in g [:assets "x"] {:path "x" :content (byte-array [1])})))))
+          "the one that is there is known by what it holds")
+      (is (= [[:db/retractEntity [:asset/path "bin/run"]]] (tx (update g :assets dissoc "bin/run")))))))
+
+(deftest what-code-adds-up-to
+  (is (= (id (said (renamed "f3"))) (id (said (dissoc g :assets) (renamed "f2") {} (renamed "f3")))) "however it was made")
+  (is (distinct? (id (said g)) (id (said (renamed "f2"))) (id (said (assoc-in g [:assets "bin/run" :executable?] false)))))
+  (is (= things/no-code (id nothing) (id (said g {})))))
+
+(deftest edges-guard-the-graph
+  (let [there (said g), f (graphs/var-id g "a.b" "f"), u (unit "f")
+        made (fn [g2] (things/made there g2))]
+    (refused #"Dangling reference" (made (update g :vars dissoc f)))
+    (refused #"Dangling reference" (made (update g :units dissoc u)))
+    (refused #"Dangling reference" (made (-> g (update :vars dissoc f) (update :units dissoc u) (dissoc :decisions :conflicts)
+                                             (update :files update-vals (fn [x] (update x :units (partial filterv #(not= % u))))))))
+    (refused #"Dangling reference: decision d" (made (update-in g [:decisions (key (first (:decisions g))) :about] conj [:var (random-uuid)])))
+    (refused #"Two vars of a namespace are named" (made (assoc-in g [:vars (graphs/var-id g "a.b" "g") :name] "f")))
+    (is (some? (made {:assets {".github/a..b" {:path ".github/a..b" :content (byte-array 0)}}})))
+    (doseq [path ["../x" "/etc/x" "a/../../x" ".git/hooks/pre-commit" "a/.GIT/config" ".clodolt/x" "a//b" "C:\\x" "a\\..\\b"]]
+      (refused #"Not a path in a project" (made {:assets {path {:path path :content (byte-array 0)}}})))))
+
+(deftest told-to-another-machine
+  (let [here (said g), next (said g (renamed "f2"))
+        pack (things/pack nothing here)
+        there (:loaded (things/unpacked nothing pack (id here)))]
+    (is (= (plain here) (plain there)))
+    (is (= (plain next) (plain (:loaded (things/unpacked there (things/pack here next) (id next))))) "then only what differs")
+    (is (< (alength (things/pack here next)) 200 (alength pack)))
+    (is (= {:sum BigInteger/ZERO :graph (:graph nothing)} (select-keys (:loaded (things/unpacked here (things/pack here nothing) things/no-code)) [:sum :graph])))
+    (testing "and not trusted"
+      (refused #"not what its commit says" (things/unpacked nothing pack things/no-code))
+      (refused #"Not a pack" (things/unpacked nothing (.getBytes "x") (id here)))
+      (let [zipped (fn [x] (let [out (java.io.ByteArrayOutputStream.)] (with-open [w (java.util.zip.GZIPOutputStream. out)] (.write w (.getBytes (pr-str x)))) (.toByteArray out)))
+            u (random-uuid)]
+        (refused #"of format 2" (things/unpacked nothing (zipped {:format 2}) "x"))
+        (doseq [thing [{[:ns/id u] {:id (random-uuid) :name "a"}} {[:ns/id u] {:id u}} {[:db/ident :x] {}} {[:asset/path "x"] {:path "y" :content ""}}
+                       {[:decision/id u] {:id u :name "x" :why "" :about #{[:file "x"]}}}]]
+          (refused #"Not a pack" (things/unpacked nothing (zipped {:format 1 :put thing :drop []}) "x")))))))
+
+(deftest a-unit-by-itself
+  (is (= {:id :u :file :f :kind :def :anchor 1 :items [{:tag :list}] :var :v :ns :n :macros #{:a :b}}
+         (things/unit-in :u {:unit/kind :def :unit/anchor 1 :unit/body "[{:tag :list}]" :unit/file {:file/id :f} :unit/var {:var/id :v} :unit/ns {:ns/id :n}
+                             :unit/macros [{:var/id :a} {:var/id :b}]})))
+  (is (= {:id :u :file :f :kind :head :anchor nil :items []} (things/unit-in :u {:unit/kind :head :unit/body "[]" :unit/file {:file/id :f}}))))

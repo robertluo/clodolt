@@ -1,13 +1,21 @@
 (ns robertluo.clodolt.exchange
-  "Commits between databases, as a server gives and takes them (docs/api.md,
-  Commits). A commit is the same on every machine, its id a hash of what it
-  says; what goes over the wire is that and a pack, what its code changes
-  from its first parent. Whoever receives one checks it against its id.
-  `robertluo.clodolt.remote` is the other end: clone, fetch and push."
-  (:require [robertluo.clodolt.changes :as changes]
-            [robertluo.clodolt.history :as history]
-            [robertluo.clodolt.ops :as ops]
-            [robertluo.clodolt.store :as store]))
+  "Commits between projects, as a server gives and takes them (docs/api.md,
+  Commits), and the effects that bring one what another holds. A commit is the
+  same on every machine, its id a hash of what it says; what goes over the wire
+  is that and a pack, what its code changes from its first parent. Whoever
+  receives one checks it against its id.
+
+  Pure: an end of an exchange is told as {:branches {branch commit} :missing
+  :packed :at}: `(missing branch since)` answers the commits it holds on `branch`
+  that `since` do not reach, parents first; `(packed ids)` commits with their
+  packs; `:at` where it is, {:url :project}, when that is elsewhere.
+  `robertluo.clodolt.remote` makes them."
+  (:require [clojure.set :as set]
+            [robertluo.clodolt.changes :as changes]))
+
+(defn- refuse
+  ([msg] (refuse :invalid-mutation msg))
+  ([type msg] (throw (ex-info msg {:type type}))))
 
 (defn commit-entity
   "Commit `c` (as `ops/commit` answers it) as the API shows it."
@@ -15,22 +23,134 @@
   {:commit/id commit :commit/code code :commit/parents parents :commit/change change
    :commit/description description :commit/author {:author/name author :author/email email} :commit/date date})
 
-(defn packed
-  "`commit-entity` with what another machine needs to make it: `:commit/pack`."
-  [repo {:keys [parents snapshot] :as c}]
-  (cond-> (commit-entity c)
-    (seq parents) (assoc :commit/pack (store/pack (:conn repo) (history/snapshot-of repo (first parents)) snapshot))))
-
 (defn missing
-  "The commits that commit `tip` descends from, itself included, and none of
-  `since` do: parents first. Those of `since` that are not here are ignored."
-  [repo tip since]
-  (let [commit #(ops/commit (:conn repo) %)
-        theirs (changes/ancestors-of commit (filter commit since))
+  "The commits of state `s` that commit `tip` descends from, itself included, and
+  none of `since` do: parents first. Those of `since` that are not here are
+  ignored."
+  [s tip since]
+  (let [commit #(changes/commit s %)
+        theirs (changes/ancestors-of commit since)
         ours (remove theirs (changes/ancestors-of commit [tip]))]
     (mapv commit (changes/topo commit ours))))
 
-(defn remotes
-  "The remotes of `repo`: {name {:url :project}}."
-  [repo]
-  (or (:remotes (ops/settings (:conn repo))) {}))
+(defn own
+  "Those of `heads`, {branch commit}, that are a project's own to show."
+  [heads]
+  (into {} (remove (fn [[b _]] (or (changes/hidden? b) (changes/remote-branch? b)))) heads))
+
+(def ^:private at-once "How many commits one request asks for." 16)
+
+(defn asked
+  "Commits `ids` as patterns asking for them with their packs, so many at once:
+  [[pattern {id symbol}]], the symbol being what its answer is bound to."
+  [ids]
+  (for [part (partition-all at-once ids)
+        :let [vars (into {} (map-indexed (fn [i id] [id (symbol (str "c" i))])) part)]]
+    [{:commits (into {} (for [[id v] vars] [{:commit/id id} (symbol (str "?" v))]))} vars]))
+
+;; ---------------------------------------------------------------------------
+;; What one is to bring the other
+
+(defn- followed
+  "What a fetch does to local branch `b`, at `here`, when the remote's went
+  from `was` to `there`: :same, :moved (to be), :ahead, :diverged, or
+  :untracked when there is none."
+  [immutable commit b here was there]
+  (let [above? (fn [x y] ((changes/ancestors-of commit [y]) x))]
+    (cond (nil? here) :untracked
+          (= here there) :same
+          (above? here there) :moved
+          (above? there here) :ahead
+          ;; rewritten there, and nothing of ours on it
+          (and (= here was) (not (contains? immutable b))) :moved
+          :else :diverged)))
+
+(defn incoming
+  "The effects bringing a project here what the branches of `there`, an end, hold
+  and it does not. It is told as {:project :state :remotes :immutable :admin?},
+  the last whether its remotes may be set."
+  [{:keys [project state remotes immutable admin?]} {:keys [branches missing packed at]} {:keys [remote] :or {remote "origin"}}]
+  (let [known (get remotes remote)
+        _ (when (and known at (not= known at))
+            (refuse :conflict (str remote " is project " (:project known) " at " (:url known) ", not " (:project at) " at " (:url at)
+                                   ": give this one another name, or set the project's remotes")))
+        commit-here #(changes/commit state %)
+        heads (changes/heads state)
+        was (changes/seen state remote)
+        have (distinct (for [[b h] heads :when (not (changes/hidden? b))] h))
+        ;; what is new, parents first: {:ids [id] :by-id {id {:parents}}}
+        {:keys [ids by-id]}
+        (reduce (fn [{:keys [by-id] :as r} [b tip]]
+                  (if (or (by-id tip) (commit-here tip))
+                    r
+                    (let [cs (missing b (concat have (filter by-id (vals branches))))
+                          parents (into {} (map (juxt :commit/id #(select-keys (set/rename-keys % {:commit/parents :parents}) [:parents]))) cs)
+                          ;; the branch may have gone on since `there` was read
+                          of-tip (changes/ancestors-of parents [tip])
+                          new (for [{:commit/keys [id]} cs :when (and (of-tip id) (not (by-id id)) (not (commit-here id)))] id)]
+                      (when-not (parents tip)
+                        (throw (ex-info (str "Branch " b " of " remote " was rewritten meanwhile: read it again") {:type :conflict})))
+                      (-> r (update :ids into new) (update :by-id merge (select-keys parents new))))))
+                {:ids [] :by-id {}} (sort branches))
+        commit #(or (by-id %) (commit-here %))
+        done (vec (for [[b h] (sort branches)] {:branch b :commit h :local (followed immutable commit b (heads b) (was b) h)}))
+        moves (into {} (for [{:keys [branch commit local]} done :when (= :moved local)] [branch {:from (heads branch) :to commit}]))]
+    {:tx-data (-> []
+                  (cond-> (and at (not known) admin?)
+                    (conj [:project {:project/name project} {:project/remotes (assoc remotes remote at)}]))
+                  (into (map (fn [c] [:commits nil c])) (packed ids))
+                  (cond-> (or (seq moves) (not= was branches))
+                    (conj [:operations nil (cond-> {:op/kind :fetch :op/remote remote :op/seen branches}
+                                             (seq moves) (assoc :op/moves moves))])))
+     :report {:commits (count ids) :branches done}}))
+
+(defn outgoing
+  "The effects bringing `there`, an end, what the `:branches` of a project here
+  hold and it does not. The project is told as {:state :conflicts? :packed},
+  functions of a commit."
+  [{:keys [state conflicts? packed]} {at :branches} {:keys [branches] :or {branches ["main"]}}]
+  (let [heads (changes/heads state)
+        commit #(changes/commit state %)
+        moves (into {} (for [b (distinct branches)
+                             :let [_ (changes/check-branch-name b)
+                                   to (or (heads b) (refuse :not-found (str "No branch " b)))
+                                   from (at b)]
+                             :when (not= from to)]
+                         (do (when-not (or (nil? from) (and (commit from) ((changes/ancestors-of commit [to]) from)))
+                               (refuse :conflict (str "Branch " b " there holds what " b " here does not: bring it here first"
+                                                      " (incoming), and merge it")))
+                             [b {:from from :to to}])))
+        cs (distinct (mapcat (fn [[_ {:keys [to]}]] (missing state to (vals at))) (sort moves)))]
+    (when-let [bad (first (filter conflicts? cs))]
+      (refuse :invalid-mutation (str "Change " (changes/short-id (:change bad)) " holds open conflicts: resolve them first")))
+    {:tx-data (if (seq moves)
+                (conj (mapv (fn [c] [:commits nil (packed c)]) cs)
+                      [:operations nil {:op/kind :push :op/moves moves}])
+                [])
+     :report {:commits (count cs)
+              :branches (vec (for [[b m] (sort moves)] (assoc m :branch b)))}}))
+
+;; ---------------------------------------------------------------------------
+;; What another machine takes
+
+(defn taken
+  "`effects` as a project elsewhere takes them: commits, then one more at most,
+  since that is all there is to see of them, and happens or not."
+  [effects]
+  (let [effects (if (map? effects)
+                  (if (:tx-meta effects) (refuse "What an operation elsewhere is called is its server's to say") (:tx-data effects))
+                  effects)]
+    (when-not (and (sequential? effects) (every? #(and (vector? %) (= 3 (count %)) (or (second %) (peek %))) effects))
+      (refuse "Effects are a vector of [collection query value]"))
+    (when (next (drop-while #(= :commits (first %)) effects))
+      (refuse "A project elsewhere takes commits, then one effect at most, in a transaction"))
+    (vec effects)))
+
+(defn taken-by-server
+  "The one effect in `effects`, on `:registry`, as a server elsewhere takes it."
+  [effects]
+  (let [effects (if (map? effects) (:tx-data effects) effects)
+        [[k :as effect] & more] (when (sequential? effects) effects)]
+    (when (or more (not= :registry k) (not= 3 (count effect)))
+      (refuse "A server takes one effect in a transaction, on :registry"))
+    effect))

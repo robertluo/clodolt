@@ -123,9 +123,9 @@
   [repo]
   (lookup (fn [{:commit/keys [id since] :branch/keys [name]}]
             (if id
-              (some->> ((history/commits (:conn repo)) id) (exchange/packed repo))
+              (some->> ((history/commits (:conn repo)) id) (history/packed repo))
               (when-let [tip (when-not (changes/hidden? name) ((ops/heads (:conn repo)) name))]
-                (mapv exchange/commit-entity (exchange/missing repo tip since)))))))
+                (mapv exchange/commit-entity (exchange/missing (ops/state (:conn repo)) tip since)))))))
 
 (defn- commit-change
   "The change id of commit `c`, visible or not."
@@ -497,8 +497,8 @@
                      other (some->> (:change/with q) (change-commit dag))]
                  (when (or other (nil? (:change/with q)))
                    (vec (for [{:keys [in name file side uses]} (if other
-                                                                 (history/stale-uses repo dag c other nil)
-                                                                 (history/stale-uses-in repo dag c))]
+                                                                 (history/stale-uses repo c other)
+                                                                 (history/stale-uses-in repo c))]
                           {:stale/in in :stale/name name :stale/file file :stale/side side
                            :stale/uses (vec (for [{:keys [in name how]} uses]
                                               {:affected/in in :affected/name name :affected/how (vec (sort how))}))})))))))
@@ -517,7 +517,7 @@
                    (vec (for [{:keys [decision name why enforced? found error]}
                               (if (contains? q :diff/base)
                                 (history/violations repo (when base [base]) c)
-                                (history/violations-in repo dag c))]
+                                (history/violations-in repo c))]
                           (cond-> {:violation/decision {:decision/id decision} :violation/name name :violation/why why
                                    :violation/enforced? enforced?
                                    :violation/found (vec (for [{:keys [in name file with]} found]

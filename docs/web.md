@@ -9,9 +9,9 @@ what it does is one write, or edits of a live replica. Where it needed
 something the API did not answer, the API grew (section 6), so other
 clients have it too.
 
-`clodolt serve` serves it at http://127.0.0.1:8080 once built:
-`web-build` compiles it into `resources/public/js` (shadow-cljs through
-the `:cljs` alias of deps.edn; no Node needed); `web-dev` watches it,
+`clodolt serve` serves it at http://127.0.0.1:8080 once built.
+It is a component of its own, `web/`. `web-build` compiles it into
+`web/resources/public/js` (shadow-cljs through the `:cljs` alias of its deps.edn; no Node needed); `web-dev` watches it,
 hot reloaded, at http://localhost:8280, proxying to `clodolt serve` on 8080.
 
 ## 1. Decisions
@@ -37,8 +37,10 @@ hot reloaded, at http://localhost:8280, proxying to `clodolt serve` on 8080.
 ## 2. Shape of the client
 
 ```
-src/robertluo/clodolt/
+core/src/robertluo/clodolt/
   wire.cljc        ; shared with the server: bytes on the wire, the live layout
+web/src/robertluo/clodolt/
+  web.clj          ; the Ring handler serving the client's files
   web/
     core.cljs      ; entry: the state atom, rendering, history, running effects
     route.cljc     ; path <-> route
@@ -52,11 +54,11 @@ src/robertluo/clodolt/
     graph.cljc     ; the change graph's lanes
     views.cljc     ; the panes and pages, Replicant hiccup
     views/code.cljc; code as hiccup
-resources/public/  ; index.html, css, the compiled js (not in git)
+web/resources/public/  ; index.html, css, the compiled js (not in git)
 ```
 
-Everything that decides something is `.cljc` and pure, tested with the JVM
-suite (`web-test`, `web.layout-test`, `web.edit-test`). `core.cljs` only
+Everything that decides something is `.cljc` and pure, tested on the JVM
+with `bb test web` (`web-test`, `web.layout-test`, `web.edit-test`). `core.cljs` only
 renders and runs effects; it is checked in a browser (section 9).
 
 State is one atom: the route, arrived data by key (`[:schema]`,
@@ -135,7 +137,8 @@ without reloading.
 
 ## 6. What the API grew
 
-1. **The web client beside it.** `server/web` serves `public/` from the
+1. **The web client beside it.** `robertluo.clodolt.web/handler`, given to
+   `server/start!` as `:web`, serves `public/` from the
    classpath and `index.html` for every other GET asking for HTML.
 2. **Subscriptions over HTTP**, `/sync` (`robertluo.clodolt.subscriptions`):
    a lasagna-sync server in `:view` mode over the caller's API tree,

@@ -1,0 +1,16 @@
+;; Working beside git: which files of a folder are the project's, as git has
+;; it, and views in clones. On the classpath it is used; core needs no git.
+{:paths ["src" "resources"]
+ :deps {org.clojure/clojure {:mvn/version "1.12.6"}
+        robertluo/clodolt-core {:local/root "../core"}
+        ;; core's lasagna, from its checkout: remote asks for a published one,
+        ;; and only the project at the top can settle that. Until lasagna-sync
+        ;; is released
+        sg.flybot/lasagna-pattern {:local/root "../../lasagna-pattern/pattern"}
+        sg.flybot/lasagna-collection {:local/root "../../lasagna-pattern/collection"}}
+ :aliases
+ {:test {:extra-paths ["test"]
+         :jvm-opts ["-Dclodolt.data=target/test-data"]
+         :extra-deps {io.github.cognitect-labs/test-runner
+                      {:git/tag "v0.5.1" :git/sha "dfb30dd"}}
+         :exec-fn cognitect.test-runner.api/test}}}

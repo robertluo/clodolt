@@ -30,21 +30,22 @@
   };
 
   # https://devenv.sh/scripts/
-  scripts.clodolt.exec = ''exec clojure -M -m robertluo.clodolt.cli "$@"'';
+  # the components together, in whatever directory it is called
+  scripts.clodolt.exec = ''exec java -cp "$(cd "$DEVENV_ROOT" && clojure -Spath)" clojure.main -m robertluo.clodolt.cli "$@"'';
   scripts.repl.exec = ''exec clojure -M:dev:test "$@"'';
-  scripts.web-build.exec = ''exec clojure -M:cljs release app "$@"'';
-  scripts.web-dev.exec = ''exec clojure -M:cljs watch app "$@"'';
-  scripts.lint.exec = ''exec clj-kondo --lint src test "$@"'';
+  scripts.web-build.exec = ''cd "$DEVENV_ROOT" && exec bb web-build "$@"'';
+  scripts.web-dev.exec = ''cd "$DEVENV_ROOT" && exec bb web-dev "$@"'';
+  scripts.lint.exec = ''cd "$DEVENV_ROOT" && exec bb lint'';
 
   enterShell = ''
     echo "CloDolt dev shell: $(clojure --version)"
     echo "  clodolt      import, export, sync, log, new, rebase, undo... (clodolt for all)"
-    echo "  repl         Clojure REPL;  devenv test  run tests;  lint  clj-kondo"
+    echo "  repl         Clojure REPL;  bb test  run tests (bb test core: one component);  lint  clj-kondo"
     echo "  web-build    compile the web client;  web-dev  watch it (http://localhost:8280)"
   '';
 
   # https://devenv.sh/tests/
   enterTest = ''
-    clojure -X:test
+    bb test
   '';
 }

@@ -1,33 +1,23 @@
-{:paths ["src" "resources"]
+;; The workspace: every component together, for the `clodolt` command and a
+;; REPL over all of them. Each component has its own deps.edn, and is
+;; developed and tested in its own directory (`bb test core`).
+{:paths []
  :deps {org.clojure/clojure {:mvn/version "1.12.6"}
-        rewrite-clj/rewrite-clj {:mvn/version "1.3.59"}
-        zprint/zprint {:mvn/version "1.3.0"}
-        clj-kondo/clj-kondo {:mvn/version "2026.12.07"}
-        ;; the database: code as immutable snapshots, queried with Datalog
-        org.replikativ/datahike {:mvn/version "0.8.2073"}
-        ;; transit needs it; a dependency of datahike leaves it out
-        org.msgpack/msgpack-core {:mvn/version "0.9.12"}
-        ;; the API: lasagna-pattern's pull, collections and remote
-        ;; lasagna from the checkout next to this one until lasagna-sync is
-        ;; released (remote's sync transports, and the pattern they need,
-        ;; are newer than the published jars)
-        sg.flybot/lasagna-remote {:local/root "../lasagna-pattern/remote"}
-        sg.flybot/lasagna-sync {:local/root "../lasagna-pattern/sync"}
+        robertluo/clodolt-core {:local/root "core"}
+        robertluo/clodolt-git-interop {:local/root "git-interop"}
+        robertluo/clodolt-web {:local/root "web"}
+        robertluo/clodolt-cli {:local/root "cli"}
+        ;; core's lasagna, from its checkout: remote asks for a published one,
+        ;; and only the project at the top can settle that. Until lasagna-sync
+        ;; is released
         sg.flybot/lasagna-pattern {:local/root "../lasagna-pattern/pattern"}
-        sg.flybot/lasagna-collection {:local/root "../lasagna-pattern/collection"}
-        metosin/malli {:mvn/version "0.20.3"}
-        ;; serving it over HTTP
-        ring/ring-jetty-adapter {:mvn/version "1.15.3"}}
+        sg.flybot/lasagna-collection {:local/root "../lasagna-pattern/collection"}}
  :aliases
  {:dev {:extra-paths ["dev"]}
-  ;; the web client (docs/web.md): `web-build`, or `web-dev` to watch
-  :cljs {:extra-deps {thheller/shadow-cljs {:mvn/version "3.5.14"}
-                      com.cognitect/transit-cljs {:mvn/version "0.8.280"}
-                      no.cjohansen/replicant {:mvn/version "2026.07.1"}}
-         :main-opts ["-m" "shadow.cljs.devtools.cli"]}
-  :test {:extra-paths ["test"]
+  :test {:extra-paths ["core/test" "git-interop/test" "web/test" "cli/test"]
          ;; databases of their own, away from the ones in use
          :jvm-opts ["-Dclodolt.data=target/test-data"]
          :extra-deps {io.github.cognitect-labs/test-runner
                       {:git/tag "v0.5.1" :git/sha "dfb30dd"}}
-         :exec-fn cognitect.test-runner.api/test}}}
+         :exec-fn cognitect.test-runner.api/test
+         :exec-args {:dirs ["core/test" "git-interop/test" "web/test" "cli/test"]}}}}

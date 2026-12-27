@@ -206,9 +206,11 @@ change; `export!` writes the file view of a change into an empty or new
 directory (the API, `robertluo.clodolt`; files and views in
 `robertluo.clodolt.project`).
 
-- **What a project is**: the files git tracks or would track (`git ls-files`,
-  `.gitignore` respected); without git, every file outside hidden directories.
-  Paths are stored relative to the root.
+- **What a project is**: every file outside hidden directories, unless
+  something else keeps the folder and tells its files
+  (`robertluo.clodolt.folder`): with the git-interop component on the
+  classpath, those git tracks or would track (`git ls-files`, `.gitignore`
+  respected). Paths are stored relative to the root.
 - **Which go into the graph**: every Clojure file (`.clj .cljc .cljs .edn`),
   where ever it is: in the source paths or not (`.clj-kondo/` hooks and
   configs, scripts). A fact has one record, and a Clojure file's is its code:
@@ -216,14 +218,14 @@ directory (the API, `robertluo.clodolt`; files and views in
   file is one namespace. A Clojure file that cannot be read stops the import
   (or a view's sync), naming the file and where: it is never stored as an
   asset instead, which would drop its code silently.
-- **Source paths** (deps.edn's `:paths` and its aliases' `:extra-paths`, or
-  `src` without a deps.edn) say which namespaces are the project's own when
-  analyzing the classpath; they no longer decide what goes into the graph.
+- **The project's own code** is every directory on its classpath under its
+  root, a monorepo's components among them; the rest of the classpath is
+  analyzed as dependencies. This does not decide what goes into the graph.
 - **Every other file is an asset**, stored whole (`assets`: path, bytes,
   executable bit) and exported byte for byte, so an export is the whole
   project. Assets have no structure and no edges.
 - **Dependencies are analyzed, not stored.** Which library vars are macros
-  comes from the project's classpath (`clojure -Spath` with those aliases),
+  comes from the project's classpath (`clojure -Spath` with the aliases that only add to it),
   analyzed by clj-kondo at import. Without it every library call would be an
   unknown macro and its arguments would stay literal.
 - **A branch** is addressed as `database/branch` on the connection.

@@ -20,7 +20,7 @@ target
 .remember
 
 # the compiled web client
-resources/public/js
+web/resources/public/js
 .shadow-cljs
 
 # written by Claude Code when it loads the mod

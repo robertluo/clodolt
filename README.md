@@ -48,6 +48,26 @@ push; sync after a `git pull`. `/clodolt` lists the rest; `/clodolt stop`
 stops the server. It needs this checkout's devenv (`devenv`, `nix`) on
 the PATH.
 
+## Components
+
+A monorepo: each component has its own directory, `deps.edn`, sources and tests, and is developed there.
+
+| Directory | What it is | Needs |
+|---|---|---|
+| `core/` | the graph, the database, history, clone/fetch/push, the API and serving it | |
+| `git-interop/` | working beside git: a clone's files as git has them, views in clones. Core uses it when it is on the classpath, and needs no git | core |
+| `web/` | the web client (docs/web.md) and the handler serving it | core |
+| `cli/` | the `clodolt` command: the others put together | all |
+
+`claude-mod/` is the Claude Code mod (docs/ai.md). The `deps.edn` at the root puts every component on one
+classpath, for the command and a REPL over all of them.
+
+```sh
+bb test             # every component's tests, or one's: bb test core
+bb lint; bb list
+cd core && clojure -X:test :nses '[robertluo.clodolt.store-test]'
+```
+
 ## Development
 
 The dev environment is managed by [devenv](https://devenv.sh) (`devenv.nix`). It provides JDK 21, the Clojure CLI, clojure-lsp, clj-kondo and babashka.
@@ -62,11 +82,11 @@ clodolt op log      # every operation; clodolt undo, clodolt op restore OP
 clodolt clone URL P # get project P another CloDolt serves, into a new database
 clodolt fetch       # what is new there: main moves along, or merge main@origin; clodolt push sends main
 clodolt serve       # the API over HTTP, and the web client, on 127.0.0.1:8080
-web-build           # compile the web client (docs/web.md) into resources/public/js
+web-build           # compile the web client (docs/web.md) into web/resources/public/js
 web-dev             # watch it, hot reloaded, at http://localhost:8280 (with `clodolt serve` running)
 repl                # Clojure REPL with :dev and :test aliases
-devenv test         # run the test suite (`clojure -X:test`)
-lint                # clj-kondo over src and test
+devenv test         # run every test (`bb test`)
+lint                # clj-kondo over every component
 ```
 
 As a library, CloDolt is an API in the lasagna-pattern style (docs/api.md). One server serves
@@ -104,6 +124,9 @@ Projects on other machines, by the API they serve (docs/data-model.md, Other mac
 (clodolt/merge! repo "main" "main@origin")                    ; when both sides went on
 (clodolt/push! repo (assoc opts :branches ["main"]))
 ```
+
+A library user depends on `core/`, and on `git-interop/` where project folders are Git clones: without it a
+folder's files are all that are not hidden, what `.gitignore` names too.
 
 The lasagna libraries come from a `lasagna-pattern` checkout next to this one (`../lasagna-pattern`)
 until lasagna-sync is released.

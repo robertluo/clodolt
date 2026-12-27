@@ -1,0 +1,21 @@
+;; The web client (docs/web.md) and the handler serving it.
+{:paths ["src" "resources"]
+ :deps {org.clojure/clojure {:mvn/version "1.12.6"}
+        robertluo/clodolt-core {:local/root "../core"}
+        ring/ring-core {:mvn/version "1.15.3"}
+        ;; core's lasagna, from its checkout: remote asks for a published one,
+        ;; and only the project at the top can settle that. Until lasagna-sync
+        ;; is released
+        sg.flybot/lasagna-pattern {:local/root "../../lasagna-pattern/pattern"}
+        sg.flybot/lasagna-collection {:local/root "../../lasagna-pattern/collection"}}
+ :aliases
+ {;; `bb web-build`, or `bb web-dev` to watch
+  :cljs {:extra-deps {thheller/shadow-cljs {:mvn/version "3.5.14"}
+                      com.cognitect/transit-cljs {:mvn/version "0.8.280"}
+                      no.cjohansen/replicant {:mvn/version "2026.07.1"}}
+         :main-opts ["-m" "shadow.cljs.devtools.cli"]}
+  :test {:extra-paths ["test"]
+         :jvm-opts ["-Dclodolt.data=target/test-data"]
+         :extra-deps {io.github.cognitect-labs/test-runner
+                      {:git/tag "v0.5.1" :git/sha "dfb30dd"}}
+         :exec-fn cognitect.test-runner.api/test}}}

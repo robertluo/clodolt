@@ -5,8 +5,8 @@
             [robertluo.clodolt.view :as view]))
 
 (comment
-  (def g (graph/build [{:path "src/robertluo/clodolt/unit.clj"
-                        :text (slurp "src/robertluo/clodolt/unit.clj")}]))
+  (def g (graph/build [{:path "core/src/robertluo/clodolt/unit.clj"
+                        :text (slurp "core/src/robertluo/clodolt/unit.clj")}]))
   (println (view/render g (key (first (:files g)))))
   ;; the code of a change is a database value
   (def repo (clodolt/repo))

@@ -450,7 +450,8 @@ caller's schema at `GET /api/_schema`). It takes `:identity-of`, request ->
 identity (or nil): authentication is the application's. Refusals carry their
 status: `:forbidden` and a pattern outside the schema 403, `:not-found` and
 a write on a collection taking none 404, `:invalid-mutation` 422.
-`server/start!` serves it with Jetty on 127.0.0.1, and `clodolt serve
+`server/start!` serves it with Jetty on 127.0.0.1 (and, as `:web`, a Ring
+handler for every path that is not the API's), and `clodolt serve
 [--port p] [--user u] [--email e]` takes every request as from one user, for a server
 only you reach. The served schema refers to `api.schema`'s registry
 (`[:ref ::change]`), which a client needs to resolve it.

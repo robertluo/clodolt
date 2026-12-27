@@ -218,7 +218,8 @@ a `git pull` synced in.
 - **A linked folder** (`clodolt link`, `working-copy/link!`) is a view of a
   change made of a directory the project lives in: refused unless its
   files say what the change says; `.clodolt/` (its records) kept out of
-  Git through `.git/info/exclude` when there is a Git repository. What is
+  Git through `.git/info/exclude` when there is a Git repository (the
+  git-interop component). What is
   written into it keeps its own layout (`project/refresh-linked-view!`): a
   file whose code says what the change says is left as it is; another is
   printed as CloDolt prints it, but for the top-level forms it held

@@ -249,7 +249,7 @@ Tried headless:
 
 ## 6. Running a change's tests
 
-Built (`robertluo.clodolt.test-run`). `:test-runs {:change/id c}` is a
+Built (`robertluo.clodolt.runtime.test-run`, of the `runtime` component). `:test-runs {:change/id c}` is a
 derived lookup: the run of the change's tests kept for its commit (and
 `:test/namespaces`), or nil. With `:test/run? true` (a member or admin:
 it runs the project's code on the server's machine) one is started when
@@ -284,7 +284,7 @@ and line those of the printed file.
 2. **A project's directory**: `:project/directory` (where it was imported
    from), so a run can resolve its deps.edn. Done for test runs; an export
    elsewhere could rewrite relative `:local/root` deps against it the same
-   way (`test-run/rewrite-deps`), which the file workflow does not yet.
+   way (`runtime.directory/rewrite-deps`), which the file workflow does not yet.
 3. **Test runs** (section 6). Done.
 4. **Faster answers** for agents' many small reads: a change's graph kept
    warm between requests, beyond today's few.
@@ -359,8 +359,10 @@ and an expression.
   fast, and is to answer as a new one would, `defonce` included. Where that is not
   known to hold, a new one is started: right, and only slow.
 
-Built (`robertluo.clodolt.runtime`; `loader`, what runs in the process; `redo`,
-what a kept one evaluates again):
+Built, a component of its own (`runtime/`): `robertluo.clodolt.runtime`, and under it
+`process`; `loader`, what runs in one; `redo`, what a kept one evaluates again. Core
+knows nothing of it: a server is given its collections (api.md, section 7).
+
 
 - `require` asks `load` for a namespace, and `load` is what the loader replaces,
   with the graph: namespaces load when and in the order Clojure would load
@@ -385,7 +387,7 @@ what a kept one evaluates again):
   method is gone, a `set!` or the order of definitions is another, a var is used
   before its definition, what is compiled into callers changed (`^:const`,
   `^:dynamic`, private, type hints), or a file that is no namespace did. Of the
-  1,902 units of CloDolt, editing one, its kind and place kept, asks for that in 12.
+  1,932 units of CloDolt, editing one, its kind and place kept, asks for that in 12.
 - What does not load is evaluated again next time, the rest stays.
 - After an evaluation the vars of the project, and the atoms they hold, get back
   what they held. A process where a thread or future still runs is not used again,
@@ -401,6 +403,6 @@ On CloDolt itself: 23 s for the first call at the gateway, 0.2 s for the next,
 edited or not. Tested by random edits of a small project made of the hard cases,
 each compared with a new process.
 
-**For agents**: `:evals` in the API, for members and admins, four at a time, and
+**For agents**: `:evals` where the server offers it, for members and admins, four at a time, and
 the mod's one `eval` tool, in its agent's change by default. Without code it says
 whether the change loads.

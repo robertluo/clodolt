@@ -155,23 +155,24 @@
 ;; ---------------------------------------------------------------------------
 ;; Views
 
+(defn files-of
+  "The files graph `g` says there are, of those whose path is `wanted?`: {path
+  {:text} or {:content :executable?}}, code laid out with zprint `options`."
+  [g wanted? options]
+  (into {}
+        (concat
+         (for [[id {:keys [path]}] (:files g) :when (wanted? path)] [path {:text (view/render g id options)}])
+         (when-let [text (when (wanted? decisions/path) (decisions/text g view/conflict-tag))]
+           [[decisions/path {:text text}]])
+         (for [[path a] (:assets g) :when (wanted? path)] [path (select-keys a [:content :executable?])]))))
+
+(declare write-file!)
+
 (defn write-view!
   "Writes the files of graph `g`, and its assets, under `dir`, laid out with
   zprint `options`. Answers the paths written."
   [dir g options]
-  (let [write (fn [path f]
-                (let [file (io/file dir path)]
-                  (io/make-parents file)
-                  (f file)
-                  path))]
-    (vec (sort (concat
-                (for [[id {:keys [path]}] (:files g)]
-                  (write path #(spit % (view/render g id options))))
-                (when-let [text (decisions/text g view/conflict-tag)]
-                  [(write decisions/path #(spit % text))])
-                (for [{:keys [path content executable?]} (vals (:assets g))]
-                  (write path #(do (io/copy ^bytes content ^File %)
-                                   (when executable? (.setExecutable ^File % true))))))))))
+  (vec (sort (for [[path file] (files-of g any? options)] (write-file! dir path file)))))
 
 ;; ---------------------------------------------------------------------------
 ;; Reading a view back

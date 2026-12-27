@@ -115,14 +115,45 @@
   (let [hook (graph-hook g (get-in g [:files (:file unit) :ns]))]
     (str/join "\n" (map #(syntax/node->str % hook) (:items unit)))))
 
-(defn unit-layout
-  "How unit `unit` of graph `g` is laid out as in its file, a function of no
-  arguments, and what that depends on: [text layout]."
+(def ^:private layouts
+  "How texts of units are laid out, those of the last few graphs: laying out is
+  what takes long."
+  (atom {}))
+
+(defn- laid-out
+  "Unit `unit` of graph `g` as in its file."
   [g unit]
   (let [hook (graph-hook g (get-in g [:files (:file unit) :ns]))
         text (unit->str hook unit)]
-    [text #(try (render-units [unit] hook default-options)
-                (catch Exception _ (unit-text g unit)))]))
+    (or (@layouts text)
+        (let [t (try (render-units [unit] hook default-options)
+                     (catch Exception _ text))]
+          (swap! layouts #(assoc (if (> (count %) 20000) {} %) text t))
+          t))))
+
+(defn- unit-name [g {:keys [var ns file]}]
+  (let [v (var-of g var)]
+    (cond v (str (ns-name-of g (:ns v)) "/" (:name v))
+          ns (ns-name-of g ns)
+          :else (str (ns-name-of g (get-in g [:files file :ns])) " (top level)"))))
+
+(defn sources
+  "The namespaces of graph `g` in the files whose path is `wanted?`, unit by
+  unit in order: [{:path :ns :units [{:id :name :kind :text}]}], with
+  :conflict? true in place of the text of one in conflict."
+  [g wanted?]
+  (let [conflicted (into #{} (keep :unit) (vals (:conflicts g)))]
+    (->> (vals (:files g))
+         (filter #(and (:ns %) (wanted? (:path %))))
+         (sort-by :path)
+         (pmap (fn [{:keys [path ns units]}]
+                 {:path path :ns (ns-name-of g ns)
+                  :units (mapv (fn [id]
+                                 (let [u (get-in g [:units id])]
+                                   (merge {:id id :name (unit-name g u) :kind (:kind u)}
+                                          (if (conflicted id) {:conflict? true} {:text (laid-out g u)}))))
+                               units)}))
+         vec)))
 
 ;; ---------------------------------------------------------------------------
 ;; Conflicts, written with markers in comments so that the file still parses

@@ -56,6 +56,7 @@ A monorepo: each component has its own directory, `deps.edn`, sources and tests,
 |---|---|---|
 | `core/` | the graph, the database, history, clone/fetch/push and the API, its Ring handler included | |
 | `git-interop/` | working beside git: a clone's files as git has them, views in clones. Core uses it when it is on the classpath, and needs no git | core |
+| `runtime/` | running a project's code: `eval` in a change, and its tests. A server offers them when it is given `robertluo.clodolt.runtime/collections`; `clodolt serve` is | core |
 | `server/` | the API over HTTP with Jetty, subscriptions to it and live editing | core |
 | `web/` | the web client (docs/web.md) and the handler serving it | core |
 | `cli/` | the `clodolt` command: the others put together | all |
@@ -126,6 +127,8 @@ which role in each. A caller's tree, and its schema, hold the projects it has a 
 (clodolt/pull server '{:projects {:clodolt {:changes ?cs}}})
 (def conn (clodolt/connect {:project "clodolt" :user ann}))   ; one of them, as her role allows
 (clodolt/transact conn [[:grants nil {:grant/user "max" :grant/role :member}]])
+;; what runs their code is given to it, or it runs none (runtime/); `clodolt serve` is
+(clodolt/connect {:registry nil :user ann :collections robertluo.clodolt.runtime/collections})
 
 ;; over HTTP: a Ring handler, who asks from your authentication
 (clodolt/handler server {:identity-of (fn [request] (:identity (:session request)))})

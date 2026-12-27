@@ -1,11 +1,11 @@
-(ns robertluo.clodolt.runtime
+(ns robertluo.clodolt.runtime.process
   "The code of a graph, running (docs/ai.md, section 10). It is loaded into a
   JVM of its own from the graph: no source file is written. Evaluating is a
   function of the graph and the code evaluated; what is defined is defined in
   the graph and nowhere else.
 
   A process is kept, to be brought to the next graph by evaluating what differs
-  (`robertluo.clodolt.redo`). That is only to be fast: it answers as a new one
+  (`robertluo.clodolt.runtime.redo`). That is only to be fast: it answers as a new one
   would, or gives way to one.
 
   What is no namespace is written to a directory, for `io/resource` and the
@@ -16,12 +16,12 @@
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
-            [datahike.blob :as blob]
-            [robertluo.clodolt.project :as project]
-            [robertluo.clodolt.redo :as redo]
-            [robertluo.clodolt.test-run :as test-run]
-            [robertluo.clodolt.view :as view])
+            [robertluo.clodolt :as clodolt]
+            [robertluo.clodolt.runtime.directory :as directory]
+            [robertluo.clodolt.runtime.redo :as redo])
   (:import (java.io File InputStreamReader OutputStreamWriter PushbackReader)
+           (java.security MessageDigest)
+           (java.util Base64)
            (java.util.concurrent Executors ScheduledExecutorService Semaphore ThreadFactory TimeUnit)))
 
 (def default-timeout-ms 120000)
@@ -33,61 +33,37 @@
 ;; ---------------------------------------------------------------------------
 ;; The code
 
-(defn- unit-name [g {:keys [var ns file]}]
-  (let [ns-name #(get-in g [:namespaces % :name])
-        v (get-in g [:vars var])]
-    (cond v (str (ns-name (:ns v)) "/" (:name v))
-          ns (ns-name ns)
-          :else (str (ns-name (get-in g [:files file :ns])) " (top level)"))))
-
-(def ^:private layouts "How texts of units are laid out, those of the last few graphs: laying out is what takes long."
-  (atom {}))
-
-(defn- laid-out [g unit]
-  (let [[text layout] (view/unit-layout g unit)]
-    (or (@layouts text)
-        (let [t (layout)]
-          (swap! layouts #(assoc (if (> (count %) 20000) {} %) text t))
-          t))))
-
-(defn- unit-code [g conflicted uid]
-  (let [u (get-in g [:units uid])
-        nm (unit-name g u)]
-    (cond-> {:id uid :name nm :kind (:kind u)}
-      (conflicted uid) (assoc :refused "It is in conflict: resolve that first")
-      (not (conflicted uid)) (assoc :text (laid-out g u)))))
-
-(defn code
-  "The namespaces of graph `g` found under `roots` (directories, as paths in
-  the project), as `load` asks for them: {\"/a/util\" {:ns :file :units}}. Of
-  a .clj and a .cljc file for one, the .clj, as Clojure does."
-  [g roots]
-  (let [conflicted (into #{} (keep :unit) (vals (:conflicts g)))
-        roots (sort-by (comp - count) roots)]
-    (->> (for [{:keys [path ns units]} (sort-by :path #(compare %2 %1) (vals (:files g)))
-               :when (and ns (re-find #"\.cljc?$" path))
-               :let [root (some #(when (str/starts-with? path (str % "/")) %) roots)]
-               :when root]
-           [(subs path (inc (count root))) ns units])
-         (pmap (fn [[file ns units]]
-                 [(str "/" (str/replace file #"\.cljc?$" ""))
-                  {:ns (get-in g [:namespaces ns :name]) :file file
-                   :units (mapv (partial unit-code g conflicted) units)}]))
-         (into {}))))
+(defn- code
+  "The namespaces of the change at `rev` of `db` found under `roots`
+  (directories, as paths in the project), as `load` asks for them: {\"/a/util\"
+  {:ns :file :units}}. Of a .clj and a .cljc file for one, the .clj, as Clojure
+  does."
+  [db rev roots]
+  (let [roots (sort-by (comp - count) roots)
+        root-of (fn [path] (some #(when (str/starts-with? path (str % "/")) %) roots))]
+    (into {}
+          (for [{:keys [path ns units]} (rseq (clodolt/sources db rev #(and (re-find #"\.cljc?$" %) (root-of %))))
+                :let [file (subs path (inc (count (root-of path))))]]
+            [(str "/" (str/replace file #"\.cljc?$" ""))
+             {:ns ns :file file
+              :units (mapv #(if (:conflict? %) (assoc % :refused "It is in conflict: resolve that first") %) units)}]))))
 
 ;; ---------------------------------------------------------------------------
 ;; The directory and the classpath
 
-(defn- without-namespaces [g]
-  (update g :files #(into {} (remove (comp :ns val)) %)))
+(defn- digest [^bytes content]
+  (.encodeToString (Base64/getEncoder) (.digest (MessageDigest/getInstance "SHA-256") content)))
 
 (defn- base
   "What of graph `g` is no namespace, as a value: a process is of one."
   [g]
-  [(into {} (for [{:keys [path units]} (vals (:files (without-namespaces g)))]
-              [path (mapv #(view/unit-text g (get-in g [:units %])) units)]))
-   (into {} (for [[path {:keys [content executable?]}] (:assets g)]
-              [path [(boolean executable?) (blob/blob-id content)]]))])
+  (let [names (fn [u] (for [i (:items u), n (tree-seq :children :children i)
+                            :let [{:keys [ns name]} (get-in g [:vars (:target-var n)])] :when name]
+                        [(get-in g [:namespaces ns :name]) name]))]
+    [(into {} (for [{:keys [path units ns]} (vals (:files g)) :when (not ns)]
+                [path (mapv (fn [id] (let [u (get-in g [:units id])] [(:items u) (names u)])) units)]))
+     (into {} (for [[path {:keys [content executable?]}] (:assets g)]
+                [path [(boolean executable?) (digest content)]]))]))
 
 (def ^:private classpaths "The last few, by what they were made of." (atom {}))
 
@@ -99,7 +75,7 @@
         places (sort-by (comp - count) (distinct [(str dir) (.getCanonicalPath dir)]))
         here #(str/replace % "<dir>" (first places))]
     (or (when-not fresh (some->> (@classpaths key) (mapv here)))
-        (when-let [cp (project/classpath dir)]
+        (when-let [cp (clodolt/classpath dir)]
           (swap! classpaths #(assoc (if (> (count %) 16) {} %) key
                                     (mapv (fn [e] (reduce (fn [e p] (str/replace e p "<dir>")) e places)) cp)))
           cp)
@@ -123,19 +99,20 @@
 (defn- write-loader! [^File dir]
   (let [f (io/file dir "clodolt_loader/main.clj")]
     (io/make-parents f)
-    (spit f (str/replace-first (slurp (io/resource "robertluo/clodolt/loader.clj")) "robertluo.clodolt.loader" loader-ns))))
+    (spit f (str/replace-first (slurp (io/resource "robertluo/clodolt/runtime/loader.clj")) "robertluo.clodolt.runtime.loader" loader-ns))))
 
 (defn- stop! [{:keys [^Process process dir work]}]
   (.destroyForcibly process)
   (.waitFor process 5 TimeUnit/SECONDS)
-  (run! test-run/delete-tree! [dir work]))
+  (run! directory/delete! [dir work]))
 
 (defn- start!
-  "A new process for graph `g`, nothing loaded: `:key` says what it is for,
+  "A new process for the change at `rev` of `db`, nothing loaded: `:key` says what it is for,
   `:held` what it has loaded (see `redo/plan`), `:sent` the code it was told."
-  [g {:keys [home base key fresh]}]
-  (let [dir (test-run/write-run-dir! (without-namespaces g) home)
-        work (test-run/temp-dir "clodolt-loader-")]
+  [db rev {:keys [home base key fresh]}]
+  (let [others (into #{} (mapcat keys) base)
+        dir (directory/write! (clodolt/files db rev others) home)
+        work (directory/temp "clodolt-loader-")]
     (try
       (let [cp (classpath dir home base fresh)
             log (io/file work "log")
@@ -152,7 +129,7 @@
          :to (OutputStreamWriter. (.getOutputStream process) "UTF-8")
          :from (PushbackReader. (InputStreamReader. (.getInputStream process) "UTF-8"))})
       (catch Throwable t
-        (run! test-run/delete-tree! [dir work])
+        (run! directory/delete! [dir work])
         (throw t)))))
 
 (defn- ask!
@@ -250,17 +227,11 @@
                    (when-not (or (:busy a) (spoiled? now held a))
                      (assoc p :held held :sent sources :ns ns))]))))))
 
-(defn key-of
-  "The key (see `evaluate`) of revision `rev` of the project at `conn`."
-  [conn rev]
-  [(get-in @conn [:config :store]) (str rev)])
-
 (defn evaluate
-  "Loads the code of graph `g` and evaluates `code` in namespace `ns`. Without
-  `code` it is loaded only: `ns`, or all there is. `home` is the project's
-  directory, where a relative :local/root its deps.edn names may be; `key`,
-  [project revision], says what `g` is a state of: the process that ran the last one is taken, if it is
-  kept, and brought to `g`. With `fresh` it is a new one, and not kept. Answers
+  "Loads the code of the change at `rev` of project value `db` and evaluates
+  `code` in namespace `ns`. Without `code` it is loaded only: `ns`, or all there
+  is. The process that ran the revision last is taken, if it is kept, and
+  brought to what it is now. With `fresh` it is a new one, and not kept. Answers
   {:value :out :loaded :again}, :value printed, `:loaded` the namespaces loaded
   now, `:again` the definitions evaluated again; in place of :value
 
@@ -271,18 +242,21 @@
               definitions it was thrown through
 
   and with `:restarted`, why the process kept could not be used."
-  [g home key {:keys [ns code timeout-ms fresh] :or {timeout-ms default-timeout-ms}}]
-  (when (and code (not ns)) (throw (ex-info "Code is evaluated in a namespace: give :ns" {:type :invalid-mutation})))
-  (let [spec {:home home :base (base g) :key key :ns ns :fresh fresh}
+  [db rev {:keys [ns timeout-ms fresh] text :code :or {timeout-ms default-timeout-ms}}]
+  (when (and text (not ns)) (throw (ex-info "Code is evaluated in a namespace: give :ns" {:type :invalid-mutation})))
+  (let [g (clodolt/graph db rev)
+        key [(:db db) (str rev)]
+        ;; where a relative :local/root of its deps.edn may be
+        spec {:home (:directory (clodolt/settings db)) :base (base g) :key key :ns ns :fresh fresh}
         attempt (fn [p]
                   (let [used (volatile! nil)]
                     (try
-                      (let [sources (robertluo.clodolt.runtime/code g (:roots p))
+                      (let [sources (code db rev (:roots p))
                             all (sort (map :ns (vals sources)))]
                         (when (and ns (not (some #{ns} all)))
                           (throw (ex-info (str "No namespace " ns " on the project's classpath") {:type :not-found})))
                         (let [[a p] (run-in! p sources (redo/facts g sources)
-                                             {:nses (if ns [ns] all) :ns ns :text code :timeout-ms timeout-ms})]
+                                             {:nses (if ns [ns] all) :ns ns :text text :timeout-ms timeout-ms})]
                           (vreset! used p)
                           a))
                       ;; one that was found not to do is `used` as it was
@@ -293,6 +267,6 @@
             a (when p (attempt p))]
         (if (and a (not (:restart a)))
           a
-          (cond-> (attempt (start! g spec))
+          (cond-> (attempt (start! db rev spec))
             (and (:restart a) (= key (:was p))) (assoc :restarted (:restart a)))))
       (finally (.release ^Semaphore at-once)))))

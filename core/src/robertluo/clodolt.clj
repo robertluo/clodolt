@@ -12,7 +12,6 @@
 
   Nothing here is done but by `transact`. A revision (`rev`) is a branch, a
   change id or a commit id, or a prefix of one. See docs/data-model.md."
-  (:refer-clojure :exclude [eval])
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [robertluo.clodolt.affected :as affected]
@@ -24,9 +23,9 @@
             [robertluo.clodolt.exchange :as exchange]
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.ops :as ops]
+            [robertluo.clodolt.project :as project]
             [robertluo.clodolt.registry :as registry]
             [robertluo.clodolt.remote :as remote]
-            [robertluo.clodolt.runtime :as runtime]
             [robertluo.clodolt.store :as store]
             [robertluo.clodolt.view :as view]))
 
@@ -42,10 +41,11 @@
   [x]
   (cond (:reg x) (:reg x) x (registry/open {:db x}) :else (registry/open)))
 
-(defn- connect-server [reg user founder?]
+(defn- connect-server [reg user founder? collections]
   (when (and founder? (empty? (registry/server-admins reg)))
     (registry/add-server-admin! reg (:user/name user)))
-  {:server {:registry (:db reg)} :reg reg :pull #(api/pull reg user %)})
+  (let [reg (assoc reg :collections collections)]
+    {:server {:registry (:db reg)} :reg reg :pull #(api/pull reg user %)}))
 
 (defn- connect-project [reg project user]
   (let [known (registry/repo reg project)
@@ -81,15 +81,20 @@
   A directory, `{:directory path}`, which need not exist yet. Or a server, what
   holds projects: `{:registry name}` here (nil is the configured one), or
   `{:url url}` elsewhere. With `:founder? true`, `:user` becomes the server's
-  admin when it has none."
+  admin when it has none. `:collections` are what the projects of a server here
+  hold besides what is told in docs/api.md, wherever it is served:
+
+    {:evals {:schema [:map-of query answer]   ; Malli forms
+             :read (fn [db query] answer)     ; the project's value, for the asker's role
+             :follows-code? false}}           ; told by `watch` when a change's code is another"
   ([] (connect {}))
-  ([{:keys [project database user url immutable founder?] dir :directory :or {immutable #{"main"}} :as to}]
+  ([{:keys [project database user url immutable founder? collections] dir :directory :or {immutable #{"main"}} :as to}]
    (let [who (or user (me))]
      (cond
        (or url (:pull to)) (remote/connection-to to)
        dir {:directory (.getCanonicalPath (io/file dir))}
        project (connect-project (registry-of (:registry to)) project who)
-       (contains? to :registry) (connect-server (registry-of (:registry to)) who founder?)
+       (contains? to :registry) (connect-server (registry-of (:registry to)) who founder? collections)
        :else (connect-database database user immutable)))))
 
 (defn- directory? [x] (contains? x :directory))
@@ -265,6 +270,31 @@
   [repo rev]
   (history/graph-at repo (history/resolve-rev repo (dag repo) rev)))
 
+(defn sources
+  "The text of the change at `rev`, definition by definition as each is laid
+  out in its file: [{:path :ns :units [{:id :name :kind :text}]}], the units
+  of a file in order, one in conflict with `:conflict? true` and no text. Only
+  of the files whose path is `wanted?`."
+  ([db rev] (sources db rev any?))
+  ([db rev wanted?]
+   (here! db "Code of a project elsewhere is not read")
+   (view/sources (graph db rev) wanted?)))
+
+(defn files
+  "The files the change at `rev` says there are, of those whose path is `wanted?`:
+  {path {:text} or {:content :executable?}}, for whatever keeps them elsewhere
+  than in a directory that is a view (`view`)."
+  ([db rev] (files db rev any?))
+  ([db rev wanted?]
+   (here! db "The files of a project elsewhere are not read")
+   (project/files-of (graph db rev) wanted? view/default-options)))
+
+(defn classpath
+  "The classpath of the project in directory `path`, as `clojure -Spath` has it
+  with the aliases that add to it; nil when it has no deps.edn."
+  [path]
+  (project/classpath path))
+
 (defn affected
   "What the change at `rev` has different from its first parent, or from the
   change at `base`, and what in it depends on that:
@@ -390,42 +420,19 @@
         file (or (some #(when (and target (= target (:ns %))) (:path %)) (vals (:files g))) (none (str "namespace " to)))]
     [[:definitions {:change/id (:change/id c) :change/commit (:change/commit c) :definition/id unit} {:definition/file file}]]))
 
-(defn eval
-  "Runs the code of the change at `rev`: evaluates `:code`, text, in namespace
-  `:ns` of it, in a process that loads what that takes from the graph.
-
-    (eval db change {:ns \"a.util\" :code \"(helper 3)\"})
-    => {:value \"4\" :out \"\" :loaded [\"a.util\"] :again [] :commit id}
-
-  Nothing is defined by it: code that would is `:refused`, for what is
-  defined is defined in the graph. In place of `:value` it may also answer
-  `:failed`, the definitions that do not load, or `:thrown`, what was thrown
-  and the definitions it came through. Without `:code` it only loads: `:ns`,
-  or without that all namespaces, so whether the change compiles. It gives up
-  after `:timeout-ms`.
-
-  The process is kept for the next call, and brought to the code of that by
-  evaluating `:again` what differs. It answers as a new one would: what an
-  evaluation did to vars and the atoms in them is put back, and where nothing
-  less is safe a new one is started, `:restarted` saying why. With `:fresh`
-  true it is a new one. What evaluated code does elsewhere, to files or to the
-  state of libraries, is not undone in one that is kept.
-
-  This runs the project's code, as a run of its tests does, so a reader may not."
-  [db rev opts]
-  (here! db "Code of a project elsewhere is not run")
-  (when (or (directory? db) (= :reader (role db)))
-    (throw (ex-info "Running code is for members and admins of a project" {:type :forbidden})))
-  (let [commit (history/resolve-rev db (dag db) rev)]
-    (assoc (runtime/evaluate (history/graph-at db commit) (:directory (ops/settings (:conn db))) (runtime/key-of (:conn db) rev) opts)
-           :commit commit)))
-
 (defn op-log
   "The operations, newest first, at most `limit`: [{:id :kind :description :user
   :time :heads :changes :undoes :restores :change}], `:changes` being how
   branches moved, [[branch from to]]."
   ([db] (op-log db 20))
   ([db limit] (ops/log (:conn db) limit)))
+
+(defn settings
+  "What is set for project `db` that no operation records: {:directory
+  :test-command :remotes}, those there are."
+  [db]
+  (here! db "The settings of a project elsewhere are not read")
+  (ops/settings (:conn db)))
 
 (defn remotes
   "The projects elsewhere that project `db` knows: {name {:url :project}}, each to

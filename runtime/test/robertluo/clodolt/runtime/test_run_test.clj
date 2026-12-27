@@ -1,8 +1,9 @@
-(ns robertluo.clodolt.test-run-test
+(ns robertluo.clodolt.runtime.test-run-test
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
-            [robertluo.clodolt.test-run :as test-run])
+            [robertluo.clodolt.runtime.directory :as directory]
+            [robertluo.clodolt.runtime.test-run :as test-run])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
 
@@ -44,10 +45,10 @@ Ran 5 tests containing 9 assertions.
   (let [dir (.toFile (Files/createTempDirectory "clodolt-run-test" (make-array FileAttribute 0)))
         _ (.mkdirs (io/file dir "modules/inner"))
         text "{:deps {other/lib {:local/root \"../other\"} inner/lib {:local/root \"modules/inner\"} x/y {:mvn/version \"1\"}}}"
-        deps (edn/read-string (test-run/rewrite-deps text "/home/p/proj" dir))]
+        deps (edn/read-string (directory/rewrite-deps text "/home/p/proj" dir))]
     (is (= "/home/p/other" (get-in deps [:deps 'other/lib :local/root])) "what the run lacks: beside the project")
     (is (= "modules/inner" (get-in deps [:deps 'inner/lib :local/root])) "what it holds: its own")
-    (is (nil? (test-run/rewrite-deps "{:deps {x/y {:mvn/version \"1\"}}}" "/home/p/proj" dir)) "nothing to change")))
+    (is (nil? (directory/rewrite-deps "{:deps {x/y {:mvn/version \"1\"}}}" "/home/p/proj" dir)) "nothing to change")))
 
 (deftest the-command-names-the-namespaces
   (is (= ["clojure" "-X:test"] (test-run/command test-run/default-command [])))

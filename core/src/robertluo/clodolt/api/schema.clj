@@ -97,41 +97,6 @@
                      (opt :project/directory :string)
                      (opt :project/test-command [:vector :string])
                      (opt :project/remotes remotes))
-   ::evaluation (closed [:eval/change change-id]
-                        [:eval/commit :string]
-                        (opt :eval/value :string)
-                        (opt :eval/failed [:vector (closed [:eval/name :string]
-                                                           (opt :eval/unit :uuid)
-                                                           (opt :eval/line :int)
-                                                           [:eval/message :string]
-                                                           (opt :eval/type :string))])
-                        (opt :eval/refused :string)
-                        (opt :eval/thrown (closed [:eval/message :string]
-                                                  [:eval/type :string]
-                                                  (opt :eval/data :string)
-                                                  [:eval/at [:vector (closed [:eval/name :string] [:eval/unit :uuid] [:eval/line :int])]]))
-                        (opt :eval/out :string)
-                        (opt :eval/loaded [:vector :string])
-                        (opt :eval/again [:vector :string])
-                        (opt :eval/restarted :string))
-   ::test-run (closed [:test/change change-id]
-                      [:test/commit :string]
-                      [:test/namespaces [:vector :string]]
-                      [:test/state [:enum :running :done]]
-                      [:test/started inst?]
-                      (opt :test/finished inst?)
-                      (opt :test/passed? :boolean)
-                      (opt :test/exit :int)
-                      (opt :test/counts (closed [:tests :int] [:assertions :int] [:failures :int] [:errors :int]))
-                      (opt :test/failures [:vector (closed [:test/var :string]
-                                                           [:test/kind [:enum :fail :error]]
-                                                           [:test/file :string]
-                                                           [:test/line [:maybe :int]]
-                                                           (opt :test/message :string)
-                                                           (opt :test/expected :string)
-                                                           (opt :test/actual :string))])
-                      (opt :test/output :string)
-                      (opt :test/error :string))
    ::registered (closed [:project/name :string]
                         [:project/description :string]
                         [:project/created inst?]
@@ -453,17 +418,6 @@
    [:affected [:map-of (closed [:change/id change-id] (opt :diff/base change-id)) [:ref ::affected]]]
    [:stale-uses [:map-of (closed [:change/id change-id] (opt :change/with change-id)) [:vector [:ref ::stale-use]]]]
    [:violations [:map-of (closed [:change/id change-id] (opt :diff/base [:maybe change-id])) [:vector [:ref ::violation]]]]
-   [:test-runs [:map-of (closed [:change/id change-id]
-                                                (opt :test/namespaces [:vector [:string {:min 1}]])
-                                                (opt :test/run? :boolean)
-                                                (opt :test/wait-ms [:int {:min 0 :max 600000}]))
-                [:maybe [:ref ::test-run]]]]
-   [:evals [:map-of (closed [:change/id change-id]
-                            (opt :eval/ns [:string {:min 1}])
-                            (opt :eval/code [:string {:min 1}])
-                            (opt :eval/fresh? :boolean)
-                            (opt :eval/timeout-ms [:int {:min 1 :max 600000}]))
-            [:maybe [:ref ::evaluation]]]]
    [:history [:map-of [:or (closed [:change/id change-id] [:var/id :uuid])
                                            (closed [:change/id change-id] [:ns/id :uuid])
                                            (closed [:change/id change-id] [:asset/path :string])]
@@ -506,11 +460,15 @@
          :vector [:vector {:ilookup (keys-of (:ilookup a))} b]
          :map-of [:map-of (keys-of a) b])]))
 
-(defn- tree [role]
+(defn- tree
+  "A project's tree as `role` sees it, with collections `more`, {name schema},
+  that are only read."
+  [role more]
   (m/schema (into [:map {:closed true}]
                   (map #(entry % (writes role (first %))))
                   (cond-> collections
-                    (= :admin role) (conj [:grants [:vector {:ilookup (closed [:grant/user :string])} [:ref ::grant]]])))
+                    (= :admin role) (conj [:grants [:vector {:ilookup (closed [:grant/user :string])} [:ref ::grant]]])
+                    true (into (sort-by key more))))
             options))
 
 (def trees
@@ -518,9 +476,11 @@
   writes; a member's take writes on history and code; an admin's take all
   of them, undo and restore among the operations, and hold the project's
   grants."
-  {:reader (tree :reader)
-   :member (tree :member)
-   :admin (tree :admin)})
+  {:reader (tree :reader nil)
+   :member (tree :member nil)
+   :admin (tree :admin nil)})
+
+(def ^:private tree-with "Kept: a server's collections are few, and always the same." (memoize tree))
 
 (def ^:private registry-entry
   (entry [:registry [:vector {:ilookup (closed [:project/name :string])} [:ref ::registered]]]
@@ -529,10 +489,12 @@
 (defn root
   "A caller's schema: `projects`, {project-name role}, the projects it can
   see, each with its role's tree; and, for a server admin, the registry of
-  every project."
-  [projects server-admin?]
+  every project. `more` are the collections a server has besides, {name
+  schema}, Malli forms."
+  ([projects server-admin?] (root projects server-admin? nil))
+  ([projects server-admin? more]
   (m/schema (cond-> [:map {:closed true :version version}
                      [:projects (into [:map {:closed true}]
-                                      (for [[p r] (sort-by key projects)] [(keyword p) (trees r)]))]]
+                                      (for [[p r] (sort-by key projects)] [(keyword p) (if (seq more) (tree-with r more) (trees r))]))]]
               server-admin? (conj registry-entry))
-            options))
+            options)))

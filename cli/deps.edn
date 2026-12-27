@@ -3,6 +3,7 @@
  :deps {org.clojure/clojure {:mvn/version "1.12.6"}
         robertluo/clodolt-core {:local/root "../core"}
         robertluo/clodolt-git-interop {:local/root "../git-interop"}
+        robertluo/clodolt-runtime {:local/root "../runtime"}
         robertluo/clodolt-server {:local/root "../server"}
         robertluo/clodolt-web {:local/root "../web"}
         ;; core's lasagna, from the same commit: remote asks for a published one,

@@ -1,4 +1,4 @@
-(ns robertluo.clodolt.redo
+(ns robertluo.clodolt.runtime.redo
   "What a process that runs one graph is to evaluate again to run another
   (docs/ai.md, section 10), or why it cannot get there: then a new one is
   started. The rule is that it must end up as a new process would; where that
@@ -7,10 +7,7 @@
   Evaluated again are the units that read otherwise, those that ran code that
   did at load time, and those expanded by a macro that did. A function that
   calls another is not: it finds the other by its var."
-  (:require [clojure.set :as set]
-            [robertluo.clodolt.affected :as affected]
-            [robertluo.clodolt.syntax :as syntax]
-            [robertluo.clodolt.view :as view]))
+  (:require [clojure.set :as set]))
 
 ;; ---------------------------------------------------------------------------
 ;; What there is to know of a unit
@@ -21,6 +18,11 @@
 
 (defn- nodes [x] (tree-seq :children :children x))
 
+(defn- code-children [node] (remove #(= :comment (:tag %)) (:children node)))
+
+(defn- bare "`node` without the metadata put on it." [node]
+  (if (#{:meta :meta*} (:tag node)) (recur (last (code-children node))) node))
+
 (defn- referred
   "The vars that `node` refers to."
   [node]
@@ -28,7 +30,7 @@
 
 (defn- head-name [g form]
   (when (= :list (:tag form))
-    (let [head (first (syntax/code-children form))]
+    (let [head (first (code-children form))]
       (or (var-name g (:target-var head)) (:value head)))))
 
 (def ^:private functions #{"clojure.core/defn" "clojure.core/defn-" "clojure.core/defmacro" "clojure.test/deftest" "clojure.test/deftest-"})
@@ -41,26 +43,25 @@
   "The nodes of function definition `form` that are evaluated as it is
   defined: metadata, its attributes."
   [form]
-  (let [[_ nm & more] (syntax/code-children form)]
-    (cons nm (take-while #(not (#{:vector :list} (:tag (syntax/strip-meta %)))) more))))
+  (let [[_ nm & more] (code-children form)]
+    (cons nm (take-while #(not (#{:vector :list} (:tag (bare %)))) more))))
 
 (defn- form-facts
   "Of top-level form `form`: `:runs`, the vars whose code may run as it loads;
   `:once`, that evaluating it again is not as evaluating it once; `:sets`, the
   compiler settings it makes; `:methods`, those it adds; `:marks`, the
   namespaces it does something to besides its own, :any when not known."
-  [g ns-id anchor? form]
+  [g anchor? form]
   (let [head (head-name g form)
-        text #(view/node-text g ns-id %)
         macros (filter #(get-in g [:vars % :macro?]) (referred form))]
     (cond
-      (= "set!" head) {:sets [(text form)]}
+      (= "set!" head) {:sets [form]}
       (passive head) {}
       (functions head) {:runs (concat macros (mapcat referred (before-arguments form)))}
       (types head) {:runs macros :once true}
       (= "clojure.core/defmethod" head)
-      (let [[_ multi dispatch] (syntax/code-children form)]
-        {:runs macros :methods [(str (text multi) " " (text dispatch))]
+      (let [[_ multi dispatch] (code-children form)]
+        {:runs macros :methods [[(:target-var multi) dispatch]]
          :marks [(or (get-in g [:namespaces (get-in g [:vars (:target-var multi) :ns]) :name]) :any)]
          ;; what it is added for may be another value next time
          :once (boolean (seq (referred dispatch)))})
@@ -69,17 +70,31 @@
       ;; a definition, by `def` or a macro of whatever make; anything else is for what it does
       :else {:runs (referred form) :once (not anchor?) :marks (when-not anchor? [:any])})))
 
-(defn- unit-facts [g provided declared {:keys [id name] :as code} file]
+(defn- provided
+  "Of the `units` of graph `g`, by id: the vars each defines, `:own`, and those
+  it is a part of, `:part`: the multimethod of a method, the methods of a
+  protocol it implements. What uses either depends on it."
+  [g units]
+  (let [own (reduce (fn [m [id v]] (cond-> m (:unit v) (update (:unit v) (fnil conj #{}) id))) {} (:vars g))
+        heads (fn [{:keys [items]}] (into #{} (keep #(head-name g %)) items))
+        protocols (into {} (for [u units :when ((heads u) "clojure.core/defprotocol")] [(:var u) (own (:id u))]))]
+    (into {} (for [{:keys [id kind var items] :as u} units]
+               [id {:own (own id #{})
+                    :part (cond (= :method kind) #{var}
+                                (or (= :extend kind) (some (heads u) ["clojure.core/defrecord" "clojure.core/deftype"]))
+                                (into #{} (comp (mapcat referred) (mapcat protocols)) items)
+                                :else #{})}]))))
+
+(defn- unit-facts [g has declared {:keys [id name] :as code} file]
   (let [{:keys [kind items anchor macros] :as u} (get-in g [:units id])
-        ns-id (get-in g [:files (:file u) :ns])
         forms (keep-indexed (fn [i x] (when-not (= :comment (:tag x))
-                                        (form-facts g ns-id (and (= i anchor) (= :def kind)) x)))
+                                        (form-facts g (and (= i anchor) (= :def kind)) x)))
                             items)
-        uses (into (set macros) (affected/uses u))
-        {:keys [own part]} (provided id)]
+        uses (into (set macros) (mapcat referred) items)
+        {:keys [own part]} (has id)]
     {:id id :name name
      ;; what it is evaluated from: also what its names stand for
-     :reads [(:text code) (:refused code) name kind file
+     :reads [(:text code) name kind file
              (into #{} (map #(var-name g %)) uses)
              (into #{} (keep #(get-in g [:namespaces (:target-ns %) :name])) (mapcat nodes items))]
      :uses uses :own own :part part
@@ -110,15 +125,15 @@
         out))))
 
 (defn facts
-  "What there is to know of graph `g`, of which `code` (`runtime/code`) can be
+  "What there is to know of graph `g`, of which `code` (`process/code`) can be
   loaded: {:units {id facts} :spaces {ns {:order ids :ahead :needs nses}}}."
   [g code]
-  (let [provided (affected/provided g)
+  (let [has (provided g (map (comp #(get-in g [:units %]) :id) (mapcat :units (vals code))))
         declared (partial declared-in g)
         named (into #{} (map :ns) (vals code))
         by-name (into {} (for [[id n] (:namespaces g)] [(:name n) id]))
         spaces (for [{:keys [ns file units]} (vals code)]
-                 [ns (mapv #(unit-facts g provided declared % file) units)])]
+                 [ns (mapv #(unit-facts g has declared % file) units)])]
     {:units (into {} (for [[ns us] spaces, u us] [(:id u) (assoc u :ns ns)]))
      :spaces (into {} (for [[ns us] spaces]
                         [ns {:order (mapv :id us)

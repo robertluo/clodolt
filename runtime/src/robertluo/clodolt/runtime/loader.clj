@@ -1,5 +1,5 @@
-(ns robertluo.clodolt.loader
-  "The process that runs a change's code (see `robertluo.clodolt.runtime`): it
+(ns robertluo.clodolt.runtime.loader
+  "The process that runs a change's code (see `robertluo.clodolt.runtime.process`): it
   loads namespaces from what it is given, not from files, evaluates again what
   it is told to of those loaded, and evaluates code in one. Depends on Clojure only, so that it cannot clash with the project's
   dependencies; it runs under another name, so that CloDolt can be loaded too.
@@ -151,6 +151,8 @@
   (let [names (borrowed ns), aliases (ns-aliases ns), noted (into {} (filter (comp qualified-keyword? key)) (meta ns))]
     (run! #(ns-unmap ns %) (remove #(= (names %) (get clojure.lang.RT/DEFAULT_IMPORTS %)) (keys names)))
     (run! #(ns-unalias ns %) (keys aliases))
+    ;; `ns` leaves what it says nothing of, a docstring that is no more
+    (reset-meta! ns nil)
     (try (load-unit code unit)
          (catch Throwable t (restart "The ns form of " (ns-name ns) " fails: " (ex-message t))))
     ;; what others, as clojure.test, wrote on it

@@ -34,4 +34,14 @@ does without. The rule sees the namespaces used, not what a shell is told to run
   :where [(uses-ns ?unit ?ns)
           (under ?unit "core/")
           (under ?ns "git-interop/")]
+  :enforced? true}
+
+ {:name "no-runtime-in-core"
+  :why "Core is kept thin: the graph, its history and the API. Running a project's
+code is a component of its own, and a server offers it only when it is given to it.
+The rule sees the namespaces used, not what a shell is told to run."
+  :about [robertluo.clodolt.runtime]
+  :where [(uses-ns ?unit ?ns)
+          (under ?unit "core/")
+          (under ?ns "runtime/")]
   :enforced? true}]

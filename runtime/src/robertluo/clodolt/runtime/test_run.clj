@@ -1,4 +1,4 @@
-(ns robertluo.clodolt.test-run
+(ns robertluo.clodolt.runtime.test-run
   "Running a change's tests (docs/ai.md, section 6). The files of the
   change's commit are written to a run directory of their own, where the
   project's test command runs (`clojure -X:test` by default, setting
@@ -11,17 +11,10 @@
   A run is kept by database, commit and namespaces, so a commit is not run
   twice while the server runs; two run at a time, the rest wait their turn.
   The run directory is removed once the run is over."
-  (:require [clojure.edn :as edn]
-            [clojure.java.io :as io]
-            [clojure.string :as str]
-            [clojure.walk :as walk]
-            [robertluo.clodolt.ops :as ops]
-            [robertluo.clodolt.project :as project]
-            [robertluo.clodolt.view :as view]
-            [sg.flybot.lasagna.collection :as coll])
+  (:require [clojure.string :as str]
+            [robertluo.clodolt :as clodolt]
+            [robertluo.clodolt.runtime.directory :as directory])
   (:import (java.io File)
-           (java.nio.file Files)
-           (java.nio.file.attribute FileAttribute)
            (java.util.concurrent Semaphore TimeUnit)))
 
 (def default-command ["clojure" "-X:test"])
@@ -29,49 +22,6 @@
 (def ^:private timeout-minutes 30)
 (def ^:private output-chars 20000)
 (def ^:private field-chars 2000)
-
-;; ---------------------------------------------------------------------------
-;; The run directory
-
-(defn- relative-root? [p]
-  (and (string? p) (not (.isAbsolute (io/file p)))))
-
-(defn rewrite-deps
-  "deps.edn text `text`, of a project at directory `home`, as a run in
-  directory `dir` reads it: each relative :local/root that `dir` lacks is
-  made absolute against `home`. Answers the text, or nil when nothing
-  changed."
-  [text home dir]
-  (let [deps (edn/read-string {:default tagged-literal} text)
-        moved (volatile! false)
-        deps' (walk/postwalk
-               (fn [x]
-                 (if (and (map? x) (relative-root? (:local/root x))
-                          (not (.exists (io/file dir (:local/root x)))))
-                   (do (vreset! moved true)
-                       (assoc x :local/root (str (.normalize (.toPath (io/file home (:local/root x)))))))
-                   x))
-               deps)]
-    (when @moved (pr-str deps'))))
-
-(defn delete-tree! [^File f]
-  (when (.isDirectory f) (run! delete-tree! (.listFiles f)))
-  (.delete f))
-
-(defn temp-dir ^File [prefix]
-  (.toFile (Files/createTempDirectory prefix (make-array FileAttribute 0))))
-
-(defn write-run-dir!
-  "A new run directory holding the files of graph `g`, its deps.edn
-  resolving as in `home`."
-  ^File [g home]
-  (let [dir (temp-dir "clodolt-run-")
-        deps (io/file dir "deps.edn")]
-    (project/write-view! dir g view/default-options)
-    (when (and home (.isFile deps))
-      (when-let [text (rewrite-deps (slurp deps) home dir)]
-        (spit deps text)))
-    dir))
 
 ;; ---------------------------------------------------------------------------
 ;; What clojure.test printed
@@ -154,10 +104,10 @@
     (seq nses) (into [":nses" (str "[" (str/join " " nses) "]")])))
 
 (defn- run-tests
-  "Runs the tests of graph `g` (delayed) per `settings`: the run's result."
-  [settings g nses]
-  (let [home (:directory settings)
-        dir (write-run-dir! @g home)]
+  "Runs the tests of the change at `rev` of `db`: the run's result."
+  [db rev nses]
+  (let [settings (clodolt/settings db)
+        dir (directory/write! (clodolt/files db rev) (:directory settings))]
     (try
       (let [{:keys [exit output]} (run-command (command (or (:test-command settings) default-command) nses) dir)
             {:test/keys [counts failures]} (read-report output)]
@@ -166,7 +116,7 @@
                  :test/failures failures
                  :test/output (tail output output-chars)}
           counts (assoc :test/counts counts)))
-      (finally (delete-tree! dir)))))
+      (finally (directory/delete! dir)))))
 
 (def ^:private runs
   "Runs by [database commit namespaces]: {:started, and :finished and
@@ -183,43 +133,39 @@
 
 (defn- start!
   "Runs the tests of `run` in the background, delivering its promises."
-  [repo g nses {:keys [finished result]}]
+  [db rev nses {:keys [finished result]}]
   (future
     (let [r (try
               (.acquire slots)
-              (try (run-tests (ops/settings (:conn repo)) g nses) (finally (.release slots)))
+              (try (run-tests db rev nses) (finally (.release slots)))
               (catch Throwable t {:test/passed? false :test/error (or (ex-message t) (str t))}))]
       (deliver finished (java.util.Date.))
       (deliver result r))))
 
 (defn lookup
-  "What `:test-runs` answers for change `change` at commit `commit` (graph
-  `g`, delayed), lookup `q`: the run of its tests kept for the commit and
-  :test/namespaces, or nil. With :test/run? one is started when none is
-  kept; `may-run?` says whether the caller may start one. With
+  "What `:test-runs` answers for query `q` on project value `db`: the run of the
+  change's tests kept for its commit and :test/namespaces, or nil. With
+  :test/run? one is started when none is kept, for who may. With
   :test/wait-ms, waits that long at most for the run to finish."
-  [repo change commit g q may-run?]
-  (let [nses (vec (sort (:test/namespaces q)))
-        k [(:db repo) commit nses]
-        kept (@runs k)]
-    (cond
-      (and (nil? kept) (:test/run? q) (not may-run?))
-      (coll/error :forbidden "Running tests is for members and admins")
-
-      (and (nil? kept) (:test/run? q) (nil? (:directory (ops/settings (:conn repo)))))
-      (coll/error :not-found (str "Project " (:db repo) " has no directory to run its tests beside: "
-                                  "a server admin sets :project/directory"))
-
-      (and (nil? kept) (not (:test/run? q))) nil
-
-      :else
-      (let [run (or kept
-                    (let [new {:started (java.util.Date.) :finished (promise) :result (promise)}
-                          run (-> (swap! runs (fn [m] (if (m k) m (assoc (if (> (count m) 256) {} m) k new))))
-                                  (get k))]
-                      ;; only the request whose run was kept starts it
-                      (when (identical? run new) (start! repo g nses run))
-                      run))]
-        (when-let [ms (:test/wait-ms q)]
-          (deref (:result run) ms nil))
-        (entity change commit nses run)))))
+  [db q]
+  (when-let [{:change/keys [id commit]} ('c (clodolt/pull db {:changes {(select-keys q [:change/id]) '?c}}))]
+    (let [nses (vec (sort (:test/namespaces q)))
+          k [(:db db) commit nses]
+          kept (@runs k)
+          refuse (fn [type message] (throw (ex-info message {:type type})))]
+      (when (or kept (:test/run? q))
+        (when-not kept
+          (when (= :reader (clodolt/role db)) (refuse :forbidden "Running tests is for members and admins"))
+          (when-not (:directory (clodolt/settings db))
+            (refuse :not-found (str "Project " (:db db) " has no directory to run its tests beside: "
+                                    "a server admin sets :project/directory"))))
+        (let [run (or kept
+                      (let [new {:started (java.util.Date.) :finished (promise) :result (promise)}
+                            run (-> (swap! runs (fn [m] (if (m k) m (assoc (if (> (count m) 256) {} m) k new))))
+                                    (get k))]
+                        ;; only the request whose run was kept starts it
+                        (when (identical? run new) (start! db id nses run))
+                        run))]
+          (when-let [ms (:test/wait-ms q)]
+            (deref (:result run) ms nil))
+          (entity id commit nses run))))))

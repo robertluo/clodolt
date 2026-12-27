@@ -547,76 +547,20 @@
                (api/text-diffs g b)))))
     (is (= [] (api/text-diffs g g)) "nothing changed")))
 
-(def ^:private util-test
-  "(ns a.util-test
-  (:require [a.util :refer [helper]]
-            [clojure.test :refer [deftest is]]))
-
-(deftest helper-adds-one (is (= 2 (helper 1))))
-
-(deftest helper-fails (is (= 3 (helper 1))))
-")
-
-(def ^:private run-command
-  ["clojure" "-M" "-e"
-   "(require 'clojure.test 'a.util-test) (let [r (clojure.test/run-tests 'a.util-test)] (shutdown-agents) (System/exit (if (clojure.test/successful? r) 0 1)))"])
-
-(deftest running-a-changes-tests
-  (let [repo (setup {"deps.edn" "{:paths [\"src\" \"test\"]}\n" "test/a/util_test.clj" util-test})
-        pull (puller repo)
-        main (:change/id ('c (pull '{:reader {:changes {{:branch/name "main"} ?c}}})))
-        run {:change/id main :test/run? true :test/wait-ms 120000}]
-    (testing "the project's directory is where it was imported from"
-      (is (= (.getCanonicalPath (io/file (:root repo)))
-             (:project/directory ('p (pull '{:reader {:project {{:project/name "t"} ?p}}}))))))
-    (testing "its test command is a server admin's to set"
-      (is (= :forbidden (code-of (pull {:admin {:project {[{:project/name "t"} {:project/test-command run-command}] '?project}}}))))
-      (registry/add-server-admin! (:reg repo) "ann")
-      (is (= run-command (:project/test-command ('project (pull {:admin {:project {[{:project/name "t"} {:project/test-command run-command}] '?project}}}))))))
-    (testing "no run is kept until one is asked for, and a reader may not start one"
-      (is (nil? ('r (pull {:reader {:test-runs {{:change/id main} '?r}}}))))
-      (is (= :forbidden (code-of (pull {:reader {:test-runs {run '?r}}})))))
-    (testing "a member runs the change's tests"
-      (let [r ('r (pull {:member {:test-runs {run '?r}}}))]
-        (is (fits? ::schema/test-run r))
-        (is (= :done (:test/state r)))
-        (is (false? (:test/passed? r)))
-        (is (= 1 (:test/exit r)))
-        (is (= {:tests 2 :assertions 2 :failures 1 :errors 0} (:test/counts r)))
-        (is (= [{:test/var "a.util-test/helper-fails" :test/kind :fail :test/file "util_test.clj" :test/line 7
-                 :test/expected "(= 3 (helper 1))" :test/actual "(not (= 3 2))"}]
-               (:test/failures r)))
-        (testing "and the run is kept for the commit"
-          (is (= (:test/started r) (:test/started ('r (pull {:reader {:test-runs {{:change/id main} '?r}}}))))))))))
-
-(deftest evaluating
-  (let [pull (puller (setup {"deps.edn" "{:paths [\"src\"] :deps {org.clojure/clojure {:mvn/version \"1.12.6\"}}}\n"
-                             "src/a/far.clj" "(ns a.far)\n\n(defn far [x]\n  (throw (ex-info \"Far\" {:x x})))\n"}))
-        main (get-in (pull '{:member {:changes {{:branch/name "main"} ?c}}}) ['c :change/id])
-        c (get-in (pull {:member {:changes {[nil {:change/parents [main]}] '?c}}}) ['c :change/id])
-        ev (fn [role change q] (pull {role {:evals {(assoc q :change/id change) '?r}}}))
-        run {:eval/ns "a.core" :eval/code "(run 1)"}
-        r ('r (ev :member c run))]
-    (is (fits? ::schema/evaluation r))
-    (is (= ["2" c] ((juxt :eval/value :eval/change) r)))
-    (is (= :forbidden (code-of (ev :reader c run))))
-    (is (= :invalid-mutation (code-of (ev :member c {:eval/code "1"}))))
-    (is (= :not-found (code-of (ev :member c (assoc run :eval/ns "no.such")))))
-    (is (nil? ('r (ev :member "ffff" run))))
-    (is (:eval/refused ('r (ev :member c (assoc run :eval/code "(def x 1)")))))
-    (let [r ('r (ev :member c {:eval/ns "a.far" :eval/code "(far 1)"}))]
-      (is (fits? ::schema/evaluation r))
-      (is (= ["Far" "{:x 1}" ["a.far/far"]] ((juxt :eval/message :eval/data (comp (partial map :eval/name) :eval/at)) (:eval/thrown r)))))
-    (testing "what is written is what runs, and what does not load is told"
-      (let [d (get-in (pull {:member {:vars {{:change/id c :var/ns "a.util" :var/name "helper"} '?v}}}) ['v :var/definition])
-            write (fn [text] (pull {:member {:definitions {[{:change/id c :definition/id d} {:definition/code text}] '?d}}}))]
-        (write "(defn helper [x] (* 7 x))")
-        (is (= "7" (:eval/value ('r (ev :member c run)))))
-        (is (= "2" (:eval/value ('r (ev :member main run)))) "each change its own")
-        (write "(defn helper [x] (if x 1 2 3))")
-        (let [r ('r (ev :member c {}))]
-          (is (fits? ::schema/evaluation r))
-          (is (= [["a.util/helper" d]] (map (juxt :eval/name :eval/unit) (:eval/failed r)))))))))
+(deftest collections-a-server-is-given
+  (let [repo (setup)
+        reads (fn [db {:keys [n]}]
+                (when (= 0 n) (throw (ex-info "No zero" {:type :not-found})))
+                {:n (count (:files (clodolt/graph db "main"))) :role (clodolt/role db)})
+        reg (assoc (:reg repo) :collections {:counts {:schema [:map-of [:map {:closed true} [:n :int]] [:map {:closed true} [:n :int] [:role :keyword]]]
+                                                      :read reads}})
+        pull (fn [reg user q] (api/pull reg (who user) {:projects {:t {:counts {q '?r}}}}))]
+    (is (= '{r {:n 3 :role :reader}} (pull reg "rita" {:n 1})) "asked as the caller's role")
+    (is (= :not-found (code-of (pull reg "max" {:n 0}))) "a refusal is an error of its type")
+    (is (:errors (pull reg "max" {:m 1})) "by its schema")
+    (is (:errors (pull (:reg repo) "max" {:n 1})) "and only there")
+    (is (some #{[:projects :t :counts {:change/id "x"}]}
+              (api/changed-paths "t" {:changes [["clodolt/change/x" nil "c"]]} (constantly nil) [:counts])))))
 
 (deftest moving-a-definition
   (let [repo (setup {"src/a/text.clj" "(ns a.text)\n"})

@@ -274,7 +274,8 @@
         port-of (requiring-resolve 'robertluo.clodolt.server/port)
         user (or user (System/getProperty "user.name"))
         who {:user/name user :user/email (or email (git/email) (str user "@localhost"))}
-        server (clodolt/connect {:registry nil :user who :founder? true})
+        server (clodolt/connect {:registry nil :user who :founder? true
+                                 :collections @(requiring-resolve 'robertluo.clodolt.runtime/collections)})
         database (asked-database)
         project (when database
                   (or (some #(when (= database (:project/database %)) %) ('ps (clodolt/pull server '{:registry ?ps})))

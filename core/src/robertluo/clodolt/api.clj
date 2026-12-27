@@ -26,10 +26,7 @@
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.registry :as registry]
-            [robertluo.clodolt.runtime :as runtime]
             [robertluo.clodolt.store :as store]
-            [robertluo.clodolt.value :as value]
-            [robertluo.clodolt.test-run :as test-run]
             [robertluo.clodolt.view :as view]
             [sg.flybot.lasagna.collection :as coll]
             [sg.flybot.lasagna.pattern.malli]
@@ -218,23 +215,6 @@
     (let [dag (history/commits (:conn repo))]
       (when-let [c (change-commit dag prefix)]
         (f (:change (dag c)) c (delay (history/graph-at repo c)))))))
-
-(defn- evaluation
-  "What evaluating what lookup `q` holds in a change answers."
-  [repo role {:eval/keys [ns code fresh? timeout-ms] :as q}]
-  (if (= :reader role)
-    (coll/error :forbidden "Running code is for members and admins of a project")
-    (at-change repo q
-               (fn [change c g]
-                 (try
-                   (let [named (fn [m] (update-keys m #(if (= :id %) :eval/unit (keyword "eval" (name %)))))
-                         r (runtime/evaluate @g (:directory (ops/settings (:conn repo))) (runtime/key-of (:conn repo) change)
-                                             (cond-> {:ns ns :code code :fresh fresh?} timeout-ms (assoc :timeout-ms timeout-ms)))]
-                     (cond-> (assoc (named r) :eval/change change :eval/commit c)
-                       (:failed r) (assoc :eval/failed (mapv #(select-keys (named %) [:eval/name :eval/unit :eval/line :eval/message :eval/type]) (:failed r)))
-                       (:thrown r) (assoc :eval/thrown (named (update (:thrown r) :at (partial mapv named))))))
-                   (catch clojure.lang.ExceptionInfo e
-                     (coll/error (or (:type (ex-data e)) :invalid-mutation) (ex-message e))))))))
 
 (def ^:private texts
   "Units as qualified code, by what their text depends on: the unit, its
@@ -553,8 +533,8 @@
                             error (assoc :violation/error error)))))))))
 
 (defn- tree
-  "A project's collections as `role` holds them."
-  [repo role]
+  "A project's own collections, as they are read."
+  [repo]
   (merge {:changes (changes repo)
           :branches (branches repo (constantly true))
           :commits (commits repo)
@@ -570,12 +550,6 @@
           :stale-uses (lookup (fn [q] (stale-uses-of repo q)))
           :violations (lookup (fn [q] (violations-of repo q)))
           :history (lookup (fn [q] (history-of repo q)))
-          :test-runs (lookup (fn [q] (at-change repo q
-                                                (fn [change c g]
-                                                  (if (and (:test/run? q) (value/state-of (:conn repo)))
-                                                    (coll/error :forbidden "Reading a database value starts no tests")
-                                                    (test-run/lookup repo change c g q (not= :reader role)))))))
-          :evals (lookup (fn [q] (evaluation repo role q)))
           :assets/index (lookup (fn [q] (at-change repo q
                                                    (fn [_ _ g]
                                                      (vec (for [{:keys [path content executable?]} (sort-by :path (vals (:assets @g)))]
@@ -842,15 +816,24 @@
                    t))
                t t)))
 
+(defn- extra-tree
+  "The collections the server was given besides its own (`api-fn`), on `repo`
+  as `role` holds it."
+  [reg repo role]
+  (update-vals (:collections reg)
+               (fn [{:keys [read]}]
+                 (lookup (fn [q]
+                           (guarded #(read (assoc repo :conn (ops/value (:conn repo)) :role-of (constantly role)) q)))))))
+
 (defn- project-tree
   "Project `name`'s tree as `role` holds it, for `who` (an identity): its
   collections, each taking the writes the role's schema says, done on its
-  behalf."
+  behalf, and those the server was given."
   [reg name role who]
   (let [user (:user/name who)
         repo (assoc (registry/repo reg name) :author who)]
     (repo-tree repo role
-               (cond-> (assoc (tree repo role) :project (project-collection reg name))
+               (cond-> (assoc (merge (extra-tree reg repo role) (tree repo)) :project (project-collection reg name))
                  (= :admin role) (assoc :grants (project-grants reg name)))
                {:project (write-project reg name user)
                 :grants (write-grants reg name user)})))
@@ -901,7 +884,12 @@
   identity, {:user/name :user/email} (`schema/identity`): the data and the
   schema hold the projects the user holds a role in, each as the role has
   it, and the registry for a server admin; what it writes is done on its
-  behalf. Nothing for no user."
+  behalf. Nothing for no user.
+
+  `:collections` of `reg` are what each project holds besides, looked up:
+  {name {:schema [:map-of query answer] :read (fn [db query]) :follows-code?
+  boolean}}, Malli forms, and `db` the project's value as the caller's role
+  holds it. An ex-info thrown is answered as an error of its `:type`."
   [reg]
   (fn [{:keys [user]}]
     (let [who (checked-identity user)
@@ -911,7 +899,7 @@
       {:data (cond-> {:projects (into {} (for [[name role] visible]
                                             [(keyword name) (project-tree reg name role who)]))}
                admin? (assoc :registry (the-registry reg user)))
-       :schema (schema/root visible admin?)})))
+       :schema (schema/root visible admin? (update-vals (:collections reg) :schema))})))
 
 (defn- executed
   "`pattern` run against `api`: its bindings, with the :errors of the paths
@@ -937,7 +925,7 @@
    (let [who (or who (let [u (System/getProperty "user.name")] {:user/name u :user/email (str u "@localhost")}))
          repo (assoc repo :author (checked-identity who))
          p (:db repo)
-         api (fn [_] {:data {:projects {(keyword p) (repo-tree repo :admin (tree repo :admin) {})}}
+         api (fn [_] {:data {:projects {(keyword p) (repo-tree repo :admin (tree repo) {})}}
                       :schema (schema/root {p :admin} false)})]
      (fn [pattern] (executed api pattern {})))))
 
@@ -945,7 +933,7 @@
   "`repo`'s collections as `role` holds them, history and code: each taking
   the writes the role may make, or none of them any, with `read-only?`."
   [repo role read-only?]
-  (if read-only? (tree repo role) (repo-tree repo role (tree repo role) {})))
+  (if read-only? (tree repo) (repo-tree repo role (tree repo) {})))
 
 (defn pull-project
   "Runs `pattern` on `repo`'s own collections as `role` holds them, reading
@@ -977,7 +965,7 @@
 ;; Where data changed
 
 (def ^:private code-collections
-  (into [:references :files/text :files/diffs :affected :stale-uses :violations :diffs :assets/index :history :test-runs] (keys code-keys)))
+  (into [:references :files/text :files/diffs :affected :stale-uses :violations :diffs :assets/index :history] (keys code-keys)))
 
 (defn changed-paths
   "Where operation `op` (an entry of `ops/log`) of project `project`
@@ -987,9 +975,11 @@
   id. Empty when the operation moved no branch. `change-of` answers the
   change id of a commit: with it, the code of a change a named branch
   moved to is told too (a rewrite of a change on main moves main);
-  without it, only that of changes on hidden branches."
+  without it, only that of changes on hidden branches. `more` names the
+  collections, besides the project's own, whose answers follow its code."
   ([project op] (changed-paths project op (constantly nil)))
-  ([project {:keys [changes]} change-of]
+  ([project op change-of] (changed-paths project op change-of nil))
+  ([project {:keys [changes]} change-of more]
    (if (empty? changes)
      []
      (let [at [:projects (keyword project)]
@@ -1000,7 +990,7 @@
                                  :when c]
                              c))]
        (into [(conj at :changes) (conj at :branches) (conj at :operations)]
-             (for [c moved, k code-collections] (conj at k {:change/id c})))))))
+             (for [c moved, k (concat code-collections more)] (conj at k {:change/id c})))))))
 
 (defn watch
   "Watches the operation log of project `project` of registry `reg`, every
@@ -1020,7 +1010,7 @@
                 (try
                   (doseq [op (ops/since (:conn repo) @seen)
                           :let [dag (delay (history/commits (:conn repo)))]]
-                    (f {:op op :changes (changed-paths project op #(:change (@dag %)))})
+                    (f {:op op :changes (changed-paths project op #(:change (@dag %)) (keep (fn [[k c]] (when (:follows-code? c) k)) (:collections reg)))})
                     (reset! seen (:id op)))
                   (catch Throwable e (on-error e)))
                 (try (Thread/sleep (long interval)) (catch InterruptedException _))))

@@ -1,9 +1,10 @@
 (ns robertluo.clodolt.cli
-  "The clodolt command: a thin layer over the API, `robertluo.clodolt`."
+  "The clodolt command: a thin layer over the API, `robertluo.clodolt`. Alone it
+  serves the API and live editing; what it is to serve besides is given to
+  `main`, by who puts the components together."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
-            [robertluo.clodolt :as clodolt]
-            [robertluo.clodolt.git :as git])
+            [robertluo.clodolt :as clodolt])
   (:gen-class))
 
 (def ^:private usage
@@ -54,9 +55,9 @@
                        name a project served elsewhere
   serve [--port <p>] [--user <u>] [--email <e>]
                        serve the API (/api), live editing
-                       (/live/<project>/<change>) and the web client (/,
-                       built with web-build) on 127.0.0.1 (8080), every
-                       request from the user (you, with git's user.email),
+                       (/live/<project>/<change>) and, in a CloDolt that has
+                       it, the web client (/, built with web-build) on
+                       127.0.0.1 (8080), every request from the user (you),
                        the server's admin when it has none; with
                        CLODOLT_DATABASE set, that database becomes a project, the
                        user its admin
@@ -269,18 +270,18 @@
         [0 (str/join "\n" (cons (str "Sent " (:commits report) " commits")
                                 (change-lines (map (juxt :branch :from :to) (:branches report)))))]))))
 
-(defn- serve [{:keys [port user email]}]
+(defn- serve [{:keys [port user email]} {:keys [collections web email-of]}]
   (let [start! (requiring-resolve 'robertluo.clodolt.server/start!)
         port-of (requiring-resolve 'robertluo.clodolt.server/port)
         user (or user (System/getProperty "user.name"))
-        who {:user/name user :user/email (or email (git/email) (str user "@localhost"))}
+        who {:user/name user :user/email (or email (when email-of (email-of)) (str user "@localhost"))}
         server (clodolt/connect {:registry nil :user who :founder? true
-                                 :collections @(requiring-resolve 'robertluo.clodolt.runtime/collections)})
+                                 :collections collections})
         database (asked-database)
         project (when database
                   (or (some #(when (= database (:project/database %)) %) ('ps (clodolt/pull server '{:registry ?ps})))
                       (:registry (clodolt/transact server [[:registry nil {:project/name database :project/admin user}]]))))
-        running (start! server {:port (or port 8080) :web (requiring-resolve 'robertluo.clodolt.web/handler) :user who})]
+        running (start! server {:port (or port 8080) :web web :user who})]
     (println (str "Serving the API at http://127.0.0.1:" (port-of running) "/api as " user " <" (:user/email who) ">"
                   (when project (str ", project " (:project/name project) " among them")) "; Ctrl-C stops"))
     ((requiring-resolve 'robertluo.clodolt.server/join) running)
@@ -293,8 +294,9 @@
      (if (seq vs) (str/join "\n" (violation-lines vs)) "Nothing is against what is decided")]))
 
 (defn run
-  "Runs a command; answers [exit-code message]."
-  [args]
+  "Runs a command; answers [exit-code message]. `given` is as for `main`."
+  ([args] (run args (constantly nil)))
+  ([args given]
   (let [{:keys [positional branch error limit message server project remote] :as opts} (parse args)
         conn (delay (clodolt/connect))
         db (delay (clodolt/db @conn))
@@ -380,11 +382,16 @@
       (let [{:keys [db-after]} (clodolt/transact @conn [[:project {:project/name (:name @conn)}
                                                          {:project/remotes (assoc (clodolt/remotes @db) a {:url b :project project})}]])]
         [0 (str a " is project " project " at " (:url (get (clodolt/remotes db-after) a)))])
-      (and (= "serve" cmd) (nil? a)) (serve opts)
-      :else [2 usage])))
+      (and (= "serve" cmd) (nil? a)) (serve opts (given))
+      :else [2 usage]))))
 
-(defn -main [& args]
-  (let [[code msg] (try (run args)
+(defn main
+  "Runs the command `args` and exits. `given`, called when a server is started,
+  answers what that is to have besides the API: {:collections (see
+  `clodolt/connect`) :web, a Ring handler, :email-of, a function that tells the
+  user's email}, each optional."
+  [args given]
+  (let [[code msg] (try (run args given)
                         (catch clojure.lang.ExceptionInfo e
                           [1 (apply str "Error: " (ex-message e)
                                     (for [{:keys [path text var]} (:uses (ex-data e))]
@@ -392,3 +399,5 @@
     (println msg)
     (shutdown-agents)
     (System/exit code)))
+
+(defn -main [& args] (main args (constantly nil)))

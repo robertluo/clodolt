@@ -1,11 +1,9 @@
-;; The `clodolt` command: the components put together.
+;; The `clodolt` command: with core and server it is a CloDolt that stands alone.
+;; The others are put to it by app.
 {:paths ["src"]
  :deps {org.clojure/clojure {:mvn/version "1.12.6"}
         robertluo/clodolt-core {:local/root "../core"}
-        robertluo/clodolt-git-interop {:local/root "../git-interop"}
-        robertluo/clodolt-runtime {:local/root "../runtime"}
         robertluo/clodolt-server {:local/root "../server"}
-        robertluo/clodolt-web {:local/root "../web"}
         ;; core's lasagna, from the same commit: remote asks for a published one,
         ;; and only the project at the top can settle that. Until lasagna-sync
         ;; is released

@@ -59,10 +59,17 @@ A monorepo: each component has its own directory, `deps.edn`, sources and tests,
 | `runtime/` | running a project's code: `eval` in a change, and its tests. A server offers them when it is given `robertluo.clodolt.runtime/collections`; `clodolt serve` is | core |
 | `server/` | the API over HTTP with Jetty, subscriptions to it and live editing | core |
 | `web/` | the web client (docs/web.md) and the handler serving it | core |
-| `cli/` | the `clodolt` command: the others put together | all |
+| `cli/` | the `clodolt` command. With `core/` and `server/` it is a CloDolt that stands alone: it serves the API | core, server |
+| `app/` | CloDolt with all of its components: the command, and a server with the web client that runs its projects' code | all |
 
 `claude-mod/` is the Claude Code mod (docs/ai.md). The `deps.edn` at the root puts every component on one
 classpath, for the command and a REPL over all of them.
+
+`core/`, `server/` and `cli/` need none of the others, not even beside them:
+
+```sh
+cd cli && clojure -M -m robertluo.clodolt.cli serve --port 8180
+```
 
 ```sh
 bb test             # every component's tests, or one's: bb test core

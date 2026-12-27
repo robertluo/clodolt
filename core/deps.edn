@@ -11,12 +11,15 @@
         ;; and the exclusion are datahike's, to change with it
         org.replikativ/konserve {:mvn/version "0.9.424"
                                  :exclusions [org.msgpack/msgpack-core]}
-        ;; the API: lasagna-pattern's pull, collections and remote, from the
-        ;; checkout next to this one until lasagna-sync is released (remote,
+        ;; the API: lasagna-pattern's pull, collections and remote, from one
+        ;; commit on GitHub until lasagna-sync is released (remote,
         ;; and the pattern it needs, are newer than the published jars)
-        sg.flybot/lasagna-remote {:local/root "../../lasagna-pattern/remote"}
-        sg.flybot/lasagna-pattern {:local/root "../../lasagna-pattern/pattern"}
-        sg.flybot/lasagna-collection {:local/root "../../lasagna-pattern/collection"}
+        sg.flybot/lasagna-remote {:git/url "https://github.com/flybot-sg/lasagna-pattern.git"
+                                  :git/sha "c1174881d4700647eaa2aa440144bbb478545161" :deps/root "remote"}
+        sg.flybot/lasagna-pattern {:git/url "https://github.com/flybot-sg/lasagna-pattern.git"
+                                   :git/sha "c1174881d4700647eaa2aa440144bbb478545161" :deps/root "pattern"}
+        sg.flybot/lasagna-collection {:git/url "https://github.com/flybot-sg/lasagna-pattern.git"
+                                      :git/sha "c1174881d4700647eaa2aa440144bbb478545161" :deps/root "collection"}
         metosin/malli {:mvn/version "0.20.3"}}
  :aliases
  {:test {:extra-paths ["test"]

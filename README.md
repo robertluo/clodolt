@@ -154,8 +154,8 @@ Projects on other machines, by the API they serve (docs/data-model.md, Other mac
 A library user depends on `core/`, on `server/` to serve it with Jetty, subscriptions or live editing, and on `git-interop/` where project folders are Git clones: without it a
 folder's files are all that are not hidden, what `.gitignore` names too.
 
-The lasagna libraries come from a `lasagna-pattern` checkout next to this one (`../lasagna-pattern`)
-until lasagna-sync is released.
+The lasagna libraries come from one commit of [lasagna-pattern](https://github.com/flybot-sg/lasagna-pattern)
+on GitHub until lasagna-sync is released. Every `deps.edn` that names it names the same `:git/sha`.
 
 Databases are directories under `CLODOLT_DATA` (`~/.clodolt/data` by default), opened in process: there is
 no server to start. `CLODOLT_DATABASE` names the one the `clodolt` command works on. `devenv.nix` sets both.

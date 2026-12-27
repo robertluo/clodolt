@@ -3,16 +3,19 @@
  :deps {org.clojure/clojure {:mvn/version "1.12.6"}
         robertluo/clodolt-core {:local/root "../core"}
         ring/ring-core {:mvn/version "1.15.3"}
-        ;; core's lasagna, from its checkout: remote asks for a published one,
+        ;; core's lasagna, from the same commit: remote asks for a published one,
         ;; and only the project at the top can settle that. Until lasagna-sync
         ;; is released
-        sg.flybot/lasagna-pattern {:local/root "../../lasagna-pattern/pattern"}
-        sg.flybot/lasagna-collection {:local/root "../../lasagna-pattern/collection"}}
+        sg.flybot/lasagna-pattern {:git/url "https://github.com/flybot-sg/lasagna-pattern.git"
+                                   :git/sha "c1174881d4700647eaa2aa440144bbb478545161" :deps/root "pattern"}
+        sg.flybot/lasagna-collection {:git/url "https://github.com/flybot-sg/lasagna-pattern.git"
+                                      :git/sha "c1174881d4700647eaa2aa440144bbb478545161" :deps/root "collection"}}
  :aliases
  {;; `bb web-build`, or `bb web-dev` to watch
   :cljs {:extra-deps {thheller/shadow-cljs {:mvn/version "3.5.14"}
                       com.cognitect/transit-cljs {:mvn/version "0.8.280"}
-                      sg.flybot/lasagna-sync {:local/root "../../lasagna-pattern/sync"}
+                      sg.flybot/lasagna-sync {:git/url "https://github.com/flybot-sg/lasagna-pattern.git"
+                                              :git/sha "c1174881d4700647eaa2aa440144bbb478545161" :deps/root "sync"}
                       no.cjohansen/replicant {:mvn/version "2026.07.1"}}
          :main-opts ["-m" "shadow.cljs.devtools.cli"]}
   :test {:extra-paths ["test"]

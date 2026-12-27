@@ -5,11 +5,13 @@
         robertluo/clodolt-git-interop {:local/root "../git-interop"}
         robertluo/clodolt-server {:local/root "../server"}
         robertluo/clodolt-web {:local/root "../web"}
-        ;; core's lasagna, from its checkout: remote asks for a published one,
+        ;; core's lasagna, from the same commit: remote asks for a published one,
         ;; and only the project at the top can settle that. Until lasagna-sync
         ;; is released
-        sg.flybot/lasagna-pattern {:local/root "../../lasagna-pattern/pattern"}
-        sg.flybot/lasagna-collection {:local/root "../../lasagna-pattern/collection"}}
+        sg.flybot/lasagna-pattern {:git/url "https://github.com/flybot-sg/lasagna-pattern.git"
+                                   :git/sha "c1174881d4700647eaa2aa440144bbb478545161" :deps/root "pattern"}
+        sg.flybot/lasagna-collection {:git/url "https://github.com/flybot-sg/lasagna-pattern.git"
+                                      :git/sha "c1174881d4700647eaa2aa440144bbb478545161" :deps/root "collection"}}
  :aliases
  {:test {:extra-paths ["test"]
          :jvm-opts ["-Dclodolt.data=target/test-data"]

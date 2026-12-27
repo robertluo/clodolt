@@ -249,6 +249,11 @@
   [k]
   (m/schema [:ref k] options))
 
+(def ^:private refusal
+  "What a lookup answers in place of what was asked, for the API to tell as an
+  error."
+  (closed [:error (closed [:type :keyword] [:message :string])]))
+
 (defn- code
   "A collection of a change's code: looked up with :change/id and the entity's
   key, or :change/id alone for all of them."
@@ -436,7 +441,9 @@
                                                 (opt :test/namespaces [:vector [:string {:min 1}]])
                                                 (opt :test/run? :boolean)
                                                 (opt :test/wait-ms [:int {:min 0 :max 600000}]))
-                [:maybe [:ref ::test-run]]]]
+                ;; or why none is started: what is read is trimmed to what is
+                ;; said here, a refusal too
+                [:maybe [:or [:ref ::test-run] refusal]]]]
    [:history [:map-of {:ilookup true} [:or (closed [:change/id change-id] [:var/id :uuid])
                                            (closed [:change/id change-id] [:ns/id :uuid])
                                            (closed [:change/id change-id] [:asset/path :string])]

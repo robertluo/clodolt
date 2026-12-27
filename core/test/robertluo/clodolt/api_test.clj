@@ -17,9 +17,7 @@
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.corpus :as corpus]
             [robertluo.clodolt.registry :as registry]
-            [robertluo.clodolt.store :as store]
-            [robertluo.clodolt.server :as server]
-            [sg.flybot.pullable.remote.client :as client])
+            [robertluo.clodolt.store :as store])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
 
@@ -450,53 +448,6 @@
 
 ;; ---------------------------------------------------------------------------
 ;; Over HTTP, and where data changed
-
-(defn- user-param [request] (some->> (:query-string request) (re-find #"user=([^&]+)") second who))
-
-(deftest serving-over-http
-  (let [{:keys [reg]} (setup)
-        srv (server/start! reg {:port 0 :identity-of user-param
-                               :web (fn [{:keys [uri]}] {:status 200 :body (str "page " uri)})})
-        as (fn [user] (client/connect (str "http://127.0.0.1:" (server/port srv) "/api?user=" user)))
-        status (fn [f] (try (f) nil (catch clojure.lang.ExceptionInfo e (:status (ex-data e)))))]
-    (try
-      (let [as-member (as "max")
-            as-reader (as "rita")
-            main (:change/id ('c (as-reader '{:projects {:t {:changes {{:branch/name "main"} ?c}}}})))]
-        (testing "reads"
-          (is (string? main))
-          (is (= "helper" (:var/name ('v (as-reader {:projects {:t {:vars {{:change/id main :var/ns "a.util" :var/name "helper"} '?v}}}}))))))
-        (testing "each caller its schema"
-          (let [held (fn [user]
-                       (let [c (java.net.http.HttpClient/newHttpClient)
-                             r (.build (doto (java.net.http.HttpRequest/newBuilder
-                                              (java.net.URI/create (str "http://127.0.0.1:" (server/port srv) "/api/_schema?user=" user)))
-                                         (.header "Accept" "application/edn")))]
-                         (.body (.send c r (java.net.http.HttpResponse$BodyHandlers/ofString)))))]
-            (is (str/includes? (held "ann") ":grants"))
-            (is (not (str/includes? (held "rita") ":grants")))
-            (is (not (str/includes? (held "zed") ":changes")) "no project, no tree")))
-        (testing "a handler of pages beside the API"
-          (let [c (java.net.http.HttpClient/newHttpClient)
-                fetch (fn [path accept]
-                        (.send c (.build (doto (java.net.http.HttpRequest/newBuilder
-                                                (java.net.URI/create (str "http://127.0.0.1:" (server/port srv) path)))
-                                           (.header "Accept" accept)))
-                               (java.net.http.HttpResponse$BodyHandlers/ofString)))]
-            (is (= "page /p/t" (.body (fetch "/p/t?user=rita" "text/html"))) "every other path is its")
-            (is (str/includes? (.body (fetch "/api/_schema?user=rita" "text/html,application/edn;q=0.9")) ":projects")
-                "the API is the API's, whatever is asked")))
-        (testing "writes, bytes and all"
-          (let [x (:change/id ('changes (as-member {:projects {:t {:changes {nil {:change/parents [main]}}}}})))
-                a ('assets (as-member {:projects {:t {:assets {nil {:change/id x :asset/path "NOTES" :asset/content (.getBytes "hi")}}}}}))]
-            (is (= "hi" (String. ^bytes (:asset/content a))))))
-        (testing "refusals carry their HTTP status"
-          (is (= 404 (status #(as-reader {:projects {:t {:changes {nil {:change/parents [main]}}}}})))
-              "a reader's collections take no writes")
-          (is (= 403 (status #(as-reader '{:projects {:t {:grants ?gs}}}))) "nor hold grants")
-          (is (= 422 (status #(as-member {:projects {:t {:changes {{:change/id main} {:change/description "No"}}}}}))))))
-      (is (thrown? clojure.lang.ExceptionInfo (api/handler reg {})) "no identity-of, no handler")
-      (finally (server/stop! srv)))))
 
 (deftest changed-paths-come-from-the-log
   (let [repo (setup)

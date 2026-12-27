@@ -5,6 +5,7 @@
  :deps {org.clojure/clojure {:mvn/version "1.12.6"}
         robertluo/clodolt-core {:local/root "core"}
         robertluo/clodolt-git-interop {:local/root "git-interop"}
+        robertluo/clodolt-server {:local/root "server"}
         robertluo/clodolt-web {:local/root "web"}
         robertluo/clodolt-cli {:local/root "cli"}
         ;; core's lasagna, from its checkout: remote asks for a published one,
@@ -14,10 +15,10 @@
         sg.flybot/lasagna-collection {:local/root "../lasagna-pattern/collection"}}
  :aliases
  {:dev {:extra-paths ["dev"]}
-  :test {:extra-paths ["core/test" "git-interop/test" "web/test" "cli/test"]
+  :test {:extra-paths ["core/test" "git-interop/test" "server/test" "web/test" "cli/test"]
          ;; databases of their own, away from the ones in use
          :jvm-opts ["-Dclodolt.data=target/test-data"]
          :extra-deps {io.github.cognitect-labs/test-runner
                       {:git/tag "v0.5.1" :git/sha "dfb30dd"}}
          :exec-fn cognitect.test-runner.api/test
-         :exec-args {:dirs ["core/test" "git-interop/test" "web/test" "cli/test"]}}}}
+         :exec-args {:dirs ["core/test" "git-interop/test" "server/test" "web/test" "cli/test"]}}}}

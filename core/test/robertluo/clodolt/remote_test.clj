@@ -1,7 +1,7 @@
 (ns robertluo.clodolt.remote-test
   "Clone, fetch and push between databases. Makes anew databases
-  clodolt_remote_test (the server's project t: ann its admin, max a member,
-  rita a reader), its _registry, and the clones' _a and _b."
+  clodolt_remote_test (the server's), and the clones' _a and _b; the server
+  is asked in process (over HTTP: the server component's tests)."
   (:require [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
             [robertluo.clodolt :as clodolt]
@@ -10,8 +10,6 @@
             [robertluo.clodolt.exchange :as exchange]
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.ops :as ops]
-            [robertluo.clodolt.registry :as registry]
-            [robertluo.clodolt.server :as server]
             [robertluo.clodolt.store :as store])
   (:import (clojure.lang ExceptionInfo)
            (java.nio.file Files)
@@ -56,44 +54,6 @@
     change))
 
 (defn- var-names [repo rev] (set (map :name (remove :external? (vals (:vars (clodolt/graph repo rev)))))))
-
-(deftest over-http
-  (setup)
-  (db/drop! (str dbname "_registry"))
-  (let [reg (doto (registry/open {:db (str dbname "_registry")})
-              (registry/create! {:name "t" :database dbname :admin "ann"} "root")
-              (registry/grant! "t" "max" :member "ann")
-              (registry/grant! "t" "rita" :reader "ann"))
-        srv (server/start! reg {:port 0 :identity-of (fn [r] (when-let [u (get-in r [:headers "x-user"])]
-                                                               {:user/name u :user/email (str u "@example.com")}))})
-        origin (:conn (registry/repo reg "t"))
-        as (fn [u] {:headers {"X-User" u}})
-        there (clodolt/repo {:db dbname})]
-    (try
-      (let [{a :repo :keys [commits branches]}
-            (clodolt/clone! a-db (merge (as "rita") {:url (str "http://127.0.0.1:" (server/port srv)) :project "t"}))]
-        (testing "a clone holds the same commits, under the same ids"
-          (is (= 1 commits))
-          (is (= [["main" :moved]] (map (juxt :branch :local) branches)))
-          (is (= (get (ops/heads origin) "main") (head a "main") (head a "main@origin")))
-          (is (= (said there "main") (said a "main"))))
-        (testing "credentials are not stored"
-          (is (= #{:url :project} (set (keys (get (clodolt/remotes a) "origin"))))))
-        (testing "who may push: roles say so"
-          (rename a "main" "helper" "assist")
-          (clodolt/set-branch! a "topic" "main")
-          (is (thrown? ExceptionInfo (clodolt/push! a (as "rita"))) "a reader pushes nothing")
-          (is (thrown-with-msg? ExceptionInfo #"protected" (clodolt/push! a (as "max"))) "a member not to main")
-          (is (= [{:branch "topic" :from nil :to (head a "topic")}] (:branches (clodolt/push! a (assoc (as "max") :branches ["topic"])))))
-          (is (= [(head a "main@origin")] [(get (ops/heads origin) "main")]) "main is where it was")
-          (is (= 1 (count (:branches (clodolt/push! a (as "ann")))))))
-        (is (= (head a "main") (head a "main@origin") (get (ops/heads origin) "main")))
-        (is (= #{"assist" "run"} (var-names there "main")))
-        (is (= "ann" (:user (first (ops/log origin 1)))) "recorded there as done by who pushed"))
-      (testing "a clone that fails leaves nothing"
-        (is (thrown? ExceptionInfo (clodolt/clone! b-db (merge (as "rita") {:url (str "http://127.0.0.1:" (server/port srv)) :project "nope"}))))
-        (is (not (db/exists? b-db))))
-      (finally (server/stop! srv)))))
 
 (deftest both-sides-go-on
   (let [server (setup)

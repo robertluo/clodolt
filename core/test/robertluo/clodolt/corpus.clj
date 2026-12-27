@@ -18,7 +18,7 @@
 
 (def ^:private not-ours
   "Directories holding what tools made."
-  #{"target" ".cpcache" ".git" ".jj" ".devenv" ".direnv" ".shadow-cljs" ".cache" ".lsp" "js"})
+  #{"target" ".clj-kondo" ".cpcache" ".git" ".jj" ".devenv" ".direnv" ".shadow-cljs" ".cache" ".lsp" "js"})
 
 (def root
   "This repository, found from this file: the tests run in any directory."

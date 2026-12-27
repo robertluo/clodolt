@@ -54,8 +54,9 @@ A monorepo: each component has its own directory, `deps.edn`, sources and tests,
 
 | Directory | What it is | Needs |
 |---|---|---|
-| `core/` | the graph, the database, history, clone/fetch/push, the API and serving it | |
+| `core/` | the graph, the database, history, clone/fetch/push and the API, its Ring handler included | |
 | `git-interop/` | working beside git: a clone's files as git has them, views in clones. Core uses it when it is on the classpath, and needs no git | core |
+| `server/` | the API over HTTP with Jetty, subscriptions to it and live editing | core |
 | `web/` | the web client (docs/web.md) and the handler serving it | core |
 | `cli/` | the `clodolt` command: the others put together | all |
 
@@ -125,7 +126,7 @@ Projects on other machines, by the API they serve (docs/data-model.md, Other mac
 (clodolt/push! repo (assoc opts :branches ["main"]))
 ```
 
-A library user depends on `core/`, and on `git-interop/` where project folders are Git clones: without it a
+A library user depends on `core/`, on `server/` to serve it with Jetty, subscriptions or live editing, and on `git-interop/` where project folders are Git clones: without it a
 folder's files are all that are not hidden, what `.gitignore` names too.
 
 The lasagna libraries come from a `lasagna-pattern` checkout next to this one (`../lasagna-pattern`)

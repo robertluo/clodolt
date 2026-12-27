@@ -29,7 +29,8 @@
             [sg.flybot.pullable.collection :as coll]
             [sg.flybot.pullable.collection.malli :as coll-malli]
             [sg.flybot.pullable.malli]
-            [sg.flybot.pullable.remote :as remote]))
+            [sg.flybot.pullable.remote :as remote]
+            [sg.flybot.pullable.remote.format :as format]))
 
 ;; ---------------------------------------------------------------------------
 ;; Collections
@@ -820,12 +821,13 @@
 (defn handler
   "A Ring handler serving the API of registry `reg` at `path` (\"/api\" by
   default; the caller's schema at `path`/_schema), lasagna-remote's
-  protocol. `identity-of` takes a request and answers who it is from,
+  protocol in transit+json or EDN. `identity-of` takes a request and answers who it is from,
   {:user/name :user/email}, or nil: authentication is the application's."
   [reg {:keys [identity-of path] :or {path "/api"}}]
   (when-not (fn? identity-of) (throw (ex-info "handler needs :identity-of, request -> {:user/name :user/email}" {})))
   (let [api (api-fn reg)]
-    (remote/make-handler (fn [request] (api {:user (identity-of request)})) {:path path})))
+    (remote/make-handler (fn [request] (api {:user (identity-of request)}))
+                         {:path path :formats [(format/transit-json {:strict? false}) (format/edn {:strict? false})]})))
 
 ;; ---------------------------------------------------------------------------
 ;; Where data changed

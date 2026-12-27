@@ -1,0 +1,21 @@
+;; Serving the API over HTTP with Jetty, subscriptions to it and live editing.
+{:paths ["src"]
+ :deps {org.clojure/clojure {:mvn/version "1.12.6"}
+        robertluo/clodolt-core {:local/root "../core"}
+        ring/ring-jetty-adapter {:mvn/version "1.15.3"}
+        ;; subscriptions and live editing
+        sg.flybot/lasagna-sync {:local/root "../../lasagna-pattern/sync"}
+        ;; a JVM client of theirs tries every format lasagna-remote has, and
+        ;; transit+msgpack needs this
+        org.msgpack/msgpack-core {:mvn/version "0.9.12"}
+        ;; core's lasagna, from its checkout: remote asks for a published one,
+        ;; and only the project at the top can settle that. Until lasagna-sync
+        ;; is released
+        sg.flybot/lasagna-pattern {:local/root "../../lasagna-pattern/pattern"}
+        sg.flybot/lasagna-collection {:local/root "../../lasagna-pattern/collection"}}
+ :aliases
+ {:test {:extra-paths ["test"]
+         :jvm-opts ["-Dclodolt.data=target/test-data"]
+         :extra-deps {io.github.cognitect-labs/test-runner
+                      {:git/tag "v0.5.1" :git/sha "dfb30dd"}}
+         :exec-fn cognitect.test-runner.api/test}}}

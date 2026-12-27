@@ -25,6 +25,7 @@
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.folder :as folder]
             [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.changes :as changes]
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.project :as project]
@@ -184,7 +185,7 @@
           commit (history/resolve-rev db dag rev)
           change (:change (dag commit))]
       {:change change :commit commit
-       :branch (when (and (contains? (ops/heads (:conn db)) rev) (not (history/hidden? rev))) rev)
+       :branch (when (and (contains? (ops/heads (:conn db)) rev) (not (changes/hidden? rev))) rev)
        :entities (entities-of db change)
        :graph (history/graph-at db commit)})))
 

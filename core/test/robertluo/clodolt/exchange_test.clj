@@ -7,6 +7,7 @@
             [robertluo.clodolt.api :as api]
             [robertluo.clodolt.db :as db]
             [robertluo.clodolt.exchange :as exchange]
+            [robertluo.clodolt.history :as history]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.store :as store])
   (:import (clojure.lang ExceptionInfo)
@@ -236,4 +237,4 @@
     (is (false? (exchange/receive! server good)) "twice is once")
     (testing "a push from where the branch no longer is"
       (is (thrown-with-msg? ExceptionInfo #"has moved"
-                            (exchange/move! server {"main" {:from nil :to (:commit/id good)}} true))))))
+                            (history/push! server {"main" {:from nil :to (:commit/id good)}} true))))))

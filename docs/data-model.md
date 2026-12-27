@@ -561,7 +561,7 @@ The attributes of code (`store/schema`), each entity known by its first:
   `gc-storage` on a project's database. Collecting is to root the snapshots
   of the commits the log names first.
 - **Two parts of Datahike's API are not settled**: branching (`beta`), on
-  which `snapshot!` rests, and `diff` (experimental), used by
+  which `write-held!` rests, and `diff` (experimental), used by
   `store/changes` alone.
 - **Databases are never copied between machines.** What travels is commits
   (below), so each side may store them as it likes.

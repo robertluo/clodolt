@@ -1,6 +1,6 @@
 (ns robertluo.clodolt.store
   "The graph in Datahike: a commit's code is a *snapshot*, an immutable
-  database value that `snapshot!` writes and `snapshot-db` answers, to be
+  database value that `write-held!` writes and `snapshot-db` answers, to be
   queried with Datalog; `graph-of` reads the graph back from it. See
   docs/data-model.md, Storage.
 
@@ -544,20 +544,16 @@
   (versioning/force-branch! db scratch #{base})
   (versioning/commit-id (versioning/branch-as-db (:store @conn) scratch)))
 
-(defn- hold!
-  "Keeps in draft `conn` the snapshot `write-snapshot!` would write. Answers
-  the id it has there."
-  [conn base old-graph old new sum db]
+(defn- held
+  "Snapshot `made`, of what differs from `old`, as a state holds it."
+  [{:keys [base db sum old-graph old new]}]
   (let [{:keys [put]} (differing old new)
         new (reduce (fn [m k] (update m k #(as-read k %))) new put)
-        g (graph-from new)
-        id (random-uuid)]
-    (value/update-draft! conn assoc-in [:snapshots id]
-                         {:base base :db db :blobs (vec (new-blobs old-graph g))
-                          :loaded {:sum sum :graph g
-                                   :units (into {} (keep (fn [[[a id] x]] (when (and (= :unit/id a) (second x)) [id (second x)]))) new)
-                                   :requires (into {} (keep (fn [[[a id] x]] (when (= :require/id a) [id (peek x)]))) new)}})
-    id))
+        g (graph-from new)]
+    {:base base :db db :blobs (vec (new-blobs old-graph g))
+     :loaded {:sum sum :graph g
+              :units (into {} (keep (fn [[[a id] x]] (when (and (= :unit/id a) (second x)) [id (second x)]))) new)
+              :requires (into {} (keep (fn [[[a id] x]] (when (= :require/id a) [id (peek x)]))) new)}}))
 
 (defn write-held!
   "Writes snapshot `id`, which `state` (a value's or a draft's) may hold, to
@@ -574,37 +570,36 @@
           stored))
       id)))
 
-(defn- write-snapshot!
-  "Writes graph `g`, whose things are `new`, as a snapshot made from `base`,
-  whose are `old`; in a draft, holds it. `expected`, when given, is the
-  `code-id` it must have."
-  [conn base {old-graph :graph sum :sum} old new g expected]
+(defn- holding
+  "[state id]: the state of value `v` holding graph `g`, whose things are `new`,
+  as a snapshot made from `base`, whose are `old`; `base` when they are the
+  same. `expected`, when given, is the `code-id` it must have."
+  [v base {old-graph :graph sum :sum} old new g expected]
   (check! g old-graph)
-  (let [held? (value/draft? conn)
-        ;; made only when asked for: a draft may never be
-        base-db (delay (snapshot-db conn base))
-        missing (delay (remove #(contains? (d/schema @base-db) (:db/ident %)) schema))
-        tx (transaction old new)
+  (let [tx (transaction old new)
         sum (sum-of sum old new)
-        db (delay (cond-> @base-db
-                    (seq @missing) (d/db-with (vec @missing))
-                    true (d/db-with (conj (vec tx) {:code/key :code :code/sum (.toString ^BigInteger sum 16)}))))]
+        ;; made only when asked for: it may never be stored
+        db (delay (let [base-db (snapshot-db v base)
+                        missing (remove #(contains? (d/schema base-db) (:db/ident %)) schema)]
+                    (cond-> base-db
+                      (seq missing) (d/db-with (vec missing))
+                      true (d/db-with (conj (vec tx) {:code/key :code :code/sum (.toString ^BigInteger sum 16)})))))
+        id (random-uuid)]
     (when (and expected (not= expected (id-of-sum sum)))
       (throw (ex-info "The code is not what its commit says it is" {:type :invalid-mutation :expected expected})))
-    (cond
-      (and (empty? tx) (or held? (empty? @missing))) base
-      held? (hold! conn base old-graph old new sum db)
-      :else (do (write-blobs! conn (new-blobs old-graph g))
-                (write-db! conn base @db)))))
+    (if (empty? tx)
+      [(value/state-of v) base]
+      [(assoc-in (value/state-of v) [:snapshots id]
+                 (held {:base base :db db :sum sum :old-graph old-graph :old old :new new}))
+       id])))
 
-(defn snapshot!
-  "Writes graph `g` as a snapshot made from snapshot `base`, and answers its
-  id: `base` when they hold the same. Throws, writing nothing, when `g` is
-  not consistent (see `check!`). Within the lock of the database
-  (`db/with-lock`); a draft holds it instead, and writes nothing."
-  [conn base g]
-  (let [{old :graph :as existing} (loaded conn base)]
-    (write-snapshot! conn base existing (things old existing) (things g existing) g nil)))
+(defn hold
+  "[state id]: the state of value `v` holding graph `g` as a snapshot made from
+  snapshot `base`; nothing is written (`write-held!` does). Throws when `g` is
+  not consistent (see `check!`)."
+  [v base g]
+  (let [{old :graph :as existing} (loaded v base)]
+    (holding v base existing (things old existing) (things g existing) g nil)))
 
 ;; ---------------------------------------------------------------------------
 ;; Between machines
@@ -625,7 +620,7 @@
     thing))
 
 (defn pack
-  "What snapshot `id` changes from snapshot `base`, as bytes `unpack!` takes
+  "What snapshot `id` changes from snapshot `base`, as bytes `unpacked` takes
   on another machine."
   ^bytes [conn base id]
   (let [[old new] (map #(let [x (loaded conn %)] (things (:graph x) x)) [base id])
@@ -657,10 +652,9 @@
                      true))
       (throw (ex-info "Not a pack CloDolt reads" {:type :invalid-mutation :thing k})))))
 
-(defn unpack!
-  "Writes the snapshot that `pack` (bytes) makes of snapshot `base`, and
-  answers its id. Throws, writing nothing, unless its `code-id` is `code`.
-  Within the lock of the database."
+(defn unpacked
+  "[state id]: the state of value `conn` holding the snapshot that `pack`
+  (bytes) makes of snapshot `base`. Throws unless its `code-id` is `code`."
   [conn base ^bytes pack code]
   (let [{:keys [put drop] :as p}
         (try (with-open [r (java.io.PushbackReader. (io/reader (java.util.zip.GZIPInputStream. (java.io.ByteArrayInputStream. pack))
@@ -674,7 +668,7 @@
         existing (loaded conn base)
         old (things (:graph existing) existing)
         new (into (apply dissoc old drop) put)]
-    (write-snapshot! conn base existing old new (graph-from new) code)))
+    (holding conn base existing old new (graph-from new) code)))
 
 (defn changes
   "How snapshot `b` differs from snapshot `a`: {attribute {:added n :removed

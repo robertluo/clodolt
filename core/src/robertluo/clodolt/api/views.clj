@@ -6,8 +6,7 @@
   recorded in it), or, when immutable, given a new change on top."
   (:require [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.api.unshape :as unshape]
-            [robertluo.clodolt.history :as history]
-            [robertluo.clodolt.ops :as ops]))
+            [robertluo.clodolt.changes :as changes]))
 
 (def id-keys
   "The collections a view is made of, and the id key of each."
@@ -81,29 +80,25 @@
       1 (:commit (first cs))
       (throw (ex-info (str "Change " change " is divergent") {:type :invalid-mutation :change change})))))
 
-(defn sync-view!
-  "Writes a view into its change, as one operation on behalf of `who` (a
-  user name): `entities` (by collection) are what the view holds that
-  commit `base` of change `change` (its commit now, when nil) did not, `removed` the ids of what it no
-  longer holds. When the change has moved since `base`, the view is merged
-  into it, conflicts recorded; when it is immutable, a new change on top
-  holds it, and `branch`, when it pointed at it, moves along. Answers
-  {:change :commit}."
-  [repo who {:keys [change base branch entities removed]}]
-  (ops/op! (:conn repo)
-           (fn [r] {:kind :sync :description (str "Sync view into change " (history/short-id (:change r)))
-                    :change (:change r)})
-           (fn []
-             (let [now (current (history/commits (:conn repo)) change)
-                   base (or base now)
-                   old (history/graph-at repo base)
-                   view (patched old change entities removed)
-                   m (when (not= now base)
-                       (history/merge-graphs old (history/graph-at repo now) view
-                                             {:labels {:ours (str "change " (subs change 0 (min 8 (count change))))
-                                                       :theirs "view"}}))]
-               (history/put! repo now (if m (:graph m) view) branch)))
-           who))
+(defn synced
+  "The operation of `changes` that writes a view into its change: `entities` (by
+  collection) are what the view holds that commit `base` of change `change` (its
+  commit now, when nil) did not, `removed` the ids of what it no longer
+  holds. When the change has moved since `base`, the view is merged into it,
+  conflicts recorded; when it is immutable, a new change on top holds it, and
+  `branch`, when it pointed at it, moves along."
+  [{:keys [graph-at merge] :as env} s {:keys [change base branch entities removed]}]
+  (let [now (current (changes/commits s) change)
+        base (or base now)
+        old (graph-at s base)
+        view (patched old change entities removed)
+        graph (if (= now base)
+                view
+                (:graph (merge old (graph-at s now) view
+                               {:labels {:ours (str "change " (subs change 0 (min 8 (count change)))) :theirs "view"}})))
+        [s {:keys [change] :as result}] (changes/put env s now graph branch)]
+    {:state s :result result
+     :entry {:kind :sync :change change :description (str "Sync view into change " (changes/short-id change))}}))
 
 (def derived
   "Attributes the API derives from others, which a view neither writes nor

@@ -23,6 +23,7 @@
             [robertluo.clodolt.db :as db]
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.exchange :as exchange]
+            [robertluo.clodolt.changes :as changes]
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.registry :as registry]
@@ -69,7 +70,7 @@
         heads (ops/heads (:conn repo))]
     {:dag dag
      :frozen (history/immutable repo dag)
-     :branches (reduce (fn [m [b h]] (if (history/hidden? b) m (update m h (fnil conj []) b))) {} heads)
+     :branches (reduce (fn [m [b h]] (if (changes/hidden? b) m (update m h (fnil conj []) b))) {} heads)
      :heads heads}))
 
 (defn- change-entity [repo {:keys [dag frozen branches]} c]
@@ -98,19 +99,19 @@
           (fn [{:change/keys [id] :branch/keys [name]}]
             (let [{:keys [dag heads] :as st} (history-state repo)
                   c (cond id (change-commit dag id)
-                          (and name (not (history/hidden? name))) (heads name))]
+                          (and name (not (changes/hidden? name))) (heads name))]
               (when c (change-entity repo st c))))))
 
 (defn- branches [repo pred]
   (let [all (fn []
               (let [dag (history/commits (:conn repo))]
                 (for [[b h] (ops/heads (:conn repo))
-                      :when (not (history/hidden? b))
+                      :when (not (changes/hidden? b))
                       :let [e {:branch/name b
                                :branch/change (:change (dag h))
                                :branch/commit h
                                ;; a remote's branch is no one's to move here
-                               :branch/protected? (or (contains? (:immutable repo) b) (history/remote-branch? b))}]
+                               :branch/protected? (or (contains? (:immutable repo) b) (changes/remote-branch? b))}]
                       :when (pred e)]
                   e)))]
     (listed all (fn [{:branch/keys [name]}] (some #(when (= name (:branch/name %)) %) (all))))))
@@ -122,7 +123,7 @@
   (lookup (fn [{:commit/keys [id since] :branch/keys [name]}]
             (if id
               (some->> ((history/commits (:conn repo)) id) (exchange/packed repo))
-              (when-let [tip (when-not (history/hidden? name) ((ops/heads (:conn repo)) name))]
+              (when-let [tip (when-not (changes/hidden? name) ((ops/heads (:conn repo)) name))]
                 (mapv exchange/commit-entity (exchange/missing repo tip since)))))))
 
 (defn- commit-change
@@ -136,7 +137,7 @@
   (let [dag (history/commits (:conn repo))]
     (for [{:keys [id kind description user time heads undoes restores change]} (ops/log (:conn repo) 1000)]
       (cond-> {:op/id id :op/kind kind :op/description description :op/user user :op/time (some-> ^java.time.Instant time java.util.Date/from)
-               :op/branches (into {} (for [[b h] heads :when (not (history/hidden? b))]
+               :op/branches (into {} (for [[b h] heads :when (not (changes/hidden? b))]
                                        [b (commit-change repo dag h)]))}
         change (assoc :op/change change)
         undoes (assoc :op/undoes undoes)
@@ -584,17 +585,8 @@
         (nil? q) (change-now repo (:change (history/new! repo (:change/parents v)
                                                          {:description (:change/description v)})))
         (some? v) (let [id (:change/id q)]
-                    (ops/op! (:conn repo) (fn [_] {:kind :change :change id
-                                                             :description (str (cond (not (:change/parents v)) "Describe"
-                                                                                     (contains? v :change/description) "Describe and rebase"
-                                                                                     :else "Rebase")
-                                                                               " change " (history/short-id id))})
-                             (fn []
-                               (when (contains? v :change/description)
-                                 (history/describe! repo id (:change/description v)))
-                               (when-let [[p] (:change/parents v)]
-                                 (history/rebase! repo id p)))
-                             (get-in repo [:author :user/name]))
+                    (history/edit! repo id (when (contains? v :change/description) (str (:change/description v)))
+                                   (first (:change/parents v)))
                     (or (change-now repo id) (coll/error :not-found (str "No change " id))))
         :else (do (history/abandon! repo (:change/id q)) true)))))
 
@@ -614,7 +606,7 @@
     (guarded
      #(let [heads (ops/heads (:conn repo))
             nm (or (:branch/name q) (:branch/name v))
-            shown? (and (contains? heads nm) (not (history/hidden? nm))
+            shown? (and (contains? heads nm) (not (changes/hidden? nm))
                         (or protected? (not (contains? (:immutable repo) nm))))]
         (cond
           (and (not protected?) (contains? (:immutable repo) nm))
@@ -651,11 +643,12 @@
           (do
             (case (:op/kind v)
               :squash (history/squash! repo (:op/change v))
-              :push (exchange/move! repo (:op/moves v) protected?)
-              :fetch (exchange/note! repo (:op/remote v) (:op/seen v) (:op/moves v))
-              :sync (views/sync-view! repo (get-in repo [:author :user/name])
-                                      {:change (:op/change v) :base (:op/base v) :branch (:op/branch v)
-                                       :entities (:op/entities v) :removed (:op/removed v)})
+              :push (history/push! repo (:op/moves v) protected?)
+              :fetch (do (exchange/checked-remotes {(:op/remote v) {:url "http://localhost" :project ""}}) ; its name
+                         (history/fetch! repo (:op/remote v) (:op/seen v) (:op/moves v)))
+              :sync (history/op! repo (fn [env s]
+                                         (views/synced env s {:change (:op/change v) :base (:op/base v) :branch (:op/branch v)
+                                                              :entities (:op/entities v) :removed (:op/removed v)})))
               :undo (ops/undo! (:conn repo) (get-in repo [:author :user/name]))
               :restore (ops/restore! (:conn repo) (:op/restores v) (get-in repo [:author :user/name])))
             (first (project-operations repo))))))))
@@ -984,7 +977,7 @@
      []
      (let [at [:projects (keyword project)]
            moved (distinct (for [[b _ to] changes
-                                 :let [c (if (history/hidden? b)
+                                 :let [c (if (changes/hidden? b)
                                            (subs b (count "clodolt/change/") (min (count b) (+ 32 (count "clodolt/change/"))))
                                            (some-> to change-of))]
                                  :when c]

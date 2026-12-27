@@ -121,7 +121,7 @@
   (let [conn (ops/open "clodolt_expansion_test")
         g (build *expansion*)
         root (:snapshot (ops/commit conn (get (ops/heads conn) "main")))
-        id (db/with-lock "clodolt_expansion_test" #(store/snapshot! conn root g))
+        id (db/with-lock "clodolt_expansion_test" #(let [[s id] (store/hold (ops/value conn) root g)] (store/write-held! conn s id)))
         stored (store/graph-of conn id)]
     (is (= (dissoc g :assets) (dissoc stored :assets)) "how edges were resolved and the macros used survive")
     (is (some #(= :expansion (:resolved-by %))

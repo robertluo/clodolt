@@ -34,6 +34,8 @@
   (cond (value? x) (.-state ^Value x)
         (draft? x) @(.-state ^Draft x)))
 
+(defn set-draft! "Makes `s` the state of draft `x`." [x s] (reset! (.-state ^Draft x) s) nil)
+
 (defn update-draft! [x f & args] (apply swap! (.-state ^Draft x) f args))
 
 (defn draft

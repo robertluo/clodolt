@@ -8,7 +8,7 @@
   they reach others have, so it is immutable."
   (:require [clojure.set :as set]
             [robertluo.clodolt.exchange :as exchange]
-            [robertluo.clodolt.history :as history]
+            [robertluo.clodolt.changes :as changes]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.store :as store]
             [robertluo.clodolt.working-copy :as working-copy]))
@@ -21,7 +21,7 @@
 (defn- branches-of
   "The remote's own branches now: {branch commit}."
   [ask]
-  (into {} (for [{:branch/keys [name commit]} ('bs (ask '{:branches ?bs})) :when (not (history/remote-branch? name))]
+  (into {} (for [{:branch/keys [name commit]} ('bs (ask '{:branches ?bs})) :when (not (changes/remote-branch? name))]
              [name commit])))
 
 ;; ---------------------------------------------------------------------------
@@ -34,7 +34,7 @@
   from `was` to `there`: :same, :moved (to be), :ahead, :diverged, or
   :untracked when there is none."
   [repo commit b here was there]
-  (let [above? (fn [x y] ((history/ancestors-of commit [y]) x))]
+  (let [above? (fn [x y] ((changes/ancestors-of commit [y]) x))]
     (cond (nil? here) :untracked
           (= here there) :same
           (above? here there) :moved
@@ -94,7 +94,7 @@
                                   got (ask {:commits (into {} (for [[id v] vars] [{:commit/id id} (symbol (str "?" v))]))})]
                             id part]
                         (or (got (vars id)) (throw (ex-info (str "Commit " id " is no longer there") {:type :conflict}))))))})
-    (let [heads (into {} (remove (fn [[b _]] (or (history/hidden? b) (history/remote-branch? b)))) (ops/heads (:conn x)))]
+    (let [heads (into {} (remove (fn [[b _]] (or (changes/hidden? b) (changes/remote-branch? b)))) (ops/heads (:conn x)))]
       {:branches heads
        :missing (fn [branch since] (mapv exchange/commit-entity (exchange/missing x (heads branch) since)))
        :packed (fn [ids] (mapv #(exchange/packed x (ops/commit (:conn x) %)) ids))})))
@@ -111,8 +111,8 @@
                             {:type :conflict})))
         {:keys [branches missing packed]} (end-of there)
         heads (ops/heads conn)
-        was (exchange/seen db remote)
-        have (distinct (for [[b h] heads :when (not (history/hidden? b))] h))
+        was (changes/seen (ops/state (:conn db)) remote)
+        have (distinct (for [[b h] heads :when (not (changes/hidden? b))] h))
         ;; what is new, parents first: {:ids [id] :by-id {id {:parents}}}
         {:keys [ids by-id]}
         (reduce (fn [{:keys [by-id] :as r} [b tip]]
@@ -121,7 +121,7 @@
                     (let [cs (missing b (concat have (filter by-id (vals branches))))
                           parents (into {} (map (juxt :commit/id #(select-keys (set/rename-keys % {:commit/parents :parents}) [:parents]))) cs)
                           ;; the branch may have gone on since `there` was read
-                          of-tip (history/ancestors-of parents [tip])
+                          of-tip (changes/ancestors-of parents [tip])
                           new (for [{:commit/keys [id]} cs :when (and (of-tip id) (not (by-id id)) (not (ops/commit conn id)))] id)]
                       (when-not (parents tip)
                         (throw (ex-info (str "Branch " b " of " remote " was rewritten meanwhile: read it again") {:type :conflict})))
@@ -148,17 +148,17 @@
         commit #(ops/commit conn %)
         refuse (fn [type msg] (throw (ex-info msg {:type type})))
         moves (into {} (for [b (distinct branches)
-                             :let [_ (history/check-branch-name! b)
+                             :let [_ (changes/check-branch-name b)
                                    to (or ((ops/heads conn) b) (refuse :not-found (str "No branch " b)))
                                    from (at b)]
                              :when (not= from to)]
-                         (do (when-not (or (nil? from) (and (commit from) ((history/ancestors-of commit [to]) from)))
+                         (do (when-not (or (nil? from) (and (commit from) ((changes/ancestors-of commit [to]) from)))
                                (refuse :conflict (str "Branch " b " there holds what " b " here does not: bring it here first"
                                                       " (incoming), and merge it")))
                              [b {:from from :to to}])))
         cs (distinct (mapcat (fn [[_ {:keys [to]}]] (exchange/missing db to (vals at))) (sort moves)))]
     (when-let [bad (first (filter #(store/conflicts? conn (:snapshot %)) cs))]
-      (refuse :invalid-mutation (str "Change " (history/short-id (:change bad)) " holds open conflicts: resolve them first")))
+      (refuse :invalid-mutation (str "Change " (changes/short-id (:change bad)) " holds open conflicts: resolve them first")))
     {:tx-data (if (seq moves)
                 (conj (mapv (fn [c] [:commits nil (exchange/packed db c)]) cs)
                       [:operations nil {:op/kind :push :op/moves moves}])

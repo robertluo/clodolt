@@ -19,10 +19,15 @@
 
 (defn- empty-snapshot [] (:snapshot (ops/commit *conn* (get (ops/heads *conn*) "main"))))
 
+(defn- stored
+  "What `(hold value)`, [state id], holds, written to `conn`: its id there."
+  [conn dbname hold]
+  (db/with-lock dbname #(let [[s id] (hold (ops/value conn))] (store/write-held! conn s id))))
+
 (defn- save!
   "The snapshot of `g`, made from `base` (one with no code by default)."
   ([g] (save! (empty-snapshot) g))
-  ([base g] (db/with-lock test-db #(store/snapshot! *conn* base g))))
+  ([base g] (stored *conn* test-db #(store/hold % base g))))
 
 (defn- load-graph
   "The graph in snapshot `id`, read from the database, not from memory."
@@ -46,7 +51,7 @@
       (let [other (do (db/drop! "clodolt_test_other") (ops/open "clodolt_test_other"))
             root (:snapshot (ops/commit other (get (ops/heads other) "main")))
             pack (store/pack *conn* (empty-snapshot) id)
-            there (db/with-lock "clodolt_test_other" #(store/unpack! other root pack (store/code-id *conn* id)))]
+            there (stored other "clodolt_test_other" #(store/unpacked % root pack (store/code-id *conn* id)))]
         (is (= (store/code-id *conn* id) (store/code-id other there)))
         (is (= g2 (store/graph-of other there)))))
     (testing "the view printed from the stored graph"
@@ -121,7 +126,7 @@
         id (save! g)
         code (store/code-id *conn* id)
         pack (store/pack *conn* (empty-snapshot) id)
-        unpack (fn [bytes code] (db/with-lock test-db #(store/unpack! *conn* (empty-snapshot) bytes code)))]
+        unpack (fn [bytes code] (stored *conn* test-db #(store/unpacked % (empty-snapshot) bytes code)))]
     (is (= code (store/code-id *conn* (unpack pack code))))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not what its commit says" (unpack pack store/no-code)))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Not a pack" (unpack (.getBytes "x") code)))))

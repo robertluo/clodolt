@@ -1,98 +1,22 @@
 (ns robertluo.clodolt.ops-test
-  "The operation log. Each test makes database clodolt_ops_test anew."
-  (:require [clojure.string :as str]
-            [clojure.test :refer [deftest is testing]]
-            [robertluo.clodolt.files :as files]
+  "That operations are connected to a database: stored, read back, one at a time.
+  What they do is tested in `changes-test`."
+  (:require [clojure.test :refer [deftest is]]
+            [robertluo.clodolt.changes :as changes]
+            [robertluo.clodolt.db :as db]
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.ops :as ops]))
 
-(def ^:private dbname "clodolt_ops_test")
-
-(defn- setup
-  "A project in memory, and a view exported from it."
-  []
-  (let [conn
-          (files/project
-            dbname
-            {"src/a/core.clj"
-               "(ns a.core)\n\n(defn f [x] (inc x))\n\n(defn g [x] (f x))\n"})
-        view (files/held-dir)]
-    (files/export conn "main" view)
-    {:repo conn :conn (:conn conn) :view view}))
-
-(defn- edit! [view f] (files/edit! view "src/a/core.clj" f))
-
-(defn- main [conn] (get (ops/heads conn) "main"))
-
-(defn- kinds [conn] (map :kind (ops/log conn 100)))
-
-(deftest operations-are-logged-and-undone
-  (let [{:keys [repo conn view]} (setup)
-        imported (ops/heads conn)]
-    (edit! view #(str/replace % "(inc x)" "(+ x 2)"))
-    (let [{:keys [change]} (files/sync-dir repo view)
-          synced (ops/heads conn)]
-      (is (= [:sync :transact :init] (kinds conn)))
-      (is (= [[(str "clodolt/change/" change) nil (synced (str "clodolt/change/" change))]]
-             (:changes (first (ops/log conn 1))))
-          "main is protected: the edit is a new change on top of it")
-      (testing "a sync that changes nothing is no operation"
-        (files/sync-dir repo view)
-        (is (= [:sync :transact :init] (kinds conn))))
-      (testing "undo goes back one operation, then further"
-        (is (str/starts-with? (:description (:undone (ops/undo! conn))) "Sync view into change"))
-        (is (= imported (ops/heads conn)))
-        (ops/undo! conn)
-        (is (not= (imported "main") (main conn)) "before the import")
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Nothing to undo" (ops/undo! conn)))
-        (is (= [:undo :undo :sync :transact :init] (kinds conn))))
-      (testing "restore goes to where any operation left the branches"
-        (let [sync-op (:id (nth (ops/log conn 100) 2))]
-          (ops/restore! conn (subs sync-op 0 8))
-          (is (= synced (ops/heads conn)))
-          (is (= :restore (first (kinds conn))))))
-      (testing "a restore is undone like any operation"
-        (ops/undo! conn)
-        (is (not= synced (ops/heads conn)))))))
-
-(deftest operations-are-atomic
-  (let [{:keys [repo conn]} (setup)
-        before (ops/heads conn)]
-    (testing "an operation that fails leaves every branch as it was"
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"boom"
-                            (ops/op! conn (constantly {:kind :transact :description "x"})
-                                              (fn []
-                                                (history/new! repo ["main"] {})
-                                                (history/set-branch! repo "half" "main")
-                                                (is (not= before (ops/heads conn)) "it sees what it did")
-                                                (is (= before @(future (binding [ops/*op* nil] (ops/heads conn)))) "no one else does")
-                                                (throw (ex-info "boom" {}))))))
-      (is (= before (ops/heads conn)))
-      (is (= [:transact :init] (kinds conn))))
-    (testing "several calls are one operation"
-      (ops/op! conn (constantly {:kind :transact :description "two"}) (fn [] (history/set-branch! repo "a" "main") (history/set-branch! repo "b" "main")))
-      (is (= [:transact :transact :init] (kinds conn)))
-      (is (= [["a" nil (main conn)] ["b" nil (main conn)]] (:changes (first (ops/log conn 1)))))
-      (ops/undo! conn)
-      (is (= before (ops/heads conn))))))
-
-(deftest branches-move-within-operations-only
-  (let [{:keys [conn]} (setup)]
-    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"within an operation" (ops/move-branch! conn "x" (main conn))))))
-
-(deftest operations-wait-for-each-other
-  (let [{:keys [repo conn]} (setup)
-        n (count (ops/heads conn))]
-    (run! deref (doall (for [i (range 8)] (future (history/set-branch! repo (str "b" i) "main")))))
-    (is (= (+ n 8) (count (ops/heads conn))))
-    (is (= 8 (count (filter #{:branch} (kinds conn)))))))
-
-(deftest a-view-of-an-undone-commit-is-refused
-  (let [{:keys [repo conn view]} (setup)]
-    (edit! view #(str/replace % "(inc x)" "(+ x 2)"))
-    (files/sync-dir repo view)
-    (ops/undo! conn)
-    (edit! view #(str/replace % "(+ x 2)" "(+ x 3)"))
-    (is (thrown-with-msg? clojure.lang.ExceptionInfo
-                          #"is gone"
-                          (files/sync-dir repo view)))))
+(deftest operations-are-stored
+  (let [dbname "clodolt_ops_test"
+        repo {:conn (do (db/drop! dbname) (ops/open dbname)) :immutable #{"main"}}
+        told (fn [] (let [s (ops/state (:conn repo))]
+                      [(changes/heads s) (changes/log s #{"main"}) (map #(dissoc % :time) (force (:ops s)))]))
+        {:keys [change]} (history/new! repo ["main"] {:description "A change"})]
+    (run! deref (mapv #(future (history/set-branch! repo (str "b" %) change)) (range 4)))
+    (history/describe! repo change "Described")
+    (let [before (told)]
+      (.clear ^java.util.Map @#'ops/stored)
+      (is (= before (told)) "read from the database, it is what it was")
+      (is (= #{"main" "b0" "b1" "b2" "b3"} (set (keys (first before)))) "none was lost to another")
+      (is (= [:describe :branch :branch :branch :branch :new :init] (map :kind (last before)))))))

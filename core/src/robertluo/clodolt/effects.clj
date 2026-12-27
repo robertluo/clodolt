@@ -233,7 +233,6 @@
   (store-commits! repo role effects)
   (db/with-lock (db/name-of conn)
     (fn []
-      (when ops/*op* (throw (ex-info "Effects are transacted outside of any operation" {})))
       (let [{:keys [db-before db-after] ::keys [op] :as r} (applied repo role effects)
             changed? (not (identical? (:conn db-before) (:conn db-after)))]
         (when changed? (ops/record! conn (:conn db-before) (:conn db-after) op))

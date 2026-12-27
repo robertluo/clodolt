@@ -40,6 +40,10 @@
                             (into [".clj-kondo" "dev"] (remove #{"core"}) -components)])]
            (when-not (every? zero? exits) (System/exit 1)))}
 
+  check
+  {:doc "What is in the code that clodolt/decisions.edn is against"
+   :task (clojure "-M" "-m" "robertluo.clodolt.cli" "check" ".")}
+
   web-build
   {:doc "Compile the web client into web/resources/public/js"
    :task (apply clojure {:dir "web"} "-M:cljs" "release" "app" *command-line-args*)}

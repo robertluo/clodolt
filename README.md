@@ -66,6 +66,7 @@ classpath, for the command and a REPL over all of them.
 ```sh
 bb test             # every component's tests, or one's: bb test core
 bb lint; bb list
+bb check            # the code against what is decided, clodolt/decisions.edn (clodolt check .)
 cd core && clojure -X:test :nses '[robertluo.clodolt.store-test]'
 ```
 
@@ -77,6 +78,7 @@ The dev environment is managed by [devenv](https://devenv.sh) (`devenv.nix`). It
 devenv shell        # enter the environment (databases in .devenv/state/clodolt)
 clodolt import .    # read this project onto main (--expand: expand unknown macros, runs its code)
 clodolt export main DIR  # write a change out as an editable view (--server URL --project P: of a project served there)
+clodolt check DIR   # what a directory's files hold that its decisions are against, no database needed
 clodolt sync DIR    # amend the view's change (a new change above main), renames inferred
 clodolt log         # changes; new, describe, abandon, squash, rebase, branch, merge
 clodolt op log      # every operation; clodolt undo, clodolt op restore OP

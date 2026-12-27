@@ -17,6 +17,9 @@
   sync <dir> [--expand]
                        write the view's edits into its change (a new change on
                        top when it is immutable), through the API it came from
+  check <dir>          what a directory's files hold that the decisions in them
+                       (clodolt/decisions.edn) are against; no database is
+                       used. Fails when one of them is enforced
   link <dir> <rev> [--server <url> --project <p>]
                        make a directory the project lives in (a Git clone)
                        a view of a change whose files it holds; its own
@@ -282,6 +285,12 @@
     ((requiring-resolve 'robertluo.clodolt.server/join) running)
     [0 "Stopped"]))
 
+(defn- check [dir]
+  (when-not (.isDirectory (io/file dir)) (fail (str "No directory " dir)))
+  (let [vs (clodolt/violations (clodolt/db (clodolt/connect {:directory dir})))]
+    [(if (some :enforced? vs) 1 0)
+     (if (seq vs) (str/join "\n" (violation-lines vs)) "Nothing is against what is decided")]))
+
 (defn run
   "Runs a command; answers [exit-code message]."
   [args]
@@ -305,6 +314,7 @@
       (and (= "export" cmd) b)
       (do (when (seq (.list (io/file b))) (fail (str "Export needs an empty or new directory: " b)))
           [0 (format "Exported %d files to %s" (count (:written (show b @source a {}))) b)])
+      (and (= "check" cmd) a (nil? b)) (check a)
       (and (= "sync" cmd) a (nil? b)) [0 (sync-text (sync-dir a conn opts))]
       (and (= "link" cmd) b)
       [0 (str a " is a view of change " (short-change (get-in (show a @source b {:linked? true}) [:db-after :view :change])))]

@@ -263,14 +263,13 @@
     #{}
     (rules/found (store/snapshot-db (:conn repo) (snapshot-of repo c)) (graph-at repo c) where)))
 
-(defn violations
-  "What in commit `c` the decisions there are against, and is in none of the
-  commits `bases` by the same rules: [{:decision :name :why :enforced? :found
-  [{:in :name :file :with}]}], those of which something was found, or whose
-  rule does not run, `:error` saying why."
-  [repo bases c]
-  (let [g (graph-at repo c)
-        named (fn [[kind id]]
+(defn- against-decisions
+  "What in graph `g` its decisions are against, `find` answering what a rule
+  finds: [{:decision :name :why :enforced? :found [{:in :name :file :with}]}],
+  those of which something was found, or whose rule does not run, `:error`
+  saying why."
+  [g find]
+  (let [named (fn [[kind id]]
                 (case kind
                   :unit (affected/entry g (get-in g [:units id]))
                   :var (let [v (get-in g [:vars id])]
@@ -284,12 +283,28 @@
                   (cond-> one (seq more) (assoc :with (mapv :name more)))))]
     (vec (for [{:keys [id name why where enforced?]} (sort-by :name (vals (:decisions g)))
                :when where
-               :let [r (try {:found (reduce (fn [left b] (if (seq left) (reduce disj left (found-at repo b where)) left))
-                                            (found-at repo c where) bases)}
+               :let [r (try {:found (find where)}
                             (catch Exception e {:found [] :error (or (ex-message e) (str (class e)))}))]
                :when (or (:error r) (seq (:found r)))]
            (assoc r :decision id :name name :why why :enforced? (boolean enforced?)
                   :found (vec (sort-by (juxt (comp str :file) :name (comp str :with)) (map entry (:found r)))))))))
+
+(defn violations
+  "What in commit `c` the decisions there are against (`against-decisions`), and
+  is in none of the commits `bases` by the same rules."
+  [repo bases c]
+  (against-decisions (graph-at repo c)
+                     (fn [where]
+                       (reduce (fn [left b] (if (seq left) (reduce disj left (found-at repo b where)) left))
+                               (found-at repo c where) bases))))
+
+(defn graph-violations
+  "All that is in graph `g`, which need be in no project, that its decisions are
+  against."
+  [g]
+  (if (some :where (vals (:decisions g)))
+    (let [db (store/memory-db g)] (against-decisions g #(rules/found db g %)))
+    []))
 
 (def ^:private against
   "What a change has against its decisions, by [database commit]."

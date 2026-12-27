@@ -326,7 +326,11 @@
   `base`, a revision, what was not in that; with nil, all there is.
 
   Nothing is refused for them when a change is written; a protected branch
-  does not move to what adds one to it that is `:enforced?`."
+  does not move to what adds one to it that is `:enforced?`.
+
+  Of the value of a directory, `(violations directory)`: all in its files that
+  the decisions in them are against, in no project."
+  ([directory] (directory/violations directory))
   ([db rev]
    (let [d (dag db)] (history/violations-in db d (history/resolve-rev db d rev))))
   ([db base rev]

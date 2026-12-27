@@ -414,7 +414,11 @@ is about, and, when it can be checked, a rule.
   code a branch gets, and a fetch, which only follows what was accepted
   elsewhere.
 - **In a directory they are `clodolt/decisions.edn`**, a vector of maps as
-  above, which goes along with an export, and with Git. Read back, one is known
+  above, which goes along with an export, and with Git. `clodolt check DIR`, or
+  `violations` of a directory's value, reads any directory and tells all that is
+  against them, in memory: for a project whose `main` moves elsewhere. As
+  for any import, `a.b/c` in a file that does not require `a.b` is no reference,
+  so no rule sees it; clj-kondo does. Read back, one is known
   by its name, or when only that was edited by what it says.
 
 ## Changes and rewriting

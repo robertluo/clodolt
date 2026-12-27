@@ -1,0 +1,15 @@
+;; Why this project is as it is, and what it keeps to: its decisions,
+;; kept by CloDolt with its code (docs/data-model.md, Decisions).
+[{:name "core-internals"
+  :why "Outside core, CloDolt is robertluo.clodolt (and .wire, which the browser shares).
+What is under it may change without asking anyone. Tests look inside: they drop
+databases and build graphs."
+  :about [robertluo.clodolt robertluo.clodolt.wire]
+  :where [(uses-ns ?unit ?ns)
+          (under ?ns "core/src/")
+          (not (under ?unit "core/"))
+          (not [?ns :ns/name "robertluo.clodolt"])
+          (not [?ns :ns/name "robertluo.clodolt.wire"])
+          (not (test ?unit))
+          (not (in-ns ?unit ?n) (test ?n))]
+  :enforced? true}]

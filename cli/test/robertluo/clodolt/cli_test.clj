@@ -131,6 +131,22 @@
     (is (= "No conflicts\nDecided: core/more (core.clj) is against \"no more\": Enough." (run "status" b)))
     (is (thrown-with-msg? Exception #"\"no more\" is against core/more" (run "branch" "main" b)))))
 
+(deftest checked
+  (let [root (project-dir)
+        decide (fn [s] (io/make-parents (io/file root "clodolt/x")) (spit (io/file root "clodolt/decisions.edn") s))
+        check (fn [] (with-redefs [db/ensure! (fn [& _] (throw (ex-info "No database is to be made" {})))]
+                       (cli/run ["check" root])))]
+    (is (= [0 "Nothing is against what is decided"] (check)) "nothing is")
+    (decide "[{:name \"none\" :about [core/run] :where [(named ?var \"more\")] :enforced? true}]")
+    (is (= [0 "Nothing is against what is decided"] (check)))
+    (decide "[{:name \"direct\" :why \"No reason.\" :where [(uses ?unit ?var) (named ?var \"helper\")]}]")
+    (is (= [0 "Decided: core/run (core.clj) is against \"direct\", by core/helper: No reason."] (check)) "told only")
+    (decide "[{:name \"direct\" :where [(uses ?unit ?var) (named ?var \"helper\")] :enforced? true}]")
+    (is (= [1 "Decided: core/run (core.clj) is against \"direct\", by core/helper"] (check)))
+    (decide "[{:name \"x\" :about [core/gone]}]")
+    (is (thrown-with-msg? Exception #"core/gone, which is not there" (check)))
+    (is (thrown-with-msg? Exception #"No directory" (cli/run ["check" (str root "/nope")])))))
+
 (deftest elsewhere
   (run! db/drop! [dbname (str dbname "_served") (str dbname "_registry")])
   (let [served (clodolt/connect {:database (str dbname "_served")})

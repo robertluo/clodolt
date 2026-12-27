@@ -99,22 +99,37 @@
                 [])
      :report (assoc report :expansion-errors expansion-errors)}))
 
+(defn- read-in
+  "What directory `d` holds, read as a project of its own: {:graph :sources
+  :assets :expansion}."
+  [{:keys [directory files]} {:keys [expand?]}]
+  (let [{:keys [sources assets]} (sources-and-assets files)
+        [code decided] (decisions/taken sources)
+        cp (project/classpath directory)
+        ex (when expand? (project/expansion directory cp code))
+        g (assoc (graph/build code {:externals (project/externals directory cp) :expansion ex}) :assets assets)]
+    {:graph (decisions/with-decisions g (decisions/read-back decided {} g)) :sources sources :assets assets :expansion ex}))
+
+(defn violations
+  "All that directory `d` holds that the decisions in it are against, as
+  `history/violations` has it."
+  [d]
+  ;; reading code takes a while: not for nothing
+  (if (get-in d [:files decisions/path])
+    (history/graph-violations (:graph (read-in d {})))
+    []))
+
 (defn- imported
   "The effects reading project directory `d` onto `branch` of `db`, which holds
   no code yet, as one change."
-  [{:keys [directory files]} db {:keys [branch expand?] :or {branch "main"}}]
+  [{:keys [directory] :as d} db {:keys [branch] :or {branch "main"} :as opts}]
   (let [_ (when (remote/remote? db)
             (refuse :invalid-mutation (str directory " is no view of a change: make it one (view), or read it into a project here")))
         tip (or (get (ops/heads (:conn db)) branch) (refuse :not-found (str "No branch " branch)))
         _ (when (seq (:files (history/graph-at db tip)))
             (refuse :invalid-mutation "The branch already holds a graph; import needs an empty one"))
-        {:keys [sources assets]} (sources-and-assets files)
-        [sources decided] (decisions/taken sources)
+        {g :graph ex :expansion :keys [sources assets]} (read-in d opts)
         title (str "Import " (.getName (io/file directory)))
-        cp (project/classpath directory)
-        ex (when expand? (project/expansion directory cp sources))
-        g (assoc (graph/build sources {:externals (project/externals directory cp) :expansion ex}) :assets assets)
-        g (decisions/with-decisions g (decisions/read-back decided {} g))
         entities (into {} (for [[k es] (shape/entities :import g) :when (seq es)] [k (vec es)]))]
     {:tx-data (cond-> [[:changes nil {:change/id :import :change/parents [branch] :change/description title}]
                        [:operations nil {:op/kind :sync :op/change :import :op/entities entities}]

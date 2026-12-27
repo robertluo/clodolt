@@ -422,6 +422,20 @@
       (versioning/commit-as-db (:store @conn) id)
       (throw (ex-info (str "No snapshot " id) {:snapshot id}))))
 
+(defn memory-db
+  "The database value a snapshot of graph `g` would be, in memory and in no
+  project."
+  [g]
+  (check! g nil)
+  (let [config {:store {:backend :memory :id (random-uuid)} :schema-flexibility :write :keep-history? false
+                :max-string-length 0 :max-bytes-length 0}]
+    (d/create-database config)
+    (try
+      (let [conn (d/connect config)]
+        (try (-> @conn (d/db-with (vec schema)) (d/db-with (vec (transaction {} (things g {:units {} :requires {}})))))
+             (finally (d/release conn))))
+      (finally (d/delete-database config)))))
+
 ;; snapshots never change: the last few loaded, or written
 (defonce ^:private cache (atom {}))
 

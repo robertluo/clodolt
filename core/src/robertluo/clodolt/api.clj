@@ -26,6 +26,7 @@
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.registry :as registry]
+            [robertluo.clodolt.runtime :as runtime]
             [robertluo.clodolt.store :as store]
             [robertluo.clodolt.value :as value]
             [robertluo.clodolt.test-run :as test-run]
@@ -217,6 +218,23 @@
     (let [dag (history/commits (:conn repo))]
       (when-let [c (change-commit dag prefix)]
         (f (:change (dag c)) c (delay (history/graph-at repo c)))))))
+
+(defn- evaluation
+  "What evaluating what lookup `q` holds in a change answers."
+  [repo role {:eval/keys [ns code fresh? timeout-ms] :as q}]
+  (if (= :reader role)
+    (coll/error :forbidden "Running code is for members and admins of a project")
+    (at-change repo q
+               (fn [change c g]
+                 (try
+                   (let [named (fn [m] (update-keys m #(if (= :id %) :eval/unit (keyword "eval" (name %)))))
+                         r (runtime/evaluate @g (:directory (ops/settings (:conn repo))) (runtime/key-of (:conn repo) change)
+                                             (cond-> {:ns ns :code code :fresh fresh?} timeout-ms (assoc :timeout-ms timeout-ms)))]
+                     (cond-> (assoc (named r) :eval/change change :eval/commit c)
+                       (:failed r) (assoc :eval/failed (mapv #(select-keys (named %) [:eval/name :eval/unit :eval/line :eval/message :eval/type]) (:failed r)))
+                       (:thrown r) (assoc :eval/thrown (named (update (:thrown r) :at (partial mapv named))))))
+                   (catch clojure.lang.ExceptionInfo e
+                     (coll/error (or (:type (ex-data e)) :invalid-mutation) (ex-message e))))))))
 
 (def ^:private texts
   "Units as qualified code, by what their text depends on: the unit, its
@@ -557,6 +575,7 @@
                                                   (if (and (:test/run? q) (value/state-of (:conn repo)))
                                                     (coll/error :forbidden "Reading a database value starts no tests")
                                                     (test-run/lookup repo change c g q (not= :reader role)))))))
+          :evals (lookup (fn [q] (evaluation repo role q)))
           :assets/index (lookup (fn [q] (at-change repo q
                                                    (fn [_ _ g]
                                                      (vec (for [{:keys [path content executable?]} (sort-by :path (vals (:assets @g)))]

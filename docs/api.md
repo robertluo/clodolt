@@ -1,6 +1,6 @@
 # CloDolt API: the schema
 
-**Status:** schema version 15, built: projects and grants (`registry`),
+**Status:** schema version 16, built: projects and grants (`registry`),
 reads, writes on history and on code, diffs, serving over HTTP, and change
 paths for sync (`robertluo.clodolt.api`; shapes in `api.shape`, writes on
 code in `api.edit`, code as text in `api.code`, the Malli schemas, read and write, in `api.schema`,
@@ -442,6 +442,7 @@ conflicts are resolved by delete, once their subject is as wanted.
 | `:files/text` `{:change/id :file/path}` | the file as printed, for display |
 | `:history` `{:change/id :var/id}`, `{:change/id :ns/id}` or `{:change/id :asset/path}` | the item's history as seen from the change: `[{:history/change :history/base :history/entries}]`, newest first, one per change before it (itself included) whose diff touched the item, with those `:diffs` entries about it. A var's are its own and its definition's (a multimethod's methods, a protocol's extensions); a namespace's are its own, its file's, its vars' and the units in its file; another file's are its own. A commit's diff is computed once and kept |
 | `:assets/index` `{:change/id}` | the change's assets without their content, by path: `[{:asset/path :asset/size :asset/executable?}]`, size in bytes |
+| `:evals` `{:change/id}`, with `:eval/ns`, `:eval/code`, `:eval/fresh?` and `:eval/timeout-ms` (120000 by default) | what `:eval/code` answers in namespace `:eval/ns` of the change, its code running as the graph has it (a member or admin; section 8, Running code): `{:eval/change :eval/commit :eval/value :eval/out :eval/loaded :eval/again :eval/restarted}`, `:eval/value` printed; in its place `:eval/failed [{:eval/name :eval/unit :eval/line :eval/message :eval/type}]`, definitions that do not load, `:eval/refused`, when the code would define something, or `:eval/thrown {:eval/message :eval/type :eval/data :eval/at [{:eval/name :eval/unit :eval/line}]}`. Without `:eval/code` the namespace, or all, is loaded only. Four run at a time. Not told by `watch`: asking runs it |
 | `:test-runs` `{:change/id}`, with `:test/namespaces`, `:test/run?` and `:test/wait-ms` | the run of the change's tests kept for its commit and namespaces, or nil: `{:test/change :test/commit :test/namespaces :test/state :test/started :test/finished :test/passed? :test/exit :test/counts {:tests :assertions :failures :errors} :test/failures [{:test/var :test/kind :test/file :test/line :test/message :test/expected :test/actual}] :test/output}`, or `:test/error` when it could not run. `:test/run? true` starts one when none is kept (a member or admin; `:not-found` when the project has no directory); `:test/wait-ms` waits that long at most for it. The project's test command runs in a directory holding the commit's files, its deps.edn resolving as in the project's directory; failures are read from what clojure.test printed, in the printed files' lines |
 | `:files/diffs` `{:change/id}`, with `:diff/base` (another change) and `:file/path` (one file) | the files whose text the change changed from its first parent (or from `:diff/base`), by path: `[{:file/path :diff/status :text/old :text/new}]`, a text absent on the side without the file; another file's bytes that are no UTF-8 text are `:file/binary? true` instead. Only files whose file, units or requires changed, or that print a renamed var or namespace, are printed to be compared; kept per pair of commits |
 | `:affected` `{:change/id}`, with `:diff/base` (another change) | what the change has different from its first parent (or from `:diff/base`), and what in it depends on that: `{:affected/changed :affected/direct :affected/reached :affected/tests :affected/decisions}`, the first three `[{:affected/in key :affected/name :affected/file}]`, `key` as in `:references`, or `{:asset/path}`. `:affected/changed` says `:affected/how` (`:added :removed :renamed :arguments :body :requires :text`), `:affected/direct` which of the changed it `:affected/uses`; `:affected/tests` names test namespaces, as `:test-runs` takes them in `:test/namespaces`; `:affected/decisions`, `[{:affected/in :affected/name :affected/why :affected/about}]`, those about something whose doing changed or that is gone, to be read again. At least these: data-model.md, What a change affects. Kept per pair of commits |
@@ -621,7 +622,7 @@ no source file, into a process of its own, and evaluates an expression there
 process is kept for the next call, which evaluates only what differs, `:again`;
 `:loaded` is what was loaded for this one. It answers as a new process would, and
 where that is not certain is replaced by one, `:restarted` saying why; `:fresh
-true` asks for that. It is not served over HTTP yet.
+true` asks for that. Over HTTP it is `:evals` (section 5).
 
 **Directories** are connected to like projects. What goes between the two is
 effects, worked out from the values of both and data like any other:

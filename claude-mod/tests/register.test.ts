@@ -61,6 +61,7 @@ function serve(
     sent.push(body)
     const ok = (text: string) => ({ value: { status: 200, ok: true, headers: {}, text } })
     if (refuse && body.includes(':definitions')) return { value: { status: 422, ok: false, headers: {}, text: refuse } }
+    if (body.includes(':evals')) return ok('{r {:eval/value "4"}}')
     if (body.includes(':test-runs')) return ok(runs.shift() ?? '{r nil}')
     if (body.includes('{:branch/name "main"}')) return ok('{c {:change/id "main0000main0000", :change/immutable? true}}')
     if (body.includes(':changes {[nil'))
@@ -242,6 +243,27 @@ test("test runs the session's change's tests, asking again while the run goes on
     '{:pattern {:projects {:t {:test-runs {{:change/id "sess1111sess1111" :test/run? true :test/wait-ms 480000 :test/namespaces ["a.u-test"]} ?r}}}}}',
   )
   expect(r.result).toBe(done)
+})
+
+test("eval runs code in the session's change", async ($, on) => {
+  const sent: string[] = []
+  serve(on, sent)
+  await start($)
+
+  const r = await $.tool.call({ tool: 'mcp__clodolt__eval', ns: 'a.u', code: '(f "x")' } as never)
+  expect(sent.at(-1)).toBe(
+    '{:pattern {:projects {:t {:evals {{:change/id "sess1111sess1111" :eval/ns "a.u" :eval/code "(f \\"x\\")"} ?r}}}}}',
+  )
+  expect(r.result).toBe('{r {:eval/value "4"}}')
+
+  await $.tool.call({ tool: 'mcp__clodolt__eval', change: 'abc', fresh: true } as never)
+  expect(sent.at(-1)).toBe('{:pattern {:projects {:t {:evals {{:change/id "abc" :eval/fresh? true} ?r}}}}}')
+
+  const asked = sent.length
+  const no = await $.tool.call({ tool: 'mcp__clodolt__eval', code: '1' } as never)
+  expect(no.isError).toBe(true)
+  expect(no.text).toContain('give ns')
+  expect(sent).toHaveLength(asked)
 })
 
 const LINKED = ['/w/deps.edn', '/w/.clodolt/working-copy.edn']

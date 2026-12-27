@@ -417,7 +417,7 @@
   (when (or (directory? db) (= :reader (role db)))
     (throw (ex-info "Running code is for members and admins of a project" {:type :forbidden})))
   (let [commit (history/resolve-rev db (dag db) rev)]
-    (assoc (runtime/evaluate (history/graph-at db commit) (:directory (ops/settings (:conn db))) [(get-in @(:conn db) [:config :store]) (str rev)] opts)
+    (assoc (runtime/evaluate (history/graph-at db commit) (:directory (ops/settings (:conn db))) (runtime/key-of (:conn db) rev) opts)
            :commit commit)))
 
 (defn op-log

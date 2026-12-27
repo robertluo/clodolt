@@ -22,11 +22,12 @@
             [robertluo.clodolt.test-run :as test-run]
             [robertluo.clodolt.view :as view])
   (:import (java.io File InputStreamReader OutputStreamWriter PushbackReader)
-           (java.util.concurrent Executors ScheduledExecutorService ThreadFactory TimeUnit)))
+           (java.util.concurrent Executors ScheduledExecutorService Semaphore ThreadFactory TimeUnit)))
 
 (def default-timeout-ms 120000)
 
 (def ^:private idle-ms "How long a process is kept for what comes next." (* 10 60 1000))
+(def ^:private at-once "Evaluations that run at the same time: more wait for their turn." (Semaphore. 4 true))
 (def ^:private most-idle "How many are kept: each has the project's code in memory." 3)
 
 ;; ---------------------------------------------------------------------------
@@ -155,7 +156,7 @@
         (throw t)))))
 
 (defn- ask!
-  "What process `p` answers to `request`; nil when it takes longer than `ms`."
+  "What process `p` answers to `request`: that it was stopped or ended, too."
   [{:keys [^Process process ^OutputStreamWriter to from log]} request ms]
   (let [answer (future
                  (try
@@ -164,12 +165,15 @@
                    (.flush to)
                    (edn/read {:eof ::ended :default tagged-literal} from)
                    (catch java.io.IOException _ ::ended)))
-        a (deref answer ms nil)]
-    (when (= ::ended a)
-      (.waitFor process 5 TimeUnit/SECONDS)
-      (throw (ex-info (str "The process ended without an answer: " (str/trim (slurp log)))
-                      {:type :runtime :exit (when-not (.isAlive process) (.exitValue process))})))
-    a))
+        a (deref answer ms ::late)]
+    (case a
+      ::late {:ended true :thrown {:message (str "Stopped after " ms " ms") :type "timeout" :at []}}
+      ;; the code evaluated may have done that
+      ::ended (do (.waitFor process 5 TimeUnit/SECONDS)
+                  {:ended true
+                   :thrown {:message (str/trim (str "The process ended without an answer. " (let [s (slurp log)] (subs s (max 0 (- (count s) 2000))))))
+                            :type "ended" :at []}})
+      a)))
 
 ;; ---------------------------------------------------------------------------
 ;; Those kept
@@ -238,13 +242,18 @@
                              :needs (update-vals (:spaces now) :needs))
                     timeout-ms)]
         (cond
-          (nil? a) [{:thrown {:message (str "Stopped after " timeout-ms " ms") :type "timeout" :at []}} nil]
+          (:ended a) [(dissoc a :ended) nil]
           (:restart a) [a nil]
           :else (let [held (redo/after (:held p) now {:again (:again plan) :loaded (:loaded a) :done (:done a)})]
                   [(-> (dissoc a :busy :done)
                        (assoc :again (mapv #(get-in now [:units % :name]) (:done a))))
                    (when-not (or (:busy a) (spoiled? now held a))
                      (assoc p :held held :sent sources :ns ns))]))))))
+
+(defn key-of
+  "The key (see `evaluate`) of revision `rev` of the project at `conn`."
+  [conn rev]
+  [(get-in @conn [:config :store]) (str rev)])
 
 (defn evaluate
   "Loads the code of graph `g` and evaluates `code` in namespace `ns`. Without
@@ -277,10 +286,13 @@
                           (vreset! used p)
                           a))
                       ;; one that was found not to do is `used` as it was
-                      (finally (if (and @used (not fresh)) (keep! @used) (stop! p))))))
-        p (when-not fresh (take! spec))
-        a (when p (attempt p))]
-    (if (and a (not (:restart a)))
-      a
-      (cond-> (attempt (start! g spec))
-        (and (:restart a) (= key (:was p))) (assoc :restarted (:restart a))))))
+                      (finally (if (and @used (not fresh)) (keep! @used) (stop! p))))))]
+    (.acquire ^Semaphore at-once)
+    (try
+      (let [p (when-not fresh (take! spec))
+            a (when p (attempt p))]
+        (if (and a (not (:restart a)))
+          a
+          (cond-> (attempt (start! g spec))
+            (and (:restart a) (= key (:was p))) (assoc :restarted (:restart a)))))
+      (finally (.release ^Semaphore at-once)))))

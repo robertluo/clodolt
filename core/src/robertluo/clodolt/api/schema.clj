@@ -10,7 +10,7 @@
             [malli.util :as mu]
             [sg.flybot.lasagna.collection.malli :as coll-malli]))
 
-(def version "15")
+(def version "16")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -97,6 +97,23 @@
                      (opt :project/directory :string)
                      (opt :project/test-command [:vector :string])
                      (opt :project/remotes remotes))
+   ::evaluation (closed [:eval/change change-id]
+                        [:eval/commit :string]
+                        (opt :eval/value :string)
+                        (opt :eval/failed [:vector (closed [:eval/name :string]
+                                                           (opt :eval/unit :uuid)
+                                                           (opt :eval/line :int)
+                                                           [:eval/message :string]
+                                                           (opt :eval/type :string))])
+                        (opt :eval/refused :string)
+                        (opt :eval/thrown (closed [:eval/message :string]
+                                                  [:eval/type :string]
+                                                  (opt :eval/data :string)
+                                                  [:eval/at [:vector (closed [:eval/name :string] [:eval/unit :uuid] [:eval/line :int])]]))
+                        (opt :eval/out :string)
+                        (opt :eval/loaded [:vector :string])
+                        (opt :eval/again [:vector :string])
+                        (opt :eval/restarted :string))
    ::test-run (closed [:test/change change-id]
                       [:test/commit :string]
                       [:test/namespaces [:vector :string]]
@@ -441,6 +458,12 @@
                                                 (opt :test/run? :boolean)
                                                 (opt :test/wait-ms [:int {:min 0 :max 600000}]))
                 [:maybe [:ref ::test-run]]]]
+   [:evals [:map-of (closed [:change/id change-id]
+                            (opt :eval/ns [:string {:min 1}])
+                            (opt :eval/code [:string {:min 1}])
+                            (opt :eval/fresh? :boolean)
+                            (opt :eval/timeout-ms [:int {:min 1 :max 600000}]))
+            [:maybe [:ref ::evaluation]]]]
    [:history [:map-of [:or (closed [:change/id change-id] [:var/id :uuid])
                                            (closed [:change/id change-id] [:ns/id :uuid])
                                            (closed [:change/id change-id] [:asset/path :string])]

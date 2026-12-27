@@ -36,6 +36,7 @@
                                 :method #(ev "a.util" "(defmethod kind :b [_] 1)")
                                 :quoted #(ev "a.util" "'(def x 1)")
                                 :endless #(ev "a.util" "(range)")
+                                :exit #(ev "a.util" "(System/exit 3)")
                                 :slow #(clodolt/eval db "main" {:ns "a.util" :code "(Thread/sleep 60000)" :timeout-ms 6000})}))]
     (testing "all there is on the classpath loads, and nothing else"
       (is (= [nil #{"a.read" "a.util" "a.core"}] ((juxt :failed (comp set :loaded)) (:all results)))))
@@ -57,6 +58,7 @@
       (is (str/includes? (:refused (:method results)) "(defmethod)"))
       (is (= "(def x 1)" (:value (:quoted results)))))
     (is (str/ends-with? (:value (:endless results)) " ...)"))
+    (is (= "ended" (:type (:thrown (:exit results)))))
     (is (= "timeout" (:type (:thrown (:slow results)))))
     (testing "what does not load, once, by definition; and what is not written yet"
       (let [unit (some #(when (= "helper" (:name %)) (:unit %)) (vals (:vars (clodolt/graph db "main"))))

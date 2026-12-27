@@ -57,6 +57,7 @@ through `$.http.fetch` (4 MiB a response). It needs `clodolt serve` running;
 | `schema` | | the caller's schema, as EDN (`GET /api/_schema`) |
 | `pull` | an EDN pattern inside the project, `{:changes ?cs}` | the bindings, as EDN |
 | `write` | an EDN write inside the project, `{coll {[query value] ?x}}` | the entity written, or the refusal and what to fix |
+| `eval` | code and a namespace, or neither | what it answers in the change, run from the graph (section 10) |
 | `test` | a change, optionally namespaces | the change's test results (section 6) |
 
 **Built** (`claude-mod/`, step 2 of section 8). Patterns and writes are
@@ -400,4 +401,6 @@ On CloDolt itself: 23 s for the first call at the gateway, 0.2 s for the next,
 edited or not. Tested by random edits of a small project made of the hard cases,
 each compared with a new process.
 
-Next: `:evals` in the API and an `eval` tool in the mod.
+**For agents**: `:evals` in the API, for members and admins, four at a time, and
+the mod's one `eval` tool, in its agent's change by default. Without code it says
+whether the change loads.

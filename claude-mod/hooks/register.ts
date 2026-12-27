@@ -170,6 +170,9 @@ async function command($: $, args: string): Promise<{ text: string; context?: st
 /** How long one request waits for a test run, within a fetch's ten minutes. */
 const TEST_WAIT = 480_000
 
+/** How long an evaluation is waited for: the server stops one after two minutes, once it has its turn. */
+const EVAL_WAIT = 480_000
+
 const USAGE =
   '[status | init [name] | export | sync | link | use <change or branch> | new [description] | describe <text> | undo | diff [base] | pane | start | stop]'
 
@@ -266,6 +269,26 @@ export const register: Register = (on, options) => {
         properties: {
           change: { type: 'string', description: 'The change, by id or a unique prefix; yours by default' },
           namespaces: { type: 'array', items: { type: 'string' }, description: 'The test namespaces to run; all by default' },
+          project: { type: 'string', description: "Another project than the session's" },
+        },
+      },
+      isDeferred: false,
+    })
+    await $.tool.register({
+      name: 'eval',
+      title: 'CloDolt eval',
+      description:
+        "Evaluates Clojure code in a namespace of a change, its code loaded from the graph as it is now, and answers, EDN: " +
+        ':eval/value (printed) and :eval/out; or :eval/failed, the definitions that do not load (name, line in its text, message), ' +
+        ':eval/thrown, with the definitions it came through, or :eval/refused. Nothing can be defined by it: write that to ' +
+        'the graph, then evaluate. No call depends on one before. Without `code` it only loads: does the change compile?',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          code: { type: 'string', description: 'The code; private vars and aliases of the namespace are at hand' },
+          ns: { type: 'string', description: 'The namespace it is evaluated in; without code, the one to load (all by default)' },
+          change: { type: 'string', description: 'The change, by id or a unique prefix; yours by default' },
+          fresh: { type: 'boolean', description: 'In a new process: when code run before may have left something outside the project, as in a library' },
           project: { type: 'string', description: "Another project than the session's" },
         },
       },
@@ -370,6 +393,24 @@ export const register: Register = (on, options) => {
     }
     void refresh($).catch(() => undefined)
     return cut(r)
+  }).catch(() => ({ deny: 'The clodolt mod failed answering this call' }))
+
+  on('tool.run', { tool: 'mcp__clodolt__eval' }, async ($, e) => {
+    const input = e as unknown as { code?: unknown; ns?: unknown; change?: unknown; fresh?: unknown; project?: unknown }
+    const p = projectFor(input.project)
+    if (typeof p !== 'string') return p
+    const text = (x: unknown) => (typeof x === 'string' && x.trim() ? x : undefined)
+    const [code, ns] = [text(input.code), text(input.ns)]
+    if (code && !ns) return { deny: 'Code is evaluated in a namespace: give ns' }
+    const change = text(input.change) ?? (await agentChange($, e.agentId))?.[1].id ?? (await current($))?.id
+    if (!change) return { deny: 'Name the change whose code to run' }
+    const q =
+      `{:change/id ${ednString(change)}` +
+      (ns ? ` :eval/ns ${ednString(ns)}` : '') +
+      (code ? ` :eval/code ${ednString(code)}` : '') +
+      (input.fresh === true ? ' :eval/fresh? true' : '') +
+      '}'
+    return cut(await send($, p, `{:evals {${q} ?r}}`, EVAL_WAIT))
   }).catch(() => ({ deny: 'The clodolt mod failed answering this call' }))
 
   on('tool.run', { tool: 'mcp__clodolt__write' }, async ($, e) => {
@@ -539,6 +580,7 @@ The API is one data tree, read with lasagna patterns, EDN, written inside the pr
 - CloDolt is the version control: a change is the unit of work, described as a commit message is. Work is delivered by moving main to it, \`{:branches {[{:branch/name "main"} {:branch/change c}] ?branches}}\` (main moves only forward, to a change after it), once the person agrees; a new change on top (\`{:changes {[nil {:change/parents [c]}] ?changes}}\`) starts the next piece of work.
 - \`{:affected {{:change/id c} ?a}}\` is what a change changed and what depends on it, with the test namespaces among them. After a merge, or a rebase (as when a change under yours was rewritten), \`{:stale-uses {{:change/id c} ?s}}\` are the uses written for what the used was before it changed elsewhere: no conflict, but check each, most of all where \`:arguments\` changed.
 - \`{:decisions {{:change/id c} ?ds}}\` is why the project is as it is: read it before you change its shape. A decision is \`{:decision/name :decision/why :decision/about [{:var/id v} {:ns/id n}] :decision/where rule :decision/enforced? boolean}\`, written like code; record one the person makes, in the change that carries it out. \`:decision/where\` is Datalog, as text, for what must not be, finding \`?unit\`, \`?var\` or \`?ns\`: \`"[(uses-ns ?unit ?ns) (under ?unit \\"src/web/\\") (under ?ns \\"src/db/\\")]"\`. \`{:violations {{:change/id c} ?vs}}\` is what your change adds that a decision is against: look before you call it done; main does not move to one that is enforced. \`:affected/decisions\` are those about what you changed: see if they still hold, and never change one without the person.
+- \`eval\` evaluates code in a namespace of your change, as the graph has it now: try a function once it is written, look at real values, and without \`code\` check that the change loads. It defines nothing: what is to exist is written to the graph.
 - \`test\` runs a change's tests (yours by default; \`namespaces\` to run fewer) and answers the failures with the lines of the printed files; run them after a change of behaviour, before you call it done.
 - A refused write says what to fix; the parts of a request that failed are under \`:errors\`, beside what did not. \`schema\` answers every collection, attribute and write.`
 }

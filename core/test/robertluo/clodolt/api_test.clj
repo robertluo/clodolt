@@ -589,6 +589,35 @@
         (testing "and the run is kept for the commit"
           (is (= (:test/started r) (:test/started ('r (pull {:reader {:test-runs {{:change/id main} '?r}}}))))))))))
 
+(deftest evaluating
+  (let [pull (puller (setup {"deps.edn" "{:paths [\"src\"] :deps {org.clojure/clojure {:mvn/version \"1.12.6\"}}}\n"
+                             "src/a/far.clj" "(ns a.far)\n\n(defn far [x]\n  (throw (ex-info \"Far\" {:x x})))\n"}))
+        main (get-in (pull '{:member {:changes {{:branch/name "main"} ?c}}}) ['c :change/id])
+        c (get-in (pull {:member {:changes {[nil {:change/parents [main]}] '?c}}}) ['c :change/id])
+        ev (fn [role change q] (pull {role {:evals {(assoc q :change/id change) '?r}}}))
+        run {:eval/ns "a.core" :eval/code "(run 1)"}
+        r ('r (ev :member c run))]
+    (is (fits? ::schema/evaluation r))
+    (is (= ["2" c] ((juxt :eval/value :eval/change) r)))
+    (is (= :forbidden (code-of (ev :reader c run))))
+    (is (= :invalid-mutation (code-of (ev :member c {:eval/code "1"}))))
+    (is (= :not-found (code-of (ev :member c (assoc run :eval/ns "no.such")))))
+    (is (nil? ('r (ev :member "ffff" run))))
+    (is (:eval/refused ('r (ev :member c (assoc run :eval/code "(def x 1)")))))
+    (let [r ('r (ev :member c {:eval/ns "a.far" :eval/code "(far 1)"}))]
+      (is (fits? ::schema/evaluation r))
+      (is (= ["Far" "{:x 1}" ["a.far/far"]] ((juxt :eval/message :eval/data (comp (partial map :eval/name) :eval/at)) (:eval/thrown r)))))
+    (testing "what is written is what runs, and what does not load is told"
+      (let [d (get-in (pull {:member {:vars {{:change/id c :var/ns "a.util" :var/name "helper"} '?v}}}) ['v :var/definition])
+            write (fn [text] (pull {:member {:definitions {[{:change/id c :definition/id d} {:definition/code text}] '?d}}}))]
+        (write "(defn helper [x] (* 7 x))")
+        (is (= "7" (:eval/value ('r (ev :member c run)))))
+        (is (= "2" (:eval/value ('r (ev :member main run)))) "each change its own")
+        (write "(defn helper [x] (if x 1 2 3))")
+        (let [r ('r (ev :member c {}))]
+          (is (fits? ::schema/evaluation r))
+          (is (= [["a.util/helper" d]] (map (juxt :eval/name :eval/unit) (:eval/failed r)))))))))
+
 (deftest moving-a-definition
   (let [repo (setup {"src/a/text.clj" "(ns a.text)\n"})
         pull (puller repo)

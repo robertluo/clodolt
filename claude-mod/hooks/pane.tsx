@@ -61,10 +61,8 @@ async function paneChange($: $, id: string, name: string): Promise<PaneChange> {
   }
   // asked apart: a server not restarted since may not have it
   let stale: string[] = []
-  if (asList(c[':change/parents']).length > 1) {
-    const st = await ask($, `{:stale-uses {${q} ?st}}`)
-    if (!('deny' in st)) stale = asList(st.value['st']).map(asMap).flatMap(staleOf)
-  }
+  const st = await ask($, `{:stale-uses {${q} ?st}}`)
+  if (!('deny' in st)) stale = asList(st.value['st']).map(asMap).flatMap(staleOf)
   const tests = testsOf(r.value['t'])
   return {
     id,
@@ -115,7 +113,7 @@ function testsLine(t: PaneTests | undefined): string {
 function staleOf(s: EdnMap): string[] {
   return asList(s[':stale/uses']).map(asMap).map(u => {
     const what = asList(u[':affected/how']).map(String).includes(':arguments') ? 'arguments' : 'body'
-    return `check ${asString(s[':stale/name']) ?? ''}: it uses ${asString(u[':affected/name']) ?? ''}, whose ${what} the other side changed`
+    return `check ${asString(s[':stale/name']) ?? ''}: it uses ${asString(u[':affected/name']) ?? ''}, whose ${what} changed elsewhere`
   })
 }
 

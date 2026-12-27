@@ -6,7 +6,9 @@
             [robertluo.clodolt.affected :as affected]
             [robertluo.clodolt.api :as api]
             [robertluo.clodolt.api.schema :as schema]
-            [robertluo.clodolt.files :as files]))
+            [robertluo.clodolt.files :as files]
+            [robertluo.clodolt.history :as history]
+            [robertluo.clodolt.store :as store]))
 
 (def ^:private dbname "clodolt_affected_test")
 
@@ -158,3 +160,67 @@
                [(:stale/name s) (:stale/side s) (:affected/how (first (:stale/uses s)))]))
         (is (= all (ask {:change/id (:a tempids) :change/with (:b tempids)})))
         (is (= [] (ask {:change/id (:a tempids)})))))))
+
+(deftest stale-uses-of-a-rebase
+  (let [conn (files/project dbname sources)
+        db (clodolt/db conn)
+        main (:change/id (clodolt/change db "main"))
+        unit (fn [ns nm] (:var/definition ('v (clodolt/pull db {:vars {{:change/id main :var/ns ns :var/name nm} '?v}}))))
+        helper (unit "a.util" "helper")
+        code (fn [c id text] [:definitions {:change/id c :definition/id id} {:definition/code text}])
+        takes-two "(defn helper [x y] (+ x y))"
+        ;; b on a on main; b adds a call to helper
+        {:keys [tempids]} (clodolt/transact conn [[:changes nil {:change/id :a :change/parents ["main"]}]
+                                                  [:changes nil {:change/id :b :change/parents [:a]}]
+                                                  [:definitions nil {:definition/id :new :change/id :b :definition/file "src/a/core.clj"
+                                                                     :definition/code "(defn twice [x] (u/helper (u/helper x)))"}]])
+        {:keys [a b new]} tempids
+        start (clodolt/db conn)
+        then (fn [db & effects] (:db-after (clodolt/with db (vec effects))))
+        stale (fn [db rev] (for [{:keys [name side uses]} (clodolt/stale-uses db rev)] [name side (map (juxt :name :how) uses)]))
+        warned [["a.core/twice" b [["a.util/helper" #{:arguments}]]]]
+        rewritten (then start (code a helper takes-two))]
+    (testing "a change under it rewritten"
+      (is (= [] (stale start b)))
+      (is (= warned (stale rewritten b)))
+      (is (= [] (stale rewritten a)) "who changed it uses it as it is")
+      (is (= [b] (map :change (clodolt/stale-uses rewritten))) "of all changes")
+      (is (= [] (clodolt/stale-uses start))))
+    (testing "kept through what does not touch it, and more rebases"
+      (let [more (then rewritten
+                       (code b (unit "a.core" "stop") "(defn stop [] 1)")
+                       (code a (unit "a.util" "again") "(defn again [n] n)"))]
+        (is (= warned (stale more b)))))
+    (testing "gone once put right"
+      (is (= [] (stale (then rewritten (code b new "(defn twice [x] (u/helper x x))")) b))))
+    (testing "edited since, it was written for what is there now"
+      (let [again (then rewritten (code b new "(defn twice [x] (u/helper (inc x)))"))]
+        (is (= [] (stale again b)))
+        (is (= warned (stale (then again (code a helper "(defn helper [x y z] (+ x y z))")) b)) "until that changes")))
+    (testing "moved onto another change, and where the new ground uses what it changed"
+      (let [c (then start
+                    [:changes nil {:change/id :c :change/parents ["main"]}]
+                    (code :c helper takes-two)
+                    [:changes {:change/id b} {:change/parents [:c]}])]
+        (is (= warned (stale c b))))
+      (let [{:keys [db-after tempids]} (clodolt/with start [[:changes nil {:change/id :d :change/parents ["main"]}]
+                                                            (code :d helper takes-two)
+                                                            [:changes {:change/id :d} {:change/parents [b]}]])]
+        (is (= warned (stale db-after (:d tempids))) "the use is under it, and by b")))
+    (testing "stored, it is told the same; undone, there is none"
+      (clodolt/transact conn [(code a helper takes-two)])
+      (is (= warned (stale (clodolt/db conn) b)))
+      (is (= [["a.core/twice"]] [(map :stale/name ('s (clodolt/pull (clodolt/db conn) {:stale-uses {{:change/id b} '?s}})))]))
+      (clodolt/transact conn [[:operations nil {:op/kind :undo}]])
+      (is (= [] (stale (clodolt/db conn) b)) "though a version that sat on the other is there")
+      (clodolt/transact conn [(code b (unit "a.core" "stop") "(defn stop [] 2)")])
+      (is (= [] (stale (clodolt/db conn) b)) "nor after more work: it was written for this"))))
+
+(deftest units-read-by-themselves
+  (let [{:keys [conn] :as repo} (files/project dbname sources)
+        snapshot (history/snapshot-of repo (:commit (first (clodolt/log (clodolt/db repo)))))
+        units (:units (store/graph-of conn snapshot))
+        ids (conj (keys units) (random-uuid))]
+    (is (= units (store/units-of conn snapshot ids)) "from the graph at hand")
+    (with-redefs [store/cache (atom {})]
+      (is (= units (store/units-of conn snapshot ids)) "from the database"))))

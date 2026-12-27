@@ -339,8 +339,13 @@ later commit. Every commit stays a valid graph.
   one side added of what the other changed, saying whether its arguments or
   only its body are others. It may be fine, so nothing is recorded in the
   commit; it is worked out from the two parents, and gone once the use, or
-  what it uses, is edited in the merge. A rebase merges too, but leaves
-  one parent: ask of the two changes before it.
+  what it uses, is edited in the merge. A rebase merges too,
+  what the change did with what it sits on now, whether asked for or because
+  a change under it was rewritten: its version before, which is never
+  deleted, tells what it sat on. The versions compared are those that got
+  here earlier, and a use counts as written on what the change sat on when it
+  first held it, so undoing a rebase leaves none; one done on another
+  machine is not known here.
 - **A merge is a change with two parents** (jj's `jj new a b`); a branch is
   pointed at it by an effect after. Rebasing across a merge
   merges its new parents and carries over what the merge commit changed from

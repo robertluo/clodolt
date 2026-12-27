@@ -486,21 +486,20 @@
                          r)))))))
 
 (defn- stale-uses-of
-  "What lookup `q` of `:stale-uses` names: those in the merge `:change/id`, or
-  of merging it with change `:change/with`."
+  "What lookup `q` of `:stale-uses` names: those in change `:change/id`, or of
+  merging it with change `:change/with`."
   [repo q]
   (at-change repo q
              (fn [_ c _]
                (let [dag (history/commits (:conn repo))
-                     other (:change/with q)
-                     [a b merged] (if other [c (change-commit dag other)] (conj (vec (take 2 (concat (:parents (dag c)) [nil nil]))) c))]
-                 (cond
-                   b (vec (for [{:keys [in name file side uses]} (history/stale-uses repo dag a b merged)]
-                            {:stale/in in :stale/name name :stale/file file :stale/side side
-                             :stale/uses (vec (for [{:keys [in name how]} uses]
-                                                {:affected/in in :affected/name name :affected/how (vec (sort how))}))}))
-                   other nil
-                   :else [])))))
+                     other (some->> (:change/with q) (change-commit dag))]
+                 (when (or other (nil? (:change/with q)))
+                   (vec (for [{:keys [in name file side uses]} (if other
+                                                                 (history/stale-uses repo dag c other nil)
+                                                                 (history/stale-uses-in repo dag c))]
+                          {:stale/in in :stale/name name :stale/file file :stale/side side
+                           :stale/uses (vec (for [{:keys [in name how]} uses]
+                                              {:affected/in in :affected/name name :affected/how (vec (sort how))}))})))))))
 
 (defn- tree
   "A project's collections as `role` holds them."

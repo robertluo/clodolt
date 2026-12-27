@@ -185,6 +185,73 @@
           (affected/stale-uses (if base (graph-at repo base) {}) (graph-at repo a) (graph-at repo b)
                                (some->> merged (graph-at repo))))))
 
+(defn- grounds
+  "The versions change `x` (a commit) had here up to it, the last of each
+  stretch in which it sat on the same code: a rebase begins another."
+  [repo x]
+  (let [conn (:conn repo)]
+    (->> (ops/versions conn (:change x))
+         (filter #(and (<= (:at %) (:at x)) (seq (:parents %))))
+         (partition-by (fn [v] (mapv #(:code (ops/commit conn %)) (:parents v))))
+         (mapv last))))
+
+(defn- rebased-stale-uses
+  "The stale uses the rebases of the change at commit `c` made, `:side` :theirs
+  for its own. What it did was written for what it sat on when it first did
+  that: its versions, which are kept, tell. Of those only the units that
+  matter are read."
+  [repo dag c]
+  (let [x (dag c)
+        vs (grounds repo x)]
+    (when (next vs)
+      (let [conn (:conn repo)
+            units-at (fn [commit ids] (store/units-of conn (snapshot-of repo commit) ids))
+            g (graph-at repo c)
+            under (:graph (merged repo dag (:parents x)))
+            ;; {version units}, what it did by the version that has it first
+            written (loop [[v & more] vs, left (affected/done-in under g), written []]
+                      (if (or (nil? v) (empty? left))
+                        written
+                        (let [there (units-at (:commit v) left)
+                              ids (set (filter #(affected/same? g (there %) (get-in g [:units %])) left))]
+                          (recur more (reduce disj left ids) (cond-> written (seq ids) (conj [v ids]))))))]
+        (for [[v ids] written
+              :when (not= v (peek vs))
+              :let [around (affected/around under g ids)
+                    then (if-let [[p] (when-not (next (:parents v)) (:parents v))]
+                           (units-at p around)
+                           (select-keys (:units (:graph (merged repo dag (:parents v)))) around))]
+              stale (affected/stale-since under g ids around then)]
+          stale)))))
+
+(def ^:private stale-in
+  "The stale uses in a change, by [database commit]: a commit never changes,
+  nor do the versions before it."
+  (atom {}))
+
+(defn stale-uses-in
+  "The stale uses in the change at commit `c`: what is left of those its merge
+  made, and its rebases. A rebase merges what the change did with what it
+  sits on now."
+  [repo dag c]
+  (let [k [(:db repo) c]
+        {[a b] :parents :keys [change]} (dag c)
+        side {:ours (:change (dag a)) :theirs change}]
+    (or (@stale-in k)
+        (let [r (vec (distinct (concat (when b (stale-uses repo dag a b c))
+                                       (map #(update % :side side) (rebased-stale-uses repo dag c)))))]
+          (swap! stale-in #(assoc (if (> (count %) 512) {} %) k r))
+          r))))
+
+(defn open-stale-uses
+  "The stale uses in every change that can be rewritten, `:change` being the one
+  they are in."
+  [repo]
+  (let [dag (commits (:conn repo))
+        frozen (immutable repo dag)]
+    (vec (for [c (topo dag (remove frozen (keys dag))), s (stale-uses-in repo dag c)]
+           (assoc s :change (:change (dag c)))))))
+
 ;; ---------------------------------------------------------------------------
 ;; Making commits
 

@@ -55,10 +55,10 @@
 ;; What is stored
 
 (defn- read-commits [db]
-  (into {} (for [c (d/q '[:find [(pull ?c [* {:commit/parent [:commit/id] :commit/merged [:commit/id]}]) ...]
+  (into {} (for [c (d/q '[:find [(pull ?c [:db/id * {:commit/parent [:commit/id] :commit/merged [:commit/id]}]) ...]
                           :where [?c :commit/id]] db)]
              [(:commit/id c)
-              {:commit (:commit/id c) :code (:commit/code c) :snapshot (:commit/snapshot c)
+              {:commit (:commit/id c) :at (:db/id c) :code (:commit/code c) :snapshot (:commit/snapshot c)
                :parents (into [] (keep :commit/id) [(:commit/parent c) (:commit/merged c)])
                :change (:commit/change c) :description (:commit/description c)
                :author (:commit/author c) :email (:commit/email c) :date (:commit/date c)}])))
@@ -123,11 +123,23 @@
 
 (defn commit
   "Commit `id`, whether a branch reaches it or not, or nil: {:commit :code
-  :snapshot :parents :change :description :author :email :date}."
+  :snapshot :parents :change :description :author :email :date}, and `:at`, a
+  number greater for one that got here later."
   [conn id]
   (or (when-let [op (own conn)] (get @(:commits op) id))
       (get (:made (value/state-of conn)) id)
       (get (force (:commits (current conn))) id)))
+
+(defn versions
+  "The commits change `change` has had here, whether a branch reaches them or
+  not, in the order they got here."
+  [conn change]
+  (sort-by :at (filter #(= change (:change %))
+                       (vals (merge (force (:commits (current conn)))
+                                    (:made (value/state-of conn))
+                                    (some-> (own conn) :commits deref))))))
+
+(def ^:private not-stored "Where `:at` starts for commits not stored yet: after any that is." (bit-shift-left 1 60))
 
 ;; ---------------------------------------------------------------------------
 ;; Settings
@@ -178,9 +190,10 @@
         id (commit-id c)]
     ;; one there already is the same, wherever it is stored
     (when-not (commit conn id)
-      (if (value/draft? conn)
-        (value/update-draft! conn assoc-in [:made id] (assoc c :commit id))
-        (swap! (:commits (the-op conn)) assoc id (assoc c :commit id))))
+      (let [keep #(assoc % id (assoc c :commit id :at (+ not-stored (count %))))]
+        (if (value/draft? conn)
+          (value/update-draft! conn update :made keep)
+          (swap! (:commits (the-op conn)) keep))))
     id))
 
 (defn move-branch!
@@ -256,7 +269,7 @@
                 (not-every? #(commit conn %) parents) (refuse (str "The parents of commit " id " are not here"))
                 :else (do (store! (assoc c :snapshot (write-code))) true)))]
       (if (value/draft? conn)
-        (keep! #(value/update-draft! conn (fn [s] (-> s (assoc-in [:made id] %) (assoc :received? true)))))
+        (keep! #(value/update-draft! conn (fn [s] (-> s (assoc-in [:made id] (assoc % :at (+ not-stored (count (:made s))))) (assoc :received? true)))))
         (do (value/writable! conn)
             (db/with-lock (db/name-of conn)
               (fn [] (keep! (fn [c] (d/transact conn {:tx-data [(commit-tx c #(when % (if (= id %) "commit" [:commit/id %])))]}))))))))))

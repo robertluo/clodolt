@@ -119,7 +119,7 @@
   "The units of `g` that are in its files, by id, in order; the versions a
   conflict holds are not."
   [g]
-  (for [f (sort-by :path (vals (:files g))), uid (:units f)] (get-in g [:units uid])))
+  (for [f (sort-by :path (vals (:files g))), uid (:units f), :let [u (get-in g [:units uid])] :when u] u))
 
 (defn- references
   "The vars unit `u` refers to, once per reference."
@@ -268,3 +268,41 @@
                      (assoc (if merged (entry merged (now (:id u))) (entry user u))
                             :side who :uses (vec (sort-by :name new)))))))]
     (vec (concat (side :ours ours theirs) (side :theirs theirs ours)))))
+
+;; ---------------------------------------------------------------------------
+;; A change, and what is under it
+
+(defn same?
+  "Whether units `a` and `b` do the same, `g` naming what they refer to."
+  [g a b]
+  (boolean (and a b (not (does-other g g a b)))))
+
+(defn done-in
+  "The ids of the units of graph `g`, a change's, that are not as in `under`,
+  what it sits on."
+  [under g]
+  (let [was (into #{} (map :id) (placed under))]
+    (set (for [{:keys [id items]} (placed g)
+               :when (not (and (was id) (= items (get-in under [:units id :items]))))]
+           id))))
+
+(defn around
+  "The ids of the units that matter to whether what a change did in units `ids`
+  of its graph `g` was written for what is `under` it: those, what they
+  use, and what uses them there."
+  [under g ids]
+  (let [defined (into #{} (keep (fn [[v {:keys [unit]}]] (when (ids unit) v))) (:vars g))]
+    (into (set ids)
+          (concat (for [id ids, v (references (get-in g [:units id])) :let [uid (get-in g [:vars v :unit])] :when uid] uid)
+                  (for [u (placed under) :when (some defined (references u))] (:id u))))))
+
+(defn stale-since
+  "`stale-uses` of a rebase: what a change did in units `ids` of its graph `g`,
+  written when what is `under` it had `then` ({unit-id unit}) for those
+  `around` them. `:theirs` is the change."
+  [under g ids around then]
+  (let [units (:units under)
+        base (assoc under :units (merge (apply dissoc units around) then))
+        ;; what it did, on what there was
+        did (assoc g :units (merge (:units base) (select-keys (:units g) ids)))]
+    (stale-uses base under did g)))

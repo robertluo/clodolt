@@ -66,7 +66,7 @@ export type PaneChange = {
   isConflicted: boolean
   files: PaneFile[]
   conflicts: PaneConflict[]
-  /** Of a merge: uses one side added of what the other changed, in words. */
+  /** Uses written for what the used was before it changed elsewhere, in words. */
   stale: string[]
   tests?: PaneTests
   /** It is no longer there (abandoned elsewhere). */

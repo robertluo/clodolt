@@ -416,6 +416,27 @@
   [conn id]
   (:graph (loaded conn id)))
 
+(defn units-of
+  "The units `ids` of snapshot `id` that are in its files, {unit-id unit}: read
+  by themselves, when its graph is not at hand."
+  [conn id ids]
+  (if-let [{:keys [units graph]} (or (:loaded (pending conn id)) (@cache id))]
+    (into {} (for [uid ids :when (units uid)] [uid (get-in graph [:units uid])]))
+    (let [db (snapshot-db conn id)]
+      (into {}
+            (for [uid ids
+                  :let [e (:e (first (d/datoms db :avet :unit/id uid)))]
+                  :when e
+                  :let [{:unit/keys [kind anchor body pos file var ns macros]}
+                        (d/pull db '[:unit/kind :unit/anchor :unit/body :unit/pos {:unit/file [:file/id]} {:unit/var [:var/id]}
+                                     {:unit/ns [:ns/id]} {:unit/macros [:var/id]}]
+                                e)]
+                  :when pos]
+              [uid (cond-> {:id uid :file (:file/id file) :kind kind :anchor anchor :items (edn/read-string body)}
+                     var (assoc :var (:var/id var))
+                     ns (assoc :ns (:ns/id ns))
+                     macros (assoc :macros (into #{} (map :var/id) macros)))])))))
+
 (defn code-id
   "What the code in snapshot `id` is, whoever stored it and how: a hash of
   all it says, the same on every machine."

@@ -60,7 +60,7 @@ function serve(on: On, sent: string[], told: string[]) {
       return ok('{ops [{:op/id "o2", :op/kind :amend, :op/description "amend change sess1111", :op/time #inst "2026-12-10T10:05:00.000-00:00"}]}')
     const id = /:change\/id "([a-z0-9]+)"/.exec(body)?.[1]
     if (body.includes(':stale-uses'))
-      return ok('{st [{:stale/name "a.u/g", :stale/file "src/a/u.clj", :stale/side "x", :stale/uses [{:affected/name "a.u/f", :affected/how [:arguments]}]}]}')
+      return ok(id !== MERGE ? '{st []}' : '{st [{:stale/name "a.u/g", :stale/file "src/a/u.clj", :stale/side "x", :stale/uses [{:affected/name "a.u/f", :affected/how [:arguments]}]}]}')
     if (id === MERGE && body.includes(':files/diffs'))
       return ok(`{c {:change/id "${MERGE}", :change/description "x", :change/parents ["${SESSION}" "${AGENT}"], :change/immutable? false, :change/conflicted? false} fs [] t nil}`)
     if (body.includes(':files/diffs')) {
@@ -113,7 +113,7 @@ test("accepting an agent's change made on main merges it with the session's, whi
   expect(told.join('\n')).toContain(`The session's change is now ${MERGE}`)
   expect((await ui.find({ key: `c:${MERGE}` }))?.text).toContain('session merg3333merg')
   await ui.press({ key: `c:${MERGE}` })
-  expect((await ui.find({ type: 'Text', text: /^check/ }))?.text).toBe('check a.u/g: it uses a.u/f, whose arguments the other side changed')
+  expect((await ui.find({ type: 'Text', text: /^check/ }))?.text).toBe('check a.u/g: it uses a.u/f, whose arguments changed elsewhere')
   expect(await ui.find({ key: `c:${AGENT}` })).toBeUndefined()
   await ui.unmount()
 })

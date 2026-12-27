@@ -174,7 +174,7 @@ exact:
   and it opens by itself where Claude Code docks panes, until the person
   closes it) shows the session's change and the agents' changes, each with
   its description and files (lines added and removed; a file pressed shows
-  its patch), its conflicts with a button per side (`:conflict/take`), a merge's stale uses
+  its patch), its conflicts with a button per side (`:conflict/take`), its stale uses
   (`:stale-uses`), and
   the operation log with undo. It reads them again after every write the
   mod makes and every 15 s while open, so edits from the web interface or

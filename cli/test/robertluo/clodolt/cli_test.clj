@@ -93,10 +93,25 @@
     (edit a #(str/replace % "[x] (inc x)" "[x y] (+ x y)"))
     (edit b #(str % "\n(defn more [x] (helper x))\n"))
     (let [said (run "new" a b)]
-      (is (str/includes? said (str "Check: core/more (core.clj), added in " b ", uses core/helper, whose arguments the other side changed")))
+      (is (str/includes? said (str "Check: core/more (core.clj), added in " b ", uses core/helper, whose arguments changed elsewhere")))
       (is (str/includes? (run "status" (id-in said)) "No conflicts\nCheck: core/more"))
       (testing "changes abandoned, a merge first"
         (run! #(is (str/starts-with? (run "abandon" %) "Abandoned")) [(id-in said) a b])))))
+
+(deftest a-change-rewritten-under-another
+  (db/drop! dbname)
+  (run "import" (project-dir))
+  (let [a (id-in (run "new" "main" "-m" "A"))
+        b (id-in (run "new" a "-m" "B"))
+        edit (fn [rev f] (let [dir (str (io/file (temp-dir) "view"))]
+                           (run "export" rev dir) (edit! dir "core.clj" f) (run "sync" dir)))
+        check (str "Check: core/more (core.clj), added in " b ", uses core/helper, whose arguments changed elsewhere")]
+    (is (not (str/includes? (edit b #(str % "\n(defn more [x] (helper x))\n")) "Check")))
+    (is (str/includes? (edit a #(str/replace % "[x] (inc x)" "[x y] (+ x y)")) (str "In change " b ", rebased: " check)))
+    (is (= (str "No conflicts\n" check) (run "status" b)))
+    (is (= "No conflicts" (run "status" a)))
+    (is (str/includes? (run "rebase" b "main") "Rebased"))
+    (is (= "No conflicts" (run "status" b)) "back on what it was written for")))
 
 (deftest elsewhere
   (run! db/drop! [dbname (str dbname "_served") (str dbname "_registry")])

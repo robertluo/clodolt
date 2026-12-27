@@ -93,12 +93,22 @@
 (defn- stale-lines [stale]
   (for [{:keys [name file side uses]} stale, {used :name how :how} uses]
     (str (if (how :arguments) "Check: " "Note: ") name " (" file "), added in " (short-change side) ", uses " used
-         (if (how :arguments) ", whose arguments the other side changed" ", whose body the other side changed"))))
+         (if (how :arguments) ", whose arguments changed elsewhere" ", whose body changed elsewhere"))))
 
 (defn- open-lines
   "What there is to look at in change `id`: its conflicts, its stale uses."
   [db id]
   (concat (conflict-lines (clodolt/conflicts db id)) (stale-lines (clodolt/stale-uses db id))))
+
+(defn- rebased-lines
+  "The stale uses that going from `before` to `after` made in other changes than
+  `id`: they were rebased."
+  [before after id]
+  (let [was (set (clodolt/stale-uses before))]
+    (for [[change stale] (group-by :change (remove was (clodolt/stale-uses after)))
+          :when (not= id change)
+          line (stale-lines stale)]
+      (str "In change " (short-change change) ", rebased: " line))))
 
 (defn- change-lines [changes]
   (for [[br from to] changes]
@@ -191,15 +201,14 @@
     (if (empty? tx-data)
       report
       (let [moved? (not= (:commit view) (:change/commit (clodolt/change conn (:change view))))
-            {:keys [operation db-after]} (clodolt/transact conn effects)
+            {:keys [operation db-before db-after]} (clodolt/transact conn effects)
             change (:op/change operation (:change view))
             {:keys [written] now :db-after} (clodolt/transact dir (clodolt/view d db-after change {:edits-taken? true}))
             open (count (:conflicts (:base now)))]
         (assoc report :change change :commit (:commit (:view now)) :written written :moved? moved?
-               :open (when (pos? open)
-                       (if (:server view)
-                         [(str open " conflicts open in the change")]
-                         (conflict-lines (clodolt/conflicts db-after change)))))))))
+               :open (if (:server view)
+                       (when (pos? open) [(str open " conflicts open in the change")])
+                       (concat (open-lines db-after change) (rebased-lines db-before db-after change))))))))
 
 (defn- show
   "Makes directory `path` show the change at `rev` of the project at `conn`.
@@ -272,7 +281,10 @@
         source (delay (if server (clodolt/connect {:url server :project project}) @conn))
         id-of (fn [rev] (:change/id (clodolt/change @db rev)))
         on-change (fn [verb rev effects]
-                    (let [id (id-of rev)] (done verb (second (transact-on @conn (effects id) (constantly id))))))
+                    (let [id (id-of rev)
+                          [{:keys [db-before db-after]} change] (transact-on @conn (effects id) (constantly id))]
+                      (done verb change (concat (stale-lines (remove (set (clodolt/stale-uses db-before id)) (clodolt/stale-uses db-after id)))
+                                                (rebased-lines db-before db-after id)))))
         [cmd a b & extra] positional]
     (cond
       error [2 (str error "\n\n" usage)]
@@ -299,9 +311,9 @@
       (and (= "describe" cmd) a (nil? b) message)
       (on-change "Described" a (fn [id] [[:changes {:change/id id} {:change/description message}]]))
       (and (= "abandon" cmd) a (nil? b))
-      (let [id (id-of a)]
-        (clodolt/transact @conn [[:changes {:change/id id} nil]])
-        [0 (str "Abandoned change " (short-change id))])
+      (let [id (id-of a)
+            {:keys [db-before db-after]} (clodolt/transact @conn [[:changes {:change/id id} nil]])]
+        [0 (str/join "\n" (cons (str "Abandoned change " (short-change id)) (rebased-lines db-before db-after id)))])
       (and (= "squash" cmd) a (nil? b))
       (let [id (id-of a)
             [parent] (:change/parents (clodolt/change @db a))]

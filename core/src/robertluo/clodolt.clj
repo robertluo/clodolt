@@ -286,21 +286,29 @@
    (affected/affected (graph db base) (graph db rev))))
 
 (defn stale-uses
-  "What a merge does not tell of, being no conflict: uses one side added of
-  what the other side changed, so written for what it was before. Of the
-  merge at `rev`, those of which neither side was touched since; of `a` and
-  `b`, what merging them, or rebasing one on the other, would have. Answers
+  "Uses written for what the used was before someone else changed it, which is
+  no conflict, so nothing else tells of them: one side of a merge added a
+  use of what the other side changed; or a change was rebased, as when one
+  under it was rewritten, and uses what is other there now. Answers
 
     [{:in :name :file :side change-id :uses [{:in :name :how}]}]
 
   `:side` is the change that added the uses, `:how` #{:arguments}, which likely
-  breaks them, or #{:body}, which may be fine. Worked out when asked for,
-  never kept; at least these, as with `affected`."
+  breaks them, or #{:body}, which may be fine.
+
+  - `(stale-uses db rev)`: those in the change at `rev`, until the user or the
+    used is edited there;
+  - `(stale-uses db)`: those in every change that can be rewritten, `:change`
+    saying which: what is new in a transaction's `:db-after` is what it did;
+  - `(stale-uses db a b)`: those that merging `a` and `b`, or rebasing one on
+    the other, would make.
+
+  Worked out when asked for, never kept: from the versions a change has had
+  here, so not of a rebase done elsewhere. At least these, as with
+  `affected`."
+  ([db] (history/open-stale-uses db))
   ([db rev]
-   (let [d (dag db)
-         c (history/resolve-rev db d rev)
-         [a b] (:parents (d c))]
-     (if b (history/stale-uses db d a b c) [])))
+   (let [d (dag db)] (history/stale-uses-in db d (history/resolve-rev db d rev))))
   ([db a b]
    (let [d (dag db)]
      (history/stale-uses db d (history/resolve-rev db d a) (history/resolve-rev db d b) nil))))

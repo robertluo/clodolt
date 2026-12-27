@@ -8,7 +8,7 @@
   (:require [malli.core :as m]
             [malli.util :as mu]))
 
-(def version "10")
+(def version "11")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -198,7 +198,17 @@
    ::reference (closed [:reference/in [:or (closed [:definition/id :uuid]) (closed [:method/id :uuid])
                                        (closed [:extension/id :uuid]) (closed [:ns/id :uuid])
                                        (closed [:file/path :string])]]
-                       [:reference/count :int])})
+                       [:reference/count :int])
+   ::affected (let [in [:or (closed [:definition/id :uuid]) (closed [:method/id :uuid])
+                        (closed [:extension/id :uuid]) (closed [:ns/id :uuid])
+                        (closed [:file/path :string]) (closed [:asset/path :string])]
+                    entry (fn [& more] [:vector (apply closed [:affected/in in] [:affected/name :string]
+                                                       [:affected/file :string] more)])]
+                (closed [:affected/changed (entry [:affected/how [:vector [:enum :added :removed :renamed :arguments
+                                                                           :body :requires :text]]])]
+                        [:affected/direct (entry [:affected/uses [:vector :string]])]
+                        [:affected/reached (entry)]
+                        [:affected/tests [:vector :string]]))})
 
 (def ^:private options {:registry (merge (m/default-schemas) (mu/schemas) registry)})
 
@@ -378,6 +388,7 @@
                                    (opt :text/old :string)
                                    (opt :text/new :string)
                                    (opt :file/binary? :boolean))]]]
+   [:affected [:map-of {:ilookup true} (closed [:change/id change-id] (opt :diff/base change-id)) [:ref ::affected]]]
    [:test-runs [:map-of {:ilookup true} (closed [:change/id change-id]
                                                 (opt :test/namespaces [:vector [:string {:min 1}]])
                                                 (opt :test/run? :boolean)

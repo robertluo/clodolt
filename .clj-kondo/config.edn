@@ -7,6 +7,7 @@
  :linters
  {:discouraged-namespace
   {:level :error
+   robertluo.clodolt.affected {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.analysis {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.api {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.api.code {:message "A detail of core: use robertluo.clodolt"}

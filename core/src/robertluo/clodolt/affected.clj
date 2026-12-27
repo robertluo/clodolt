@@ -1,0 +1,222 @@
+(ns robertluo.clodolt.affected
+  "What differs between two graphs of a project, and what depends on it (see
+  docs/data-model.md, What a change affects).
+
+  How a unit differs:
+    :added :removed
+    :renamed    its var has another name or namespace, its namespace another
+                name
+    :arguments  what its callers must pass: arities, destructured keys, a
+                record's fields; not the names of positional arguments
+    :body       anything else it does
+    :requires   the namespaces its ns form asks for by hand
+    :text       only how it reads: docs, comments, spelling
+  A rename and a text reach no further: every use follows the first, none
+  sees the second. The rest reach what uses the unit's vars, and what uses
+  that, and so on."
+  (:require [clojure.set :as set]
+            [robertluo.clodolt.syntax :as syntax]))
+
+;; ---------------------------------------------------------------------------
+;; A unit
+
+(defn- nodes-of [unit] (mapcat #(tree-seq :children :children %) (:items unit)))
+
+(defn- read-as
+  "The items of `unit` as they read, but for where an ns form prints its
+  requires: those are compared apart, and most only follow the code."
+  [unit]
+  (letfn [(kept [node] (cond-> node
+                         (:children node) (update :children #(into [] (comp (remove (comp #{:requires} :tag)) (map kept)) %))))]
+    (cond->> (:items unit) (= :ns (:kind unit)) (mapv kept))))
+
+(defn- said
+  "`node` without what only says how it reads; nil when that is all it is."
+  [node]
+  (when-not (#{:comment :doc :uneval} (:tag node))
+    (cond-> (dissoc node :spelling)
+      (:children node) (assoc :children (into [] (keep said) (:children node))))))
+
+(defn- name-of-head
+  "The bare name of what `form`, a unit's anchor, is a call to."
+  [g form]
+  (when (= :list (:tag form))
+    (let [head (first (syntax/code-children form))]
+      (or (get-in g [:vars (:target-var head) :name]) (:value head)))))
+
+(defn- anchor [{:keys [items] at :anchor}] (when at (nth items at nil)))
+
+(defn- defined-with? [g unit heads] (contains? heads (name-of-head g (anchor unit))))
+
+(defn- parameters
+  "What parameter vector `v` asks of a caller: how many, and the shape of what
+  is taken apart; with `names?`, the names too."
+  [names? v]
+  (for [p (map syntax/strip-meta (syntax/code-children v))]
+    (cond (or names? (not= :symbol (:tag p))) (said p)
+          (= "&" (:value p)) :rest
+          :else :one)))
+
+(defn- arities
+  "The parameter vectors in `forms`, what follows a function's name."
+  [names? forms]
+  (let [forms (map syntax/strip-meta forms)
+        vectors (fn [xs] (filter #(= :vector (:tag %)) xs))]
+    (set (map (partial parameters names?)
+              (or (seq (take 1 (vectors forms)))
+                  (for [f forms :when (= :list (:tag f))
+                        :let [a (some-> (first (syntax/code-children f)) syntax/strip-meta)]
+                        :when (= :vector (:tag a))]
+                    a))))))
+
+(defn- arguments
+  "What the callers of what `unit` defines must pass, or nil when it is no
+  definition known to take arguments."
+  [g unit]
+  (let [form (anchor unit)
+        [_ _ & more] (when form (syntax/code-children form))]
+    (case (name-of-head g form)
+      ("defn" "defn-" "defmacro" "definline") (arities false more)
+      ("defrecord" "deftype") (arities true more)
+      "defprotocol" (set (for [m more :when (= :list (:tag m))
+                               :let [[n & ps] (syntax/code-children m)]]
+                           [(:target-var (syntax/strip-meta n))
+                            (set (for [p (map syntax/strip-meta ps) :when (= :vector (:tag p))] (parameters false p)))]))
+      nil)))
+
+(defn- asked-requires
+  "The requires of namespace `ns` that its code does not account for."
+  [g ns]
+  (set (remove #(= :derived (get-in % [:edge :origin])) (get-in g [:requires ns]))))
+
+(defn- how
+  "How unit `b` of graph `after` differs from `a`, its like in `before`; nil
+  when it does not."
+  [before after a b]
+  (cond
+    (nil? a) #{:added}
+    (nil? b) #{:removed}
+    :else
+    (let [called (fn [g u] (if (= :ns (:kind u))
+                             (get-in g [:namespaces (:ns u) :name])
+                             (when (= :def (:kind u)) (select-keys (get-in g [:vars (:var u)]) [:ns :name]))))
+          code (fn [u] (into [] (keep said) (read-as u)))
+          reads? (not= (read-as a) (read-as b))
+          args? (not= (arguments before a) (arguments after b))
+          code? (and reads? (not= (code a) (code b)))
+          hows (cond-> #{}
+                 (not= (called before a) (called after b)) (conj :renamed)
+                 args? (conj :arguments)
+                 (and code? (not args?)) (conj :body)
+                 (and (= :ns (:kind b)) (not= (asked-requires before (:ns a)) (asked-requires after (:ns b)))) (conj :requires))]
+      (cond (seq hows) hows
+            reads? #{:text}))))
+
+;; ---------------------------------------------------------------------------
+;; A graph
+
+(defn- placed
+  "The units of `g` that are in its files, by id, in order; the versions a
+  conflict holds are not."
+  [g]
+  (for [f (sort-by :path (vals (:files g))), uid (:units f)] (get-in g [:units uid])))
+
+(defn- uses
+  "The vars unit `u` refers to, or was expanded by."
+  [u]
+  (into (set (:macros u))
+        (comp (filter #(= :reference (:role %))) (mapcat #(cons (:target-var %) (:derived %))) (remove nil?))
+        (nodes-of u)))
+
+(defn- provided
+  "Of graph `g`: {unit-id {:own vars :part vars}}, what depends on a unit being
+  what uses these: the vars it defines, and those it is a part of, the
+  multimethod of a method, the methods of a protocol it implements."
+  [g]
+  (let [own (reduce (fn [m [id v]] (cond-> m (:unit v) (update (:unit v) (fnil conj #{}) id))) {} (:vars g))
+        units (placed g)
+        protocols (into {} (for [u units :when (defined-with? g u #{"defprotocol"})] [(:var u) (own (:id u))]))]
+    (into {} (for [u units]
+               [(:id u) {:own (own (:id u) #{})
+                         :part (cond
+                                 (= :method (:kind u)) #{(:var u)}
+                                 (or (= :extend (:kind u)) (defined-with? g u #{"defrecord" "deftype"}))
+                                 (into #{} (mapcat protocols) (uses u))
+                                 :else #{})}]))))
+
+(defn- entry
+  "What names unit `u` of `g`: `:in`, the API's id of it, its `:name` and
+  `:file`."
+  [g u]
+  (let [path (get-in g [:files (:file u) :path])
+        ns-name (fn [id] (get-in g [:namespaces id :name]))
+        v (get-in g [:vars (:var u)])]
+    {:in (case (:kind u)
+           :ns {:ns/id (:ns u)}
+           :def {:definition/id (:id u)}
+           :method {:method/id (:id u)}
+           :extend {:extension/id (:id u)}
+           {:file/path path})
+     :name (cond v (str (ns-name (:ns v)) "/" (:name v))
+                 (= :ns (:kind u)) (ns-name (:ns u))
+                 :else path)
+     :file path}))
+
+(defn- assets-changed [before after]
+  (for [path (sort (set (mapcat (comp keys :assets) [before after])))
+        :let [[a b] (map #(get-in % [:assets path]) [before after])]
+        :when (not (and a b
+                        (= (boolean (:executable? a)) (boolean (:executable? b)))
+                        (java.util.Arrays/equals ^bytes (:content a) ^bytes (:content b))))]
+    {:in {:asset/path path} :name path :file path
+     :how (cond (nil? a) #{:added} (nil? b) #{:removed} :else #{:body})}))
+
+(defn affected
+  "What graph `after` has different from graph `before`, and what in `after`
+  depends on it, as far as references tell:
+
+    :changed  [{:in :name :file :how}], definitions, namespaces and other files
+    :direct   [{:in :name :file :uses}], what uses one of those itself, `:uses`
+              being their names; it may have changed too
+    :reached  [{:in :name :file}], what uses those, and so on
+    :tests    the names of the namespaces of tests among all of these"
+  [before after]
+  (let [was (into {} (map (juxt :id identity)) (placed before))
+        units (placed after)
+        is (into {} (map (juxt :id identity)) units)
+        changed (concat (for [u units :let [h (how before after (was (:id u)) u)] :when h] [u h])
+                        (for [u (placed before) :when (not (is (:id u)))] [u #{:removed}]))
+        does (remove (fn [[_ h]] (empty? (disj h :renamed :text))) changed)
+        [before-has after-has] (map provided [before after])
+        ;; var -> the units changed that it depends on
+        seeds (reduce (fn [m [v uid]] (update m v (fnil conj #{}) uid))
+                      {}
+                      (for [[u h] does
+                            has (map #(get % (:id u)) [before-has after-has])
+                            ;; what is new has no use yet but by what is new, too
+                            v (concat (:part has) (when-not (h :added) (:own has)))
+                            :when (get-in after [:vars v])]
+                        [v (:id u)]))
+        users (reduce (fn [m [v uid]] (update m v (fnil conj #{}) uid))
+                      {}
+                      (for [u units, v (uses u)] [v (:id u)]))
+        direct (reduce (fn [m [uid of]] (update m uid (fnil into #{}) of))
+                       {}
+                       (for [[v of] seeds, uid (users v) :let [others (disj of uid)] :when (seq others)] [uid others]))
+        reached (loop [seen (set (keys direct)) todo (vec seen)]
+                  (if-let [uid (peek todo)]
+                    (let [{:keys [own part]} (after-has uid)
+                          more (remove seen (mapcat users (set/union own part)))]
+                      (recur (into seen more) (into (pop todo) (distinct) more)))
+                    seen))
+        name-of (fn [uid] (if-let [u (is uid)] (:name (entry after u)) (:name (entry before (was uid)))))
+        ns-of (fn [uid] (get-in after [:files (:file (is uid)) :ns]))
+        runs (into (set (keep (comp ns-of :id first) does)) (keep ns-of) reached)]
+    {:changed (into (vec (for [[u h] changed] (assoc (entry (if (h :removed) before after) u) :how h)))
+                    (assets-changed before after))
+     :direct (vec (for [u units :let [of (direct (:id u))] :when of]
+                    (assoc (entry after u) :uses (vec (sort (set (map name-of of)))))))
+     :reached (vec (for [u units :when (and (reached (:id u)) (not (direct (:id u))))] (entry after u)))
+     :tests (vec (sort (set (for [u units :let [ns (ns-of (:id u))]
+                                  :when (and (runs ns) (defined-with? after u #{"deftest" "defspec"}))]
+                              (get-in after [:namespaces ns :name])))))}))

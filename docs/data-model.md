@@ -338,6 +338,27 @@ later commit. Every commit stays a valid graph.
   merges its new parents and carries over what the merge commit changed from
   the merge of its old parents.
 
+## What a change affects
+
+`affected` (`robertluo.clodolt.affected`; `:affected` in the API) compares two
+graphs and follows the edges of the later one back from what differs: what
+changed, what uses that, what uses those, and which test namespaces are among
+them.
+
+- **How a unit changed decides how far it reaches.** A rename reaches
+  nothing, since every use follows it; nor does a doc, a comment or a
+  spelling. Other arguments, or another body, reach every user. An added
+  definition is used only by what changed too.
+- **`:arguments` is what a caller must pass**: arities, the keys taken apart, a
+  record's fields. A positional argument's name is none of theirs.
+- **A part reaches the whole's users**: a method those of its multimethod; a
+  record, a type or an extension those of the methods of the protocols it
+  names.
+- **It is at least what is affected, never only that.** It knows references:
+  not a var looked up by name, a function passed along as data beyond who
+  passes it, a `reify`'s protocol, a symbol in a macro not expanded, nor what
+  an EDN file or other file is for. So tests it does not name may still fail.
+
 ## Changes and rewriting
 
 CloDolt's history follows jj: work happens in **changes**, which are

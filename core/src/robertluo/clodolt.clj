@@ -13,6 +13,7 @@
   Nothing here is done but by `transact`. A revision (`rev`) is a branch, a
   change id or a commit id, or a prefix of one. See docs/data-model.md."
   (:require [clojure.java.io :as io]
+            [robertluo.clodolt.affected :as affected]
             [robertluo.clodolt.api :as api]
             [robertluo.clodolt.api.schema :as schema]
             [robertluo.clodolt.db :as db]
@@ -260,6 +261,29 @@
   "The graph of the change at `rev`."
   [repo rev]
   (history/graph-at repo (history/resolve-rev repo (dag repo) rev)))
+
+(defn affected
+  "What the change at `rev` has different from its first parent, or from the
+  change at `base`, and what in it depends on that:
+
+    {:changed [{:in :name :file :how}] :direct [{:in :name :file :uses}]
+     :reached [{:in :name :file}] :tests [namespace-name]}
+
+  `:changed` is what differs, `:how` a set of :added :removed :renamed
+  :arguments (what callers must pass) :body :requires :text (docs, comments,
+  spelling); `:direct` what uses one of those whose doing changed, `:uses`
+  naming them; `:reached` what uses those, and so on; `:tests` the test
+  namespaces among them. `:in` is the id `pull` takes, {:definition/id id} say.
+
+  It goes by the references in the graph, so it is at least these: what is
+  called through data, a var looked up by name or a macro not expanded is
+  not seen, nor what a file that is no code is for."
+  ([db rev]
+   (let [d (dag db)
+         c (history/resolve-rev db d rev)]
+     (affected/affected (if-let [p (first (:parents (d c)))] (history/graph-at db p) {}) (history/graph-at db c))))
+  ([db base rev]
+   (affected/affected (graph db base) (graph db rev))))
 
 (defn conflicts
   "The conflicts open in the change at `rev`: [{:id :kind :subject :tag}], `:tag`

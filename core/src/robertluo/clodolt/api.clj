@@ -13,6 +13,7 @@
   from its operation log, as lasagna-sync's `notify` takes it."
   (:require [clojure.string :as str]
             [malli.core :as m]
+            [robertluo.clodolt.affected :as affected]
             [robertluo.clodolt.api.code :as qcode]
             [robertluo.clodolt.api.edit :as edit]
             [robertluo.clodolt.api.schema :as schema]
@@ -456,6 +457,34 @@
                                    r))]
                      (if-let [p (:file/path q)] (filterv #(= p (:file/path %)) all) all)))))))
 
+(def ^:private affected-by
+  "What lookups of `:affected` answered, by [database commit base-commit]:
+  commits never change."
+  (atom {}))
+
+(defn- affected-of
+  "What lookup `q` of `:affected` names: what the change changed from its
+  first parent, or from change `:diff/base`, and what depends on it."
+  [repo q]
+  (at-change repo q
+             (fn [_ c g]
+               (let [dag (history/commits (:conn repo))
+                     b (:diff/base q)
+                     base (if b (change-commit dag b) (first (:parents (dag c))))
+                     k [(:db repo) c base]
+                     entry (fn [{:keys [in name file how uses]}]
+                             (cond-> {:affected/in in :affected/name name :affected/file file}
+                               how (assoc :affected/how (vec (sort how)))
+                               uses (assoc :affected/uses uses)))]
+                 (when (or base (nil? b))
+                   (or (@affected-by k)
+                       (let [{:keys [changed direct reached tests]}
+                             (affected/affected (if base (history/graph-at repo base) {}) @g)
+                             r {:affected/changed (mapv entry changed) :affected/direct (mapv entry direct)
+                                :affected/reached (mapv entry reached) :affected/tests tests}]
+                         (swap! affected-by #(assoc (if (> (count %) 64) {} %) k r))
+                         r)))))))
+
 (defn- tree
   "A project's collections as `role` holds them."
   [repo role]
@@ -470,6 +499,7 @@
                                                          (:files @g))))))
           :diffs (lookup (fn [q] (at-change repo q (fn [change c g] (:diff (diff-at repo change c g))))))
           :files/diffs (lookup (fn [q] (files-diffs repo q)))
+          :affected (lookup (fn [q] (affected-of repo q)))
           :history (lookup (fn [q] (history-of repo q)))
           :test-runs (lookup (fn [q] (at-change repo q
                                                 (fn [change c g]
@@ -874,7 +904,7 @@
 ;; Where data changed
 
 (def ^:private code-collections
-  (into [:references :files/text :files/diffs :diffs :assets/index :history :test-runs] (keys code-keys)))
+  (into [:references :files/text :files/diffs :affected :diffs :assets/index :history :test-runs] (keys code-keys)))
 
 (defn changed-paths
   "Where operation `op` (an entry of `ops/log`) of project `project`

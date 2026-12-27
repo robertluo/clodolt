@@ -15,17 +15,13 @@
 (defn- strip [es] (update-vals es (fn [xs] (mapv #(dissoc % :change/id) xs))))
 
 (deftest printing-what-the-graph-printed
-  (testing "this project's own code"
-    (let [g (graph/build (corpus/project-sources))
-          es (shape/entities "c" g)
-          back (unshape/graph es)
-          before (texts g)
-          after (texts back)]
-      (is (= (set (keys before)) (set (keys after))))
-      (doseq [[path text] before]
-        (is (= text (get after path)) path))
-      (testing "and its entities again"
-        (is (= (update-vals (strip es) set) (update-vals (strip (shape/entities "c" back)) set)))))))
+  (let [g @corpus/graph
+        es (shape/entities "c" g)
+        back (unshape/graph es)]
+    (is (= (texts g) (texts back)))
+    (testing "and its entities again"
+      (is (= (update-vals (strip es) set)
+             (update-vals (strip (shape/entities "c" back)) set))))))
 
 (defn- build [files] (graph/build (for [[p t] files] {:path p :text t})))
 

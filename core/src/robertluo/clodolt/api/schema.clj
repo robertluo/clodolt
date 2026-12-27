@@ -132,7 +132,9 @@
                        [:op/branches [:map-of :string change-id]]
                        (opt :op/change change-id)
                        (opt :op/undoes :string)
-                       (opt :op/restores :string))
+                       (opt :op/restores :string)
+                       ;; what the temporary ids of a transaction became
+                       (opt :op/tempids [:map-of :keyword [:or :uuid :string]]))
    ::require (closed (opt :require/ns :uuid)
                      (opt :require/name :string)
                      (opt :require/form [:ref ::node])
@@ -297,6 +299,16 @@
                                    (opt :decisions [:vector :uuid])
                                    (opt :conflicts [:vector :uuid])))))
 
+(def ^:private transact
+  "Effects done as one operation, which says why. Each is checked as the write
+  it is when it is done."
+  (closed [:op/kind [:= :transact]]
+          [:op/description [:string {:min 1}]]
+          [:op/effects [:vector {:min 1}
+                        [:tuple :keyword
+                         [:maybe [:map-of :keyword :any]]
+                         [:maybe [:map-of :keyword :any]]]]]))
+
 (defn- code-writes
   "What a change's code may be written with, per collection."
   []
@@ -370,7 +382,8 @@
                       :operations {:create [:multi {:dispatch :op/kind}
                                             [:squash squash]
                                             [:push push]
-                                            [:sync view-sync]]}})
+                                            [:sync view-sync]
+                                            [:transact transact]]}})
       :admin (merge code
                     {:changes change-writes
                      :commits {:create [:ref ::commit]}
@@ -380,6 +393,7 @@
                                            [:push push]
                                            [:sync view-sync]
                                            [:fetch fetch]
+                                           [:transact transact]
                                            [:undo (closed [:op/kind [:= :undo]])]
                                            [:restore (closed [:op/kind [:= :restore]] [:op/restores :string])]]}
                      :project project-writes

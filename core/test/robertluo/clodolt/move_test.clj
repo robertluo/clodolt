@@ -129,13 +129,31 @@
     (is (str/includes? (text g2 "src/a/util.clj") "(defmethod text/named :a"))))
 
 (deftest moved-in-a-project
-  (let [conn (files/project "clodolt_move_test" (assoc sources "deps.edn" "{:paths [\"src\"]}\n"))
-        {{c :x} :tempids} (clodolt/transact conn [[:changes nil {:change/id :x :change/parents ["main"]}]])
-        db (clodolt/db conn)
-        effects (clodolt/move db c "a.util/low" "a.text")
-        {:keys [db-after operation]} (clodolt/with db effects)
-        v (fn [db nm] ('v (clodolt/pull db {:vars {{:change/id c :var/ns (namespace nm) :var/name (name nm)} '?v}})))]
-    (is (= [[:definitions {:definition/file "src/a/text.clj"}]] (map (juxt first peek) effects)) "one write, as anyone may send")
+  (let
+    [conn
+       (files/project
+         "clodolt_move_test"
+         {"src/a/util.clj"
+            "(ns a.util)\n\n(defn low [x] (inc x))\n\n(defn high [x] (low x))\n"
+          "src/a/text.clj" "(ns a.text)\n\n(defn shout [x] (str x \"!\"))\n"
+          "src/a/core.clj"
+            "(ns a.core\n  (:require [a.util :as u]))\n\n(defn run [x] (u/low x))\n"})
+     {{c :x} :tempids} (clodolt/transact conn
+                                         [[:changes nil
+                                           {:change/id :x
+                                            :change/parents ["main"]}]])
+     db (clodolt/db conn)
+     effects (clodolt/move db c "a.util/low" "a.text")
+     {:keys [db-after operation]} (clodolt/with db effects)
+     v (fn [db nm]
+         ('v
+          (clodolt/pull
+            db
+            {:vars {{:change/id c :var/ns (namespace nm) :var/name (name nm)}
+                      '?v}})))]
+    (is (= [[:definitions {:definition/file "src/a/text.clj"}]]
+           (map (juxt first peek) effects))
+        "one write, as anyone may send")
     (is (= :amend (:op/kind operation)))
     (is (= (:var/id (v db 'a.util/low)) (:var/id (v db-after 'a.text/low))) "the same var")
     (is (= [[] []] ((juxt :direct :reached) (clodolt/affected db-after c))) "which reaches nothing")
@@ -143,9 +161,17 @@
       (clodolt/transact conn [[:changes {:change/id c} {:change/description "Other"}]])
       (is (= :conflict (try (clodolt/transact conn effects) (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))))
     (testing "and written with it, what it is to say there"
-      (let [id (second (first effects))
-            {:keys [db-after]} (clodolt/transact conn [[:definitions (dissoc id :change/commit) {:definition/file "src/a/text.clj" :definition/code "(defn low [x] (shout x))"}]])]
+      (let [id (dissoc (second (first effects)) :change/commit)
+            {:keys [db-after]} (clodolt/transact
+                                 conn
+                                 [[:definitions id
+                                   {:definition/file "src/a/text.clj"
+                                    :definition/code
+                                      "(defn low [x] (shout x))"}]])]
         (is (= "(defn low [x] (shout x))"
-               (:definition/code ('d (clodolt/pull db-after {:definitions {(dissoc id :change/commit) {:definition/code '?c}}})) 
-                                 ('c (clodolt/pull db-after {:definitions {(dissoc id :change/commit) {:definition/code '?c}}})))))))
-    (is (= :not-found (try (clodolt/move db c "a.util/nope" "a.text") (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))))
+               ('c
+                (clodolt/pull db-after
+                              {:definitions {id {:definition/code '?c}}}))))))
+    (is (= :not-found
+           (try (clodolt/move db c "a.util/nope" "a.text")
+                (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))))

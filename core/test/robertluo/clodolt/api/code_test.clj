@@ -39,18 +39,17 @@
     :else (when (= a b) [])))
 
 (deftest printed-code-reads-back
-  (testing "this project's code: every unit, exactly"
-    (let [g (graph/build (corpus/project-sources))
-          units (code-units g)]
-      (is (< 1000 (count units)))
-      (doseq [u units]
-        (is (= (parts u) (round-trip g u)) (code/unit-text g u)))))
-  (testing "the corpus: exactly, but that a reference stays qualified where a local shadows its name in the form"
-    (let [g (graph/build (map (fn [[p t]] {:path p :text t}) (corpus/sources)))]
-      (doseq [u (code-units g)
-              :let [d (spellings-apart (parts u) (round-trip g u))]]
-        (is (and d (every? (fn [[was now]] (and (#{:core :refer :same-ns} was) (= :qualified now))) d))
-            (code/unit-text g u))))))
+  ;; exactly, but that a reference stays qualified where a local shadows its
+  ;; name in the form; without those, laws-test has it
+  (let [g @corpus/graph]
+    (doseq [u (code-units g)
+            :let [d (spellings-apart (parts u) (round-trip g u))]]
+      (is (and d
+               (every? (fn [[was now]]
+                         (and (#{:core :refer :same-ns} was)
+                              (= :qualified now)))
+                       d))
+          (code/unit-text g u)))))
 
 (def ^:private sample
   {"src/a/util.clj" "(ns a.util)\n\n(defn helper \"Helps.\" [x] (inc x))\n"
@@ -117,9 +116,37 @@
         (is (contains? (refs g2 u) ["clojure.core/str" :qualified]) "where a local shadows it, a var is qualified")
         (is (= "(defn shadow [str] (clojure.core/str str))" (code/unit-text g2 u)))))
     (testing "refusals name what to fix"
-      (is (= "No var a.util/nope" (refusal #(put g "(defn run [x] (u/nope x))"))))
-      (is (re-find #"no longer names it: rename a var with" (refusal #(put g "(defn runner [x] x)"))))
-      (is (re-find #"Not readable as Clojure" (refusal #(put g "(defn run [x]"))))
-      (is (re-find #"code is the whole definition" (refusal #(edit/put-unit g "definition" (:id run)
-                                                                            {:definition/code "(defn run [x] x)"
-                                                                             :definition/after []})))))))
+      (is (= "No var a.util/nope"
+             (refusal #(put g "(defn run [x] (u/nope x))"))))
+      (is (re-find #"no longer names it: rename a var with"
+                   (refusal #(put g "(defn runner [x] x)"))))
+      (is (re-find #"Not readable as Clojure"
+                   (refusal #(put g "(defn run [x]"))))
+      (is (re-find #"code is the whole definition"
+                   (refusal #(edit/put-unit g
+                                            "definition"
+                                            (:id run)
+                                            {:definition/code "(defn run [x] x)"
+                                             :definition/after []})))))))
+
+(deftest a-method-is-written
+  (let
+    [g (graph/build
+         [{:path "src/a/u.clj" :text "(ns a.u)\n\n(defmulti f :k)\n"}
+          {:path "src/a/c.clj"
+           :text
+             "(ns a.c\n  (:require [a.u :as u]))\n\n(defn h [x] (u/f x))\n"}])
+     id (random-uuid)
+     multi (fn [g] (some #(when (= "f" (:name %)) %) (vals (:vars g))))]
+    (doseq [[path code] [["src/a/u.clj" "(defmethod f :z [_] 2)"]
+                         ["src/a/c.clj" "(defmethod u/f :z [_] 2)"]]
+            :let [with-it (edit/put-unit
+                            g
+                            "method"
+                            nil
+                            {::edit/id id :method/file path :method/code code})
+                  without (edit/delete-unit with-it "method" id)]]
+      (testing path
+        (is (= code (code/unit-text with-it (get-in with-it [:units id]))))
+        (is (= (multi g) (multi with-it) (multi without))
+            "the multimethod stays its own definition's")))))

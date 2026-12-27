@@ -17,10 +17,13 @@
 (def ^:private dbname "clodolt_decisions_test")
 
 (def ^:private sources
-  {"deps.edn" "{:paths [\"src\"]}\n"
-   "src/a/util.clj" "(ns a.util)\n\n(defn helper [x] (inc x))\n\n(defn- inner [x] x)\n\n(def ^:private secret 1)\n\n(def ^{:private true} hidden 2)\n\n(defn open [] [(inner secret) hidden])\n"
-   "src/a/core.clj" "(ns a.core\n  (:require [a.util :as u]))\n\n(defn run [x] (u/helper x))\n"
-   "src/b/app.clj" "(ns b.app\n  (:require [a.core :as c]))\n\n(defn main [] (c/run 1))\n"})
+  {"conf.edn" "{:paths [\"src\"]}\n"
+   "src/a/util.clj"
+     "(ns a.util)\n\n(defn helper [x] (inc x))\n\n(defn- inner [x] x)\n\n(def ^:private secret 1)\n\n(def ^{:private true} hidden 2)\n\n(defn open [] [(inner secret) hidden])\n"
+   "src/a/core.clj"
+     "(ns a.core\n  (:require [a.util :as u]))\n\n(defn run [x] (u/helper x))\n"
+   "src/b/app.clj"
+     "(ns b.app\n  (:require [a.core :as c]))\n\n(defn main [] (c/run 1))\n"})
 
 (def ^:private layers
   "b may use a.core alone."

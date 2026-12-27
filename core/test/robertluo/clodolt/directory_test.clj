@@ -14,7 +14,7 @@
 (def ^:private dbname "clodolt_directory_test")
 
 (def ^:private project
-  {"deps.edn" "{:paths [\"src\"]}\n"
+  {"conf.edn" "{:paths [\"src\"]}\n"
    "NOTES" "notes\n"
    "src/a/util.clj" "(ns a.util)\n\n(defn   helper [x]\n    (inc x))\n\n(defn other [x] (helper x))\n"
    "src/a/core.clj" "(ns a.core\n  (:require [a.util :as u]))\n\n(defn run [x] (u/helper x))\n"})
@@ -64,7 +64,8 @@
     (is (= {:files 3 :assets 1} (select-keys report [:files :assets])))
     (testing "tried first"
       (let [after (:db-after (clodolt/with (clodolt/db conn) effects))]
-        (is (= #{"deps.edn" "src/a/util.clj" "src/a/core.clj"} (set (map :path (vals (:files (clodolt/graph after "main")))))))
+        (is (= #{"conf.edn" "src/a/util.clj" "src/a/core.clj"}
+               (set (map :path (vals (:files (clodolt/graph after "main")))))))
         (is (empty? (:files (clodolt/graph conn "main"))))))
     (let [{:keys [operation db-after tempids]} (clodolt/transact conn effects)]
       (is (= "Import d" (:op/description operation)))

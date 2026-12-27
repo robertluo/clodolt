@@ -21,12 +21,16 @@
 
 (defn- who [user] {:user/name user :user/email (str user "@example.com")})
 
-(defn- setup []
-  (let [root (str (Files/createTempDirectory "clodolt-subs" (make-array FileAttribute 0)))]
-    (doseq [[path text] {"deps.edn" "{:paths [\"src\"]}\n"
-                         "NOTES" "notes\n"
-                         "src/a/util.clj" "(ns a.util)\n\n(defn helper [x] (inc x))\n"
-                         "src/a/core.clj" "(ns a.core\n  (:require [a.util :as u]))\n\n(defn run [x] (u/helper x))\n"}]
+(defn- setup
+  []
+  (let [root (str (Files/createTempDirectory "clodolt-subs"
+                                             (make-array FileAttribute 0)))]
+    (doseq
+      [[path text]
+         {"NOTES" "notes\n"
+          "src/a/util.clj" "(ns a.util)\n\n(defn helper [x] (inc x))\n"
+          "src/a/core.clj"
+            "(ns a.core\n  (:require [a.util :as u]))\n\n(defn run [x] (u/helper x))\n"}]
       (io/make-parents (io/file root path))
       (spit (io/file root path) text))
     (db/drop! dbname)

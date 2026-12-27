@@ -55,7 +55,7 @@
         [report operation (:written (clodolt/transact dir (clodolt/view d db-after (:op/change operation) {:edits-taken? true})))]))))
 
 (def ^:private files
-  {"deps.edn" "{:paths [\"src\"]}\n"
+  {"conf.edn" "{:paths [\"src\"]}\n"
    "README.md" "# t\n"
    "src/a/util.clj" "(ns a.util)\n\n(defn helper [x] (inc x))\n"
    "src/a/core.clj" "(ns a.core\n  (:require [a.util :as u]))\n\n(defn run [x] (u/helper x))\n"})
@@ -159,5 +159,7 @@
             (is (str/includes? (text root "src/a/util.clj") kept))))
         (testing "a directory that does not hold a change's files is no view of it"
           (let [other (temp-dir)]
-            (spit (io/file other "deps.edn") "{:paths [\"src\"]}\n")
-            (is (thrown-with-msg? ExceptionInfo #"do not say what change" (show ann other mine)))))))))
+            (spit (io/file other "conf.edn") "{:paths [\"src\"]}\n")
+            (is (thrown-with-msg? ExceptionInfo
+                                  #"do not say what change"
+                                  (show ann other mine)))))))))

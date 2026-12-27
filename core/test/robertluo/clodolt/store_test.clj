@@ -36,7 +36,7 @@
 (defn- var-named [g nm] (some (fn [[id v]] (when (= nm (:name v)) id)) (:vars g)))
 
 (deftest corpus-roundtrip
-  (let [g (graph/build (map (fn [[p t]] {:path p :text t}) (corpus/sources)))
+  (let [g @corpus/graph
         id (save! g)
         g2 (load-graph id)]
     (doseq [k [:namespaces :vars :requires :files :units]]
@@ -50,9 +50,8 @@
         (is (= (store/code-id *conn* id) (store/code-id other there)))
         (is (= g2 (store/graph-of other there)))))
     (testing "the view printed from the stored graph"
-      (let [[id f] (first (filter #(= "core/src/robertluo/clodolt/graph.clj" (:path (val %))) (:files g)))]
-        (is (some? f))
-        (is (= (view/render g id) (view/render g2 id)))))))
+      (doseq [file (keys (:files g))]
+        (is (= (view/render g file) (view/render g2 file)))))))
 
 (def ^:private two-files
   ["src/a/b.clj" "(ns a.b (:require [x.y :as z]))\n(defn f [] (z/stuff))\n(defn g [] (f))\n"

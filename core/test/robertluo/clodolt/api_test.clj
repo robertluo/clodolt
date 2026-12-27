@@ -2,8 +2,7 @@
   "The API: shapes, reads, writes, serving and changed paths. The shape
   tests are pure; the others make anew databases clodolt_api_test and clodolt_api_test_registry: one
   project, t, where ann is admin, max a member and rita a reader."
-  (:require [clojure.java.io :as io]
-            [clojure.string :as str]
+  (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [malli.core :as m]
             [malli.error :as me]
@@ -19,9 +18,7 @@
             [robertluo.clodolt.corpus :as corpus]
             [robertluo.clodolt.registry :as registry]
             [robertluo.clodolt.store :as store]
-            [sg.flybot.lasagna.collection :as coll])
-  (:import (java.nio.file Files)
-           (java.nio.file.attribute FileAttribute)))
+            [sg.flybot.lasagna.collection :as coll]))
 
 (def ^:private shapes
   {:namespaces ::schema/namespace :vars ::schema/var :definitions ::schema/definition
@@ -79,10 +76,11 @@
         (is (= {:node/kind :name :name/var (:var/id helper)} (get-in d [:definition/form :node/items 1])))
         (is (= :doc (get-in d [:definition/form :node/items 2 :node/kind]))))
       (let [r (some #(when (= "R" (:var/name %)) %) (:vars es))
-            d (some #(when (= (:var/definition r) (:definition/id %)) %) (:definitions es))]
-        (is (< 1 (count (:definition/vars d))) "a defrecord defines its constructors too"))))
-  (testing "this project's own code"
-    (is (empty? (invalid (graph/build (corpus/project-sources)))))))
+            d (some #(when (= (:var/definition r) (:definition/id %)) %)
+                    (:definitions es))]
+        (is (< 1 (count (:definition/vars d)))
+            "a defrecord defines its constructors too"))))
+  (testing "what others write" (is (empty? (invalid @corpus/graph)))))
 
 ;; ---------------------------------------------------------------------------
 ;; Pulling
@@ -94,22 +92,24 @@
   "Project t, imported from a directory of these files and `extra` ones."
   ([] (setup {}))
   ([extra]
-  (let [root (str (Files/createTempDirectory "clodolt-project" (make-array FileAttribute 0)))]
-    (doseq [[path text] (merge {"deps.edn" "{:paths [\"src\"]}\n"
-                                "README.md" "# a\n"
-                                "src/a/util.clj" "(ns a.util)\n\n(defn helper [x] (inc x))\n\n(defn other [x] (helper x))\n"
-                                "src/a/core.clj" "(ns a.core\n  (:require [a.util :as u]))\n\n(defn run [x] (u/helper x))\n"}
-                               extra)]
-      (io/make-parents (io/file root path))
-      (spit (io/file root path) text))
-    (db/drop! dbname)
-    (db/drop! regname)
-    (let [repo (files/import-dir (clodolt/connect {:database dbname}) root)
-          reg (registry/open {:db regname})]
-      (registry/create! reg {:name "t" :database dbname :admin "ann"} "root")
-      (registry/grant! reg "t" "max" :member "ann")
-      (registry/grant! reg "t" "rita" :reader "ann")
-      (assoc repo :reg reg :root root)))))
+   (let
+     [repo
+        (files/stored
+          dbname
+          (merge
+            {"conf.edn" "{:paths [\"src\"]}\n"
+             "README.md" "# a\n"
+             "src/a/util.clj"
+               "(ns a.util)\n\n(defn helper [x] (inc x))\n\n(defn other [x] (helper x))\n"
+             "src/a/core.clj"
+               "(ns a.core\n  (:require [a.util :as u]))\n\n(defn run [x] (u/helper x))\n"}
+            extra))
+      _ (db/drop! regname)
+      reg (registry/open {:db regname})]
+     (registry/create! reg {:name "t" :database dbname :admin "ann"} "root")
+     (registry/grant! reg "t" "max" :member "ann")
+     (registry/grant! reg "t" "rita" :reader "ann")
+     (assoc repo :reg reg))))
 
 (defn- who [user] {:user/name user :user/email (str user "@example.com")})
 
@@ -470,24 +470,42 @@
         pull (puller repo)
         main (:change/id ('c (pull '{:reader {:changes {{:branch/name "main"} ?c}}})))
         seen (atom [])
-        stop (api/watch (:reg repo) "t" #(swap! seen conj %) {:interval 50 :on-error (fn [_])})
-        wait (fn [n] (loop [i 0] (when (and (< (count @seen) n) (< i 200)) (Thread/sleep 50) (recur (inc i)))))]
+        stop (api/watch (:reg repo)
+                        "t"
+                        #(swap! seen conj %)
+                        {:interval 50 :on-error (fn [_])})
+        wait (fn [n]
+               (loop [i 0]
+                 (when (and (< (count @seen) n) (< i 200))
+                   (Thread/sleep 50)
+                   (recur (inc i)))))]
     (try
-      (let [x (:change/id ('changes (pull {:member {:changes {[nil {:change/parents [main]}] '?changes}}})))]
+      (let [x (:change/id ('changes
+                           (pull {:member {:changes {[nil
+                                                      {:change/parents [main]}]
+                                                       '?changes}}})))]
         (wait 1)
-        (pull {:member {:changes {[{:change/id x} {:change/description "Named"}] '?changes}}})
+        (pull {:member {:changes {[{:change/id x} {:change/description "Named"}]
+                                    '?changes}}})
         (wait 2)
         (let [[made described] @seen]
           (is (= :new (get-in made [:op :kind])))
-          (is (some #{[:projects :t :definitions {:change/id x}]} (:changes made)) "code of the new change")
+          (is (some #{[:projects :t :definitions {:change/id x}]}
+                    (:changes made))
+              "code of the new change")
           (is (some #{[:projects :t :changes]} (:changes described)))
-          (is (some #{[:projects :t :files/text {:change/id x}]} (:changes described)) "a rewrite changes its commit"))
+          (is (some #{[:projects :t :files/text {:change/id x}]}
+                    (:changes described))
+              "a rewrite changes its commit"))
         (testing "so is a named branch moved"
           (history/set-branch! repo "elsewhere" "main")
           (wait 3)
           (is (= :branch (get-in (nth @seen 2) [:op :kind])))
-          (is (= [[:projects :t :changes] [:projects :t :branches] [:projects :t :operations]] (take 3 (:changes (nth @seen 2)))))
-          (is (some #{[:projects :t :definitions {:change/id main}]} (:changes (nth @seen 2)))
+          (is (= [[:projects :t :changes] [:projects :t :branches]
+                  [:projects :t :operations]]
+                 (take 3 (:changes (nth @seen 2)))))
+          (is (some #{[:projects :t :definitions {:change/id main}]}
+                    (:changes (nth @seen 2)))
               "the code of the change a named branch moved to")))
       (finally (stop)))))
 
@@ -571,8 +589,21 @@
         move (fn [role file] (pull {role {:definitions {[{:change/id c :definition/id d} {:definition/file file}] '?d}}}))
         text (fn [path] ('t (pull {:reader {:files/text {{:change/id c :file/path path} '?t}}})))]
     (is (seq (:errors (move :reader "src/a/text.clj"))) "not by a reader")
-    (is (= :invalid-mutation (-> (move :member "deps.edn") :errors first :code)))
-    (is (= ["src/a/text.clj" d] ((juxt :definition/file :definition/id) ('d (move :member "src/a/text.clj")))))
-    (is (= "(ns a.text)\n\n(defn helper [x] (inc x))\n" (text "src/a/text.clj")))
-    (is (= "(ns a.core\n  (:require [a.text :as text]))\n\n(defn run [x] (text/helper x))\n" (text "src/a/core.clj")))
-    (is (= "(ns a.util\n  (:require [a.text :as text]))\n\n(defn other [x] (text/helper x))\n" (text "src/a/util.clj")))))
+    (is (= :invalid-mutation
+           (-> (move :member "conf.edn")
+               :errors
+               first
+               :code)))
+    (is (= ["src/a/text.clj" d]
+           ((juxt :definition/file :definition/id)
+             ('d (move :member "src/a/text.clj")))))
+    (is (= "(ns a.text)\n\n(defn helper [x] (inc x))\n"
+           (text "src/a/text.clj")))
+    (is
+      (=
+        "(ns a.core\n  (:require [a.text :as text]))\n\n(defn run [x] (text/helper x))\n"
+        (text "src/a/core.clj")))
+    (is
+      (=
+        "(ns a.util\n  (:require [a.text :as text]))\n\n(defn other [x] (text/helper x))\n"
+        (text "src/a/util.clj")))))

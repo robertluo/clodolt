@@ -351,7 +351,10 @@
 ;; Entities -> graph
 
 (defn- read-blob [store id]
-  (k/bget store id (fn [{:keys [input-stream]}] (.readAllBytes ^java.io.InputStream input-stream)) {:sync? true}))
+  (k/bget store id
+          ;; bytes, where the store is in memory
+          (fn [{:keys [input-stream]}] (.readAllBytes (io/input-stream input-stream)))
+          {:sync? true}))
 
 (defn- load-snapshot
   "What snapshot `db` holds: {:graph :units {id pos} :requires {id pos}}."

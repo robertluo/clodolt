@@ -1,8 +1,7 @@
 (ns robertluo.clodolt.history-test
   "Changes and rewriting, as in jj. Each test
   makes database clodolt_history_test anew."
-  (:require [clojure.java.io :as io]
-            [clojure.string :as str]
+  (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [robertluo.clodolt :as clodolt]
             [robertluo.clodolt.files :as files]
@@ -27,9 +26,9 @@
 (defn- edit-change!
   "Edits file `path` of the change at `rev` through a view: sync's answer."
   [repo rev path f]
-  (let [dir (files/new-dir)]
+  (let [dir (files/held-dir)]
     (files/export repo rev dir)
-    (let [file (io/file dir path)] (spit file (f (slurp file))))
+    (files/edit! dir path f)
     (files/sync-dir repo dir)))
 
 (defn- rename-var [from to]

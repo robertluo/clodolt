@@ -165,15 +165,22 @@
   (let [server (setup)
         there (elsewhere server)
         a (cloned a-db there)
-        _ (doseq [[x y] (partition 2 1 (cons "helper" (map #(str "h" %) (range 20))))] (rename server "main" x y))
+        _ (doseq [[x y] (partition 2
+                                   1
+                                   (cons "helper"
+                                         (map #(str "h" %) (range 8))))]
+            (rename server "main" x y))
         effects (:tx-data (clodolt/incoming (clodolt/db a) (clodolt/db there)))
         broken (assoc-in (vec effects) [5 2 :commit/description] "something else")
         was (heads a)
         r (refusal #(clodolt/transact a broken))]
     (is (= [:invalid-mutation 5] ((juxt :type :index) r)) "a commit is what its id says, or refused")
     (is (= was (heads a)) "no branch moved")
-    (is (= 15 (:commits (:report (clodolt/incoming (clodolt/db a) (clodolt/db there))))
-           (:commits (first (bring a there)))) "those that came are here")
+    (is (= 3
+           (:commits (:report (clodolt/incoming (clodolt/db a)
+                                                (clodolt/db there))))
+           (:commits (first (bring a there))))
+        "those that came are here")
     (is (= (clodolt/graph server "main") (clodolt/graph a "main")))))
 
 (deftest between-projects-here

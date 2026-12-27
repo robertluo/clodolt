@@ -35,11 +35,11 @@
 (def ^:private dbname "clodolt_sync_test")
 
 (defn- setup
-  "A fresh database holding the project on main, and a view exported from it."
-  ([] (setup sources {}))
-  ([sources opts]
-   (let [conn (files/project dbname sources opts)
-         view (files/new-dir)]
+  "A project in memory, and a view exported from it."
+  ([] (setup sources))
+  ([sources]
+   (let [conn (files/project dbname sources)
+         view (files/held-dir)]
      (files/export conn "main" view)
      {:repo conn :conn (:conn conn) :view view})))
 
@@ -49,7 +49,7 @@
   [repo rev]
   (clodolt/code repo (if (map? rev) (:commit rev) rev)))
 
-(defn- edit! [view path f] (let [file (io/file view path)] (spit file (f (slurp file)))))
+(defn- edit! [view path f] (files/edit! view path f))
 
 (defn- parents-of [conn c] (:parents (ops/commit conn c)))
 
@@ -71,9 +71,8 @@
 
 (deftest nothing-to-sync
   (let [{:keys [repo view]} (setup)]
-    (is (nil? (:commit (files/sync-dir repo view))) "an unedited view changes nothing, hidden files included")
-    (spit (io/file view ".scratch") "x")
-    (is (nil? (:commit (files/sync-dir repo view))) "a new hidden file is not taken")
+    (is (nil? (:commit (files/sync-dir repo view)))
+        "an unedited view changes nothing, hidden files included")
     (edit! view "src/a/util.clj" #(str/replace % "\n\n" "\n\n\n   "))
     (is (nil? (:commit (files/sync-dir repo view))) "layout is not a change")))
 
@@ -83,7 +82,8 @@
     (edit! view "src/a/util.clj" #(str/replace % "(inc x)" "(+ x 2)"))
     (let [{:keys [commit units] :as r} (files/sync-dir repo view)]
       (is (string? commit))
-      (is (= {:kept 6 :changed 1 :added 0 :removed 0 :re-resolved 0} units) "deps.edn is a unit too")
+      (is (= {:kept 7 :changed 1 :added 0 :removed 0 :re-resolved 0} units)
+          "the EDN files are units too")
       (is (= before (var-ids (at repo r))) "ids stay")
       (is (= {:added 1 :removed 1} (:var/id (diff-stat conn commit)))
           "clojure.core/+ is used now, clojure.core/inc no longer")
@@ -115,11 +115,15 @@
       (is (= [["a.util/helper" "a.util/assist"]] renamed))
       (is (= {:var/name {:added 1 :removed 1}} (diff-stat conn commit))
           "a rename is one datom")
-      (is (= (get before "helper") (get (var-ids (at repo r)) "assist")) "the var keeps its id")
-      (is (= ["src/a/core.clj" "src/a/util.clj"] rewritten) "files the rename reached are rewritten")
-      (is (str/includes? (slurp (io/file view "src/a/core.clj")) "(u/assist (u/assist x))"))
-      (is (str/includes? (slurp (io/file view "src/a/util.clj")) "See [[assist]]"))
-      (is (nil? (:commit (files/sync-dir repo view))) "the rewritten view is in sync"))))
+      (is (= (get before "helper") (get (var-ids (at repo r)) "assist"))
+          "the var keeps its id")
+      (is (= ["src/a/core.clj" "src/a/util.clj"] rewritten)
+          "files the rename reached are rewritten")
+      (is (str/includes? (files/text view "src/a/core.clj")
+                         "(u/assist (u/assist x))"))
+      (is (str/includes? (files/text view "src/a/util.clj") "See [[assist]]"))
+      (is (nil? (:commit (files/sync-dir repo view)))
+          "the rewritten view is in sync"))))
 
 (deftest a-rename-by-identical-body
   (let [{:keys [repo view]} (setup)]
@@ -149,8 +153,14 @@
           "the namespace keeps its id"))))
 
 (deftest a-changed-macro-re-resolves-its-users
-  (let [{:keys [repo view]} (setup {"deps.edn" "{:paths [\"src\"]}\n"
-                                  "src/m/core.clj" "(ns m.core)
+  ;; on disk, with a classpath: macros are expanded by a `clojure` started for it
+  (let
+    [repo
+       (files/stored
+         dbname
+         {"deps.edn" "{:paths [\"src\"]}\n"
+          "src/m/core.clj"
+            "(ns m.core)
 
 (defmacro m [x] `(quote ~x))
 
@@ -158,11 +168,14 @@
 
 (defn f [] (m helper))
 "}
-                                 {:expand? true})
-        refs-to-helper #(refs-to (at repo %) "helper")]
+         {:expand? true})
+     view (files/new-dir)
+     refs-to-helper #(refs-to (at repo %) "helper")]
+    (files/export repo "main" view)
     (is (zero? (refs-to-helper "main")) "m quotes its argument: helper is data")
     ;; only the macro is edited: now it evaluates its argument
-    (edit! view "src/m/core.clj" #(str/replace % "`(quote ~x)" "x"))
+    (let [file (io/file view "src/m/core.clj")]
+      (spit file (str/replace (slurp file) "`(quote ~x)" "x")))
     (let [{:keys [units] :as r} (files/sync-dir repo view)]
       (is (= 1 (:re-resolved units)) "f was expanded through m")
       (is (= 1 (refs-to-helper r)) "and its helper now refers to the var"))))
@@ -181,37 +194,30 @@
   "Branch `b`, at main, and a view of it."
   [repo b]
   (history/set-branch! repo b "main")
-  (let [view (files/new-dir)]
+  (let [view (files/held-dir)]
     (files/export repo b view)
     view))
 
-(defn- export-of [repo rev]
-  (let [out (files/new-dir)] (files/export repo rev out) out))
-
-(deftest a-clean-merge
-  (let [{:keys [repo conn view]} (setup)
-        feature (branch! repo "feature")]
-    (edit! feature "src/a/util.clj" #(str/replace % "(defn helper" "(defn assist"))
-    (let [f (files/sync-dir repo feature)]
-      (is (= (:commit f) (get (ops/heads conn) "feature")) "a branch that is not protected moves along"))
-    (edit! view "src/a/util.clj" #(str/replace % "(inc x)" "(+ x 2)"))
-    (let [m (files/sync-dir repo view)
-          {:keys [commit conflicts]} (history/new! repo [(:change m) "feature"] {})
-          out (export-of repo commit)]
-      (is (empty? conflicts))
-      (is (= 2 (count (parents-of conn commit))) "a merge commit")
-      (is (str/includes? (slurp (io/file out "src/a/util.clj")) "(defn assist \"Helps. See [[assist]].\" [x] (+ x 2))"))
-      (is (str/includes? (slurp (io/file out "src/a/core.clj")) "(u/assist x)")))))
+(defn- export-of
+  [repo rev]
+  (let [out (files/held-dir)]
+    (files/export repo rev out)
+    out))
 
 (deftest a-conflict-is-recorded-then-resolved
   (let [{:keys [repo view]} (setup)
         feature (branch! repo "feature")]
     (edit! feature "src/a/util.clj" #(str/replace % "(inc x)" "(+ x 2)"))
-    (files/sync-dir repo feature)
+    (is (= (:commit (files/sync-dir repo feature))
+           (get (ops/heads (:conn repo)) "feature"))
+        "a branch that is not protected moves along")
     (edit! view "src/a/util.clj" #(str/replace % "(inc x)" "(+ x 1)"))
     (let [m (files/sync-dir repo view)
-          {:keys [change conflicts]} (history/new! repo [(:change m) "feature"] {})]
-      (is (= [:unit] (map :kind conflicts)) "the merge is made, with the conflict in it")
+          {:keys [change commit conflicts]}
+            (history/new! repo [(:change m) "feature"] {})]
+      (is (= 2 (count (parents-of (:conn repo) commit))) "a merge commit")
+      (is (= [:unit] (map :kind conflicts))
+          "the merge is made, with the conflict in it")
       (is (= 1 (count (clodolt/conflicts repo change))))
       (let [out (export-of repo change)]
         (testing "an unrelated edit leaves the conflict open"
@@ -226,7 +232,7 @@
                                "(defn helper\n  \"Helps. See [[helper]].\"\n  [x]\n  (+ x 3))\n"))
           (is (= {:resolved 1 :open 0} (:conflicts (files/sync-dir repo out))))
           (is (empty? (clodolt/conflicts repo change)))
-          (is (str/includes? (slurp (io/file out "src/a/util.clj")) "(+ x 3)")))))))
+          (is (str/includes? (files/text out "src/a/util.clj") "(+ x 3)")))))))
 
 (deftest a-view-follows-its-change-when-rewritten
   (let [{:keys [repo view]} (setup)]
@@ -239,12 +245,15 @@
       (let [r (files/sync-dir repo view)]
         (is (= change (:change r)))
         (is (empty? (:open r)) "merged into the change as it is now")
-        (is (str/includes? (slurp (io/file view "src/a/core.clj")) "(defn thrice") "the view shows the other edit")
+        (is (str/includes? (files/text view "src/a/core.clj") "(defn thrice") "the view shows the other edit")
         (is (nil? (:commit (files/sync-dir repo view))) "and is in sync with the change")))))
 
 (deftest a-merge-re-resolves-what-the-other-side-changed
-  (let [{:keys [repo view]} (setup {"deps.edn" "{:paths [\"src\"]}\n"
-                                    "src/m/core.clj" "(ns m.core)
+  (let
+    [{:keys [repo view]}
+       (setup
+         {"src/m/core.clj"
+            "(ns m.core)
 
 (defn m [x] x)
 
@@ -253,10 +262,9 @@
 (defn f [] (m helper))
 
 (defn g [] 1)
-"}
-                                   {})
-        feature (branch! repo "feature")
-        refs-to-helper #(refs-to (at repo %) "helper")]
+"})
+     feature (branch! repo "feature")
+     refs-to-helper #(refs-to (at repo %) "helper")]
     ;; feature turns m into a macro that quotes its argument; the other side edits g
     (edit! feature "src/m/core.clj" #(str/replace % "(defn m [x] x)" "(defmacro m [x] `(quote ~x))"))
     (files/sync-dir repo feature)

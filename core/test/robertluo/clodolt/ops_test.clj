@@ -1,7 +1,6 @@
 (ns robertluo.clodolt.ops-test
   "The operation log. Each test makes database clodolt_ops_test anew."
-  (:require [clojure.java.io :as io]
-            [clojure.string :as str]
+  (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [robertluo.clodolt.files :as files]
             [robertluo.clodolt.history :as history]
@@ -10,16 +9,18 @@
 (def ^:private dbname "clodolt_ops_test")
 
 (defn- setup
-  "A fresh database holding a small project, and a view exported from it."
+  "A project in memory, and a view exported from it."
   []
-  (let [conn (files/project dbname {"deps.edn" "{:paths [\"src\"]}\n"
-                                    "src/a/core.clj" "(ns a.core)\n\n(defn f [x] (inc x))\n\n(defn g [x] (f x))\n"})
-        view (files/new-dir)]
+  (let [conn
+          (files/project
+            dbname
+            {"src/a/core.clj"
+               "(ns a.core)\n\n(defn f [x] (inc x))\n\n(defn g [x] (f x))\n"})
+        view (files/held-dir)]
     (files/export conn "main" view)
     {:repo conn :conn (:conn conn) :view view}))
 
-(defn- edit! [view f]
-  (let [file (io/file view "src/a/core.clj")] (spit file (f (slurp file)))))
+(defn- edit! [view f] (files/edit! view "src/a/core.clj" f))
 
 (defn- main [conn] (get (ops/heads conn) "main"))
 
@@ -92,4 +93,6 @@
     (files/sync-dir repo view)
     (ops/undo! conn)
     (edit! view #(str/replace % "(+ x 2)" "(+ x 3)"))
-    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"is gone" (files/sync-dir repo view)))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                          #"is gone"
+                          (files/sync-dir repo view)))))

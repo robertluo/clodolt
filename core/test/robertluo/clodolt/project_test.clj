@@ -16,7 +16,20 @@
     (is (= [".env" "deps.edn" "docs/x.md" "src/a/core.clj"] (project/project-files root #{".env"})))))
 
 (deftest dependencies-are-known
-  (let [ex (project/externals ".")]
-    (is (= {:macro? true} (get ex "clojure.core.async/go")) "a library macro")
-    (is (= {:macro? false} (get ex "malli.core/validate")) "a library function")
-    (is (not (contains? ex "robertluo.clodolt.graph/build")) "the project's own vars are not external")))
+  (let
+    [root (str (Files/createTempDirectory "clodolt-deps"
+                                          (make-array FileAttribute 0)))
+     _ (doseq
+         [[path text]
+            {"deps.edn"
+               "{:paths [\"src\"] :deps {org.clojure/test.check {:mvn/version \"1.1.3\"}}}"
+             "src/a/core.clj" "(ns a.core)\n\n(defn run [x] x)\n"}]
+         (io/make-parents (io/file root path))
+         (spit (io/file root path) text))
+     ex (project/externals root)]
+    (is (= {:macro? true} (get ex "clojure.test.check.clojure-test/defspec"))
+        "a library macro")
+    (is (= {:macro? false} (get ex "clojure.test.check/quick-check"))
+        "a library function")
+    (is (not (contains? ex "a.core/run"))
+        "the project's own vars are not external")))

@@ -247,3 +247,17 @@
   (if-let [effect (registry's effects)]
     (write-registry! repo role effect)
     (transact-own repo role effects)))
+
+(defmethod api/operate! :transact [repo role {:op/keys [description effects]}]
+  (when (value/draft? (:conn repo))
+    (refuse :invalid-mutation "A transaction is no effect of another"))
+  (let [{:keys [operation tempids]}
+        (try (transact-own repo role {:tx-data effects :tx-meta {:description description}})
+             (catch clojure.lang.ExceptionInfo e
+               (let [{:keys [index effect]} (ex-data e)]
+                 (throw (if index
+                          (ex-info (str "Nothing was done. Effect " index ", on " (first effect) ": " (ex-message e))
+                                   (ex-data e) e)
+                          e)))))]
+    (when-not operation (refuse :invalid-mutation "These effects change nothing"))
+    (cond-> operation (seq tempids) (assoc :op/tempids tempids))))

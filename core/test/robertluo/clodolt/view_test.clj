@@ -10,7 +10,7 @@
   (view/render-units (unit/group (syntax/parse text) (constantly nil))))
 
 (deftest syntax-roundtrip
-  (doseq [[name text] (corpus/sources)]
+  (doseq [[name text] (corpus/all-sources)]
     (testing name
       (let [nodes (syntax/parse text)
             rendered (syntax-view text)]
@@ -18,7 +18,7 @@
         (is (= rendered (syntax-view rendered)) "printing is idempotent")))))
 
 (deftest graph-roundtrip
-  (let [sources (map (fn [[path text]] {:path path :text text}) (corpus/sources))
+  (let [sources (map (fn [[path text]] {:path path :text text}) (corpus/all-sources))
         g (graph/build sources)
         file-ids (into {} (map (fn [[id f]] [(:path f) id])) (:files g))
         views (for [{:keys [path]} sources] {:path path :text (view/render g (file-ids path))})

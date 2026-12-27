@@ -1,33 +1,27 @@
 (ns robertluo.clodolt.diffs-test
   "What the API says a change did, and a var's or file's history. Makes anew
   databases clodolt_diffs_test and clodolt_diffs_test_registry: project t, max its admin."
-  (:require [clojure.java.io :as io]
-            [clojure.test :refer [deftest is testing]]
+  (:require [clojure.test :refer [deftest is testing]]
             [malli.core :as m]
-            [robertluo.clodolt :as clodolt]
             [robertluo.clodolt.api :as api]
             [robertluo.clodolt.api.schema :as schema]
             [robertluo.clodolt.db :as db]
             [robertluo.clodolt.files :as files]
-            [robertluo.clodolt.registry :as registry])
-  (:import (java.nio.file Files)
-           (java.nio.file.attribute FileAttribute)))
+            [robertluo.clodolt.registry :as registry]))
 
 (def ^:private dbname "clodolt_diffs_test")
 
-(defn- setup []
-  (let [root (str (Files/createTempDirectory "clodolt-diffs" (make-array FileAttribute 0)))]
-    (doseq [[path text] {"deps.edn" "{:paths [\"src\"]}\n"
-                         "NOTES" "notes\n"
-                         "src/a/util.clj" "(ns a.util)\n\n(defn helper [x] (inc x))\n"
-                         "src/a/core.clj" "(ns a.core\n  (:require [a.util :as u]))\n\n(defn run [x] (u/helper x))\n"}]
-      (io/make-parents (io/file root path))
-      (spit (io/file root path) text))
-    (db/drop! dbname)
-    (db/drop! (str dbname "_registry"))
-    (files/import-dir (clodolt/connect {:database dbname}) root)
-    (doto (registry/open {:db (str dbname "_registry")})
-      (registry/create! {:name "t" :database dbname :admin "max"} "root"))))
+(defn- setup
+  []
+  (files/stored
+    dbname
+    {"NOTES" "notes\n"
+     "src/a/util.clj" "(ns a.util)\n\n(defn helper [x] (inc x))\n"
+     "src/a/core.clj"
+       "(ns a.core\n  (:require [a.util :as u]))\n\n(defn run [x] (u/helper x))\n"})
+  (db/drop! (str dbname "_registry"))
+  (doto (registry/open {:db (str dbname "_registry")})
+    (registry/create! {:name "t" :database dbname :admin "max"} "root")))
 
 (defn- who [user] {:user/name user :user/email (str user "@example.com")})
 

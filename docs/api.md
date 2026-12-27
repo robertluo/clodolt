@@ -25,8 +25,8 @@ data shapes, not operations.
   `{:change/id ?id}`. It is the only key of its map. A request may hold
   several writes, one to a collection, and reads, which see what they did.
   Every write is one CloDolt operation: all or nothing, recorded in the
-  operation log, undone with it; what is to be done as one is an effect's
-  (section 8).
+  operation log, undone with it; several are one as the effects of a
+  `:transact` (section 4).
 - **Specialized shapes, not text.** Each kind of thing has a shape of its own:
   a namespace, a var, a definition, a syntax node. Code is data: a use of a
   var is a reference to its id, never a name to look up.
@@ -234,6 +234,7 @@ branch until an operation of kind `:push` moves one to it.
 | `:op/change` | change id | squash: the change folded into its parent |
 | `:op/undoes` | operation id | read-only for undo: the operation undone |
 | `:op/restores` | operation id | restore: the operation whose state is restored |
+| `:op/tempids` | `{keyword id}` | answered by a `:transact` alone: what its temporary ids became |
 
 `(seq operations)` is newest first. The operations that are verbs are written
 here, as records of what they do:
@@ -244,12 +245,13 @@ here, as records of what they do:
 | `[nil {:op/kind :sync :op/change c :op/base commit :op/entities {...} :op/removed {...}}]` | member | write a directory view into `c` (below) |
 | `[nil {:op/kind :push :op/moves {branch {:from commit-or-nil :to commit}}}]` | member | move branches forward to commits sent before, all or none; refused when one is no longer at `:from`. A protected branch is an admin's to push |
 | `[nil {:op/kind :fetch :op/remote r :op/seen {branch commit} :op/moves {branch {:from commit :to commit}}}]` | admin | note where all branches of remote `r` are (`branch@r`), their commits sent before, and move local ones along: forward only, but for an unprotected one rewritten there with nothing added here |
+| `[nil {:op/kind :transact :op/description why :op/effects [[collection query value] …]}]` | member | do these effects in order, all or none, as one operation that says why: what `transact` does in process (section 8), each effect what the role may write. Answers `:op/tempids` too. A refusal says which effect it is about |
 | `[nil {:op/kind :undo}]` | admin | every branch back to before the last operation not undone yet |
 | `[nil {:op/kind :restore :op/restores o}]` | admin | every branch where operation `o` left them |
 
 A write answers the operation recorded. Operations are only created: updating
 or deleting one is outside the schema (section 2), which is checked before
-anything runs: a member's `:operations` takes squash, push and sync only.
+anything runs: a member's `:operations` takes squash, push, sync and transact only.
 
 **A view written back.** A directory view of a change is files, but what it
 sends is entities: `:op/entities` holds, by collection, the entities it

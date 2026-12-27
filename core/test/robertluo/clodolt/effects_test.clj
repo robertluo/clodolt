@@ -12,10 +12,9 @@
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.registry :as registry]
-            [robertluo.clodolt.store :as store])
-  (:import (clojure.lang ExceptionInfo)
-           (java.nio.file Files)
-           (java.nio.file.attribute FileAttribute)))
+            [robertluo.clodolt.store :as store]
+            [robertluo.clodolt.api :as api])
+  (:import (clojure.lang ExceptionInfo)))
 
 (def ^:private dbname "clodolt_effects_test")
 (def ^:private regname (str dbname "_registry"))
@@ -25,16 +24,15 @@
 (defn- setup
   "A connection to a fresh project."
   []
-  (let [root (str (Files/createTempDirectory "clodolt-effects" (make-array FileAttribute 0)))]
-    (doseq [[path text] {"deps.edn" "{:paths [\"src\"]}\n"
-                         "NOTES" "notes\n"
-                         "src/a/util.clj" "(ns a.util)\n\n(defn helper [x] (inc x))\n\n(defn other [x] (helper x))\n"
-                         "src/a/core.clj" "(ns a.core\n  (:require [a.util :as u]))\n\n(defn run [x] (u/helper x))\n"}]
-      (io/make-parents (io/file root path))
-      (spit (io/file root path) text))
-    (db/drop! dbname)
-    (files/import-dir (clodolt/connect {:database dbname}) root)
-    (clodolt/connect {:database dbname :user (who "ann")})))
+  (files/stored
+    dbname
+    {"conf.edn" "{:paths [\"src\"]}\n"
+     "NOTES" "notes\n"
+     "src/a/util.clj"
+       "(ns a.util)\n\n(defn helper [x] (inc x))\n\n(defn other [x] (helper x))\n"
+     "src/a/core.clj"
+       "(ns a.core\n  (:require [a.util :as u]))\n\n(defn run [x] (u/helper x))\n"})
+  (clodolt/connect {:database dbname :user (who "ann")}))
 
 (defn- files
   "What is on disk of the database: {path [size time]}."
@@ -298,4 +296,42 @@
           (is (= :admin (clodolt/role (project ann "ann")))))))
     (testing "it is no value"
       (is (= :forbidden (:type (refusal #(clodolt/db ann)))))
-      (is (= :invalid-mutation (:type (refusal #(clodolt/transact ann [[:changes nil {}]]))))))))
+      (is (= :invalid-mutation
+             (:type (refusal #(clodolt/transact ann [[:changes nil {}]]))))))))
+
+(deftest one-operation-through-the-api
+  (let [conn (setup)
+        pull (api/local conn (who "ann"))
+        ask (fn [tree] (pull {:projects {(keyword dbname) tree}}))
+        send-all (fn [effects]
+                   (ask {:operations {[nil
+                                       {:op/kind :transact
+                                        :op/description "Assist, not help"
+                                        :op/effects effects}]
+                                        '?op}}))
+        before (clodolt/db conn)
+        {op 'op} (send-all (rename-on-main before "assist"))
+        after (clodolt/db conn)]
+    (is (= [:transact "Assist, not help" "ann"]
+           ((juxt :op/kind :op/description :op/user) op)))
+    (is (= (inc (count (ops before))) (count (ops after))))
+    (is (= (main after) (:fix (:op/tempids op))) "what it made is told")
+    (is (str/includes? (text after (main after) "src/a/core.clj")
+                       "(u/assist x)"))
+    (testing "all or none, and the refusal says which"
+      (let [{[{:keys [reason]}] :errors}
+              (send-all [[:changes nil {:change/id :x :change/parents ["main"]}]
+                         [:vars {:change/id :x :var/id (random-uuid)}
+                          {:var/name "y"}]])]
+        (is (str/starts-with? reason "Nothing was done. Effect 1, on :vars: "))
+        (is (= (ops after) (ops (clodolt/db conn))))))
+    (is (:errors (send-all [[:operations nil
+                             {:op/kind :transact
+                              :op/description "x"
+                              :op/effects [[:branches nil
+                                            {:branch/name "b"
+                                             :branch/change (main after)}]]}]]))
+        "one is no effect of another")
+    (is (:errors (send-all [[:grants nil
+                             {:grant/user "max" :grant/role :admin}]]))
+        "nor is what the registry holds")))

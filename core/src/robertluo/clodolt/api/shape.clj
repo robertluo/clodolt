@@ -97,12 +97,14 @@
     [[] nil (vec items)]))
 
 (defn defined-vars
-  "The vars unit `u` defines, its primary var first."
+  "The vars unit `u` defines, its primary var first. That of a method or an
+  extension is what it is of, which another defines."
   [u]
-  (let [ns (mapcat #(tree-seq :children :children %) (:items u))
+  (let [own (when (= :def (:kind u)) (:var u))
+        ns (mapcat #(tree-seq :children :children %) (:items u))
         defined (distinct (concat (keep #(when (= :definition (:role %)) (:target-var %)) ns)
                                   (mapcat :derived ns)))]
-    (vec (distinct (cons (:var u) (remove #{(:var u)} defined))))))
+    (vec (distinct (cons own (remove #{own} defined))))))
 
 (defn- attached
   "A unit's items around its form, and the macros it was expanded through."

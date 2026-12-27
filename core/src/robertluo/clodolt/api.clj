@@ -632,6 +632,12 @@
 
           :else (do (history/delete-branch! repo nm) true))))))
 
+(defmulti operate!
+  "Does operation `v`, created in `repo` by one of `role`, where that takes more
+  than this namespace has: of kind `:transact`, `robertluo.clodolt.effects`.
+  Answers the operation."
+  (fn [_repo _role v] (:op/kind v)))
+
 (defn- write-operations
   "Operations that are verbs, created as records of what they do. With
   `protected?` false, a push moves only branches that are not protected."
@@ -640,7 +646,10 @@
     (if (some? q)
       (coll/error :invalid-mutation "Operations are records: they are only created")
       (guarded
-       #(do (case (:op/kind v)
+       #(if (= :transact (:op/kind v))
+          (operate! repo (if protected? :admin :member) v)
+          (do
+            (case (:op/kind v)
               :squash (history/squash! repo (:op/change v))
               :push (exchange/move! repo (:op/moves v) protected?)
               :fetch (exchange/note! repo (:op/remote v) (:op/seen v) (:op/moves v))
@@ -649,7 +658,7 @@
                                        :entities (:op/entities v) :removed (:op/removed v)})
               :undo (ops/undo! (:conn repo) (get-in repo [:author :user/name]))
               :restore (ops/restore! (:conn repo) (:op/restores v) (get-in repo [:author :user/name])))
-            (first (project-operations repo)))))))
+            (first (project-operations repo))))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Writes on code

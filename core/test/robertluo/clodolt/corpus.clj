@@ -1,11 +1,24 @@
 (ns robertluo.clodolt.corpus
-  "Real-world source files for round-trip tests: this repo plus the Clojure
-  sources inside a few dependency jars."
+  "Source files people wrote, for round-trip tests: what `gen` does not think
+  of. `all-sources`, many, for what prints code: there a file that is changed is
+  damage. `sources`, few and picked for their syntax, for the rest."
   (:require [clojure.java.io :as io]
-            [clojure.string :as str])
+            [clojure.string :as str]
+            [robertluo.clodolt.graph :as graph])
   (:import (java.util.jar JarFile)))
 
-(def ^:private jar-pattern #"/(clojure-1\.|rewrite-clj-|zprint-)[^/]*\.jar$")
+(defn sources
+  "Seq of [path text]: whole namespaces, no part of one (`in-ns`)."
+  []
+  (for [path ["clojure/core/reducers.clj" "clojure/test.clj"
+              "rewrite_clj/node.cljc" "zprint/zutil.cljc"]]
+    [(str "src/" path) (slurp (io/resource path))]))
+
+(def graph
+  "The graph of `sources`, made once."
+  (delay (graph/build (for [[path text] (sources)] {:path path :text text}))))
+
+(def ^:private jar-pattern #"/(clojure-1\.|spec\.alpha-|rewrite-clj-|zprint-)[^/]*\.jar$")
 (def ^:private source-pattern #".*\.clj[cs]?$")
 
 (defn- jar-sources [path]
@@ -40,8 +53,8 @@
         :when (and (re-matches source-pattern path) (not (str/starts-with? path ".")))]
     [path text]))
 
-(defn sources
-  "Seq of [name text]."
+(defn all-sources
+  "Seq of [name text]: this repository's, and all of a few libraries'."
   []
   (concat (repo-sources)
           (->> (str/split (System/getProperty "java.class.path") #":")

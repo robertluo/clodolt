@@ -32,7 +32,7 @@ type On = Parameters<Register>[0]
 /** A change as the pane shows it, read from the server. */
 async function paneChange($: $, id: string, name: string): Promise<PaneChange> {
   const gone: PaneChange = {
-    id, name, description: '', parent: '', isImmutable: false, isConflicted: false, files: [], conflicts: [], isGone: true,
+    id, name, description: '', parent: '', isImmutable: false, isConflicted: false, files: [], conflicts: [], stale: [], isGone: true,
   }
   const q = `{:change/id ${ednString(id)}}`
   const r = await ask($, `{:changes {${q} ?c} :files/diffs {${q} ?fs} :test-runs {${q} ?t}}`)
@@ -59,6 +59,12 @@ async function paneChange($: $, id: string, name: string): Promise<PaneChange> {
     const cs = await ask($, `{:conflicts {${q} ?cs}}`)
     if (!('deny' in cs)) conflicts = asList(cs.value['cs']).map(asMap).map(conflictOf)
   }
+  // asked apart: a server not restarted since may not have it
+  let stale: string[] = []
+  if (asList(c[':change/parents']).length > 1) {
+    const st = await ask($, `{:stale-uses {${q} ?st}}`)
+    if (!('deny' in st)) stale = asList(st.value['st']).map(asMap).flatMap(staleOf)
+  }
   const tests = testsOf(r.value['t'])
   return {
     id,
@@ -70,6 +76,7 @@ async function paneChange($: $, id: string, name: string): Promise<PaneChange> {
     isConflicted,
     files,
     conflicts,
+    stale,
   }
 }
 
@@ -102,6 +109,14 @@ function testsLine(t: PaneTests | undefined): string {
   const of = t.tests === undefined ? '' : ` (${t.tests} tests)`
   if (t.isPassed) return `passed${of}`
   return t.failed ? `${t.failed} failed${of}` : `failed${of}: see its output`
+}
+
+/** A stale use, a line per thing used. */
+function staleOf(s: EdnMap): string[] {
+  return asList(s[':stale/uses']).map(asMap).map(u => {
+    const what = asList(u[':affected/how']).map(String).includes(':arguments') ? 'arguments' : 'body'
+    return `check ${asString(s[':stale/name']) ?? ''}: it uses ${asString(u[':affected/name']) ?? ''}, whose ${what} the other side changed`
+  })
 }
 
 function conflictOf(c: EdnMap): PaneConflict {
@@ -343,6 +358,9 @@ export function registerPane(on: On) {
                 <Button key={`ours:${k.id}`} label={`take ${k.ours}`} onPress={() => take($, picked, k, 'ours')} />
                 <Button key={`theirs:${k.id}`} label={`take ${k.theirs}`} onPress={() => take($, picked, k, 'theirs')} />
               </Box>
+            ))}
+            {picked.stale.map(s => (
+              <Text key={`s:${s}`} color="warning">{s}</Text>
             ))}
             {picked.files.length === 0 && <Text dimColor>No file changed yet.</Text>}
             {picked.files.map(f => (

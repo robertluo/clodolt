@@ -121,12 +121,15 @@
   [g]
   (for [f (sort-by :path (vals (:files g))), uid (:units f)] (get-in g [:units uid])))
 
+(defn- references
+  "The vars unit `u` refers to, once per reference."
+  [u]
+  (for [n (nodes-of u) :when (= :reference (:role n)), v (cons (:target-var n) (:derived n)) :when v] v))
+
 (defn- uses
   "The vars unit `u` refers to, or was expanded by."
   [u]
-  (into (set (:macros u))
-        (comp (filter #(= :reference (:role %))) (mapcat #(cons (:target-var %) (:derived %))) (remove nil?))
-        (nodes-of u)))
+  (into (set (:macros u)) (references u)))
 
 (defn- provided
   "Of graph `g`: {unit-id {:own vars :part vars}}, what depends on a unit being
@@ -220,3 +223,48 @@
      :tests (vec (sort (set (for [u units :let [ns (ns-of (:id u))]
                                   :when (and (runs ns) (defined-with? after u #{"deftest" "defspec"}))]
                               (get-in after [:namespaces ns :name])))))}))
+
+;; ---------------------------------------------------------------------------
+;; Two sides
+
+(defn- does-other
+  "How `b` of graph `after` does other than `a` of `before`: what `how`
+  answers, of :arguments and :body; nil when both do the same."
+  [before after a b]
+  (when (and a b (not (identical? a b)))
+    (not-empty (set/intersection #{:arguments :body} (or (how before after a b) #{})))))
+
+(defn stale-uses
+  "What merging graphs `ours` and `theirs`, from their merge base `base`, does
+  not tell of, being no conflict: uses one side added of what the other
+  changed, so written for what it was. Answers [{:in :name :file :side :uses
+  [{:in :name :how}]}], `:side` (:ours or :theirs) being who added the uses.
+  With `merged`, what was made of the merge, only those of which neither the
+  user nor the used was touched since."
+  [base ours theirs merged]
+  (let [by-id (fn [g] (into {} (map (juxt :id identity)) (placed g)))
+        was (by-id base)
+        now (some-> merged by-id)
+        kept? (fn [g u] (or (nil? now)
+                            (when-let [m (now (:id u))] (not (does-other g merged u m)))))
+        side (fn [who user changer]
+               (let [mine (by-id user)
+                     changed (into {} (for [u (placed changer)
+                                            :let [h (does-other base changer (was (:id u)) u)]
+                                            ;; changed here too, it is a conflict, or the same
+                                            :when (and h (not (does-other base user (was (:id u)) (mine (:id u)))) (kept? changer u))]
+                                        [(:id u) (assoc (select-keys (entry changer u) [:in :name]) :how h)]))]
+                 (when (seq changed)
+                   (for [u (placed user)
+                         :let [old (was (:id u))]
+                         :when (and (not= (:items u) (:items old)) (kept? user u))
+                         :let [before (frequencies (references old))
+                               new (distinct (for [[v n] (frequencies (references u))
+                                                   :when (> n (before v 0))
+                                                   :let [uid (get-in base [:vars v :unit])]
+                                                   :when (and (not= uid (:id u)) (changed uid))]
+                                               (changed uid)))]
+                         :when (seq new)]
+                     (assoc (if merged (entry merged (now (:id u))) (entry user u))
+                            :side who :uses (vec (sort-by :name new)))))))]
+    (vec (concat (side :ours ours theirs) (side :theirs theirs ours)))))

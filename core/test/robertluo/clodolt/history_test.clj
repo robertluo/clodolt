@@ -87,6 +87,20 @@
     (is (str/includes? (text repo y "src/a/util.clj") "(inc x)") "X's edit is gone from Y")
     (is (str/includes? (text repo y "src/a/core.clj") "thrice") "Y's own edit stays")))
 
+(deftest abandoning-a-merge-keeps-both-sides
+  (let [repo (setup)
+        [a b] (for [d ["A" "B"]] (:change (history/new! repo ["main"] {:description d})))
+        m (:change (history/new! repo [a b] {}))]
+    (history/abandon! repo m)
+    (is (nil? (change-of repo m)))
+    (is (= ["A" "B"] (map #(:description (change-of repo %)) [a b])))
+    (is (= #{(str "clodolt/change/" a) (str "clodolt/change/" b)}
+           (set (filter history/hidden? (keys (ops/heads (:conn repo)))))))
+    (testing "one that a branch holds needs no more"
+      (let [m (:change (history/new! repo [a "main"] {}))]
+        (history/abandon! repo m)
+        (is (= 2 (count (filter history/hidden? (keys (ops/heads (:conn repo)))))))))))
+
 (deftest squashing-folds-into-the-parent
   (let [repo (setup)
         [x y] (two-changes repo)]

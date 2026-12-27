@@ -103,3 +103,58 @@
         (is (nil? (ask {:change/id x :diff/base "kzkzkzkzkz"})))
         (is (some #{[:projects :p :affected {:change/id x}]}
                   (api/changed-paths "p" {:changes [[(str "clodolt/change/" x) nil "c"]]})) "and told when it changes")))))
+
+(deftest stale-uses
+  (let [conn (files/project dbname sources)
+        db (clodolt/db conn)
+        main (:change/id (clodolt/change db "main"))
+        unit (fn [ns nm] (:var/definition ('v (clodolt/pull db {:vars {{:change/id main :var/ns ns :var/name nm} '?v}}))))
+        code (fn [c ns nm text] [:definitions {:change/id c :definition/id (unit ns nm)} {:definition/code text}])
+        add (fn [c text] [:definitions nil {:definition/id :new :change/id c :definition/file "src/a/core.clj" :definition/code text}])
+        ;; two changes on main, a edited by `as` and b by `bs`, merged as m, then edited by `ms`
+        merged (fn [as bs & ms]
+                 (clodolt/with db (concat [[:changes nil {:change/id :a :change/parents ["main"]}]] as
+                                          [[:changes nil {:change/id :b :change/parents ["main"]}]] bs
+                                          [[:changes nil {:change/id :m :change/parents [:a :b]}]] ms)))
+        stale (fn [{:keys [db-after tempids]}]
+                (for [{:keys [name side uses]} (clodolt/stale-uses db-after (:m tempids))]
+                  [name (some (fn [[k v]] (when (= v side) k)) tempids) (map (juxt :name :how) uses)]))
+        takes-two (code :a "a.util" "helper" "(defn helper [x y] (+ x y))")
+        twice (add :b "(defn twice [x] (u/helper (u/helper x)))")
+        warned [["a.core/twice" :b [["a.util/helper" #{:arguments}]]]]]
+    (testing "one side changes what a function takes, the other adds a call to it"
+      (let [{:keys [db-after tempids] :as r} (merged [takes-two] [twice])]
+        (is (= [] (clodolt/conflicts db-after (:m tempids))) "no conflict")
+        (is (= warned (stale r)))
+        (testing "known before they are merged"
+          (is (= (clodolt/stale-uses db-after (:m tempids)) (clodolt/stale-uses db-after (:a tempids) (:b tempids)))))
+        (is (= [] (clodolt/stale-uses db-after (:a tempids))) "a change that is no merge has none")))
+    (testing "whichever side is which"
+      (is (= [["a.core/twice" :a [["a.util/helper" #{:arguments}]]]]
+             (stale (merged [(assoc-in twice [2 :change/id] :a)] [(assoc-in takes-two [1 :change/id] :b)])))))
+    (testing "another body is told apart"
+      (is (= [["a.core/twice" :b [["a.util/helper" #{:body}]]]]
+             (stale (merged [(code :a "a.util" "helper" "(defn helper [x] (dec x))")] [twice])))))
+    (testing "a use added where there was one"
+      (is (= [["a.core/run" :b [["a.util/helper" #{:arguments}]]]]
+             (stale (merged [takes-two] [(code :b "a.core" "run" "(defn run [x] (u/helper (u/helper x)))")])))))
+    (testing "not a use that was there, a doc, or a rename"
+      (is (= [] (stale (merged [takes-two] [(code :b "a.core" "run" "(defn run [y] (inc (u/helper y)))")]))))
+      (is (= [] (stale (merged [(code :a "a.util" "helper" "(defn helper \"More.\" [x] (inc x))")] [twice]))))
+      (let [v (:var/id ('v (clodolt/pull db {:vars {{:change/id main :var/ns "a.util" :var/name "helper"} '?v}})))]
+        (is (= [] (stale (merged [[:vars {:change/id :a :var/id v} {:var/name "assist"}]] [twice]))))))
+    (testing "gone once the use is put right in the merge, or what it uses is"
+      (is (= [] (stale (merged [takes-two] [twice]
+                               [:definitions {:change/id :m :definition/id :new} {:definition/code "(defn twice [x] (u/helper x x))"}]))))
+      (is (= [] (stale (merged [takes-two] [twice] (code :m "a.util" "helper" "(defn helper ([x] (helper x 1)) ([x y] (+ x y)))"))))))
+    (testing "still there after another edit"
+      (is (= warned (stale (merged [takes-two] [twice] (code :m "a.core" "stop" "(defn stop [] 1)"))))))
+    (testing "over the API"
+      (let [{:keys [db-after tempids]} (merged [takes-two] [twice])
+            ask (fn [q] ('s (clodolt/pull db-after {:stale-uses {q '?s}})))
+            [s :as all] (ask {:change/id (:m tempids)})]
+        (is (m/validate [:sequential (schema/schema ::schema/stale-use)] all))
+        (is (= ["a.core/twice" (:b tempids) [:arguments]]
+               [(:stale/name s) (:stale/side s) (:affected/how (first (:stale/uses s)))]))
+        (is (= all (ask {:change/id (:a tempids) :change/with (:b tempids)})))
+        (is (= [] (ask {:change/id (:a tempids)})))))))

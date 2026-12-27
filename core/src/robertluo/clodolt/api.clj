@@ -485,6 +485,23 @@
                          (swap! affected-by #(assoc (if (> (count %) 64) {} %) k r))
                          r)))))))
 
+(defn- stale-uses-of
+  "What lookup `q` of `:stale-uses` names: those in the merge `:change/id`, or
+  of merging it with change `:change/with`."
+  [repo q]
+  (at-change repo q
+             (fn [_ c _]
+               (let [dag (history/commits (:conn repo))
+                     other (:change/with q)
+                     [a b merged] (if other [c (change-commit dag other)] (conj (vec (take 2 (concat (:parents (dag c)) [nil nil]))) c))]
+                 (cond
+                   b (vec (for [{:keys [in name file side uses]} (history/stale-uses repo dag a b merged)]
+                            {:stale/in in :stale/name name :stale/file file :stale/side side
+                             :stale/uses (vec (for [{:keys [in name how]} uses]
+                                                {:affected/in in :affected/name name :affected/how (vec (sort how))}))}))
+                   other nil
+                   :else [])))))
+
 (defn- tree
   "A project's collections as `role` holds them."
   [repo role]
@@ -500,6 +517,7 @@
           :diffs (lookup (fn [q] (at-change repo q (fn [change c g] (:diff (diff-at repo change c g))))))
           :files/diffs (lookup (fn [q] (files-diffs repo q)))
           :affected (lookup (fn [q] (affected-of repo q)))
+          :stale-uses (lookup (fn [q] (stale-uses-of repo q)))
           :history (lookup (fn [q] (history-of repo q)))
           :test-runs (lookup (fn [q] (at-change repo q
                                                 (fn [change c g]
@@ -904,7 +922,7 @@
 ;; Where data changed
 
 (def ^:private code-collections
-  (into [:references :files/text :files/diffs :affected :diffs :assets/index :history :test-runs] (keys code-keys)))
+  (into [:references :files/text :files/diffs :affected :stale-uses :diffs :assets/index :history :test-runs] (keys code-keys)))
 
 (defn changed-paths
   "Where operation `op` (an entry of `ops/log`) of project `project`

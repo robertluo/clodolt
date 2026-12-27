@@ -90,6 +90,16 @@
   (for [{:keys [kind subject tag]} conflicts]
     (str "Conflict (" (name kind) ") " subject ": " tag)))
 
+(defn- stale-lines [stale]
+  (for [{:keys [name file side uses]} stale, {used :name how :how} uses]
+    (str (if (how :arguments) "Check: " "Note: ") name " (" file "), added in " (short-change side) ", uses " used
+         (if (how :arguments) ", whose arguments the other side changed" ", whose body the other side changed"))))
+
+(defn- open-lines
+  "What there is to look at in change `id`: its conflicts, its stale uses."
+  [db id]
+  (concat (conflict-lines (clodolt/conflicts db id)) (stale-lines (clodolt/stale-uses db id))))
+
 (defn- change-lines [changes]
   (for [[br from to] changes]
     (str "  " br ": " (if from (subs from 0 8) "(none)") " -> " (if to (subs to 0 8) "(none)"))))
@@ -285,7 +295,7 @@
       (let [[{:keys [db-after]} change] (transact-on @conn [[:changes nil (cond-> {:change/id :new :change/parents (vec (remove nil? [a b]))}
                                                                             message (assoc :change/description message))]]
                                                      (comp :new :tempids))]
-        (done "New" change (conflict-lines (clodolt/conflicts db-after (:change/id change)))))
+        (done "New" change (open-lines db-after (:change/id change))))
       (and (= "describe" cmd) a (nil? b) message)
       (on-change "Described" a (fn [id] [[:changes {:change/id id} {:change/description message}]]))
       (and (= "abandon" cmd) a (nil? b))
@@ -312,10 +322,10 @@
                                           [:branches {:branch/name into-branch} {:branch/change :merge}]]
                                 :tx-meta {:description title}}
                          (comp :merge :tempids))]
-        (done "Merged as" change (conflict-lines (clodolt/conflicts db-after (:change/id change)))))
+        (done "Merged as" change (open-lines db-after (:change/id change))))
       (and (= "status" cmd) a (nil? b))
-      (let [cs (clodolt/conflicts @db a)]
-        [0 (if (seq cs) (str/join "\n" (conflict-lines cs)) "No conflicts")])
+      (let [lines (open-lines @db a)]
+        [0 (str/join "\n" (if (seq (clodolt/conflicts @db a)) lines (cons "No conflicts" lines)))])
       (and (= "op" cmd) (= "log" a) (nil? b)) [0 (op-log-text @db (or limit 20))]
       (and (= "undo" cmd) (nil? a))
       (undone-text "Undid" (clodolt/transact @conn [[:operations nil {:op/kind :undo}]]))

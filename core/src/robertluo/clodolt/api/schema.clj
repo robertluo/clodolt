@@ -8,7 +8,7 @@
   (:require [malli.core :as m]
             [malli.util :as mu]))
 
-(def version "11")
+(def version "12")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -199,6 +199,11 @@
                                        (closed [:extension/id :uuid]) (closed [:ns/id :uuid])
                                        (closed [:file/path :string])]]
                        [:reference/count :int])
+   ::stale-use (let [in [:or (closed [:definition/id :uuid]) (closed [:method/id :uuid])
+                         (closed [:extension/id :uuid]) (closed [:ns/id :uuid]) (closed [:file/path :string])]]
+                 (closed [:stale/in in] [:stale/name :string] [:stale/file :string] [:stale/side change-id]
+                         [:stale/uses [:vector (closed [:affected/in in] [:affected/name :string]
+                                                       [:affected/how [:vector [:enum :arguments :body]]])]]))
    ::affected (let [in [:or (closed [:definition/id :uuid]) (closed [:method/id :uuid])
                         (closed [:extension/id :uuid]) (closed [:ns/id :uuid])
                         (closed [:file/path :string]) (closed [:asset/path :string])]
@@ -389,6 +394,7 @@
                                    (opt :text/new :string)
                                    (opt :file/binary? :boolean))]]]
    [:affected [:map-of {:ilookup true} (closed [:change/id change-id] (opt :diff/base change-id)) [:ref ::affected]]]
+   [:stale-uses [:map-of {:ilookup true} (closed [:change/id change-id] (opt :change/with change-id)) [:vector [:ref ::stale-use]]]]
    [:test-runs [:map-of {:ilookup true} (closed [:change/id change-id]
                                                 (opt :test/namespaces [:vector [:string {:min 1}]])
                                                 (opt :test/run? :boolean)

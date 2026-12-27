@@ -84,6 +84,20 @@
         (is (thrown-with-msg? Exception #"do not say" (run "link" (project-dir) "main")))
         (is (re-find #"is a view of change \w+, \d+ files written" (run "checkout" x view)))))))
 
+(deftest a-merge-says-what-to-check
+  (db/drop! dbname)
+  (run "import" (project-dir))
+  (let [a (id-in (run "new" "main" "-m" "A")) b (id-in (run "new" "main" "-m" "B"))
+        edit (fn [rev f] (let [dir (str (io/file (temp-dir) "view"))]
+                           (run "export" rev dir) (edit! dir "core.clj" f) (run "sync" dir)))]
+    (edit a #(str/replace % "[x] (inc x)" "[x y] (+ x y)"))
+    (edit b #(str % "\n(defn more [x] (helper x))\n"))
+    (let [said (run "new" a b)]
+      (is (str/includes? said (str "Check: core/more (core.clj), added in " b ", uses core/helper, whose arguments the other side changed")))
+      (is (str/includes? (run "status" (id-in said)) "No conflicts\nCheck: core/more"))
+      (testing "changes abandoned, a merge first"
+        (run! #(is (str/starts-with? (run "abandon" %) "Abandoned")) [(id-in said) a b])))))
+
 (deftest elsewhere
   (run! db/drop! [dbname (str dbname "_served") (str dbname "_registry")])
   (let [served (clodolt/connect {:database (str dbname "_served")})

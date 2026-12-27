@@ -6,6 +6,7 @@
   kept by a hidden branch, `clodolt/change/<id>`. Commits a protected branch
   (`main` by default) or a remote's reaches cannot be rewritten."
   (:require [clojure.string :as str]
+            [robertluo.clodolt.affected :as affected]
             [robertluo.clodolt.merge :as merge]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.project :as project]
@@ -174,6 +175,16 @@
                        :id-fn (seeded-ids [base a b])}))
     (throw (ex-info "A change has one or two parents" {:parents ps}))))
 
+(defn stale-uses
+  "`affected/stale-uses` of merging commits `a` and `b`, `:side` being the change
+  at the one that added the uses; with `merged`, a commit made of their
+  merge, those still in it."
+  [repo dag a b merged]
+  (let [base (merge-base repo a b)]
+    (mapv #(update % :side (fn [s] (:change (dag (case s :ours a :theirs b)))))
+          (affected/stale-uses (if base (graph-at repo base) {}) (graph-at repo a) (graph-at repo b)
+                               (some->> merged (graph-at repo))))))
+
 ;; ---------------------------------------------------------------------------
 ;; Making commits
 
@@ -272,6 +283,10 @@
             :let [to (or (@new-of h) (when (= :abandon (edits h)) (first (subst h))))]
             :when to]
       (ops/move-branch! conn b to))
+    ;; a merge abandoned: what reached it is at its first parent now, the
+    ;; others are kept too (the name is put right, or dropped, just below)
+    (doseq [[c e] edits :when (= :abandon e), p (rest (subst c))]
+      (ops/move-branch! conn (hidden-name (str (:change (ops/commit conn p)) "-" (subs p 0 8))) p))
     (normalize-hidden! conn)
     @new-of))
 

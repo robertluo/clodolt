@@ -33,7 +33,9 @@
    :depends [-components]
    ;; core apart: outside it, its details are not to be used (.clj-kondo/config.edn)
    :task (let [exits (mapv (fn [[config & dirs]]
-                             (:exit (apply shell {:continue true} "clj-kondo" "--config-dir" config "--lint" dirs)))
+                             (:exit (apply shell {:continue true} "clj-kondo" "--config-dir" config
+                                           ;; one cache: what is outside is checked against core as it is
+                                           "--cache-dir" ".clj-kondo/.cache" "--lint" dirs)))
                            [["core/.clj-kondo" "core"]
                             (into [".clj-kondo" "dev"] (remove #{"core"}) -components)])]
            (when-not (every? zero? exits) (System/exit 1)))}

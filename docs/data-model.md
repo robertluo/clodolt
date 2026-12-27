@@ -333,6 +333,14 @@ later commit. Every commit stays a valid graph.
   other's code still uses its alias comes back; require origins are worked
   out again; units resolved against what the other side changed (a macro, a
   var turned macro) are re-resolved.
+- **Stale uses are told, not recorded.** One side changes what `f` takes, the
+  other adds a call to `f`: other units, so no conflict, and yet the call was
+  written for the old `f`. `stale-uses` (`:stale-uses` in the API) finds the uses
+  one side added of what the other changed, saying whether its arguments or
+  only its body are others. It may be fine, so nothing is recorded in the
+  commit; it is worked out from the two parents, and gone once the use, or
+  what it uses, is edited in the merge. A rebase merges too, but leaves
+  one parent: ask of the two changes before it.
 - **A merge is a change with two parents** (jj's `jj new a b`); a branch is
   pointed at it by an effect after. Rebasing across a merge
   merges its new parents and carries over what the merge commit changed from

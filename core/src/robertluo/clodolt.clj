@@ -285,6 +285,26 @@
   ([db base rev]
    (affected/affected (graph db base) (graph db rev))))
 
+(defn stale-uses
+  "What a merge does not tell of, being no conflict: uses one side added of
+  what the other side changed, so written for what it was before. Of the
+  merge at `rev`, those of which neither side was touched since; of `a` and
+  `b`, what merging them, or rebasing one on the other, would have. Answers
+
+    [{:in :name :file :side change-id :uses [{:in :name :how}]}]
+
+  `:side` is the change that added the uses, `:how` #{:arguments}, which likely
+  breaks them, or #{:body}, which may be fine. Worked out when asked for,
+  never kept; at least these, as with `affected`."
+  ([db rev]
+   (let [d (dag db)
+         c (history/resolve-rev db d rev)
+         [a b] (:parents (d c))]
+     (if b (history/stale-uses db d a b c) [])))
+  ([db a b]
+   (let [d (dag db)]
+     (history/stale-uses db d (history/resolve-rev db d a) (history/resolve-rev db d b) nil))))
+
 (defn conflicts
   "The conflicts open in the change at `rev`: [{:id :kind :subject :tag}], `:tag`
   being how the markers of one name it in a file."

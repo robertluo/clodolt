@@ -8,7 +8,7 @@
   (:gen-class))
 
 (def ^:private usage
-  "Usage: clodolt <command> [args]
+  "Usage: clodolt <command> [args] [--user <u>] [--email <e>]
 
   import <project-dir> [--branch <b>] [--expand]
                        read a project onto an empty branch (main), as one change
@@ -53,14 +53,18 @@
   remote               the remotes
   remote <name> <url> --project <p>
                        name a project served elsewhere
-  serve [--port <p>] [--user <u>] [--email <e>]
-                       serve the API (/api), live editing
+  serve [--port <p>]   serve the API (/api), live editing
                        (/live/<project>/<change>) and, in a CloDolt that has
                        it, the web client (/, built with web-build) on
                        127.0.0.1 (8080), every request from the user (you),
                        the server's admin when it has none; with
                        CLODOLT_DATABASE set, that database becomes a project, the
                        user its admin
+
+  What a command does is signed by the user: --user and --email or, without
+  them, the system's user and git's user.email (in a CloDolt that has git
+  interop), or else <user>@localhost. A project served elsewhere signs as who
+  its server takes the request to be from.
 
   A revision is a branch, a change id or a commit hash, or a prefix of one.
   Changes reached from main are immutable.")
@@ -172,6 +176,15 @@
 
 (defn- asked-database "The database CLODOLT_DATABASE names, if it does." [] (System/getenv "CLODOLT_DATABASE"))
 
+(defn- identity-of
+  "Who a command acts as: the user the options give, or the system's, with the
+  email they give, or what `email-of` answers."
+  [{:keys [user email]} email-of]
+  (let [user (or user (System/getProperty "user.name"))]
+    {:user/name user
+     :user/email
+       (or email (when email-of (email-of)) (str user "@localhost"))}))
+
 (defn- fail [msg] (throw (ex-info msg {})))
 
 (defn- transact-on
@@ -246,17 +259,22 @@
   [db remote]
   (clodolt/connect (or (get (clodolt/remotes db) remote) (fail (str "No remote " remote)))))
 
-(defn- clone [url project]
+(defn- clone
+  [url project who]
   (let [dbname (or (asked-database) project)
         ;; read first: when it is not to be had, no database is made
         there (clodolt/db (clodolt/connect {:url url :project project}))
-        conn (clodolt/connect {:database dbname})
+        conn (clodolt/connect {:database dbname :user who})
         db (clodolt/db conn)
         _ (when (or (seq (clodolt/remotes db)) (next (clodolt/log db)))
-            (fail (str "Database " dbname " is in use: a clone needs a new one")))
+            (fail
+              (str "Database " dbname " is in use: a clone needs a new one")))
         {:keys [report] :as effects} (clodolt/incoming db there)]
     (clodolt/transact conn effects)
-    [0 (str "Cloned " project " into database " dbname "\n" (fetch-text "origin" report))]))
+    [0
+     (str "Cloned " project
+          " into database " dbname
+          "\n" (fetch-text "origin" report))]))
 
 (defn- push [conn remote branch]
   (let [db (clodolt/db conn)
@@ -270,20 +288,32 @@
         [0 (str/join "\n" (cons (str "Sent " (:commits report) " commits")
                                 (change-lines (map (juxt :branch :from :to) (:branches report)))))]))))
 
-(defn- serve [{:keys [port user email]} {:keys [collections web email-of]}]
+(defn- serve
+  [{:keys [port]} {user :user/name :as who} {:keys [collections web]}]
   (let [start! (requiring-resolve 'robertluo.clodolt.server/start!)
         port-of (requiring-resolve 'robertluo.clodolt.server/port)
-        user (or user (System/getProperty "user.name"))
-        who {:user/name user :user/email (or email (when email-of (email-of)) (str user "@localhost"))}
-        server (clodolt/connect {:registry nil :user who :founder? true
-                                 :collections collections})
+        server
+          (clodolt/connect
+            {:registry nil :user who :founder? true :collections collections})
         database (asked-database)
         project (when database
-                  (or (some #(when (= database (:project/database %)) %) ('ps (clodolt/pull server '{:registry ?ps})))
-                      (:registry (clodolt/transact server [[:registry nil {:project/name database :project/admin user}]]))))
+                  (or (some #(when (= database (:project/database %)) %)
+                            ('ps (clodolt/pull server '{:registry ?ps})))
+                      (:registry (clodolt/transact server
+                                                   [[:registry nil
+                                                     {:project/name database
+                                                      :project/admin user}]]))))
         running (start! server {:port (or port 8080) :web web :user who})]
-    (println (str "Serving the API at http://127.0.0.1:" (port-of running) "/api as " user " <" (:user/email who) ">"
-                  (when project (str ", project " (:project/name project) " among them")) "; Ctrl-C stops"))
+    (println (str "Serving the API at http://127.0.0.1:"
+                  (port-of running)
+                  "/api as "
+                  user
+                  " <"
+                  (:user/email who)
+                  ">"
+                  (when project
+                    (str ", project " (:project/name project) " among them"))
+                  "; Ctrl-C stops"))
     ((requiring-resolve 'robertluo.clodolt.server/join) running)
     [0 "Stopped"]))
 
@@ -295,109 +325,198 @@
 
 (defn run
   "Runs a command; answers [exit-code message]. `given` is as for `main`."
-  ([args] (run args (constantly nil)))
-  ([args given]
-  (let [{:keys [positional branch error limit message server project remote] :as opts} (parse args)
-        conn (delay (clodolt/connect))
-        db (delay (clodolt/db @conn))
-        ;; the project a view is made of: the one at --server, or here
-        source (delay (if server (clodolt/connect {:url server :project project}) @conn))
-        id-of (fn [rev] (:change/id (clodolt/change @db rev)))
-        on-change (fn [verb rev effects]
-                    (let [id (id-of rev)
-                          [{:keys [db-before db-after]} change] (transact-on @conn (effects id) (constantly id))]
-                      (done verb change (concat (stale-lines (remove (set (clodolt/stale-uses db-before id)) (clodolt/stale-uses db-after id)))
-                                                (rebased-lines db-before db-after id)))))
-        [cmd a b & extra] positional]
-    (cond
-      error [2 (str error "\n\n" usage)]
-      (seq extra) [2 usage]
-      (and (= "import" cmd) a (nil? b)) (import-dir @conn a opts)
-      (and (#{"export" "link"} cmd) b server (not project)) [2 (str "--server needs --project\n\n" usage)]
-      (and (= "export" cmd) b)
-      (do (when (seq (.list (io/file b))) (fail (str "Export needs an empty or new directory: " b)))
-          [0 (format "Exported %d files to %s" (count (:written (show b @source a {}))) b)])
-      (and (= "check" cmd) a (nil? b)) (check a)
-      (and (= "sync" cmd) a (nil? b)) [0 (sync-text (sync-dir a conn opts))]
-      (and (= "link" cmd) b)
-      [0 (str a " is a view of change " (short-change (get-in (show a @source b {:linked? true}) [:db-after :view :change])))]
-      (and (= "checkout" cmd) b)
-      (let [{:keys [written db-after]} (show b (project-at (clodolt/db (clodolt/connect {:directory b})) conn) a {})]
-        [0 (str/join "\n" (cons (str b " is a view of change " (short-change (:change (:view db-after)))
-                                      ", " (count written) " files written")
-                                 (for [p written] (str "  " p))))])
-      (and (= "log" cmd) (nil? a)) [0 (log-text @db)]
-      (and (= "new" cmd) a)
-      (let [[{:keys [db-after]} change] (transact-on @conn [[:changes nil (cond-> {:change/id :new :change/parents (vec (remove nil? [a b]))}
-                                                                            message (assoc :change/description message))]]
-                                                     (comp :new :tempids))]
-        (done "New" change (open-lines db-after (:change/id change))))
-      (and (= "describe" cmd) a (nil? b) message)
-      (on-change "Described" a (fn [id] [[:changes {:change/id id} {:change/description message}]]))
-      (and (= "abandon" cmd) a (nil? b))
-      (let [id (id-of a)
-            {:keys [db-before db-after]} (clodolt/transact @conn [[:changes {:change/id id} nil]])]
-        [0 (str/join "\n" (cons (str "Abandoned change " (short-change id)) (rebased-lines db-before db-after id)))])
-      (and (= "squash" cmd) a (nil? b))
-      (let [id (id-of a)
-            [parent] (:change/parents (clodolt/change @db a))]
-        (done (str "Squashed " (short-change id) " into")
-              (second (transact-on @conn [[:operations nil {:op/kind :squash :op/change id}]] (constantly parent)))))
-      (and (= "rebase" cmd) b)
-      (on-change "Rebased" a (fn [id] [[:changes {:change/id id} {:change/parents [(id-of b)]}]]))
-      (and (= "branch" cmd) b)
-      (on-change (str "Branch " a " points at") b
-                 (fn [id] [(if ('b (clodolt/pull @db {:branches {{:branch/name a} '?b}}))
-                             [:branches {:branch/name a} {:branch/change id}]
-                             [:branches nil {:branch/name a :branch/change id}])]))
-      (and (= "merge" cmd) a (nil? b))
-      (let [into-branch (or branch "main")
-            title (str "Merge " a " into " into-branch)
-            [{:keys [db-after]} change]
-            (transact-on @conn {:tx-data [[:changes nil {:change/id :merge :change/parents [into-branch a] :change/description title}]
-                                          [:branches {:branch/name into-branch} {:branch/change :merge}]]
-                                :tx-meta {:description title}}
-                         (comp :merge :tempids))]
-        (done "Merged as" change (open-lines db-after (:change/id change))))
-      (and (= "status" cmd) a (nil? b))
-      (let [lines (open-lines @db a)]
-        [0 (str/join "\n" (if (seq (clodolt/conflicts @db a)) lines (cons "No conflicts" lines)))])
-      (and (= "op" cmd) (= "log" a) (nil? b)) [0 (op-log-text @db (or limit 20))]
-      (and (= "undo" cmd) (nil? a))
-      (undone-text "Undid" (clodolt/transact @conn [[:operations nil {:op/kind :undo}]]))
-      (and (= "op" cmd) (= "restore" a) b)
-      (let [{:keys [operation] :as r} (clodolt/transact @conn [[:operations nil {:op/kind :restore :op/restores b}]])]
-        (if operation (undone-text "Restored to" r) [0 "Nothing changed: the branches are there already"]))
-      (and (= "clone" cmd) b) (clone a b)
-      (and (= "fetch" cmd) (nil? a))
-      (let [remote (or remote "origin")
-            {:keys [report] :as effects} (clodolt/incoming @db (clodolt/db (elsewhere @db remote)) {:remote remote})]
-        (clodolt/transact @conn effects)
-        [0 (fetch-text remote report)])
-      (and (= "push" cmd) (nil? a)) (push @conn (or remote "origin") (or branch "main"))
-      (and (= "remote" cmd) (nil? a))
-      [0 (str/join "\n" (for [[n {:keys [url project]}] (sort (clodolt/remotes @db))] (str n " " url " " project)))]
-      (and (= "remote" cmd) b (not project)) [2 (str "remote needs --project\n\n" usage)]
-      (and (= "remote" cmd) b)
-      (let [{:keys [db-after]} (clodolt/transact @conn [[:project {:project/name (:name @conn)}
-                                                         {:project/remotes (assoc (clodolt/remotes @db) a {:url b :project project})}]])]
-        [0 (str a " is project " project " at " (:url (get (clodolt/remotes db-after) a)))])
-      (and (= "serve" cmd) (nil? a)) (serve opts (given))
-      :else [2 usage]))))
+  ([args] (run args {}))
+  ([args {:keys [email-of served]}]
+   (let [{:keys [positional branch error limit message server project remote]
+          :as opts}
+           (parse args)
+         who (delay (identity-of opts email-of))
+         conn (delay (clodolt/connect {:user @who}))
+         db (delay (clodolt/db @conn))
+         ;; the project a view is made of: the one at --server, or here
+         source (delay (if server
+                         (clodolt/connect {:url server :project project})
+                         @conn))
+         id-of (fn [rev] (:change/id (clodolt/change @db rev)))
+         on-change (fn [verb rev effects]
+                     (let [id (id-of rev)
+                           [{:keys [db-before db-after]} change]
+                             (transact-on @conn (effects id) (constantly id))]
+                       (done verb
+                             change
+                             (concat
+                               (stale-lines
+                                 (remove (set (clodolt/stale-uses db-before id))
+                                   (clodolt/stale-uses db-after id)))
+                               (rebased-lines db-before db-after id)))))
+         [cmd a b & extra] positional]
+     (cond
+       error [2 (str error "\n\n" usage)]
+       (seq extra) [2 usage]
+       (and (= "import" cmd) a (nil? b)) (import-dir @conn a opts)
+       (and (#{"export" "link"} cmd) b server (not project))
+         [2 (str "--server needs --project\n\n" usage)]
+       (and (= "export" cmd) b)
+         (do (when (seq (.list (io/file b)))
+               (fail (str "Export needs an empty or new directory: " b)))
+             [0
+              (format "Exported %d files to %s"
+                      (count (:written (show b @source a {})))
+                      b)])
+       (and (= "check" cmd) a (nil? b)) (check a)
+       (and (= "sync" cmd) a (nil? b)) [0 (sync-text (sync-dir a conn opts))]
+       (and (= "link" cmd) b) [0
+                               (str a
+                                    " is a view of change "
+                                    (short-change
+                                      (get-in (show a @source b {:linked? true})
+                                              [:db-after :view :change])))]
+       (and (= "checkout" cmd) b)
+         (let [{:keys [written db-after]}
+                 (show b
+                       (project-at (clodolt/db (clodolt/connect {:directory b}))
+                                   conn)
+                       a
+                       {})]
+           [0
+            (str/join "\n"
+                      (cons (str b
+                                 " is a view of change "
+                                 (short-change (:change (:view db-after)))
+                                 ", "
+                                 (count written)
+                                 " files written")
+                            (for [p written] (str "  " p))))])
+       (and (= "log" cmd) (nil? a)) [0 (log-text @db)]
+       (and (= "new" cmd) a)
+         (let [[{:keys [db-after]} change]
+                 (transact-on @conn
+                              [[:changes nil
+                                (cond-> {:change/id :new
+                                         :change/parents (vec (remove nil?
+                                                                [a b]))}
+                                  message (assoc :change/description message))]]
+                              (comp :new :tempids))]
+           (done "New" change (open-lines db-after (:change/id change))))
+       (and (= "describe" cmd) a (nil? b) message)
+         (on-change "Described"
+                    a
+                    (fn [id] [[:changes {:change/id id}
+                               {:change/description message}]]))
+       (and (= "abandon" cmd) a (nil? b))
+         (let [id (id-of a)
+               {:keys [db-before db-after]}
+                 (clodolt/transact @conn [[:changes {:change/id id} nil]])]
+           [0
+            (str/join "\n"
+                      (cons (str "Abandoned change " (short-change id))
+                            (rebased-lines db-before db-after id)))])
+       (and (= "squash" cmd) a (nil? b))
+         (let [id (id-of a)
+               [parent] (:change/parents (clodolt/change @db a))]
+           (done (str "Squashed " (short-change id) " into")
+                 (second (transact-on @conn
+                                      [[:operations nil
+                                        {:op/kind :squash :op/change id}]]
+                                      (constantly parent)))))
+       (and (= "rebase" cmd) b) (on-change "Rebased"
+                                           a
+                                           (fn [id] [[:changes {:change/id id}
+                                                      {:change/parents
+                                                         [(id-of b)]}]]))
+       (and (= "branch" cmd) b)
+         (on-change
+           (str "Branch " a " points at")
+           b
+           (fn [id] [(if ('b
+                          (clodolt/pull @db {:branches {{:branch/name a} '?b}}))
+                       [:branches {:branch/name a} {:branch/change id}]
+                       [:branches nil {:branch/name a :branch/change id}])]))
+       (and (= "merge" cmd) a (nil? b))
+         (let [into-branch (or branch "main")
+               title (str "Merge " a " into " into-branch)
+               [{:keys [db-after]} change]
+                 (transact-on @conn
+                              {:tx-data [[:changes nil
+                                          {:change/id :merge
+                                           :change/parents [into-branch a]
+                                           :change/description title}]
+                                         [:branches {:branch/name into-branch}
+                                          {:branch/change :merge}]]
+                               :tx-meta {:description title}}
+                              (comp :merge :tempids))]
+           (done "Merged as" change (open-lines db-after (:change/id change))))
+       (and (= "status" cmd) a (nil? b))
+         (let [lines (open-lines @db a)]
+           [0
+            (str/join "\n"
+                      (if (seq (clodolt/conflicts @db a))
+                        lines
+                        (cons "No conflicts" lines)))])
+       (and (= "op" cmd) (= "log" a) (nil? b)) [0
+                                                (op-log-text @db (or limit 20))]
+       (and (= "undo" cmd) (nil? a))
+         (undone-text "Undid"
+                      (clodolt/transact @conn
+                                        [[:operations nil {:op/kind :undo}]]))
+       (and (= "op" cmd) (= "restore" a) b)
+         (let [{:keys [operation] :as r}
+                 (clodolt/transact @conn
+                                   [[:operations nil
+                                     {:op/kind :restore :op/restores b}]])]
+           (if operation
+             (undone-text "Restored to" r)
+             [0 "Nothing changed: the branches are there already"]))
+       (and (= "clone" cmd) b) (clone a b @who)
+       (and (= "fetch" cmd) (nil? a))
+         (let [remote (or remote "origin")
+               {:keys [report] :as effects}
+                 (clodolt/incoming @db
+                                   (clodolt/db (elsewhere @db remote))
+                                   {:remote remote})]
+           (clodolt/transact @conn effects)
+           [0 (fetch-text remote report)])
+       (and (= "push" cmd) (nil? a))
+         (push @conn (or remote "origin") (or branch "main"))
+       (and (= "remote" cmd) (nil? a)) [0
+                                        (str/join
+                                          "\n"
+                                          (for [[n {:keys [url project]}]
+                                                  (sort (clodolt/remotes @db))]
+                                            (str n " " url " " project)))]
+       (and (= "remote" cmd) b (not project))
+         [2 (str "remote needs --project\n\n" usage)]
+       (and (= "remote" cmd) b)
+         (let [{:keys [db-after]} (clodolt/transact
+                                    @conn
+                                    [[:project {:project/name (:name @conn)}
+                                      {:project/remotes
+                                         (assoc (clodolt/remotes @db)
+                                           a {:url b :project project})}]])]
+           [0
+            (str a
+                 " is project " project
+                 " at " (:url (get (clodolt/remotes db-after) a)))])
+       (and (= "serve" cmd) (nil? a)) (serve opts @who (when served (served)))
+       :else [2 usage]))))
 
 (defn main
-  "Runs the command `args` and exits. `given`, called when a server is started,
-  answers what that is to have besides the API: {:collections (see
-  `clodolt/connect`) :web, a Ring handler, :email-of, a function that tells the
-  user's email}, each optional."
+  "Runs the command `args` and exits. `given` is what there is besides the API:
+  {:email-of, a function that tells the user's email, for any command; :served,
+  a function called when a server is started, which answers what that is to
+  have: {:collections (see `clodolt/connect`) :web, a Ring handler}}, each
+  optional."
   [args given]
   (let [[code msg] (try (run args given)
                         (catch clojure.lang.ExceptionInfo e
-                          [1 (apply str "Error: " (ex-message e)
-                                    (for [{:keys [path text var]} (:uses (ex-data e))]
-                                      (str "\n  " path ": " text " (" var ")")))]))]
+                          [1
+                           (apply str
+                             "Error: "
+                             (ex-message e)
+                             (for [{:keys [path text var]} (:uses (ex-data e))]
+                               (str "\n  " path ": " text " (" var ")")))]))]
     (println msg)
     (shutdown-agents)
     (System/exit code)))
 
-(defn -main [& args] (main args (constantly nil)))
+(defn -main [& args] (main args {}))

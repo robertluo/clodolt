@@ -28,10 +28,22 @@
     root))
 
 (defn- text [dir path] (slurp (io/file dir path)))
+
 (defn- edit! [dir path f] (spit (io/file dir path) (f (text dir path))))
+
 (defn- refusal [f] (try (f) nil (catch ExceptionInfo e (assoc (ex-data e) :message (ex-message e)))))
+
 (defn- main [db] (:change/id ('c (clodolt/pull db '{:changes {{:branch/name "main"} ?c}}))))
-(defn- on-disk [dir] (into {} (for [^java.io.File f (file-seq (io/file dir)) :when (.isFile f)] [(str f) [(.lastModified f) (.length f)]])))
+
+(defn- on-disk
+  "The files under `dir`, but the cache any clojure command leaves in a
+  project: {path [modified length]}."
+  [dir]
+  (into {}
+        (for
+          [^java.io.File f (file-seq (io/file dir))
+           :when (and (.isFile f) (not (str/includes? (str f) "/.cpcache/")))]
+          [(str f) [(.lastModified f) (.length f)]])))
 
 (defn- fresh [] (db/drop! dbname) (clodolt/connect {:database dbname}))
 

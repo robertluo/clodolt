@@ -14,6 +14,7 @@
 (def ^:private dbname "clodolt_cli_test")
 
 (defn- temp-dir [] (str (Files/createTempDirectory "clodolt-cli" (make-array FileAttribute 0))))
+
 (defn- edit! [dir path f] (let [file (io/file dir path)] (spit file (f (slurp file)))))
 
 (defn- project-dir []
@@ -151,35 +152,94 @@
   (run! db/drop! [dbname (str dbname "_served") (str dbname "_registry")])
   (let [served (clodolt/connect {:database (str dbname "_served")})
         root (project-dir)
-        _ (clodolt/transact served (clodolt/edits (clodolt/db (clodolt/connect {:directory root})) (clodolt/db served)))
+        _ (clodolt/transact served
+                            (clodolt/edits (clodolt/db (clodolt/connect
+                                                         {:directory root}))
+                                           (clodolt/db served)))
         me {:user/name "ann" :user/email "ann@example.com"}
-        projects (clodolt/connect {:registry (str dbname "_registry") :user me :founder? true})
-        _ (clodolt/transact projects [[:registry nil {:project/name dbname :project/database (str dbname "_served")}]])
+        projects (clodolt/connect
+                   {:registry (str dbname "_registry") :user me :founder? true})
+        _ (clodolt/transact projects
+                            [[:registry nil
+                              {:project/name dbname
+                               :project/database (str dbname "_served")}]])
         srv (server/start! projects {:port 0 :user me})
         url (str "http://127.0.0.1:" (server/port srv))
         view (str (io/file (temp-dir) "view"))]
-    (try
-      (testing "a view of a project served, no database here in between"
-        (is (= (str "Exported 1 files to " view) (run "export" "main" view "--server" url "--project" dbname)))
-        (edit! view "core.clj" #(str/replace % "(inc x)" "(+ x 2)"))
-        (let [x (id-in (run "sync" view))]
-          (is (= x (subs (:change/id (clodolt/change served x)) 0 12)) "it is written there")
-          (is (re-find #"1 files written" (run "checkout" "main" view)))
-          (is (re-find #"is a view of change" (run "link" root "main" "--server" url "--project" dbname)))
-          (is (= "Nothing changed" (run "sync" root)))))
-      (testing "a clone, fetched and pushed"
-        (is (thrown? Exception (run "clone" url "nope")))
-        (is (not (db/exists? "nope")) "one that fails makes no database")
-        (is (str/includes? (run "clone" url dbname) "main moved along"))
-        (is (thrown-with-msg? Exception #"in use" (run "clone" url dbname)))
-        (is (= (str "origin " url "/api " dbname) (run "remote")))
-        (is (= "Nothing to push" (run "push")))
-        (let [mine (id-in (run "new" "main" "-m" "Mine"))]
-          (run "branch" "main" mine)
-          (is (str/includes? (run "fetch") "main is ahead"))
-          (is (str/starts-with? (run "push") "Sent 1 commits\n  main: "))
-          (is (= mine (subs (:change/id (clodolt/change served "main")) 0 12)))
-          (is (str/includes? (run "fetch") "main is the same")))
-        (is (= (str "backup is project p at " url "/api") (run "remote" "backup" url "--project" "p")))
-        (is (thrown-with-msg? Exception #"No remote nope" (run "fetch" "--remote" "nope"))))
-      (finally (server/stop! srv)))))
+    (try (testing "a view of a project served, no database here in between"
+           (is (= (str "Exported 1 files to " view)
+                  (run "export" "main" view "--server" url "--project" dbname)))
+           (edit! view "core.clj" #(str/replace % "(inc x)" "(+ x 2)"))
+           (let [x (id-in (run "sync" view))]
+             (is (= x (subs (:change/id (clodolt/change served x)) 0 12))
+                 "it is written there")
+             (is (re-find #"1 files written" (run "checkout" "main" view)))
+             (is (re-find
+                   #"is a view of change"
+                   (run "link" root "main" "--server" url "--project" dbname)))
+             (is (= "Nothing changed" (run "sync" root)))))
+         (testing "a clone, fetched and pushed"
+           (is (thrown? Exception (run "clone" url "nope")))
+           (is (not (db/exists? "nope")) "one that fails makes no database")
+           (is (str/includes? (run "clone" url dbname "--user" "bea")
+                              "main moved along"))
+           (is (str/includes? (run "op" "log" "--limit" "1") "  bea\n")
+               "by who is given")
+           (is (thrown-with-msg? Exception #"in use" (run "clone" url dbname)))
+           (is (= (str "origin " url "/api " dbname) (run "remote")))
+           (is (= "Nothing to push" (run "push")))
+           (let [mine (id-in (run "new" "main" "-m" "Mine"))]
+             (run "branch" "main" mine)
+             (is (str/includes? (run "fetch") "main is ahead"))
+             (is (str/starts-with? (run "push") "Sent 1 commits\n  main: "))
+             (is (= mine
+                    (subs (:change/id (clodolt/change served "main")) 0 12)))
+             (is (str/includes? (run "fetch") "main is the same")))
+           (is (= (str "backup is project p at " url "/api")
+                  (run "remote" "backup" url "--project" "p")))
+           (is (thrown-with-msg? Exception
+                                 #"No remote nope"
+                                 (run "fetch" "--remote" "nope"))))
+         (finally (server/stop! srv)))))
+
+(deftest who-it-is-done-by
+  (db/drop! dbname)
+  (let [system (System/getProperty "user.name")
+        asked {:email-of (constantly "git@example.com")}
+        ;; the author of the change the command names, and the operation's user
+        by (fn [given & args]
+             (with-redefs [db/database-name (constantly dbname)
+                           cli/asked-database (constantly nil)]
+               (let [[code text] (cli/run (vec args) given)
+                     db (clodolt/db (clodolt/connect {:database dbname}))
+                     {:author/keys [name email]}
+                       (:change/author (clodolt/change db (id-in text)))]
+                 (is (= 0 code) text)
+                 [name email (:user (first (clodolt/op-log db 1)))])))
+        view (str (io/file (temp-dir) "view"))]
+    (is (= [system "git@example.com" system] (by asked "import" (project-dir)))
+        "the system's user, with the email there is")
+    (is (= ["ann" "ann@example.com" "ann"]
+           (by asked
+               "new" "main"
+               "-m" "A"
+               "--user" "ann"
+               "--email" "ann@example.com"))
+        "who is given")
+    (is (= ["ann" "git@example.com" "ann"]
+           (by asked "new" "main" "-m" "B" "--user" "ann")))
+    (is
+      (= ["ann" "ann@localhost" "ann"]
+         (by {:email-of (constantly nil)} "new" "main" "-m" "C" "--user" "ann"))
+      "no email to be had")
+    (is (= [system (str system "@localhost") system]
+           (by {} "new" "main" "-m" "D"))
+        "nothing to ask")
+    (testing "a view's edits"
+      (run "export" "main" view)
+      (edit! view "core.clj" #(str/replace % "(inc x)" "(+ x 2)"))
+      (is (= [system "git@example.com" system] (by asked "sync" view))))
+    (testing "asked only when something is done as someone"
+      (let [never {:email-of #(throw (ex-info "Asked" {}))}]
+        (is (= 2 (first (cli/run ["describe" "x"] never))))
+        (is (= 0 (first (cli/run ["check" (project-dir)] never))))))))

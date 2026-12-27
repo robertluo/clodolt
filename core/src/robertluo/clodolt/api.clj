@@ -29,13 +29,12 @@
             [robertluo.clodolt.store :as store]
             [robertluo.clodolt.view :as view]
             [sg.flybot.lasagna.collection :as coll]
-            [sg.flybot.lasagna.pattern.malli]
+            sg.flybot.lasagna.pattern.malli
             [sg.flybot.lasagna.remote :as remote]
             [sg.flybot.lasagna.remote.format :as format]))
 
 ;; ---------------------------------------------------------------------------
 ;; Collections
-
 (defn- lookup
   "A collection that is looked up, never listed: `(f query)`."
   [f]
@@ -60,7 +59,6 @@
 
 ;; ---------------------------------------------------------------------------
 ;; History
-
 (defn- conflicted? [repo commit]
   (store/conflicts? (:conn repo) (history/snapshot-of repo commit)))
 
@@ -150,7 +148,6 @@
 
 ;; ---------------------------------------------------------------------------
 ;; Code
-
 (defn- unit-key [u]
   (case (:kind u)
     :method {:method/id (:id u)}
@@ -560,7 +557,6 @@
 
 ;; ---------------------------------------------------------------------------
 ;; Writes on history
-
 (defn error-type
   "The type of error `e`, an ex-info."
   [e]
@@ -657,7 +653,6 @@
 
 ;; ---------------------------------------------------------------------------
 ;; Writes on code
-
 (def ^:private unit-prefix {:definitions "definition" :methods "method" :extensions "extension"})
 
 (defn- moved
@@ -733,7 +728,6 @@
 
 ;; ---------------------------------------------------------------------------
 ;; Projects
-
 (defn- project-entity [reg name]
   (let [{:keys [description created]} (registry/project reg name)
         {:keys [directory test-command remotes]} (ops/settings (:conn (registry/repo reg name)))]
@@ -870,7 +864,6 @@
 
 ;; ---------------------------------------------------------------------------
 ;; The API
-
 (def ^:private valid-identity? (m/validator schema/identity))
 
 (defn- checked-identity [who]
@@ -949,7 +942,6 @@
 
 ;; ---------------------------------------------------------------------------
 ;; Serving
-
 (defn handler
   "A Ring handler serving the API of registry `reg` at `path` (\"/api\" by
   default; the caller's schema at `path`/_schema), lasagna-remote's
@@ -963,7 +955,6 @@
 
 ;; ---------------------------------------------------------------------------
 ;; Where data changed
-
 (def ^:private code-collections
   (into [:references :files/text :files/diffs :affected :stale-uses :violations :diffs :assets/index :history] (keys code-keys)))
 

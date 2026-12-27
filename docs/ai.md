@@ -343,3 +343,33 @@ each leave a change a person reviews and merges, with no file in between.
   again; a test command that is not clojure.test's is answered by its exit
   status and output alone; runs share the machine with the server, with no
   sandbox.
+
+## 10. Evaluating
+
+The graph is the truth and a process that runs it is derived from it
+(decided 2026-12-27). So `eval` is no REPL: it is a function of a graph value
+and an expression.
+
+- **Nothing is defined by evaluating.** Code that would (`def` and whatever
+  expands to it, `defmethod`, `extend`, `alter-var-root`, …) is refused before any
+  of it runs: it is to be written to the graph. This guards against drift; it is
+  no sandbox, and a function called may still do any of it.
+- **Nothing is kept from one call to the next.** Whatever process is kept later,
+  to be fast, is to answer as a fresh one would, `defonce` included.
+
+Built (`robertluo.clodolt.runtime`, and `loader`, what runs in the process),
+a new process for each call:
+
+- `require` asks `load` for a namespace, and `load` is what the loader replaces,
+  with the graph: namespaces load when and in the order Clojure would load
+  them, `requiring-resolve` too.
+- The classpath is `clojure -Spath` of the change's own deps.edn, resolved as for
+  its tests. What is no namespace (assets, EDN files, data_readers.clj) is
+  written to a directory for it. A namespace's own source is no resource, so
+  `(io/resource "a/util.clj")` is nil.
+- Failures are told by definition, the innermost, once: name, id, and line in its text.
+  So are the frames of an exception.
+- `:jvm-opts` of the project's aliases are not used. ClojureScript is not run.
+
+Next: keep a process per change and bring it to a commit by what differs; then
+`:evals` in the API and an `eval` tool in the mod.

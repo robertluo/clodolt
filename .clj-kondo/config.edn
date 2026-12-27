@@ -27,6 +27,7 @@
    robertluo.clodolt.folder {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.graph {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.history {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.loader {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.merge {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.ops {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.order {:message "A detail of core: use robertluo.clodolt"}
@@ -34,6 +35,7 @@
    robertluo.clodolt.registry {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.remote {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.rules {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.runtime {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.store {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.sync {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.syntax {:message "A detail of core: use robertluo.clodolt"}

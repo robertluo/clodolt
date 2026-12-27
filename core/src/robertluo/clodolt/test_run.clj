@@ -54,15 +54,18 @@
                deps)]
     (when @moved (pr-str deps'))))
 
-(defn- delete-tree! [^File f]
+(defn delete-tree! [^File f]
   (when (.isDirectory f) (run! delete-tree! (.listFiles f)))
   (.delete f))
 
-(defn- write-run-dir!
+(defn temp-dir ^File [prefix]
+  (.toFile (Files/createTempDirectory prefix (make-array FileAttribute 0))))
+
+(defn write-run-dir!
   "A new run directory holding the files of graph `g`, its deps.edn
   resolving as in `home`."
   ^File [g home]
-  (let [dir (.toFile (Files/createTempDirectory "clodolt-run-" (make-array FileAttribute 0)))
+  (let [dir (temp-dir "clodolt-run-")
         deps (io/file dir "deps.edn")]
     (project/write-view! dir g view/default-options)
     (when (and home (.isFile deps))

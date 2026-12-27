@@ -12,6 +12,7 @@
 
   Nothing here is done but by `transact`. A revision (`rev`) is a branch, a
   change id or a commit id, or a prefix of one. See docs/data-model.md."
+  (:refer-clojure :exclude [eval])
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [robertluo.clodolt.affected :as affected]
@@ -25,6 +26,7 @@
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.registry :as registry]
             [robertluo.clodolt.remote :as remote]
+            [robertluo.clodolt.runtime :as runtime]
             [robertluo.clodolt.store :as store]
             [robertluo.clodolt.view :as view]))
 
@@ -387,6 +389,30 @@
         target (ns-named to)
         file (or (some #(when (and target (= target (:ns %))) (:path %)) (vals (:files g))) (none (str "namespace " to)))]
     [[:definitions {:change/id (:change/id c) :change/commit (:change/commit c) :definition/id unit} {:definition/file file}]]))
+
+(defn eval
+  "Runs the code of the change at `rev`: evaluates `:code`, text, in namespace
+  `:ns` of it, in a process that loads what that takes from the graph.
+
+    (eval db change {:ns \"a.util\" :code \"(helper 3)\"})
+    => {:value \"4\" :out \"\" :loaded [\"a.util\"] :commit id}
+
+  Nothing is defined by it: code that would is `:refused`, for what is
+  defined is defined in the graph. In place of `:value` it may also answer
+  `:failed`, the definitions that do not load, or `:thrown`, what was thrown
+  and the definitions it came through. Without `:code` it only loads: `:ns`,
+  or without that all namespaces, so whether the change compiles. It gives up
+  after `:timeout-ms`.
+
+  Each call starts a new process, so nothing is kept from one to the next. It
+  runs the project's code, as a run of its tests does, so a reader may not."
+  [db rev opts]
+  (here! db "Code of a project elsewhere is not run")
+  (when (or (directory? db) (= :reader (role db)))
+    (throw (ex-info "Running code is for members and admins of a project" {:type :forbidden})))
+  (let [commit (history/resolve-rev db (dag db) rev)]
+    (assoc (runtime/evaluate (history/graph-at db commit) (:directory (ops/settings (:conn db))) opts)
+           :commit commit)))
 
 (defn op-log
   "The operations, newest first, at most `limit`: [{:id :kind :description :user

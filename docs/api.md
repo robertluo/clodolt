@@ -606,6 +606,20 @@ done like others. `move` takes a definition to another namespace (section 5,
 (clodolt/transact conn effects)
 ```
 
+**Running code.** `eval` loads the code of a change from the graph, writing
+no source file, into a process of its own, and evaluates an expression there
+(ai.md, section 10):
+
+```clojure
+(clodolt/eval db change {:ns "a.util" :code "(helper 3)"})
+;; => {:value "4" :out "" :loaded ["a.util"] :commit "…"}
+(clodolt/eval db change {})                    ; does all of it load?
+;; => {:failed [{:name "a.util/helper" :id … :line 2 :message "…"}] …}
+```
+
+`db` may be what `with` answered: code is tried before it is written. It is not
+served over HTTP yet.
+
 **Directories** are connected to like projects. What goes between the two is
 effects, worked out from the values of both and data like any other:
 

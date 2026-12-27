@@ -1,19 +1,12 @@
 (ns robertluo.clodolt.remote
-  "Projects on other machines: clone, fetch and push, against the API
-  another CloDolt serves (`robertluo.clodolt.exchange` is that end).
+  "Projects on other machines, as something to connect to, by the API another
+  CloDolt serves (`robertluo.clodolt.exchange` is that end). `incoming` and
+  `outgoing` are the effects between one and a project here.
 
-  A remote has a name, `origin` by convention, and is a project at a URL.
-  Where its branches were when last seen is kept as branches here, named
-  `main@origin`, which only `fetch!` and `push!` move. What they reach
-  others have, so it is immutable. A push only moves a remote's branches
-  forward: when both sides went on, fetch and merge first.
-
-  Each function takes `opts`: `:remote`, its name (origin); `:headers`, the
-  credentials its server takes, which are never stored; or `:pull`, how its
-  API is reached (as `working-copy` takes it), in place of its URL."
+  Where the branches of a remote (`origin` by convention) were when last seen
+  is kept as branches here, `main@origin`, which only a `:fetch` moves. What
+  they reach others have, so it is immutable."
   (:require [clojure.set :as set]
-            [clojure.string :as str]
-            [robertluo.clodolt.db :as db]
             [robertluo.clodolt.exchange :as exchange]
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.ops :as ops]
@@ -25,27 +18,6 @@
 ;; ---------------------------------------------------------------------------
 ;; Remotes
 
-(def remotes exchange/remotes)
-(def ^:private api-url exchange/api-url)
-(def ^:private named exchange/named)
-(def ^:private seen exchange/seen)
-
-(defn set-remote!
-  "Names project `:project` at `:url` (a server, or its API) `remote`."
-  [repo remote {:keys [url project]}]
-  (when-not (re-matches #"[A-Za-z0-9][A-Za-z0-9_.-]*" (str remote)) (refuse (str "Not a remote's name: " (pr-str remote))))
-  (let [r {:url (api-url url) :project project}]
-    (ops/set-setting! (:conn repo) :remotes (assoc (remotes repo) remote r))
-    r))
-
-(defn- connection
-  "[ask remote-name]: `ask` answers a pattern inside the remote's project."
-  [repo {:keys [remote pull headers] :or {remote "origin"}}]
-  (let [{:keys [url project]} (get (remotes repo) remote)]
-    (when-not project (refuse (str "No remote " remote)))
-    (let [pull (or pull (working-copy/remote url {:headers headers}))]
-      [(fn [tree] (working-copy/ask pull (working-copy/in-project project tree))) remote])))
-
 (defn- branches-of
   "The remote's own branches now: {branch commit}."
   [ask]
@@ -56,24 +28,6 @@
 ;; Fetching
 
 (def ^:private at-once "How many commits one request asks for." 16)
-
-(defn- get-commits!
-  "Stores what commit `tip` of the remote, on its `branch`, needs and is not
-  here. Answers how many commits that was."
-  [repo ask branch tip]
-  (let [conn (:conn repo)
-        have (distinct (for [[b h] (ops/heads conn) :when (not (history/hidden? b))] h))]
-    (if (ops/commit conn tip)
-      0
-      (let [ids (->> ('cs (ask {:commits {{:branch/name branch :commit/since (vec have)} '?cs}}))
-                     (map :commit/id) (remove #(ops/commit conn %)))]
-        (doseq [part (partition-all at-once ids)
-                :let [vars (into {} (map-indexed (fn [i id] [id (str "c" i)])) part)
-                      got (ask {:commits (into {} (for [[id v] vars] [{:commit/id id} (symbol (str "?" v))]))})]
-                id part]
-          (exchange/receive! repo (or (got (symbol (vars id))) (refuse (str "The remote no longer has commit " id ": fetch again")))))
-        (when-not (ops/commit conn tip) (refuse (str "The remote's " branch " moved meanwhile: fetch again")))
-        (count ids)))))
 
 (defn- followed
   "What a fetch does to local branch `b`, at `here`, when the remote's went
@@ -89,112 +43,18 @@
           (and (= here was) (not (contains? (:immutable repo) b))) :moved
           :else :diverged)))
 
-(defn fetch!
-  "Gets what the remote's branches hold that is not here, and notes where
-  they are, as one operation. A local branch of the same name moves along
-  when nothing was added to it here. Answers {:commits n :branches
-  [{:branch :commit :local}]}, `:local` what became of the local branch:
-  :same, :moved, :ahead (of the remote), :diverged (merge `b@origin` into
-  it), or :untracked (there is none)."
-  ([repo] (fetch! repo {}))
-  ([repo opts]
-   (let [conn (:conn repo)
-         [ask remote] (connection repo opts)
-         there (branches-of ask)
-         ;; stored as they come: a fetch cut short goes on where it was
-         n (reduce + (for [[b h] (sort there)] (get-commits! repo ask b h)))]
-     (ops/op! conn
-              (fn [_] {:kind :fetch :description (str "Fetch from " remote)})
-              (fn []
-                (let [was (seen repo remote)
-                      done (vec (for [[b h] (sort there)
-                                      :let [x (followed repo #(ops/commit conn %) b ((ops/heads conn) b) (was b) h)]]
-                                  {:branch b :commit h :local x}))]
-                  (doseq [b (keys was) :when (not (there b))] (ops/move-branch! conn (named b remote) nil))
-                  (doseq [{:keys [branch commit local]} done]
-                    (ops/move-branch! conn (named branch remote) commit)
-                    (when (= :moved local) (ops/move-branch! conn branch commit)))
-                  (history/normalize-hidden! conn)
-                  {:commits n :branches done}))
-              (get-in repo [:author :user/name])))))
-
-;; ---------------------------------------------------------------------------
-;; Pushing
-
-(defn push!
-  "Sends the remote what local `branches` ([\"main\"] by default) hold that
-  it does not, then moves its branches of these names there, all or none. A
-  branch it does not have is made. Refused when the remote's went on
-  meanwhile (fetch, and merge, first), and for changes with open conflicts.
-  Answers {:commits n :branches [{:branch :from :to}]}, those that moved."
-  ([repo] (push! repo {}))
-  ([repo {:keys [branches] :or {branches ["main"]} :as opts}]
-   (let [conn (:conn repo)
-         [ask remote] (connection repo opts)
-         there (branches-of ask)
-         commit #(ops/commit conn %)
-         moves (into {} (for [b (distinct branches)
-                              :let [_ (history/check-branch-name! b)
-                                    to (or ((ops/heads conn) b) (refuse (str "No branch " b)))
-                                    from (there b)]
-                              :when (not= from to)]
-                          (do (when (and from (not (commit from)))
-                                (refuse (str "Branch " b " of " remote " has moved: fetch first")))
-                              (when (and from (not ((history/ancestors-of commit [to]) from)))
-                                (refuse (str "Branch " b " of " remote " holds what " b " here does not: fetch, and merge "
-                                             (named b remote) " into it")))
-                              [b {:from from :to to}])))
-         cs (distinct (mapcat (fn [[_ {:keys [to]}]] (exchange/missing repo to (vals there))) moves))]
-     (when-let [bad (first (filter #(store/conflicts? conn (:snapshot %)) cs))]
-       (refuse (str "Change " (history/short-id (:change bad)) " holds open conflicts: resolve them before a push")))
-     (when (seq moves)
-       (doseq [c cs] (ask {:commits {nil (exchange/packed repo c)}}))
-       (ask {:operations {nil {:op/kind :push :op/moves moves}}})
-       (ops/op! conn
-                (fn [_] {:kind :push :description (str "Push " (str/join ", " (sort (keys moves))) " to " remote)})
-                (fn []
-                  (doseq [[b {:keys [to]}] moves] (ops/move-branch! conn (named b remote) to))
-                  (history/normalize-hidden! conn))
-                (get-in repo [:author :user/name])))
-     {:commits (count cs)
-      :branches (vec (for [[b m] (sort moves)] (assoc m :branch b)))})))
-
-;; ---------------------------------------------------------------------------
-;; Cloning
-
-(defn clone!
-  "Makes `repo`, which must hold no change yet, a clone of project
-  `:project` at `:url`: its remote `origin`, fetched. Answers `fetch!`'s
-  answer."
-  [repo {:keys [url project] :as opts}]
-  (when (or (seq (remotes repo)) (some #(seq (:parents %)) (vals (history/commits (:conn repo)))))
-    (refuse (str "Database " (:db repo) " is in use: a clone needs a new one")))
-  (set-remote! repo "origin" {:url url :project project})
-  (try (fetch! repo (assoc opts :remote "origin"))
-       (catch Throwable t
-         ;; as it was: it can be cloned into again
-         (ops/set-setting! (:conn repo) :remotes nil)
-         (throw t))))
-
-(defn clone-to-database!
-  "`clone!` into new database `dbname`, dropped again if it fails."
-  [open dbname opts]
-  (let [new? (not (db/exists? dbname))
-        repo (open dbname)]
-    (try (clone! repo opts)
-         (catch Throwable t (when new? (db/drop! dbname)) (throw t)))))
-
-;; ---------------------------------------------------------------------------
-;; A project elsewhere, as something to connect to
 
 (defn connection-to
-  "A connection to project `:project` at `:url`, with `:headers` or `:pull` as
-  above."
+  "A connection to project `:project` at `:url`, or, with none, to what serves
+  it: its projects and its registry. `:headers` are the credentials it takes;
+  `:pull`, how its API is reached, may stand in for HTTP."
   [{:keys [url project headers pull]}]
-  (let [url (when url (api-url url))
+  (let [url (when url (exchange/api-url url))
         pull (or pull (working-copy/remote url {:headers headers}))]
-    {:remote {:url url :project project}
-     :pull (fn [tree] (pull (working-copy/in-project project tree)))}))
+    (if project
+      {:remote {:url url :project project}
+       :pull (fn [tree] (pull (working-copy/in-project project tree)))}
+      {:server {:url url} :pull pull})))
 
 (defn remote? [x] (contains? x :remote))
 
@@ -203,6 +63,20 @@
   changes, and is read when asked for."
   [{:keys [pull] :as conn}]
   (assoc conn :branches (branches-of #(working-copy/ask pull %))))
+
+(defn change
+  "The change `rev` names, a branch or a change id, there now, and what else is
+  asked of it: [bindings branch-name-or-nil]; `more` answers patterns for a
+  lookup of it, the change itself is `change`."
+  ([conn rev] (change conn rev (constantly {})))
+  ([{:keys [pull]} rev more]
+   (let [ask (fn [q] (working-copy/ask pull (merge {:changes {q '?change}} (more q))))
+         there? (fn [q] ('c (pull {:changes {q '?c}})))]
+     (if-let [c (there? {:branch/name rev})]
+       [(ask {:change/id (:change/id c)}) rev]
+       (if-let [c (there? {:change/id rev})]
+         [(ask {:change/id (:change/id c)}) nil]
+         (throw (ex-info (str "No change " rev " there") {:type :not-found :rev rev})))))))
 
 (defn- end-of
   "One side of an exchange, a value here or elsewhere: {:branches {branch
@@ -229,7 +103,7 @@
   "The effects bringing `db` what the branches of `there` hold and it does not."
   [db there {:keys [remote] :or {remote "origin"}}]
   (let [conn (:conn db)
-        known (get (remotes db) remote)
+        known (get (exchange/remotes db) remote)
         at (when (:url (:remote there)) (:remote there))
         _ (when (and known at (not= known at))
             (throw (ex-info (str remote " is project " (:project known) " at " (:url known) ", not " (:project at) " at " (:url at)
@@ -237,7 +111,7 @@
                             {:type :conflict})))
         {:keys [branches missing packed]} (end-of there)
         heads (ops/heads conn)
-        was (seen db remote)
+        was (exchange/seen db remote)
         have (distinct (for [[b h] heads :when (not (history/hidden? b))] h))
         ;; what is new, parents first: {:ids [id] :by-id {id {:parents}}}
         {:keys [ids by-id]}
@@ -258,7 +132,7 @@
         moves (into {} (for [{:keys [branch commit local]} done :when (= :moved local)] [branch {:from (heads branch) :to commit}]))]
     {:tx-data (-> []
                   (cond-> (and at (not known) (when-let [admin? (:server-admin? db)] (admin?)))
-                    (conj [:project {:project/name (:name db)} {:project/remotes (assoc (remotes db) remote at)}]))
+                    (conj [:project {:project/name (:name db)} {:project/remotes (assoc (exchange/remotes db) remote at)}]))
                   (into (map (fn [c] [:commits nil c])) (packed ids))
                   (cond-> (or (seq moves) (not= was branches))
                     (conj [:operations nil (cond-> {:op/kind :fetch :op/remote remote :op/seen branches}
@@ -313,3 +187,13 @@
     {:db-before before
      :db-after (value conn)
      :operation (get r 'operations)}))
+
+(defn transact-server
+  "Does the one effect in `effects`, on `:registry`, to the server at `conn`:
+  a project made, described, restored or purged."
+  [{:keys [pull]} effects]
+  (let [effects (if (map? effects) (:tx-data effects) effects)
+        [[k q v :as effect] & more] (when (sequential? effects) effects)]
+    (when (or more (not= :registry k) (not= 3 (count effect)))
+      (refuse "A server takes one effect in a transaction, on :registry"))
+    {:registry (get (working-copy/ask pull {:registry {q v}}) 'registry)}))

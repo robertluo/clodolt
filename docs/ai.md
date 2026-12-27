@@ -215,12 +215,12 @@ a `git pull` synced in.
   change is the unit of work, described as a commit is, and delivered by
   moving `main` to it once the person agrees, a new change on top for the
   next piece of work.
-- **A linked folder** (`clodolt link`, `working-copy/link!`) is a view of a
+- **A linked folder** (`clodolt link`, `clodolt/view`) is a view of a
   change made of a directory the project lives in: refused unless its
   files say what the change says; `.clodolt/` (its records) kept out of
   Git through `.git/info/exclude` when there is a Git repository (the
   git-interop component). What is
-  written into it keeps its own layout (`project/refresh-linked-view!`): a
+  written into it keeps its own layout (`project/view-writes`): a
   file whose code says what the change says is left as it is; another is
   printed as CloDolt prints it, but for the top-level forms it held
   already, which keep their text.
@@ -261,7 +261,7 @@ and line those of the printed file.
   removed once the run is over. Its deps.edn resolves as in the project's
   own directory: a relative `:local/root` the run lacks is made absolute
   against it. The project's directory is a setting, `:project/directory`,
-  recorded by `import!` (where it was imported from).
+  recorded by an import (where it was imported from).
 - **How.** The project's test command, `:project/test-command` (an argv;
   `clojure -X:test` by default), the namespaces added as `:nses [...]`.
   Both settings are a server admin's to set: they run commands on the

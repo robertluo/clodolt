@@ -262,7 +262,8 @@
                                        e))
                                    es)))))))))
 
-(def ^:private code-key
+(def code-key
+  "The id key of each collection of a change's code."
   {:vars :var/id :namespaces :ns/id :definitions :definition/id :methods :method/id
    :extensions :extension/id :files :file/path :assets :asset/path :conflicts :conflict/id})
 
@@ -488,15 +489,18 @@
 
 (defn- error [type message] {:error {:type type :message message}})
 
+(defn error-type
+  "The type of error `e`, an ex-info."
+  [e]
+  (or (:type (ex-data e))
+      (if (re-find #"^No (branch|operation|change)" (str (ex-message e))) :not-found :invalid-mutation)))
+
 (defn- guarded
   "Calls `f`; a refusal (ex-info) answers as an error, as lasagna expects."
   [f]
   (try (f)
        (catch clojure.lang.ExceptionInfo e
-         (let [msg (ex-message e)]
-           (error (or (:type (ex-data e))
-                      (if (re-find #"^No (branch|operation|change)" msg) :not-found :invalid-mutation))
-                  msg)))))
+         (error (error-type e) (ex-message e)))))
 
 (defn- change-now [repo id]
   (let [{:keys [dag] :as st} (history-state repo)]
@@ -511,7 +515,11 @@
         (nil? q) (change-now repo (:change (history/new! repo (:change/parents v)
                                                          {:description (:change/description v)})))
         (some? v) (let [id (:change/id q)]
-                    (ops/op! (:conn repo) (fn [_] {:kind :change :description (str "Change " id) :change id})
+                    (ops/op! (:conn repo) (fn [_] {:kind :change :change id
+                                                             :description (str (cond (not (:change/parents v)) "Describe"
+                                                                                     (contains? v :change/description) "Describe and rebase"
+                                                                                     :else "Rebase")
+                                                                               " change " (history/short-id id))})
                              (fn []
                                (when (contains? v :change/description)
                                  (history/describe! repo id (:change/description v)))
@@ -602,6 +610,27 @@
                     :else (edit/put-asset g id v))
       :conflicts (if delete? (edit/resolve-as-is g id) (edit/take-side g id (:conflict/take v))))))
 
+(defn write-code!
+  "Writes `edits` on the code of change `change` as one amend, described as
+  `description`, or as what they do. An edit is [collection query value id],
+  as a write on the collection: query nil creates (`id` then names the new
+  entity), value nil deletes. Throws as the writes do, `:edit` being which."
+  [repo change edits description]
+  (let [what (fn [[k q v]] (str (cond (nil? q) "Create " (nil? v) "Delete " :else "Write ")
+                                (subs (name k) 0 (dec (count (name k))))))
+        whats (distinct (map what edits))]
+    (history/amend! repo change
+                    (fn [g]
+                      (reduce-kv (fn [g i [k q v id]]
+                                   (try (edit-graph k g q v id)
+                                        (catch clojure.lang.ExceptionInfo e
+                                          (throw (ex-info (ex-message e) (assoc (ex-data e) :edit i) e)))))
+                                 g (vec edits)))
+                    {:description (or description
+                                      (if (next edits)
+                                        (str (count edits) " writes (" (str/join ", " (take 3 whats)) (when (next (drop 2 whats)) ", …") ")")
+                                        (first whats)))})))
+
 (defn- write-code
   "Writes on collection `k` of a change's code: each amends the change."
   [repo k]
@@ -612,8 +641,7 @@
             id (cond q (get q key)
                      (#{:files :assets} k) (get v key)
                      :else (random-uuid))
-            what (str (cond (nil? q) "Create " (nil? v) "Delete " :else "Write ") (subs (name k) 0 (dec (count (name k)))))
-            r (history/amend! repo change (fn [g] (edit-graph k g q v id)) {:description what})]
+            r (write-code! repo change [[k q v id]] nil)]
         (cond
           (nil? v) true
           (= :conflicts k) true
@@ -827,16 +855,6 @@
   whose full id is `change`, as of now; nil when there is no such change."
   [repo change k]
   (at-change repo {:change/id change} (fn [c commit g] (entities-at repo commit k c @g))))
-
-(defn write-code!
-  "Writes `edits` on the code of change `change` as one operation, described
-  as `description`. An edit is [collection query value id], as a write on
-  the collection: query nil creates (`id` then names the new entity), value
-  nil deletes. Throws as the writes do."
-  [repo change edits description]
-  (history/amend! repo change
-                  (fn [g] (reduce (fn [g [k q v id]] (edit-graph k g q v id)) g edits))
-                  {:description description}))
 
 ;; ---------------------------------------------------------------------------
 ;; Serving

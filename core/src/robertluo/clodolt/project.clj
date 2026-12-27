@@ -317,25 +317,6 @@
   (into (update-vals assets #(select-keys % [:content :executable?]))
         (map (fn [{:keys [path text]}] [path {:text text}])) sources))
 
-(defn- refresh! [dir previous g opts]
-  (let [paths (into (paths-of previous) (paths-of g))
-        disk (into {} (for [path paths :let [f (io/file dir path)] :when (.isFile f)]
-                        [path (if (graph-file? path)
-                                {:text (slurp f)}
-                                {:content (Files/readAllBytes (.toPath f)) :executable? (.canExecute f)})]))]
-    (vec (sort (for [[path file] (view-writes disk previous g opts)] (write-file! dir path file))))))
-
-(defn refresh-view!
-  "Rewrites what in `dir` no longer says what graph `g` says (`view-writes`).
-  Answers the paths rewritten or removed."
-  [dir previous g]
-  (refresh! dir previous g {}))
-
-(defn refresh-linked-view!
-  "As `refresh-view!`, keeping the layout of a directory the project lives in."
-  [dir previous g]
-  (refresh! dir previous g {:keep-layout? true}))
-
 (defn re-resolve
   "Graph `g` with units `ids` resolved again from its own view."
   [g ids]

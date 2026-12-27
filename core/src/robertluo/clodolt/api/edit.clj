@@ -111,11 +111,14 @@
                                                              %)
                                                           items)))
                                 (add-require! g* ns-id target alias))
-                              alias)))))]
+                              alias)))))
+        ;; a namespace never requires itself: its own var, as an alias or a
+        ;; refer would have it, is just named
+        spelling (if (and var-id (= target ns-id) (#{:alias :refer} spelling)) :same-ns spelling)]
     (case spelling
       :alias (if (aliased) :alias :qualified)
       ;; the language's core is there without a require
-      :qualified (do (when-not (or edge (#{"clojure.core" "cljs.core"} target-name)) (add-require! g* ns-id target nil))
+      :qualified (do (when-not (or edge (= target ns-id) (#{"clojure.core" "cljs.core"} target-name)) (add-require! g* ns-id target nil))
                      :qualified)
       :refer (do (if edge
                    (vswap! g* update-in [:requires ns-id]

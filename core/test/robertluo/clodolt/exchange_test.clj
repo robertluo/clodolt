@@ -6,7 +6,9 @@
             [robertluo.clodolt :as clodolt]
             [robertluo.clodolt.api :as api]
             [robertluo.clodolt.db :as db]
-            [robertluo.clodolt.ops :as ops])
+            [robertluo.clodolt.exchange :as exchange]
+            [robertluo.clodolt.ops :as ops]
+            [robertluo.clodolt.store :as store])
   (:import (clojure.lang ExceptionInfo)
            (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
@@ -209,3 +211,22 @@
         (is (nil? (set-to "https://example.com")))
         (is (re-find #"Credentials" (:message (set-to "https://me:pw@example.com"))))
         (is (= :invalid-mutation (:type (set-to "file:///x"))))))))
+
+(deftest received-commits-are-checked
+  (let [server (setup)
+        a (cloned a-db (elsewhere server))
+        _ (rename a "main" "helper" "assist")
+        good (exchange/packed a (ops/commit (:conn a) ((heads a) "main")))
+        other (exchange/packed a (ops/commit (:conn a) ((heads a) "main@origin")))
+        refused? (fn [c] (try (exchange/receive! server c) false (catch ExceptionInfo _ true)))]
+    (is (refused? (assoc good :commit/author {:author/name "someone" :author/email "else"})))
+    (is (refused? (assoc good :commit/code store/no-code)))
+    (is (refused? (assoc good :commit/pack (:commit/pack other))))
+    (is (refused? (dissoc good :commit/pack)))
+    (is (refused? (assoc good :commit/parents ["0000000000000000000000000000000000000000"])))
+    (is (nil? (ops/commit (:conn server) (:commit/id good))) "and none of it is kept")
+    (is (true? (exchange/receive! server good)))
+    (is (false? (exchange/receive! server good)) "twice is once")
+    (testing "a push from where the branch no longer is"
+      (is (thrown-with-msg? ExceptionInfo #"has moved"
+                            (exchange/move! server {"main" {:from nil :to (:commit/id good)}} true))))))

@@ -92,7 +92,7 @@ The project itself, a collection like any other holding one entity,
 `{{:project/name n} {:project/description d}}` and deletes it with
 `{{:project/name n} nil}`: a deleted project is no one's to see, grants and
 all, until a server admin restores or purges it. `:project/directory`
-(where it lives on the server's machine; `import!` records it) and
+(where it lives on the server's machine; an import records it) and
 `:project/test-command` (an argv, `["clojure" "-X:test"]` by default) are
 how its tests run (`:test-runs`). `:project/remotes`, `{name {:url :project}}`,
 are the projects elsewhere it exchanges changes with; the server itself never
@@ -120,7 +120,7 @@ Every project, deleted ones too: `{:project/name :project/description
 
 A server admin holds no role in a project by being one: to see one, it is
 granted a role like anyone. Server admins are named in the registry
-(`registry/add-server-admin!`).
+(`connect` with `:founder? true`).
 
 ### Who asks
 
@@ -446,7 +446,7 @@ signatures).
 
 ## 7. Serving and sync
 
-**Over HTTP.** `api/handler` is a Ring handler speaking lasagna-remote's
+**Over HTTP.** `clodolt/handler` is a Ring handler speaking lasagna-remote's
 protocol (`POST /api` with `{:pattern :params}`, transit or EDN; the
 caller's schema at `GET /api/_schema`). It takes `:identity-of`, request ->
 identity (or nil): authentication is the application's. Refusals carry their
@@ -462,7 +462,7 @@ only you reach. The served schema refers to `api.schema`'s registry
   `/sync` (`robertluo.clodolt.subscriptions/handler`, served by
   `server/start!`), lasagna-remote's SSE transport, the tree the caller's
   as for a pull. A project's
-  operation log says what changed: `api/watch` polls it (operations from
+  operation log says what changed: `clodolt/watch` polls it (operations from
   any process, and branches moved outside CloDolt) and gives each new
   operation's paths (`api/changed-paths`), as lasagna-sync's `notify`
   takes them: `[:projects p :changes]`, `[:projects p :branches]` and
@@ -490,16 +490,12 @@ only you reach. The served schema refers to `api.schema`'s registry
   clients through the operation log. Bytes compare by value (lasagna-sync's
   `same-value?`): the same bytes again are no edit. Edits merge per attribute, last
   writer wins: two clients rewriting the same definition's form keep one.
-- **A directory view** (`robertluo.clodolt.working-copy`) is a client of
-  this API: `checkout!` writes a change's files; `sync!` reads them back,
-  matches their ids with those of the entities the view was taken from
-  (renames inferred, macros expanded on the view's own classpath), and
-  sends what changed as one `:sync` operation. Text never goes to the
-  server, and the server never runs a project's code. It speaks to a pull
-  function: `api/local` in this process (`clodolt/export!` and `sync!`),
-  or `working-copy/remote`, over HTTP with the headers authentication
-  needs (`clodolt export <rev> <dir> --server <url> --project <p>`; the
-  view remembers its server).
+- **A directory view** may be of a project served: `edits` and `view` (section
+  8) take a connection to it. What was edited is matched here with the
+  entities the view was taken from (renames inferred, macros expanded on the
+  view's own classpath) and sent as one `:sync` operation. Text never goes to
+  the server, and the server never runs a project's code (`clodolt export
+  <rev> <dir> --server <url> --project <p>`; the view remembers its server).
 
 ## 8. In process: values and effects
 
@@ -528,6 +524,9 @@ details. A project is a value, and what is to be done to it is data:
   all or none. A refusal is thrown, with `:type`, `:effect` and `:index`.
 - **A keyword as an id is temporary**: what an effect creates, for those after
   it. `:tempids` says what each became.
+  A UUID, for what is known by one, is the id it is to have.
+- **Effects on one change's code that follow each other** are one amend of it:
+  the graph is checked, stored and its descendants rebased once.
 - **Computed from a value, checked against now**: a query may hold
   `:change/commit` (on `:changes` and code) or `:branch/commit`; when the
   change or branch is elsewhere by the time of the transaction, the effect is
@@ -539,7 +538,8 @@ details. A project is a value, and what is to be done to it is data:
   cut short, or refused, leaves those it had, so the next goes on from there.
 - Undo and restore are transactions of their own. `:project` takes its
   directory, test command and remotes, from a server admin; they are outside the
-  history, so undo leaves them. `:grants` and `:registry` take no effects yet.
+  history, so undo leaves them. Its description, its deletion and its
+  `:grants` are its registry's: each is a transaction of its own.
 
 **Directories** are connected to like projects. What goes between the two is
 effects, worked out from the values of both and data like any other:
@@ -558,6 +558,8 @@ effects, worked out from the values of both and data like any other:
     (clodolt/transact dir (clodolt/view d (:db-after r) change {:edits-taken? true}))))
 ```
 
+- The project may be elsewhere (below), but for reading one in: `view` reads the
+  change there, `edits` answers one effect, done there.
 - `edits` also answers a `:report`: renames inferred, what was ambiguous,
   macros not expanded.
 - **Effects on a directory** are on `:files` (`:file/text`), `:assets` and
@@ -592,10 +594,17 @@ not:
   `:headers`, which are never kept.
 - **Its value** is where its branches are; commits never change, and are read
   when asked for. It is not queried or tried effects on: bring it here. Its
-  connection answers `pull`, as of now.
+  connection answers `pull` and `change`, as of now.
 - **Its transactions** are commits, then one effect at most: that one happens
   or not, and is checked there, by the role held there.
 - Two projects here exchange changes the same way, connections to both given.
+
+**A server** holds projects: `{:registry name}` here (nil is the configured
+one), `{:url url}` elsewhere. `pull` asks it for `:projects` and, a server
+admin, `:registry`; its one kind of effect, alone in a transaction, is on
+`:registry`. `:founder? true` makes `:user` its admin when it has none.
+To serve one: `handler` (Ring), `api` (data and schema, for lasagna-remote and
+lasagna-sync), `watch` (what changed), `schema` (what a role may write).
 
 ## 9. Not in the schema
 

@@ -142,7 +142,7 @@ without reloading.
    classpath and `index.html` for every other GET asking for HTML.
 2. **Subscriptions over HTTP**, `/sync` (`robertluo.clodolt.subscriptions`):
    a lasagna-sync server in `:view` mode over the caller's API tree,
-   notified from `api/watch`, one watch per project subscribed in.
+   notified from `clodolt/watch`, one watch per project subscribed in.
    `api/changed-paths` now also tells the code of the change a named
    branch moved to (a rewrite of a change on main moves main): before, a
    subscription to such a change's code was never told.

@@ -27,6 +27,7 @@
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.project :as project]
+            [robertluo.clodolt.remote :as remote]
             [robertluo.clodolt.store :as store]
             [robertluo.clodolt.working-copy :as wc])
   (:import (java.io File)
@@ -101,7 +102,9 @@
   "The effects reading project directory `d` onto `branch` of `db`, which holds
   no code yet, as one change."
   [{:keys [directory files]} db {:keys [branch expand?] :or {branch "main"}}]
-  (let [tip (or (get (ops/heads (:conn db)) branch) (refuse :not-found (str "No branch " branch)))
+  (let [_ (when (remote/remote? db)
+            (refuse :invalid-mutation (str directory " is no view of a change: make it one (view), or read it into a project here")))
+        tip (or (get (ops/heads (:conn db)) branch) (refuse :not-found (str "No branch " branch)))
         _ (when (seq (:files (history/graph-at db tip)))
             (refuse :invalid-mutation "The branch already holds a graph; import needs an empty one"))
         {:keys [sources assets]} (sources-and-assets files)
@@ -149,18 +152,34 @@
     (when (wc/edited? r)
       (refuse :conflict (str directory " holds edits not in change " (:change view) " (" (wc/edit-summary r) "): bring them to the project first")))))
 
+(defn- shown-at
+  "What a directory showing `rev` of `db`, a project here or elsewhere, is to
+  hold: {:change :commit :branch :entities :graph}."
+  [db rev]
+  (if (remote/remote? db)
+    (let [[r branch] (remote/change db rev (fn [q] (into {} (for [k wc/colls] [k {q (symbol (str "?" (name k)))}]))))
+          {:change/keys [id commit]} (r 'change)
+          entities (into {} (for [k wc/colls]
+                              [k (mapv #(apply dissoc % :change/id views/derived) (r (symbol (name k))))]))]
+      {:change id :commit commit :branch branch :entities entities :graph (unshape/graph entities)})
+    (let [dag (history/commits (:conn db))
+          commit (history/resolve-rev db dag rev)
+          change (:change (dag commit))]
+      {:change change :commit commit
+       :branch (when (and (contains? (ops/heads (:conn db)) rev) (not (history/hidden? rev))) rev)
+       :entities (entities-of db change)
+       :graph (history/graph-at db commit)})))
+
 (defn view
   "The effects on directory `d` that make it show the change at `rev` in `db`."
-  [{:keys [directory view base files bare?] :as d} db rev {:keys [edits-taken? options]}]
-  (let [dag (history/commits (:conn db))
-        commit (history/resolve-rev db dag rev)
-        change (:change (dag commit))
-        entities (entities-of db change)
-        g (history/graph-at db commit)
-        branch (if (and (contains? (ops/heads (:conn db)) rev) (not (history/hidden? rev)))
-                 rev
-                 (when edits-taken? (:branch view)))
-        linked? (if view (:linked? view) (not bare?))
+  [{:keys [directory view base files bare?] :as d} db rev {:keys [edits-taken? options] :as opts}]
+  (let [project (if (remote/remote? db) (:project (:remote db)) (:name db))
+        _ (when (and view (not= project (:project view)))
+            (refuse :conflict (str directory " is a view of project " (:project view) ", not of " project)))
+        {:keys [change commit branch entities] g :graph} (shown-at db rev)
+        branch (or branch (when edits-taken? (:branch view)))
+        server (:url (:remote db))
+        linked? (if view (:linked? view) (or (:linked? opts) (not bare?)))
         writes (cond
                  view (do (when-not edits-taken? (unsynced! d))
                           (project/view-writes files (unshape/graph base) g {:keep-layout? linked?}))
@@ -171,10 +190,10 @@
                            (refuse :conflict (str "The files of " directory " do not say what change " change " says ("
                                                   (wc/edit-summary r) ")")))
                          {}))
-        shown (cond-> {:view/project (:name db) :view/change change :view/commit commit}
+        shown (cond-> {:view/project project :view/change change :view/commit commit}
                 branch (assoc :view/branch branch)
                 linked? (assoc :view/linked? true)
-                (:server view) (assoc :view/server (:server view)))
+                server (assoc :view/server server))
         same? (= shown (when view (into {} (for [[k v] view :when v] [(keyword "view" (name k)) v]))))]
     {:tx-data (cond-> (vec (for [[path file] (sort-by key writes)] (file-effect path (files path) file)))
                 (not same?) (conj [:view (when view {:view/commit (:commit view)}) (assoc shown :view/entities entities)]))}))

@@ -8,6 +8,7 @@
             [robertluo.clodolt.api :as api]
             [robertluo.clodolt.api.schema :as schema]
             [robertluo.clodolt.db :as db]
+            [robertluo.clodolt.files :as files]
             [robertluo.clodolt.registry :as registry])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
@@ -24,7 +25,7 @@
       (spit (io/file root path) text))
     (db/drop! dbname)
     (db/drop! (str dbname "_registry"))
-    (clodolt/import! (clodolt/repo {:db dbname}) root)
+    (files/import-dir (clodolt/connect {:database dbname}) root)
     (doto (registry/open {:db (str dbname "_registry")})
       (registry/create! {:name "t" :database dbname :admin "max"} "root"))))
 

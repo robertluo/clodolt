@@ -115,8 +115,6 @@
       (is (= "more\n" (text path "NOTES")))
       (is (= {:change change :branch "main"} (select-keys (:view (clodolt/db dir)) [:change :branch])))
       (is (= [] (:tx-data (clodolt/edits (clodolt/db dir) (clodolt/db conn)))) "nothing is left to bring")
-      (testing "the functions still there read it too"
-        (is (nil? (:commit (clodolt/sync! (clodolt/repo {:db dbname}) path)))))
       (testing "back to main: what differs, and what is gone is removed"
         (clodolt/transact conn [[:assets nil {:change/id change :asset/path "bin/x" :asset/content (.getBytes "x") :asset/executable? true}]])
         (clodolt/transact dir (clodolt/view (clodolt/db dir) (clodolt/db conn) change))
@@ -174,3 +172,9 @@
       (is (= x (:op/change operation)))
       (is (str/includes? (text path "src/a/core.clj") "(u/helper (inc x))"))
       (is (str/includes? (text path "src/a/util.clj") "(defn another")))))
+
+(deftest a-view-is-of-one-project
+  (let [[_ dir _] (with-view)
+        _ (db/drop! (str dbname "_other"))
+        other (clodolt/connect {:database (str dbname "_other")})]
+    (is (re-find #"is a view of project" (:message (refusal #(clodolt/view (clodolt/db dir) (clodolt/db other) "main")))))))

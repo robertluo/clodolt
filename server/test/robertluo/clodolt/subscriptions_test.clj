@@ -4,9 +4,7 @@
   (:require [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
             [robertluo.clodolt :as clodolt]
-            [robertluo.clodolt.api :as api]
             [robertluo.clodolt.db :as db]
-            [robertluo.clodolt.registry :as registry]
             [robertluo.clodolt.server :as server]
             [robertluo.clodolt.wire :as wire]
             [sg.flybot.pullable.remote.sync :as remote-sync]
@@ -16,6 +14,12 @@
            (java.nio.file.attribute FileAttribute)))
 
 (def ^:private dbname "clodolt_subs_test")
+
+(defn- import-dir [dbname root]
+  (let [conn (clodolt/connect {:database dbname})]
+    (clodolt/transact conn (clodolt/edits (clodolt/db (clodolt/connect {:directory root})) (clodolt/db conn)))))
+
+(defn- who [user] {:user/name user :user/email (str user "@example.com")})
 
 (defn- setup []
   (let [root (str (Files/createTempDirectory "clodolt-subs" (make-array FileAttribute 0)))]
@@ -27,11 +31,10 @@
       (spit (io/file root path) text))
     (db/drop! dbname)
     (db/drop! (str dbname "_registry"))
-    (clodolt/import! (clodolt/repo {:db dbname}) root)
-    (doto (registry/open {:db (str dbname "_registry")})
-      (registry/create! {:name "t" :database dbname :admin "max"} "root"))))
-
-(defn- who [user] {:user/name user :user/email (str user "@example.com")})
+    (import-dir dbname root)
+    (let [server (clodolt/connect {:registry (str dbname "_registry") :user (who "root") :founder? true})]
+      (clodolt/transact server [[:registry nil {:project/name "t" :project/database dbname :project/admin "max"}]])
+      server)))
 
 (defn- eventually
   "Waits until `(f)` is truthy, at most 10 s; answers it."
@@ -50,12 +53,13 @@
 (defn- result [c id] (:result (conn/view c id)))
 
 (deftest subscribing-over-http
-  (let [reg (setup)
-        pull (fn [p] (api/pull reg (who "max") {:projects {:t p}}))
+  (let [server (setup)
+        as-max (clodolt/connect {:registry (str dbname "_registry") :user (who "max")})
+        pull (fn [p] (clodolt/pull as-max {:projects {:t p}}))
         main (:change/id ('c (pull '{:changes {{:branch/name "main"} ?c}})))
         x (:change/id ('changes (pull {:changes {nil {:change/parents [main] :change/description "x"}}})))
         helper (:var/id ('v (pull {:vars {{:change/id x :var/ns "a.util" :var/name "helper"} '?v}})))
-        srv (server/start! reg {:port 0 :identity-of #(some->> (:query-string %) (re-find #"user=([^&]+)") second who)})
+        srv (server/start! server {:port 0 :identity-of #(some->> (:query-string %) (re-find #"user=([^&]+)") second who)})
         url #(str "http://127.0.0.1:" (server/port srv) "/sync?user=" %)
         c (client (url "max"))
         zed (client (url "zed"))]

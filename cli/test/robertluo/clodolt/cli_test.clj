@@ -1,11 +1,122 @@
 (ns robertluo.clodolt.cli-test
-  (:require [clojure.test :refer [deftest is]]
-            [robertluo.clodolt.cli :as cli]))
+  "The command, run in this process on database clodolt_cli_test, which it
+  makes anew, and a served project's (clodolt_cli_test_served)."
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [robertluo.clodolt :as clodolt]
+            [robertluo.clodolt.cli :as cli]
+            [robertluo.clodolt.db :as db]
+            [robertluo.clodolt.server :as server])
+  (:import (java.nio.file Files)
+           (java.nio.file.attribute FileAttribute)))
+
+(def ^:private dbname "clodolt_cli_test")
+
+(defn- temp-dir [] (str (Files/createTempDirectory "clodolt-cli" (make-array FileAttribute 0))))
+(defn- edit! [dir path f] (let [file (io/file dir path)] (spit file (f (slurp file)))))
+
+(defn- project-dir []
+  (let [root (temp-dir)]
+    (spit (io/file root "core.clj") "(ns core)\n\n(defn helper [x] (inc x))\n\n(defn run [x] (helper x))\n")
+    root))
+
+(defn- run
+  "What the command says to `args`; it must succeed."
+  [& args]
+  (with-redefs [db/database-name (constantly dbname)
+                cli/asked-database (constantly nil)]
+    (let [[code text] (cli/run (vec args))]
+      (is (= 0 code) (str args " " text))
+      text)))
+
+(defn- id-in [text] (second (re-find #"change ([k-z]{12})" text)))
 
 (deftest command-line
   (is (= 2 (first (cli/run []))))
   (is (= 2 (first (cli/run ["import"]))))
   (is (= 2 (first (cli/run ["export" "x" "--branch"]))))
+  (is (= 2 (first (cli/run ["export" "x" "y" "--server" "http://127.0.0.1:1"]))) "--server needs --project")
   (is (= 2 (first (cli/run ["describe" "x" "-m"]))) "an option without its value")
   (is (= 2 (first (cli/run ["describe" "x"]))) "describe needs -m")
-  (is (= 0 (first (cli/run ["op" "log" "--limit" "1"]))) "an option with its value"))
+  (db/drop! dbname)
+  (is (str/includes? (run "op" "log" "--limit" "1") "\n") "an option with its value"))
+
+(deftest working
+  (db/drop! dbname)
+  (let [root (project-dir)
+        view (str (io/file (temp-dir) "view"))]
+    (is (re-find #"Imported 1 Clojure files .* and 0 other files as change" (run "import" root)))
+    (is (= (str "Exported 1 files to " view) (run "export" "main" view)))
+    (is (thrown-with-msg? Exception #"empty or new" (run "export" "main" view)))
+    (is (= "Nothing changed" (run "sync" view)))
+    (edit! view "core.clj" #(str/replace % "(defn helper" "(defn assist"))
+    (let [said (run "sync" view)
+          x (id-in said)]
+      (is (str/includes? said "Renamed core/helper -> core/assist"))
+      (is (str/includes? said "Rewritten in the view: core.clj"))
+      (is (str/starts-with? (run "describe" x "-m" "Assist") (str "Described change " x ", commit ")))
+      (is (str/includes? (run "log") (str "○ " x)))
+      (is (str/includes? (run "log") "  Assist"))
+      (is (= "No conflicts" (run "status" x)))
+      (is (str/includes? (run "op" "log") "Describe change"))
+      (testing "changes"
+        (let [y (id-in (run "new" x "-m" "Next"))
+              z (id-in (run "new" "main" "-m" "Aside"))]
+          (is (str/starts-with? (run "rebase" z y) (str "Rebased change " z)))
+          (is (= (str "Abandoned change " z) (run "abandon" z)))
+          (is (str/starts-with? (run "squash" y) (str "Squashed " y " into change " x)))
+          (is (not (str/includes? (run "log") y)))))
+      (testing "branches, and a merge"
+        (is (str/starts-with? (run "branch" "topic" x) (str "Branch topic points at change " x)))
+        (is (str/starts-with? (run "branch" "topic" x) "Branch topic points at"))
+        (let [m (id-in (run "merge" "topic"))]
+          (is (str/includes? (run "log") "Merge topic into main"))
+          (is (str/includes? (run "log") (str "◆ " m)))))
+      (testing "undone, and put back"
+        (let [op (subs (run "op" "log" "--limit" "1") 0 8)]
+          (is (re-find #"(?s)Undid \w{8}: Merge topic into main.*  main: \w{8} -> \w{8}" (run "undo")))
+          (is (str/starts-with? (run "op" "restore" op) (str "Restored to " op ": Merge topic into main")))
+          (is (str/starts-with? (run "op" "restore" op) "Nothing changed"))))
+      (testing "the project's own directory as a view, brought to a change"
+        (let [m (id-in (run "link" view "main"))]
+          (is (string? m)))
+        (is (thrown-with-msg? Exception #"do not say" (run "link" (project-dir) "main")))
+        (is (re-find #"is a view of change \w+, \d+ files written" (run "checkout" x view)))))))
+
+(deftest elsewhere
+  (run! db/drop! [dbname (str dbname "_served") (str dbname "_registry")])
+  (let [served (clodolt/connect {:database (str dbname "_served")})
+        root (project-dir)
+        _ (clodolt/transact served (clodolt/edits (clodolt/db (clodolt/connect {:directory root})) (clodolt/db served)))
+        me {:user/name "ann" :user/email "ann@example.com"}
+        projects (clodolt/connect {:registry (str dbname "_registry") :user me :founder? true})
+        _ (clodolt/transact projects [[:registry nil {:project/name dbname :project/database (str dbname "_served")}]])
+        srv (server/start! projects {:port 0 :user me})
+        url (str "http://127.0.0.1:" (server/port srv))
+        view (str (io/file (temp-dir) "view"))]
+    (try
+      (testing "a view of a project served, no database here in between"
+        (is (= (str "Exported 1 files to " view) (run "export" "main" view "--server" url "--project" dbname)))
+        (edit! view "core.clj" #(str/replace % "(inc x)" "(+ x 2)"))
+        (let [x (id-in (run "sync" view))]
+          (is (= x (subs (:change/id (clodolt/change served x)) 0 12)) "it is written there")
+          (is (re-find #"1 files written" (run "checkout" "main" view)))
+          (is (re-find #"is a view of change" (run "link" root "main" "--server" url "--project" dbname)))
+          (is (= "Nothing changed" (run "sync" root)))))
+      (testing "a clone, fetched and pushed"
+        (is (thrown? Exception (run "clone" url "nope")))
+        (is (not (db/exists? "nope")) "one that fails makes no database")
+        (is (str/includes? (run "clone" url dbname) "main moved along"))
+        (is (thrown-with-msg? Exception #"in use" (run "clone" url dbname)))
+        (is (= (str "origin " url "/api " dbname) (run "remote")))
+        (is (= "Nothing to push" (run "push")))
+        (let [mine (id-in (run "new" "main" "-m" "Mine"))]
+          (run "branch" "main" mine)
+          (is (str/includes? (run "fetch") "main is ahead"))
+          (is (str/starts-with? (run "push") "Sent 1 commits\n  main: "))
+          (is (= mine (subs (:change/id (clodolt/change served "main")) 0 12)))
+          (is (str/includes? (run "fetch") "main is the same")))
+        (is (= (str "backup is project p at " url "/api") (run "remote" "backup" url "--project" "p")))
+        (is (thrown-with-msg? Exception #"No remote nope" (run "fetch" "--remote" "nope"))))
+      (finally (server/stop! srv)))))

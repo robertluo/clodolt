@@ -13,6 +13,7 @@
             [robertluo.clodolt.api.schema :as schema]
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.db :as db]
+            [robertluo.clodolt.files :as files]
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.corpus :as corpus]
@@ -102,7 +103,7 @@
       (spit (io/file root path) text))
     (db/drop! dbname)
     (db/drop! regname)
-    (let [repo (doto (clodolt/repo {:db dbname}) (clodolt/import! root))
+    (let [repo (files/import-dir (clodolt/connect {:database dbname}) root)
           reg (registry/open {:db regname})]
       (registry/create! reg {:name "t" :database dbname :admin "ann"} "root")
       (registry/grant! reg "t" "max" :member "ann")
@@ -143,7 +144,7 @@
           "a member reads every branch")
       (let [ops ('os (pull '{:reader {:operations ?os}}))]
         (is (every? #(fits? ::schema/operation %) ops))
-        (is (= [:import :init] (map :op/kind ops)))
+        (is (= [:transact :init] (map :op/kind ops)))
         (is (= main (get-in (first ops) [:op/branches "main"])))))
     (testing "code"
       (let [helper ('v (pull {:reader {:vars {{:change/id main :var/ns "a.util" :var/name "helper"} '?v}}}))
@@ -467,7 +468,7 @@
           (is (some #{[:projects :t :changes]} (:changes described)))
           (is (some #{[:projects :t :files/text {:change/id x}]} (:changes described)) "a rewrite changes its commit"))
         (testing "so is a named branch moved"
-          (clodolt/set-branch! repo "elsewhere" "main")
+          (history/set-branch! repo "elsewhere" "main")
           (wait 3)
           (is (= :branch (get-in (nth @seen 2) [:op :kind])))
           (is (= [[:projects :t :changes] [:projects :t :branches] [:projects :t :operations]] (take 3 (:changes (nth @seen 2)))))

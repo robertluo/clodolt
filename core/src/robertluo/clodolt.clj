@@ -10,68 +10,83 @@
   `incoming` and `outgoing` are what each side has and the other has not. See
   docs/api.md, In process.
 
-  The functions ending in `!` are on their way out: they take a connection
-  (`repo`) and do one thing each. A revision (`rev`) is a branch, a change id
-  or a commit hash, or a prefix of one. See docs/data-model.md."
+  Nothing here is done but by `transact`. A revision (`rev`) is a branch, a
+  change id or a commit id, or a prefix of one. See docs/data-model.md."
   (:require [clojure.java.io :as io]
+            [robertluo.clodolt.api :as api]
+            [robertluo.clodolt.api.schema :as schema]
             [robertluo.clodolt.db :as db]
             [robertluo.clodolt.directory :as directory]
             [robertluo.clodolt.effects :as effects]
-            [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.exchange :as exchange]
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.ops :as ops]
-            [robertluo.clodolt.project :as project]
             [robertluo.clodolt.registry :as registry]
             [robertluo.clodolt.remote :as remote]
             [robertluo.clodolt.store :as store]
-            [robertluo.clodolt.working-copy :as working-copy]
-            [robertluo.clodolt.api :as api]
             [robertluo.clodolt.view :as view]))
-
-(defn repo
-  "A handle on the repository in database `:db` (the configured one by
-  default), made when missing. `:immutable` names the protected branches, #{\"main\"} by default:
-  the commits they reach cannot be rewritten, and they only move forward."
-  ([] (repo {}))
-  ([{:keys [db immutable] :or {immutable #{"main"}}}]
-   (let [db (or db (db/database-name))]
-     {:db db :conn (ops/open db) :immutable (set immutable)})))
 
 (defn- dag [repo] (history/commits (:conn repo)))
 
 ;; ---------------------------------------------------------------------------
 ;; Values and effects
 
+(defn- me [] (let [u (System/getProperty "user.name")] {:user/name u :user/email (str u "@localhost")}))
+
+(defn- registry-of
+  "The registry `x` is (a connection to one), or names; nil the configured one."
+  [x]
+  (cond (:reg x) (:reg x) x (registry/open {:db x}) :else (registry/open)))
+
+(defn- connect-server [reg user founder?]
+  (when (and founder? (empty? (registry/server-admins reg)))
+    (registry/add-server-admin! reg (:user/name user)))
+  {:server {:registry (:db reg)} :reg reg :pull #(api/pull reg user %)})
+
+(defn- connect-project [reg project user]
+  (let [known (registry/repo reg project)
+        conn (assoc known :name project :author user
+                    :server-admin? #(registry/server-admin? reg (:user/name user))
+                    :role-of #(registry/role-of reg (:user/name user) project)
+                    :root #(api/pull reg user %))]
+    (when-not (and known ((:role-of conn)))
+      (throw (ex-info (str "No project " project) {:type :not-found :project project})))
+    conn))
+
+(defn- connect-database [db user immutable]
+  (let [db (or db (db/database-name))]
+    {:db db :conn (ops/open db) :immutable (set immutable)
+     :name db :author user :server-admin? (constantly true)}))
+
 (defn connect
-  "A connection to a directory, `{:directory path}`, which need not exist
-  yet; to a project elsewhere, `{:url url :project name}`, which another
-  CloDolt serves, `:headers` being the credentials it takes, never stored
-  (one of `remotes` will do); or to a project here, for `:user`, an identity ({:user/name
-  :user/email}; the process's user by default), who what is done through it
-  is on behalf of:
+  "A connection to something effects are done to, for `:user`, an identity
+  ({:user/name :user/email}; the process's user by default), who what is done
+  through it is on behalf of. A project:
 
-  - `{:project name}`: of the registry in database `:registry` (the
-    configured one by default), as the role `:user` holds in it allows;
+  - `{:project name}`: of the registry in database `:registry` (or a
+    connection to it; the configured one by default), as the role `:user`
+    holds in it allows;
   - `{:database name}`: the project in that database, made when missing, as
-    an admin, no registry asked. `{}` is the configured database."
+    an admin, no registry asked. `{}` is the configured database.
+    `:immutable` names its protected branches, #{\"main\"} by default: what
+    they reach is not rewritten, and they only move forward;
+  - `{:url url :project name}`: elsewhere, which another CloDolt serves,
+    `:headers` being the credentials it takes, never stored (one of
+    `remotes` will do).
+
+  A directory, `{:directory path}`, which need not exist yet. Or a server, what
+  holds projects: `{:registry name}` here (nil is the configured one), or
+  `{:url url}` elsewhere. With `:founder? true`, `:user` becomes the server's
+  admin when it has none."
   ([] (connect {}))
-  ([{:keys [project database user url] dir :directory reg :registry :as to}]
-   (cond
-     (or url (:pull to)) (remote/connection-to to)
-
-     dir {:directory (.getCanonicalPath (io/file dir))}
-
-     project
-     (let [reg (registry/open (if reg {:db reg} {}))
-           known (registry/repo reg project)
-           conn (assoc known :name project :author user :server-admin? #(registry/server-admin? reg (:user/name user))
-                       :role-of #(registry/role-of reg (:user/name user) project))]
-       (when-not (and known ((:role-of conn))) (throw (ex-info (str "No project " project) {:type :not-found :project project})))
-       conn)
-
-     :else
-     (let [r (repo (if database {:db database} {}))]
-       (assoc r :name (:db r) :author user :server-admin? (constantly true))))))
+  ([{:keys [project database user url immutable founder?] dir :directory :or {immutable #{"main"}} :as to}]
+   (let [who (or user (me))]
+     (cond
+       (or url (:pull to)) (remote/connection-to to)
+       dir {:directory (.getCanonicalPath (io/file dir))}
+       project (connect-project (registry-of (:registry to)) project who)
+       (contains? to :registry) (connect-server (registry-of (:registry to)) who founder?)
+       :else (connect-database database user immutable)))))
 
 (defn- directory? [x] (contains? x :directory))
 
@@ -80,8 +95,8 @@
   [x what]
   (when (remote/remote? x) (throw (ex-info (str what ": bring it here first (incoming)") {:type :forbidden}))))
 
-(defn- role
-  "The role `conn` is held in, now."
+(defn role
+  "The role project `conn` is held in, now: :reader, :member or :admin."
   [{:keys [role-of] :as conn}]
   (or (if role-of (role-of) :admin)
       (throw (ex-info (str "No role in project " (:db conn)) {:type :forbidden}))))
@@ -95,15 +110,18 @@
   (cond
     (directory? conn) (directory/value (:directory conn))
     (remote/remote? conn) (remote/value conn)
+    (:server conn) (throw (ex-info "A server is not a value: pull from its connection" {:type :forbidden}))
     :else (assoc conn :conn (ops/value (:conn conn)) :role-of (constantly (role conn)))))
 
 (defn pull
   "What `pattern` (lasagna-pattern) finds in `db`, whose collections are those
   of a project in docs/api.md: `(pull db '{:changes ?cs})` answers {cs [...]}.
   Answers {:errors [...]} for a pattern the schema does not allow. A project
-  elsewhere is asked by its connection, for what it holds now."
+  elsewhere is asked by its connection, for what it holds now; a server too,
+  for its `:projects` and, a server admin, its `:registry`."
   [db pattern]
   (cond
+    (:server db) ((:pull db) pattern)
     (not (remote/remote? db)) (api/pull-project db (role db) pattern)
     (:branches db) (here! db "The value of a project elsewhere is not read")
     :else ((:pull db) pattern)))
@@ -140,7 +158,7 @@
      [:branches {:branch/name \"main\"} {:branch/change :fix}]]
 
   A keyword as an id is a temporary one, naming what an effect creates to
-  those after it. A query may hold the commit its effect was computed from,
+  those after it; a UUID is the id it is to have. A query may hold the commit its effect was computed from,
   `:change/commit` or `:branch/commit`: it is refused (`:conflict`) when that
   is not where the change or branch is any more. `effects` may be
   {:tx-data effects :tx-meta {:description s}}, to say what the operation is.
@@ -155,13 +173,17 @@
   :db-after :written}, the paths written or removed.
 
   On a project elsewhere they are commits, then one effect at most, as
-  `outgoing` answers them. Answers {:db-before :db-after :operation}."
+  `outgoing` answers them. Answers {:db-before :db-after :operation}. On a
+  server, one effect, on `:registry`: a project made, described, restored or
+  purged. Answers {:registry entity}. A project's `:grants` and description,
+  which its registry keeps, are effects on the project, each alone too."
   [conn effects]
   (when (or (:files conn) (:branches conn))
     (throw (ex-info "A value does not change: transact effects to its connection" {:type :forbidden})))
   (cond
     (directory? conn) (directory/transact (:directory conn) effects)
     (remote/remote? conn) (remote/transact conn effects)
+    (:server conn) (remote/transact-server conn effects)
     :else (effects/transact conn (role conn) effects)))
 
 (defn edits
@@ -191,7 +213,9 @@
   Refused when a view holds edits: bring them to the project first (`edits`).
   With `:edits-taken? true` they are known to be in the change, being those
   just brought there. A file edited after `directory` was read is not written
-  over: transacting refuses it (`:conflict`)."
+  over: transacting refuses it (`:conflict`). With `:linked? true` an empty
+  directory is where the project lives, too: one that lives in it keeps the
+  layout it has. The project may be elsewhere: the change is read there."
   ([directory db rev] (view directory db rev {}))
   ([directory db rev opts] (directory/view directory db rev opts)))
 
@@ -238,11 +262,12 @@
   (history/graph-at repo (history/resolve-rev repo (dag repo) rev)))
 
 (defn conflicts
-  "The conflicts open in the change at `rev`: [{:id :kind :subject}]."
+  "The conflicts open in the change at `rev`: [{:id :kind :subject :tag}], `:tag`
+  being how the markers of one name it in a file."
   [repo rev]
   (let [g (graph repo rev)]
     (vec (for [c (sort-by (comp str :id) (vals (:conflicts g)))]
-           {:id (:id c) :kind (:kind c)
+           {:id (:id c) :kind (:kind c) :tag (view/conflict-tag (:id c))
             :subject (case (:kind c)
                        :unit (let [u (get-in g [:units (:unit c)])]
                                (str (get-in g [:files (:file u) :path]) " "
@@ -250,140 +275,56 @@
                        (:rename :name-clash) (get-in g [:vars (:var c) :name])
                        :asset (:path c))}))))
 
-;; ---------------------------------------------------------------------------
-;; Changes
-
-(defn new!
-  "A new change on top of `revs`: one parent, or two for a merge, whose
-  conflicts are recorded in it. Answers {:change :commit :conflicts :repairs}."
-  ([repo revs] (new! repo revs {}))
-  ([repo revs opts] (history/new! repo revs opts)))
-
-(defn amend!
-  "Makes `(f graph)` the content of the change at `rev`; its descendants are
-  rebased. `f` must answer a consistent graph (see docs/data-model.md, The
-  graph): one with an edge to nothing is refused."
-  [repo rev f]
-  (history/amend! repo rev f))
-
-(defn describe! [repo rev description] (history/describe! repo rev description))
-(defn abandon! [repo rev] (history/abandon! repo rev))
-(defn squash! [repo rev] (history/squash! repo rev))
-(defn rebase! [repo rev dest] (history/rebase! repo rev dest))
-(defn set-branch! [repo branch rev] (history/set-branch! repo branch rev))
-(defn delete-branch! [repo branch] (history/delete-branch! repo branch))
-
-(defn merge!
-  "Merges `from` into branch `into`: a new change with both as parents, and
-  `into` pointed at it. Answers new!'s answer."
-  [repo into from]
-  (ops/op! (:conn repo)
-           (fn [_] {:kind :merge :description (str "Merge " from " into " into)})
-           #(let [r (history/new! repo [into from] {:description (str "Merge " from " into " into)})]
-              (history/set-branch! repo into (:change r))
-              r)))
-
-;; ---------------------------------------------------------------------------
-;; Operation log
+(defn change
+  "The change at `rev`, as `:changes` has it, in a project here or elsewhere."
+  [db rev]
+  (if (remote/remote? db)
+    ('change (first (remote/change db rev)))
+    (let [d (dag db)]
+      ('c (pull db {:changes {{:change/id (:change (d (history/resolve-rev db d rev)))} '?c}})))))
 
 (defn op-log
-  "The operations, newest first, at most `limit`."
-  ([repo] (op-log repo 20))
-  ([repo limit] (ops/log (:conn repo) limit)))
-
-(defn undo! [repo] (ops/undo! (:conn repo)))
-(defn restore! [repo op] (ops/restore! (:conn repo) op))
-
-;; ---------------------------------------------------------------------------
-;; Other machines (see `robertluo.clodolt.remote`)
-
-(defn clone!
-  "A repo in new database `db`, a clone of project `:project` at `:url`, where
-  another CloDolt serves its API. `opts` may hold `:headers`, the credentials
-  it takes. Answers {:repo :commits :branches}."
-  [db opts]
-  (let [r (remote/clone-to-database! #(repo {:db %}) db opts)]
-    (assoc r :repo (repo {:db db}))))
+  "The operations, newest first, at most `limit`: [{:id :kind :description :user
+  :time :heads :changes :undoes :restores :change}], `:changes` being how
+  branches moved, [[branch from to]]."
+  ([db] (op-log db 20))
+  ([db limit] (ops/log (:conn db) limit)))
 
 (defn remotes
   "The projects elsewhere that project `db` knows: {name {:url :project}}, each to
   be connected to."
   [db]
-  (remote/remotes db))
-(defn set-remote! [repo name opts] (remote/set-remote! repo name opts))
-
-(defn fetch!
-  "Gets what is new in a remote; `main` moves along when nothing was added
-  to it here, and is `main@origin` as the remote has it."
-  ([repo] (remote/fetch! repo))
-  ([repo opts] (remote/fetch! repo opts)))
-
-(defn push!
-  "Sends a remote what `:branches` ([\"main\"]) hold, and moves its branches
-  forward to it."
-  ([repo] (remote/push! repo))
-  ([repo opts] (remote/push! repo opts)))
+  (exchange/remotes db))
 
 ;; ---------------------------------------------------------------------------
-;; Projects and views
+;; Serving
 
-(defn import!
-  "Reads the project at directory `root` onto `:branch` (main by default),
-  which must hold no graph yet, as one change. A directory with no Clojure
-  in it, an empty one say, starts a project with nothing in it yet. With `:expand? true`, unknown
-  macros are expanded, running the project's code. Records `root` as the
-  project's directory (`ops/settings`). Answers {:change :commit :files
-  :assets :units :nodes :expansion-errors}."
-  ([repo root] (import! repo root {}))
-  ([repo root {:keys [branch expand?] :or {branch "main"}}]
-   (let [title (str "Import " (.getName (.getCanonicalFile (io/file root))))
-         r (ops/op! (:conn repo) (constantly {:kind :import :description title})
-                     (fn []
-                       (let [tip (get (ops/heads (:conn repo)) branch)
-                             _ (when (seq (:files (history/graph-at repo (or tip (throw (ex-info (str "No branch " branch) {}))))))
-                                 (throw (ex-info "The branch already holds a graph; import needs an empty one" {})))
-                             {srcs :sources :keys [assets]} (project/read-project root)
-                             cp (project/classpath root)
-                             ex (when expand? (project/expansion root cp srcs))
-                             g (assoc (graph/build srcs {:externals (project/externals root cp) :expansion ex}) :assets assets)
-                             {:keys [change commit]} (history/commit-on! repo branch g title)]
-                         {:change change
-                          :commit commit
-                          :files (count (:files g))
-                          :assets (count assets)
-                          :units (count (:units g))
-                          :nodes (reduce + (map #(count (mapcat (partial tree-seq :children :children) (:items %)))
-                                                (vals (:units g))))
-                          :expansion-errors (vec (for [[path {:keys [errors]}] ex, e errors] (str path ": " e)))})))]
-     ;; where its tests run beside (robertluo.clodolt.test-run)
-     (ops/set-setting! (:conn repo) :directory (.getCanonicalPath (io/file root)))
-     r)))
+(defn schema
+  "What `role` may do in a project, collection by collection: {collection
+  {:query :create :update}}, Malli schemas, those that take no writes aside."
+  [role]
+  (into {} (for [k (cons :commits (concat [:project :grants :changes :branches :operations] (keys api/code-key)))
+                 :let [w (schema/writes (schema/trees role) k)] :when w]
+             [k w])))
 
-(defn export!
-  "Writes the file view of the change at `rev` (a branch, a change id or a
-  commit hash, or a prefix of one) to directory `dir`, which must be empty
-  or not exist yet: a working copy of the change, through the API in this
-  process (see `robertluo.clodolt.working-copy`). `sync!` writes it back.
-  Answers the paths written."
-  ([repo rev dir] (export! repo rev dir view/default-options))
-  ([repo rev dir options]
-   (let [d (dag repo)
-         c (history/resolve-rev repo d rev)
-         branch? (and (contains? (ops/heads (:conn repo)) rev) (not (history/hidden? rev)))]
-     (working-copy/checkout! (api/local repo (:author repo))
-                             (cond-> {:project (:db repo) :change (:change (d c)) :dir dir :options options}
-                               branch? (assoc :branch rev))))))
+(defn api
+  "The API of the projects of server `conn` as `user` (an identity) has it, for
+  lasagna-remote and lasagna-sync: {:data :schema :errors}."
+  [conn user]
+  ((api/api-fn (:reg conn)) {:user user}))
 
-(defn sync!
-  "Writes the edits of the view in `dir` into its change, as one operation:
-  the change is amended (its descendants rebased); when immutable, a new
-  change on top of it holds them, which the view then belongs to; when the
-  change was rewritten since the view was taken, the edits are merged into
-  it, conflicts recorded. Conflicts whose markers are gone are resolved;
-  what the edits changed without it being edited is rewritten in the view.
-  Refuses when an edit deletes a var still used. Answers a report with
-  :change and :commit, :commit nil when nothing changed (see
-  `working-copy/sync!`)."
-  ([repo dir] (sync! repo dir {}))
-  ([repo dir opts]
-   (working-copy/sync! (api/local repo (:author repo)) dir opts)))
+(defn handler
+  "A Ring handler serving the API of the projects of server `conn` at `:path`
+  (\"/api\"), in transit+json or EDN. `:identity-of` takes a request and answers
+  who it is from, {:user/name :user/email}, or nil: authentication is the
+  application's."
+  [conn opts]
+  (api/handler (:reg conn) opts))
+
+(defn watch
+  "Calls `(f {:op op :changes paths})` for each operation done to project
+  `project` of server `conn` from now on, by any process, `paths` being where
+  the API's data changed, as lasagna-sync's `notify` takes them. Reads the log
+  every `:interval` ms (1000). Answers a function that stops watching."
+  ([conn project f] (watch conn project f {}))
+  ([conn project f opts] (api/watch (:reg conn) project f opts)))

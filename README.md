@@ -76,7 +76,7 @@ The dev environment is managed by [devenv](https://devenv.sh) (`devenv.nix`). It
 ```sh
 devenv shell        # enter the environment (databases in .devenv/state/clodolt)
 clodolt import .    # read this project onto main (--expand: expand unknown macros, runs its code)
-clodolt export main DIR  # write a change out as an editable view (--server URL --project P: from a served API)
+clodolt export main DIR  # write a change out as an editable view (--server URL --project P: of a project served there)
 clodolt sync DIR    # amend the view's change (a new change above main), renames inferred
 clodolt log         # changes; new, describe, abandon, squash, rebase, branch, merge
 clodolt op log      # every operation; clodolt undo, clodolt op restore OP
@@ -90,22 +90,34 @@ devenv test         # run every test (`bb test`)
 lint                # clj-kondo over every component
 ```
 
-As a library, CloDolt is an API in the lasagna-pattern style (docs/api.md). One server serves
-many projects, each a database; a registry database (`clodolt_registry`) says who holds
+As a library, CloDolt is one namespace, `robertluo.clodolt`; those under it are details. A project is a
+value, and what is to be done to it is data, effects, done by one function (docs/api.md, In process):
+
+```clojure
+(require '[robertluo.clodolt :as clodolt])
+(def conn (clodolt/connect {:database "mine"}))
+(def db (clodolt/db conn))                                    ; the project now: a value
+(clodolt/pull db '{:changes ?cs})                             ; in the lasagna-pattern style
+(clodolt/with db effects)                                     ; what they would make of it
+(clodolt/transact conn [[:changes nil {:change/id :fix :change/parents ["main"]}]
+                        [:vars {:change/id :fix :var/id v} {:var/name "assist"}]])
+```
+
+One server serves many projects, each a database; a registry database (`clodolt_registry`) says who holds
 which role in each. A caller's tree, and its schema, hold the projects it has a role in:
 
 ```clojure
-(require '[robertluo.clodolt.registry :as registry] '[robertluo.clodolt.api :as api])
-(def reg (registry/open))
-(registry/create! reg {:name "clodolt" :admin "ann"} "ann")   ; this database, as project clodolt
 (def ann {:user/name "ann" :user/email "ann@example.com"})    ; who asks, and authors what she writes
-(api/pull reg ann '{:projects {:clodolt {:changes ?cs}}})
-(api/pull reg ann {:projects {:clodolt {:vars {{:change/id "kmo…" :var/ns "a.core" :var/name "f"} '?v}}}})
+(def server (clodolt/connect {:registry nil :user ann :founder? true})) ; its admin, when it has none
+(clodolt/transact server [[:registry nil {:project/name "clodolt"}]])
+(clodolt/pull server '{:projects {:clodolt {:changes ?cs}}})
+(def conn (clodolt/connect {:project "clodolt" :user ann}))   ; one of them, as her role allows
+(clodolt/transact conn [[:grants nil {:grant/user "max" :grant/role :member}]])
 
 ;; over HTTP: a Ring handler, who asks from your authentication
-(api/handler reg {:identity-of (fn [request] (:identity (:session request)))})
+(clodolt/handler server {:identity-of (fn [request] (:identity (:session request)))})
 ;; where a project's data changed, for lasagna-sync's notify
-(api/watch reg "clodolt" (fn [{:keys [op changes]}] (println (:kind op) changes)))
+(clodolt/watch server "clodolt" (fn [{:keys [op changes]}] (println (:kind op) changes)))
 ```
 
 `clodolt serve [--port 8080] [--user you] [--email git's user.email]` serves the API (`/api`), subscriptions
@@ -118,12 +130,12 @@ when it has none).
 Projects on other machines, by the API they serve (docs/data-model.md, Other machines):
 
 ```clojure
-(require '[robertluo.clodolt :as clodolt])
-(def opts {:headers {"Authorization" "…"}})                   ; if its server asks; never stored
-(def repo (:repo (clodolt/clone! "mine" (assoc opts :url "https://code.example.com" :project "clodolt"))))
-(clodolt/fetch! repo opts)                                    ; :branches says :moved, :ahead, :diverged …
-(clodolt/merge! repo "main" "main@origin")                    ; when both sides went on
-(clodolt/push! repo (assoc opts :branches ["main"]))
+(def origin (clodolt/connect {:url "https://code.example.com" :project "clodolt"
+                              :headers {"Authorization" "…"}}))    ; if its server asks; never stored
+;; what is new there: a clone, on a new project; :report says :moved, :ahead, :diverged …
+(clodolt/transact conn (clodolt/incoming (clodolt/db conn) (clodolt/db origin)))
+;; what is new here
+(clodolt/transact origin (clodolt/outgoing (clodolt/db conn) (clodolt/db origin)))
 ```
 
 A library user depends on `core/`, on `server/` to serve it with Jetty, subscriptions or live editing, and on `git-interop/` where project folders are Git clones: without it a

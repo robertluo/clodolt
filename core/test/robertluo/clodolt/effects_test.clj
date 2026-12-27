@@ -8,6 +8,7 @@
             [datahike.api :as d]
             [robertluo.clodolt :as clodolt]
             [robertluo.clodolt.db :as db]
+            [robertluo.clodolt.files :as files]
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.registry :as registry]
@@ -32,7 +33,7 @@
       (io/make-parents (io/file root path))
       (spit (io/file root path) text))
     (db/drop! dbname)
-    (clodolt/import! (clodolt/repo {:db dbname}) root)
+    (files/import-dir (clodolt/connect {:database dbname}) root)
     (clodolt/connect {:database dbname :user (who "ann")})))
 
 (defn- files
@@ -95,7 +96,7 @@
     (is (= n (count (ops db))))
     (is (not= was (main (clodolt/db conn))))
     (testing "and takes no commands"
-      (is (= :forbidden (:type (refusal #(clodolt/describe! db was "x")))))
+      (is (= :forbidden (:type (refusal #(history/describe! db was "x")))))
       (is (= :forbidden (:type (refusal #(clodolt/transact db (rename-on-main db "x")))))))
     (is (:errors (clodolt/pull db {:branches {nil {:branch/name "b" :branch/change was}}})) "a pull writes nothing")))
 
@@ -238,3 +239,63 @@
       (let [conn (as "max")]
         (registry/revoke! reg "t" "max" "ann")
         (is (= :forbidden (:type (refusal #(clodolt/transact conn create)))))))))
+
+(deftest effects-on-one-change
+  (let [conn (setup)
+        db (clodolt/db conn)
+        x (get-in (clodolt/transact conn [[:changes nil {:change/id :x :change/parents ["main"]}]]) [:tempids :x])
+        id (random-uuid)
+        code (fn [id text] [:definitions nil {:definition/id id :change/id x :definition/file "src/a/util.clj" :definition/code text}])
+        rename (fn [from to] [:vars {:change/id x :var/id (var-id db from)} {:var/name to}])]
+    (testing "that follow each other are one amend, each seeing those before it"
+      (let [{:keys [operation db-after tempids]}
+            (clodolt/transact conn [(rename "helper" "assist")
+                                    (code id "(defn given [x] (a.util/assist x))")
+                                    (code :d "(defn more [x] (a.util/given x))")
+                                    [:definitions {:change/id x :definition/id :d} {:definition/code "(defn more [x] (a.util/given (a.util/given x)))"}]])]
+        (is (= [:amend x] ((juxt :op/kind :op/change) operation)))
+        (is (str/starts-with? (:op/description operation) "4 writes (Write var, Create definition, Write definition)"))
+        (is (str/includes? (text db-after x "src/a/util.clj") "(defn more [x] (a.util/given (a.util/given x)))"))
+        (is (str/starts-with? (text db-after x "src/a/util.clj") "(ns a.util)\n") "a namespace does not require itself")
+        (is (= id (:definition/id ('d (clodolt/pull db-after {:definitions {{:change/id x :definition/id id} '?d}})))) "a UUID is the id it gets")
+        (is (uuid? (:d tempids)))))
+    (testing "a refusal says which"
+      (let [r (refusal #(clodolt/transact conn [(rename "helper" "a") (rename "helper" "b") [:definitions {:change/id x :definition/id (random-uuid)} nil]]))]
+        (is (= [:not-found 2] ((juxt :type :index) r))))
+      (let [r (refusal #(clodolt/transact conn [(rename "helper" "a") (code :e "(defn e [])") (assoc-in (rename "helper" "b") [2 :var/id] id)]))]
+        (is (= [:invalid-mutation 2] ((juxt :type :index) r)) "what is not written"))
+      (is (= :not-found (:type (refusal #(clodolt/transact conn [[:vars {:change/id "zzz" :var/id id} {:var/name "b"}]])))))
+      (is (str/includes? (text (clodolt/db conn) x "src/a/util.clj") "(defn assist")))))
+
+(deftest a-server-and-what-it-keeps
+  (let [_ (setup)
+        reg-db (str dbname "_registry")
+        _ (db/drop! reg-db)
+        ann (clodolt/connect {:registry reg-db :user (who "ann") :founder? true})
+        max (clodolt/connect {:registry reg-db :user (who "max") :founder? true})
+        make [[:registry nil {:project/name "t" :project/database dbname :project/admin "ann"}]]
+        project (fn [server user] (clodolt/connect {:project "t" :registry server :user (who user)}))
+        names (fn [server] (map :project/name ('ps (clodolt/pull server '{:registry ?ps}))))]
+    (testing "its first user is its admin, and only the first"
+      (is (refusal #(clodolt/transact max make)))
+      (is (= "t" (:project/name (:registry (clodolt/transact ann make)))))
+      (is (= ["t"] (names ann)))
+      (is (empty? (names max))))
+    (testing "who may do what in a project is written alone"
+      (is (= :not-found (:type (refusal #(project ann "max")))))
+      (let [conn (project ann "ann")
+            grant [:grants nil {:grant/user "max" :grant/role :member}]]
+        (is (= :invalid-mutation (:type (refusal #(clodolt/transact conn [grant grant])))))
+        (is (nil? (:operation (clodolt/transact conn [grant]))) "it is not the project's history")
+        (is (= :member (clodolt/role (project ann "max"))))
+        (is (refusal #(clodolt/transact (project ann "max") [[:grants {:grant/user "ann"} nil]])))
+        (clodolt/transact conn [[:project {:project/name "t"} {:project/description "Tea"}]])
+        (is (= "Tea" (:project/description (first ('ps (clodolt/pull ann '{:registry ?ps}))))))
+        (testing "a project deleted is no one's to connect to, until restored"
+          (clodolt/transact conn [[:project {:project/name "t"} nil]])
+          (is (= :not-found (:type (refusal #(project ann "ann")))))
+          (clodolt/transact ann [[:registry {:project/name "t"} {:project/deleted? false}]])
+          (is (= :admin (clodolt/role (project ann "ann")))))))
+    (testing "it is no value"
+      (is (= :forbidden (:type (refusal #(clodolt/db ann)))))
+      (is (= :invalid-mutation (:type (refusal #(clodolt/transact ann [[:changes nil {}]]))))))))

@@ -7,13 +7,11 @@
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [robertluo.clodolt :as clodolt]
-            [robertluo.clodolt.api :as api]
             [robertluo.clodolt.db :as db]
             [robertluo.clodolt.git :as git]
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.project :as project]
-            [robertluo.clodolt.syntax :as syntax]
-            [robertluo.clodolt.working-copy :as wc])
+            [robertluo.clodolt.syntax :as syntax])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
 
@@ -25,7 +23,17 @@
 
 (defn- new-repo [dbname]
   (db/drop! dbname)
-  (clodolt/repo {:db dbname}))
+  (clodolt/connect {:database dbname}))
+
+(defn- import-dir
+  "The report of reading `root` into `conn`, with what the transaction did."
+  [conn root]
+  (let [effects (clodolt/edits (clodolt/db (clodolt/connect {:directory root})) (clodolt/db conn))]
+    (merge (:report effects) (clodolt/transact conn effects))))
+
+(defn- show [conn path rev]
+  (let [dir (clodolt/connect {:directory path})]
+    (:written (clodolt/transact dir (clodolt/view (clodolt/db dir) (clodolt/db conn) rev)))))
 
 (defn- without-requires
   "Top-level nodes with the :require clauses of ns forms removed: the one part
@@ -58,14 +66,13 @@
 (deftest import-then-export
   (let [repo (new-repo "clodolt_git_import")
         {srcs :sources :keys [assets]} (project/read-project repo-root)
-        result (clodolt/import! repo repo-root)
+        result (import-dir repo repo-root)
         dir (temp-dir)
-        written (clodolt/export! repo "main" dir)
+        written (show repo dir "main")
         externals (project/externals repo-root)]
-    (is (string? (:commit result)))
-    (is (= [(:change result)] (map :change (filter (comp seq :branches) (clodolt/log repo)))) "one change, on main")
+    (is (= [(:import (:tempids result))] (map :change (filter (comp seq :branches) (clodolt/log repo)))) "one change, on main")
     (is (= (count srcs) (:files result)))
-    (is (thrown-with-msg? Exception #"already holds a graph" (clodolt/import! repo repo-root)))
+    (is (thrown-with-msg? Exception #"already holds a graph" (import-dir repo repo-root)))
     (is (= (count assets) (:assets result)))
     (is (= (project/project-files repo-root) written) "every file exported, at its path")
     (doseq [[path {:keys [content]}] assets]
@@ -82,46 +89,28 @@
                (graph/canonical (graph/build exported {:externals externals}))))))
     (is (not-any? #(contains? externals %) ["robertluo.clodolt.graph/build" "robertluo.clodolt.git/files"])
         "no component's vars are external to the whole")
-    (is (= {:macro? true} (get externals "clojure.core.async/go")) "a library's are")
-    (is (thrown-with-msg? Exception #"empty or new directory" (clodolt/export! repo "main" dir)))))
-
-(deftest a-linked-clone
-  (let [root (temp-dir)
-        write (fn [path text] (io/make-parents (io/file root path)) (spit (io/file root path) text))
-        _ (write "src/a/core.clj" "(ns a.core)\n\n(defn run [x] (inc x))\n")
-        _ (write ".gitignore" "/out/\n")
-        _ (write "out/made.clj" "(ns made)\n")
-        _ (shell/sh "git" "init" "-q" root)
-        repo (new-repo "clodolt_git_link")
-        _ (clodolt/import! repo root)
-        pull (api/local repo)
-        {:keys [change]} (clodolt/new! repo ["main"])
-        paths (fn [] (set (concat (map :path (vals (:files (clodolt/graph repo change))))
-                                  (keys (:assets (clodolt/graph repo change))))))]
-    (is (= #{"src/a/core.clj" ".gitignore"} (paths)) "what git ignores is not the project's")
-    (wc/link! pull {:project "clodolt_git_link" :change change :dir root})
-    (is (= 1 (count (filter #{".clodolt/"} (str/split-lines (slurp (io/file root ".git/info/exclude")))))))
-    (git/exclude-view! root)
-    (is (= 1 (count (filter #{".clodolt/"} (str/split-lines (slurp (io/file root ".git/info/exclude")))))) "once")
-    (testing "a sync takes what was added, but what git ignores"
-      (write "src/a/more.clj" "(ns a.more)\n")
-      (write "out/other.clj" "(ns other)\n")
-      (wc/sync! pull root)
-      (is (= #{"src/a/core.clj" "src/a/more.clj" ".gitignore"} (paths))))))
+    (is (= {:macro? true} (get externals "clojure.core.async/go")) "a library's are")))
 
 (deftest a-clone-connected-to
   (let [root (temp-dir)
         write (fn [path text] (io/make-parents (io/file root path)) (spit (io/file root path) text))
         _ (run! (partial apply write) {"src/a/core.clj" "(ns a.core)\n\n(defn   run [x] (inc x))\n" ".gitignore" "/out/\n" "out/made.clj" "(ns made)\n"})
         _ (shell/sh "git" "init" "-q" root)
-        _ (new-repo "clodolt_git_link")
-        conn (clodolt/connect {:database "clodolt_git_link"})
+        conn (new-repo "clodolt_git_link")
         dir (clodolt/connect {:directory root})
         {:keys [db-after]} (clodolt/transact conn (clodolt/edits (clodolt/db dir) (clodolt/db conn)))]
     (is (= #{"src/a/core.clj" ".gitignore"} (set (keys (:files (clodolt/db dir))))) "what git ignores is not the project's")
     (is (= [] (:written (clodolt/transact dir (clodolt/view (clodolt/db dir) db-after "main")))))
     (is (some #{".clodolt/"} (str/split-lines (slurp (io/file root ".git/info/exclude")))) "git leaves the view's records alone")
-    (is (= "" (:out (shell/sh "git" "status" "--porcelain" ".clodolt" :dir root))))))
+    (is (= "" (:out (shell/sh "git" "status" "--porcelain" ".clodolt" :dir root))))
+    (git/exclude-view! root)
+    (is (= 1 (count (filter #{".clodolt/"} (str/split-lines (slurp (io/file root ".git/info/exclude")))))) "once")
+    (testing "edits take what was added, but what git ignores"
+      (write "src/a/more.clj" "(ns a.more)\n")
+      (write "out/other.clj" "(ns other)\n")
+      (let [{:keys [operation] now :db-after} (clodolt/transact conn (clodolt/edits (clodolt/db dir) (clodolt/db conn)))
+            g (clodolt/graph now (:op/change operation))]
+        (is (= #{"src/a/core.clj" "src/a/more.clj" ".gitignore"} (set (concat (map :path (vals (:files g))) (keys (:assets g))))))))))
 
 (deftest outside-git
   (let [dir (temp-dir)]

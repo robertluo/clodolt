@@ -5,27 +5,18 @@
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [robertluo.clodolt :as clodolt]
-            [robertluo.clodolt.db :as db]
+            [robertluo.clodolt.files :as files]
             [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.history :as history]
             [robertluo.clodolt.ops :as ops]
-            [robertluo.clodolt.view :as view])
-  (:import (java.nio.file Files)
-           (java.nio.file.attribute FileAttribute)))
+            [robertluo.clodolt.view :as view]))
 
 (def ^:private dbname "clodolt_history_test")
 
-(defn- temp-dir [prefix]
-  (str (Files/createTempDirectory prefix (make-array FileAttribute 0))))
-
 (defn- setup []
-  (let [root (temp-dir "clodolt-project")]
-    (doseq [[path text] {"deps.edn" "{:paths [\"src\"]}\n"
+  (files/project dbname {"deps.edn" "{:paths [\"src\"]}\n"
                          "src/a/util.clj" "(ns a.util)\n\n(defn helper [x] (inc x))\n"
-                         "src/a/core.clj" "(ns a.core\n  (:require [a.util :as u]))\n\n(defn run [x] (u/helper x))\n"}]
-      (io/make-parents (io/file root path))
-      (spit (io/file root path) text))
-    (db/drop! dbname)
-    (doto (clodolt/repo {:db dbname}) (clodolt/import! root))))
+                         "src/a/core.clj" "(ns a.core\n  (:require [a.util :as u]))\n\n(defn run [x] (u/helper x))\n"}))
 
 (defn- text
   "The text of file `path` in the change at `rev`."
@@ -36,10 +27,10 @@
 (defn- edit-change!
   "Edits file `path` of the change at `rev` through a view: sync's answer."
   [repo rev path f]
-  (let [dir (str (io/file (temp-dir "clodolt-view") "view"))]
-    (clodolt/export! repo rev dir)
+  (let [dir (files/new-dir)]
+    (files/export repo rev dir)
     (let [file (io/file dir path)] (spit file (f (slurp file))))
-    (clodolt/sync! repo dir)))
+    (files/sync-dir repo dir)))
 
 (defn- rename-var [from to]
   (fn [g] (update g :vars update-vals #(if (= from (:name %)) (assoc % :name to) %))))
@@ -50,7 +41,7 @@
   "X on top of main, editing a.util; Y on top of X, editing a.core."
   [repo]
   (let [x (:change (edit-change! repo "main" "src/a/util.clj" #(str/replace % "(inc x)" "(+ x 2)")))
-        y (:change (clodolt/new! repo [x] {:description "Add thrice"}))]
+        y (:change (history/new! repo [x] {:description "Add thrice"}))]
     (edit-change! repo y "src/a/core.clj" #(str % "\n(defn thrice [x] (u/helper x))\n"))
     [x y]))
 
@@ -68,7 +59,7 @@
         before (:commit (change-of repo y))
         made (select-keys (change-of repo y) [:author :date])
         _ (Thread/sleep 1100)
-        r (clodolt/amend! repo x (rename-var "helper" "assist"))]
+        r (history/amend! repo x (rename-var "helper" "assist"))]
     (is (= 1 (:rebased r)))
     (is (= made (select-keys (change-of repo y) [:author :date])) "a rewritten commit keeps its author and date")
     (is (not= before (:commit (change-of repo y))) "Y was rewritten, its change id kept")
@@ -82,7 +73,7 @@
   (let [repo (setup)
         [x y] (two-changes repo)
         g (clodolt/graph repo y)]
-    (clodolt/describe! repo x "Add two")
+    (history/describe! repo x "Add two")
     (is (= "Add two" (:description (change-of repo x))))
     (is (= (graph/canonical g) (graph/canonical (clodolt/graph repo y))) "Y's content is unchanged")))
 
@@ -90,7 +81,7 @@
   (let [repo (setup)
         [x y] (two-changes repo)
         main (get (ops/heads (:conn repo)) "main")]
-    (clodolt/abandon! repo x)
+    (history/abandon! repo x)
     (is (nil? (change-of repo x)))
     (is (= [main] (:parents (change-of repo y))))
     (is (str/includes? (text repo y "src/a/util.clj") "(inc x)") "X's edit is gone from Y")
@@ -99,7 +90,7 @@
 (deftest squashing-folds-into-the-parent
   (let [repo (setup)
         [x y] (two-changes repo)]
-    (clodolt/squash! repo y)
+    (history/squash! repo y)
     (is (nil? (change-of repo y)))
     (is (= "Add thrice" (:description (change-of repo x))))
     (is (str/includes? (text repo x "src/a/core.clj") "thrice"))
@@ -110,20 +101,20 @@
         x (:change (edit-change! repo "main" "src/a/util.clj" #(str/replace % "(inc x)" "(+ x 2)")))
         z (:change (edit-change! repo "main" "src/a/core.clj" #(str % "\n(defn thrice [x] x)\n")))]
     (is (not= x z) "two changes on main, side by side")
-    (clodolt/rebase! repo z x)
+    (history/rebase! repo z x)
     (is (= [(:commit (change-of repo x))] (:parents (change-of repo z))))
     (is (str/includes? (text repo z "src/a/util.clj") "(+ x 2)"))
     (is (str/includes? (text repo z "src/a/core.clj") "thrice"))
-    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"own descendant" (clodolt/rebase! repo x z)))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"own descendant" (history/rebase! repo x z)))))
 
 (deftest protected-changes
   (let [repo (setup)
         main (get (ops/heads (:conn repo)) "main")
         [x _] (two-changes repo)]
-    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"immutable" (clodolt/amend! repo "main" (rename-var "helper" "assist"))))
-    (clodolt/set-branch! repo "main" x)
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"immutable" (history/amend! repo "main" (rename-var "helper" "assist"))))
+    (history/set-branch! repo "main" x)
     (is (:immutable? (change-of repo x)) "once main reaches it")
-    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only moves forward" (clodolt/set-branch! repo "main" main)))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only moves forward" (history/set-branch! repo "main" main)))
     (testing "a view of an immutable change makes a new change on top"
       (let [r (edit-change! repo x "src/a/util.clj" #(str/replace % "(+ x 2)" "(+ x 4)"))]
         (is (not= x (:change r)))
@@ -133,15 +124,15 @@
   (let [repo (setup)
         [x _] (two-changes repo)
         before (ops/heads (:conn repo))]
-    (clodolt/amend! repo x (rename-var "helper" "assist"))
+    (history/amend! repo x (rename-var "helper" "assist"))
     (is (not= before (ops/heads (:conn repo))))
-    (clodolt/undo! repo)
+    (ops/undo! (:conn repo))
     (is (= before (ops/heads (:conn repo))))))
 
 (deftest a-conflict-flows-down
   (let [repo (setup)
         x (:change (edit-change! repo "main" "src/a/util.clj" #(str/replace % "(inc x)" "(+ x 2)")))
-        y (:change (clodolt/new! repo [x]))]
+        y (:change (history/new! repo [x] {}))]
     (edit-change! repo y "src/a/util.clj" #(str/replace % "(+ x 2)" "(+ x 3)"))
     (testing "rewriting X where Y changed the same unit: Y carries a conflict"
       (edit-change! repo x "src/a/util.clj" #(str/replace % "(+ x 2)" "(+ x 5)"))

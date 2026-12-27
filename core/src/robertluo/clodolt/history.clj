@@ -275,17 +275,6 @@
     (normalize-hidden! conn)
     @new-of))
 
-(defn commit-on!
-  "Within an operation: a new change holding graph `g` on top of `branch`,
-  which moves to it. Answers {:change :commit}."
-  [repo branch g description]
-  (check-branch-name! branch)
-  (let [conn (:conn repo)
-        change (new-change-id)
-        c (write-commit! repo {:parents [(get (ops/heads conn) branch)] :graph g :change change :description description})]
-    (ops/move-branch! conn branch c)
-    {:change change :commit c}))
-
 (defn put!
   "Within an operation: makes graph `g` the content of the change whose commit
   is `c`; when `c` is immutable, of a new change on top of it instead, and

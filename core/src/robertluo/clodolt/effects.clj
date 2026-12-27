@@ -6,6 +6,7 @@
   (:require [clojure.string :as str]
             [clojure.walk :as walk]
             [malli.core :as m]
+            [malli.error :as me]
             [robertluo.clodolt.api :as api]
             [robertluo.clodolt.api.schema :as schema]
             [robertluo.clodolt.api.views :as views]
@@ -13,6 +14,7 @@
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.value :as value]
+            [robertluo.clodolt.working-copy :as working-copy]
             [sg.flybot.pullable.collection :as coll]))
 
 (def ^:private id-keys
@@ -103,6 +105,64 @@
     (when-let [{:keys [type message]} (when (map? r) (:error r))] (refuse type message))
     (cond-> ids temp (assoc temp (or (get r id-key) (refuse :invalid-mutation (str temp " names nothing")))))))
 
+(defn- code-edit
+  "Code effect `effect` as an edit of `api/write-code!`, and the temporary ids
+  known after it: [edit ids]. The id of what it creates is made here, unless
+  it is given, a UUID."
+  [before role ids effect]
+  (check-shape! effect)
+  (let [[k q v] effect
+        id-key (when (nil? q) (id-keys k))
+        given (get v id-key)
+        temp (when (keyword? given) given)
+        _ (when (contains? ids temp) (refuse :invalid-mutation (str "Two effects create " temp)))
+        {:keys [query create update]} (or (schema/writes (schema/trees role) k) (refuse :forbidden (str "No effects on " k " here")))
+        q (some->> (resolved q ids) (unmoved before))
+        v (resolved (cond-> v (or temp (uuid? given)) (dissoc id-key)) ids)
+        check (fn [what s x]
+                (when-not s (refuse :invalid-mutation (str (name k) " are not " what " here")))
+                (when-let [e (m/explain s x)] (refuse :invalid-mutation (pr-str (me/humanize e)))))
+        _ (cond (nil? q) (check "created" create v)
+                (nil? v) (check "deleted" query q)
+                :else (do (check "written" query q) (check "written" update v)))
+        id (cond q (get q (api/code-key k))
+                 (nil? id-key) (get v (api/code-key k))
+                 (uuid? given) given
+                 :else (random-uuid))]
+    [[k q v id] (cond-> ids temp (assoc temp id))]))
+
+(defn- change-of [[_ q v]] (:change/id (or q v)))
+
+(defn- located
+  "Calls `f`; what it throws says which effect it is about: the one at `i`, or
+  so many after it (`:edit`)."
+  [effects i f]
+  (try (f)
+       (catch clojure.lang.ExceptionInfo e
+         (let [i (+ i (:edit (ex-data e) 0))]
+           (throw (ex-info (ex-message e)
+                           (-> (ex-data e) (dissoc :edit) (assoc :type (api/error-type e) :effect (nth effects i) :index i))
+                           e))))))
+
+(defn- done-all
+  "Does `effects` to `draft` in order, those on one change's code that follow
+  each other as one amend of it. Answers what the temporary ids became."
+  [before draft role effects]
+  (let [code? (fn [e] (and (vector? e) (contains? api/code-key (first e)) (every? #(or (nil? %) (map? %)) (rest e))))]
+    (loop [i 0, ids {}]
+      (if (= i (count effects))
+        ids
+        (let [effect (nth effects i)]
+          (if-not (code? effect)
+            (recur (inc i) (located effects i #(done before draft role ids effect)))
+            (let [n (count (take-while #(and (code? %) (= (change-of effect) (change-of %))) (subvec effects i)))
+                  [edits ids] (reduce (fn [[edits ids] j]
+                                        (let [[edit ids] (located effects j #(code-edit before role ids (nth effects j)))]
+                                          [(conj edits edit) ids]))
+                                      [[] ids] (range i (+ i n)))]
+              (located effects i #(api/write-code! draft (change-of (first edits)) edits nil))
+              (recur (+ i n) ids))))))))
+
 (defn- alone!
   "Undoing goes by the log, which says what one operation undid."
   [effects]
@@ -123,11 +183,7 @@
         who (or (:author repo) (let [u (System/getProperty "user.name")] {:user/name u :user/email (str u "@localhost")}))
         before (assoc repo :conn (ops/value (:conn repo)))
         draft (assoc repo :conn (value/draft (:conn before)) :author who)
-        ids (reduce-kv (fn [ids i effect]
-                         (try (done before draft role ids effect)
-                              (catch clojure.lang.ExceptionInfo e
-                                (throw (ex-info (ex-message e) (assoc (ex-data e) :effect effect :index i) e)))))
-                       {} effects)
+        ids (done-all before draft role effects)
         [after op] (ops/finish (:conn draft) (:conn before) (:user/name who) (some-> description str/trim not-empty))
         db-after (assoc repo :conn after)]
     {:db-before before :db-after db-after :tempids ids
@@ -143,16 +199,30 @@
     (when (sequential? effects)
       (doseq [[i [k q v :as effect]] (map-indexed vector effects)
               :when (and (vector? effect) (= :commits k) (nil? q) (not (ops/commit (:conn repo) (:commit/id v))))]
-        (try (done nil repo role {} effect)
-             (catch clojure.lang.ExceptionInfo e
-               (throw (ex-info (ex-message e) (assoc (ex-data e) :effect effect :index i) e))))))))
+        (located effects i #(done nil repo role {} effect))))))
 
 (defn with [repo role effects] (dissoc (applied repo role effects) ::op))
 
-(defn transact
-  "Does `effects` to the project `repo` is connected to, as one operation."
-  [{:keys [conn] :as repo} role effects]
-  (value/writable! conn)
+(defn- registry's
+  "The effect among `effects` on what the registry holds of a project, not its
+  own database: grants, its description, its being there. It is alone."
+  [effects]
+  (let [effects (first (tx effects))]
+    (when (sequential? effects)
+      (when-let [e (some (fn [[k _ v :as e]]
+                           (when (or (= :grants k) (and (= :project k) (or (nil? v) (contains? v :project/description)))) e))
+                         (filter vector? effects))]
+        (when (next effects)
+          (refuse :invalid-mutation "What the registry holds of a project, its grants and description, is written in transactions of their own"))
+        e))))
+
+(defn- write-registry! [{:keys [conn root name] :as repo} [k q v :as effect]]
+  (when-not root (refuse :forbidden (str "No effects on " k " here: the project is not connected to by a registry")))
+  (let [before (assoc repo :conn (ops/value conn))]
+    (located [effect] 0 #(working-copy/ask root {:projects {(keyword name) {k {q v}}}}))
+    {:db-before before :db-after (assoc repo :conn (ops/value conn)) :tempids {} :operation nil}))
+
+(defn- transact-own [{:keys [conn] :as repo} role effects]
   (store-commits! repo role effects)
   (db/with-lock (db/name-of conn)
     (fn []
@@ -162,3 +232,11 @@
         (when changed? (ops/record! conn (:conn db-before) (:conn db-after) op))
         (cond-> (dissoc r ::op)
           changed? (assoc :db-after (assoc repo :conn (ops/value conn))))))))
+
+(defn transact
+  "Does `effects` to the project `repo` is connected to, as one operation."
+  [{:keys [conn] :as repo} role effects]
+  (value/writable! conn)
+  (if-let [effect (registry's effects)]
+    (write-registry! repo effect)
+    (transact-own repo role effects)))

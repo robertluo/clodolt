@@ -201,10 +201,11 @@ History reads per unit: "`my.ns/f` changed".
 
 ## Import and export
 
-`import!` reads a project onto a branch that holds no graph yet, as one
-change; `export!` writes the file view of a change into an empty or new
-directory (the API, `robertluo.clodolt`; files and views in
-`robertluo.clodolt.project`).
+A directory is connected to like a project, and what goes between them is
+effects (`robertluo.clodolt.directory`; api.md, In process). An import is
+`edits` of a directory that is no view: all of its project, onto a branch that
+holds no graph yet, as one new change, its code sent as entities. An export is
+`view`: what makes an empty or new directory show a change.
 
 - **What a project is**: every file outside hidden directories, unless
   something else keeps the folder and tells its files
@@ -235,16 +236,10 @@ directory (the API, `robertluo.clodolt`; files and views in
 - Re-importing into a branch that has a graph is refused: matching the new
   text to the existing ids is sync's job.
 
-Both are giving way to effects between a project and a directory
-(`robertluo.clodolt.directory`; api.md, In process), as is `sync!` below. An
-import is then a new change, its code as entities (what a view sends, too),
-and the branch moved to it. File ids are made anew on the way; nothing refers
-to them from outside.
-
 ## Editing through the file view
 
 The view is a projection; editing it is sync, not truth. For now the view is a
-directory: `export!` writes it, you edit it, `sync!` brings the edits back.
+directory: `view` writes it, you edit it, `edits` brings the edits back.
 (Editing in place comes with a UI.) As in jj's working copy, **a view belongs
 to a change, and sync amends it** (see Changes and rewriting).
 
@@ -256,7 +251,7 @@ to a change, and sync amends it** (see Changes and rewriting).
   the view belongs to that one from then on; a branch the view was exported
   by moves along, unless it is protected.
 - **A view follows its change.** When the change was rewritten since export
-  (another view, a rebase, `amend!`), the view's edits are merged into it,
+  (another view, a rebase, an edit), the view's edits are merged into it,
   three-way from the commit the view was exported from. A view whose change is
   gone (abandoned, undone) is refused: export again.
 - **Graphs are compared, not text.** Sync builds a graph from the edited view
@@ -338,8 +333,8 @@ later commit. Every commit stays a valid graph.
   other's code still uses its alias comes back; require origins are worked
   out again; units resolved against what the other side changed (a macro, a
   var turned macro) are re-resolved.
-- **A merge is a change with two parents**, `new!` with two revisions (jj's
-  `jj new a b`); `merge!` also points a branch at it. Rebasing across a merge
+- **A merge is a change with two parents** (jj's `jj new a b`); a branch is
+  pointed at it by an effect after. Rebasing across a merge
   merges its new parents and carries over what the merge commit changed from
   the merge of its old parents.
 
@@ -365,15 +360,13 @@ everything built on it. CloDolt is used as an API (`robertluo.clodolt`); the
 - **Immutable** are the commits a protected branch (`main` by default, the
   repo's `:immutable`) reaches: they cannot be rewritten,
   and a protected branch only moves forward. Work happens in changes above
-  `main`; `set-branch!` publishes them by moving `main` up.
-- **Operations**: `new!` (one parent, or two for a merge), `amend!` (the
-  content of a change becomes `(f graph)`; the result must be a consistent
-  graph, checked before it is stored), `describe!`, `abandon!`
-  (children move to the parent), `squash!` (into the parent, descriptions
-  joined), `rebase!`, `set-branch!`, `delete-branch!` (its changes stay
-  visible). Each is one
-  operation: all or nothing, undone by `undo!`. They are giving way to
-  effects as data (api.md, In process).
+  `main`; pointing a branch at them publishes them by moving `main` up.
+- **What is done to changes** is effects as data (api.md, In process): made (one
+  parent, or two for a merge), their code written (the result must be a
+  consistent graph, checked before it is stored), described, abandoned
+  (children move to the parent), squashed (into the parent, descriptions
+  joined), rebased; branches pointed and deleted (their changes stay visible).
+  A transaction is one operation: all or nothing, undone as one.
 - **Automatic rebasing.** Rewriting a commit rebases every visible commit
   descending from it, in order: when its new parents have the same content as
   the old ones (a description changed, a squash) the commit's content is kept
@@ -493,7 +486,7 @@ var 0.2–0.4 s, a load ~0.7 s. With Dolt, 13.4 s, 11.4 s and 1.1 s.
 
 ## Other machines
 
-Clone, fetch and push (`robertluo.clodolt.remote`; the serving end is
+Clones, fetches and pushes (`robertluo.clodolt.remote`; the serving end is
 `robertluo.clodolt.exchange`) go through the API another CloDolt serves,
 so a role there decides who may read and who may push.
 
@@ -527,11 +520,10 @@ so a role there decides who may read and who may push.
 
 `clodolt serve` answers only its own machine and asks no one who they are.
 To reach it from another, tunnel (`ssh -L 8080:127.0.0.1:8080 host`), or
-serve `api/handler` from an application that authenticates, passing
-`:headers` to `clone!`, `fetch!` and `push!`; they are never stored.
+serve `clodolt/handler` from an application that authenticates, passing
+`:headers` to `connect`; they are never stored.
 
-These three are giving way to effects (`remote/incoming` and `outgoing`; api.md,
-In process): a fetch is commits and one `:fetch` operation transacted here, a
+As effects (`incoming` and `outgoing`; api.md, In process), a fetch is commits and one `:fetch` operation transacted here, a
 push commits and one `:push` operation transacted there. A fetch's commits are
 all in memory as packs, gzipped, before the first is stored.
 
@@ -567,7 +559,7 @@ Built on Dolt, moved to Datahike since.
 Then the API in the lasagna-pattern style, schema first (docs/api.md): reads,
 writes on history and on code, served over HTTP, with change paths for sync
 from the operation log, live editing of a change (`:replica`), and the
-directory view as a client of the API (`working-copy`).
+directory view as a client of the API.
 
 Reached: a Clojure repo is kept as a graph in a database, one database per
 project, worked on as in jj, through a programmable API, from a directory

@@ -9,6 +9,7 @@
             [robertluo.clodolt :as clodolt]
             [robertluo.clodolt.db :as db]
             [robertluo.clodolt.history :as history]
+            [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.registry :as registry]
             [robertluo.clodolt.store :as store])
   (:import (clojure.lang ExceptionInfo)
@@ -195,6 +196,25 @@
         (is (:operation (clodolt/transact conn effects)))
         (is (= :conflict (:type (refused [:branches {:branch/name "main" :branch/commit commit} {:branch/change was}]))))))))
 
+(deftest how-a-project-is-kept
+  (let [conn (setup)
+        db (clodolt/db conn)
+        settings #(ops/settings (:conn %))
+        command [:project {:project/name dbname} {:project/test-command ["true"]}]
+        {:keys [db-after operation]} (clodolt/with db [command])]
+    (is (= ["true"] (:test-command (settings db-after))))
+    (is (nil? operation) "it is outside the history")
+    (is (nil? (:test-command (settings (clodolt/db conn)))) "tried, not done")
+    (testing "with others, all or none"
+      (is (refusal #(clodolt/transact conn [command [:branches nil {:branch/name "b" :branch/change "nope"}]])))
+      (is (nil? (:test-command (settings (clodolt/db conn)))))
+      (clodolt/transact conn [command [:branches nil {:branch/name "b" :branch/change "main"}]])
+      (is (= ["true"] (:test-command (settings (clodolt/db conn)))))
+      (is (= (main db) (:change/id (change-of (clodolt/db conn) "b")))))
+    (clodolt/transact conn [[:project {:project/name dbname} {:project/test-command nil}]])
+    (is (nil? (:test-command (settings (clodolt/db conn)))))
+    (is (= :forbidden (:type (refusal #(clodolt/transact conn [[:project {:project/name dbname} {:project/description "x"}]])))))))
+
 (deftest by-the-registry
   (setup)
   (db/drop! regname)
@@ -212,6 +232,8 @@
     (is (= :forbidden (:type (refusal #(clodolt/transact (as "max") to-main)))) "main is an admin's to move")
     (is (:operation (clodolt/transact (as "ann") to-main)))
     (is (= :not-found (:type (refusal #(as "zed")))))
+    (is (= :forbidden (:type (refusal #(clodolt/transact (as "ann") [[:project {:project/name "t"} {:project/test-command ["true"]}]]))))
+        "commands on the server's machine are a server admin's to set")
     (testing "the role held now counts, not that of when it connected"
       (let [conn (as "max")]
         (registry/revoke! reg "t" "max" "ann")

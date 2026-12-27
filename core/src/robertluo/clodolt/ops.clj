@@ -136,17 +136,24 @@
   "The settings of the database at `conn`, which no operation records and
   undo does not touch: {name value}, keywords to EDN values."
   [conn]
-  (into {} (map (fn [[k v]] [k (edn/read-string v)]))
-        (d/q '[:find ?k ?v :where [?s :setting/name ?k] [?s :setting/value ?v]] @conn)))
+  (into {} (remove (comp nil? val))
+        (merge (into {} (map (fn [[k v]] [k (edn/read-string v)]))
+                     (d/q '[:find ?k ?v :where [?s :setting/name ?k] [?s :setting/value ?v]] @conn))
+               (:settings (value/state-of conn)))))
+
+(defn- setting-tx [conn k v]
+  (cond
+    (some? v) [{:setting/name k :setting/value (pr-str v)}]
+    (contains? (settings conn) k) [[:db/retractEntity [:setting/name k]]]))
 
 (defn set-setting!
   "Sets setting `k` (a keyword) of the database at `conn` to `v`, an EDN
   value; nil removes it."
   [conn k v]
-  (value/writable! conn)
-  (cond
-    (some? v) (d/transact conn [{:setting/name k :setting/value (pr-str v)}])
-    (contains? (settings conn) k) (d/transact conn [[:db/retractEntity [:setting/name k]]]))
+  (if (value/draft? conn)
+    (value/update-draft! conn assoc-in [:settings k] v)
+    (do (value/writable! conn)
+        (some->> (setting-tx conn k v) (d/transact conn))))
   nil)
 
 ;; ---------------------------------------------------------------------------
@@ -327,30 +334,36 @@
   "The value that draft `conn`, made from value `before`, has become, what was
   done to it one operation by `who` (as for `op!`), described as `description`
   if given. Answers [value operation], the operation as `log` has it, nil
-  when no branch moved."
+  when no branch moved; `before` itself when nothing changed at all."
   [conn before who description]
-  (let [{:keys [heads entries ops made commits snapshots]} (value/state-of conn)
+  (let [{:keys [heads entries ops made commits snapshots settings]} (value/state-of conn)
         was (value/state-of before)
         moved (vec (moves (force (:heads was)) heads))]
-    (if (empty? moved)
-      [before nil]
+    (cond
+      (and (empty? moved) (= settings (:settings was))) [before nil]
+      (empty? moved) [(value/->Value @conn (assoc was :settings settings)) nil]
+      :else
       (let [op (merge {:undoes nil :restores nil :change nil}
                       (entry-of entries description)
                       {:id (str (random-uuid)) :user (or who (user)) :time (.toInstant (Date.)) :heads heads :changes moved})]
-        [(value/->Value @conn {:heads heads :commits commits :made made :snapshots snapshots
+        [(value/->Value @conn {:heads heads :commits commits :made made :snapshots snapshots :settings settings
                                :ops (delay (into [op] (force ops)))})
          op]))))
 
 (defn record!
   "Makes what value `after` says so in the database at `conn`: `op` is the
-  operation (as `finish` answers it) that made it of `before`, the value of
-  `conn` now. Its snapshots are written first; its commits, branches and
+  operation (as `finish` answers it), if any, that made it of `before`, the
+  value of `conn` now. Its snapshots are written first; its commits, branches and
   record are one transaction. Within the lock of the database."
   [conn before after op]
-  (let [{:keys [made heads] :as state} (value/state-of after)
-        made (update-vals (reached made (vals heads)) (fn [c] (update c :snapshot #(store/write-held! conn state %))))]
-    (d/transact conn {:tx-data (vec (operation-tx (assoc op :seq (next-seq conn) :time (Date/from (:time op)))
-                                                  (force (:heads (value/state-of before))) heads made))})
+  (let [{:keys [made heads settings] :as state} (value/state-of after)
+        heads (force heads)
+        made (update-vals (reached (or made {}) (vals heads)) (fn [c] (update c :snapshot #(store/write-held! conn state %))))]
+    (d/transact conn {:tx-data (vec (concat
+                                     (when op
+                                       (operation-tx (assoc op :seq (next-seq conn) :time (Date/from (:time op)))
+                                                     (force (:heads (value/state-of before))) heads made))
+                                     (mapcat (fn [[k v]] (setting-tx conn k v)) settings)))})
     nil))
 
 ;; ---------------------------------------------------------------------------

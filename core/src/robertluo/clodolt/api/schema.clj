@@ -8,7 +8,7 @@
   (:require [malli.core :as m]
             [malli.util :as mu]))
 
-(def version "8")
+(def version "9")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -234,10 +234,11 @@
 
 (def ^:private view-sync
   "A directory view written into its change: what it changed since commit
-  :op/base, as entities, and the ids of what it removed."
+  :op/base (without it, the change as it is), as entities, and the ids of
+  what it removed."
   (closed [:op/kind [:= :sync]]
           [:op/change change-id]
-          [:op/base :string]
+          (opt :op/base :string)
           (opt :op/branch :string)
           (opt :op/entities (closed (opt :namespaces [:vector [:ref ::namespace]])
                                     (opt :vars [:vector [:ref ::var]])

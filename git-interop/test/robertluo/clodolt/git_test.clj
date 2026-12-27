@@ -109,6 +109,20 @@
       (wc/sync! pull root)
       (is (= #{"src/a/core.clj" "src/a/more.clj" ".gitignore"} (paths))))))
 
+(deftest a-clone-connected-to
+  (let [root (temp-dir)
+        write (fn [path text] (io/make-parents (io/file root path)) (spit (io/file root path) text))
+        _ (run! (partial apply write) {"src/a/core.clj" "(ns a.core)\n\n(defn   run [x] (inc x))\n" ".gitignore" "/out/\n" "out/made.clj" "(ns made)\n"})
+        _ (shell/sh "git" "init" "-q" root)
+        _ (new-repo "clodolt_git_link")
+        conn (clodolt/connect {:database "clodolt_git_link"})
+        dir (clodolt/connect {:directory root})
+        {:keys [db-after]} (clodolt/transact conn (clodolt/edits (clodolt/db dir) (clodolt/db conn)))]
+    (is (= #{"src/a/core.clj" ".gitignore"} (set (keys (:files (clodolt/db dir))))) "what git ignores is not the project's")
+    (is (= [] (:written (clodolt/transact dir (clodolt/view (clodolt/db dir) db-after "main")))))
+    (is (some #{".clodolt/"} (str/split-lines (slurp (io/file root ".git/info/exclude")))) "git leaves the view's records alone")
+    (is (= "" (:out (shell/sh "git" "status" "--porcelain" ".clodolt" :dir root))))))
+
 (deftest outside-git
   (let [dir (temp-dir)]
     (is (nil? (git/files dir)))

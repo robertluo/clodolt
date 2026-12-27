@@ -235,6 +235,12 @@ directory (the API, `robertluo.clodolt`; files and views in
 - Re-importing into a branch that has a graph is refused: matching the new
   text to the existing ids is sync's job.
 
+Both are giving way to effects between a project and a directory
+(`robertluo.clodolt.directory`; api.md, In process), as is `sync!` below. An
+import is then a new change, its code as entities (what a view sends, too),
+and the branch moved to it. File ids are made anew on the way; nothing refers
+to them from outside.
+
 ## Editing through the file view
 
 The view is a projection; editing it is sync, not truth. For now the view is a

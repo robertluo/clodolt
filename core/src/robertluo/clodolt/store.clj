@@ -117,7 +117,7 @@
 ;; ---------------------------------------------------------------------------
 ;; Consistency
 
-(defn- outside?
+(defn outside?
   "Whether `path` is not one a project may hold: it leads out of a view's
   directory, or into what a tool keeps there and may run."
   [path]

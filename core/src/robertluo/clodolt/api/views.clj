@@ -83,7 +83,7 @@
 (defn sync-view!
   "Writes a view into its change, as one operation on behalf of `who` (a
   user name): `entities` (by collection) are what the view holds that
-  commit `base` of change `change` did not, `removed` the ids of what it no
+  commit `base` of change `change` (its commit now, when nil) did not, `removed` the ids of what it no
   longer holds. When the change has moved since `base`, the view is merged
   into it, conflicts recorded; when it is immutable, a new change on top
   holds it, and `branch`, when it pointed at it, moves along. Answers
@@ -94,6 +94,7 @@
                     :change (:change r)})
            (fn []
              (let [now (current (history/commits (:conn repo)) change)
+                   base (or base now)
                    old (history/graph-at repo base)
                    view (patched old change entities removed)
                    m (when (not= now base)

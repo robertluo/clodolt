@@ -88,7 +88,7 @@
          (filter #(.isFile (io/file root %)))
          distinct sort vec))))
 
-(defn- graph-file?
+(defn graph-file?
   "Whether the file at `path` goes into the graph: every Clojure file, where
   ever it is, so a Clojure file's one record is its code."
   [path]
@@ -205,13 +205,17 @@
       (vals conflicts))
      :lines #(str (str/join "\n" %) trailing))))
 
-(defn- read-view
-  "The sources and assets of the view in `dir`, exported from graph `old`,
-  with what conflicts are still marked: {:sources :assets :open}."
-  [dir old]
-  (let [{:keys [sources assets]} (read-project dir (into (set (keys (:assets old)))
-                                                         (map :path (vals (:files old)))))
-        stripped (mapv #(strip-conflicts (:text %) (:conflicts old)) sources)
+(defn read-view
+  "The files of the view in `dir` of a graph holding files at `paths`, as
+  `read-project` answers them: hidden ones among `paths` are the view's."
+  [dir paths]
+  (read-project dir (set paths)))
+
+(defn- marked
+  "What was read of a view of graph `old`, with what conflicts are still marked:
+  {:sources :assets :open}."
+  [{:keys [sources assets]} old]
+  (let [stripped (mapv #(strip-conflicts (:text %) (:conflicts old)) sources)
         open-assets (for [c (vals (:conflicts old)) :when (= :asset (:kind c))
                           :let [a (get assets (:path c))]
                           :when (and a (str/includes? (String. ^bytes (:content a) "UTF-8")
@@ -221,41 +225,26 @@
      :assets assets
      :open (into (set open-assets) (mapcat :open stripped))}))
 
-(defn rebuild
-  "Reconciles graph `old` with the view of it in `dir`: reconcile's answer,
-  with :expansion-errors."
-  [dir old {:keys [expand? re-resolve]}]
-  (let [{:keys [sources assets open]} (read-view dir old)
+(defn rebuild-from
+  "Reconciles graph `old` with `files`, what was read (`read-view`) of the view
+  of it in `dir`: reconcile's answer, with :expansion-errors."
+  [dir files old {:keys [expand? re-resolve]}]
+  (let [{:keys [sources assets open]} (marked files old)
         cp (classpath dir)
         ex (when (or expand? (expanded? old)) (expansion dir cp sources))
         new (assoc (graph/build sources {:externals (externals dir cp) :expansion ex}) :assets assets)]
     (assoc (sync/reconcile old new {:open open :re-resolve (or re-resolve #{})})
            :expansion-errors (vec (for [[path {:keys [errors]}] ex, e errors] (str path ": " e))))))
 
-(defn refresh-view!
-  "Rewrites what in `dir` no longer says what graph `g` says, and removes what
-  `previous` (the graph the view showed) had and `g` has not. Answers the
-  paths rewritten or removed."
-  [dir previous g]
-  (let [files (for [[id {:keys [path]}] (:files g)
-                    :let [f (io/file dir path)
-                          text (view/render g id)]
-                    :when (or (not (.isFile f)) (not= (syntax/parse (slurp f)) (syntax/parse text)))]
-                (do (io/make-parents f) (spit f text) path))
-        assets (for [{:keys [path content executable?]} (vals (:assets g))
-                     :let [f (io/file dir path)]
-                     :when (or (not (.isFile f))
-                               (not (java.util.Arrays/equals ^bytes content (Files/readAllBytes (.toPath f)))))]
-                 (do (io/make-parents f) (io/copy ^bytes content f)
-                     (when executable? (.setExecutable f true))
-                     path))
-        now (into (set (keys (:assets g))) (map :path (vals (:files g))))
-        gone (for [path (concat (keys (:assets previous)) (map :path (vals (:files previous))))
-                   :when (not (now path))
-                   :let [f (io/file dir path)]
-                   :when (.isFile f)]
-               (do (.delete f) path))]
-    (vec (sort (distinct (concat files assets gone))))))
+(defn paths-of
+  "The paths of the files and assets of graph `g`."
+  [g]
+  (into (set (keys (:assets g))) (map :path (vals (:files g)))))
+
+(defn rebuild
+  "`rebuild-from` the files in `dir` now."
+  [dir old opts]
+  (rebuild-from dir (read-view dir (paths-of old)) old opts))
 
 (defn- keep-layout
   "Text `theirs` with each top-level form that text `ours` holds too, the
@@ -282,40 +271,70 @@
            (apply str)))
     (catch Exception _ nil)))
 
-(defn refresh-linked-view!
-  "Rewrites in `dir`, a directory the project lives in (not one CloDolt
-  wrote), what does not say what graph `g` says, keeping the directory's own
-  layout: a file whose code says it already is left as written; one that
-  does not is written as `g` prints it, but for its top-level forms the
-  file held already, which keep their text (`previous`, the graph the
-  directory showed, says what was removed). Assets are written when their
-  bytes changed, and what `previous` had and `g` has not is removed.
+(defn view-writes
+  "What is to be written for a directory holding `disk`, {path {:text} or
+  {:content :executable?}}, to say what graph `g` says: {path file}, as
+  `disk` has them, nil for one to be removed (`previous`, the graph the
+  directory showed, had it and `g` has not). A file whose code says it
+  already is left as written; one that does not is written as `g` prints it
+  with zprint `options`. With `keep-layout?`, for a directory CloDolt did not
+  write, its top-level forms that the file held already keep their text."
+  [disk previous g {:keys [keep-layout? options] :or {options view/default-options}}]
+  (let [files (for [[id {:keys [path]}] (:files g)
+                    :let [here (:text (disk path))
+                          text (view/render g id options)
+                          says (when here (syntax/parse text))]
+                    :when (or (nil? here) (not= (syntax/parse here) says))]
+                (let [merged (when (and here keep-layout?) (keep-layout here text))]
+                  [path {:text (if (and merged (= says (syntax/parse merged))) merged text)}]))
+        assets (for [[path {:keys [content executable?]}] (:assets g)
+                     :let [here (disk path)]
+                     :when (not (and (:content here)
+                                     (java.util.Arrays/equals ^bytes (:content here) ^bytes content)
+                                     (= (boolean executable?) (boolean (:executable? here)))))]
+                 [path {:content content :executable? (boolean executable?)}])
+        now (paths-of g)]
+    (-> (into {} (for [path (paths-of previous) :when (and (not (now path)) (disk path))] [path nil]))
+        (into files)
+        (into assets))))
+
+(defn write-file!
+  "Writes `file` ({:text} or {:content :executable?}) at `path` under `dir`, or
+  with nil removes what is there."
+  [dir path {:keys [text content executable?] :as file}]
+  (let [f (io/file dir path)]
+    (cond
+      (nil? file) (.delete f)
+      text (do (io/make-parents f) (spit f text))
+      :else (do (io/make-parents f)
+                (io/copy ^bytes content f)
+                (when (not= (boolean executable?) (.canExecute f)) (.setExecutable f (boolean executable?)))))
+    path))
+
+(defn as-disk
+  "What was read of a directory (`read-project`), by path."
+  [{:keys [sources assets]}]
+  (into (update-vals assets #(select-keys % [:content :executable?]))
+        (map (fn [{:keys [path text]}] [path {:text text}])) sources))
+
+(defn- refresh! [dir previous g opts]
+  (let [paths (into (paths-of previous) (paths-of g))
+        disk (into {} (for [path paths :let [f (io/file dir path)] :when (.isFile f)]
+                        [path (if (graph-file? path)
+                                {:text (slurp f)}
+                                {:content (Files/readAllBytes (.toPath f)) :executable? (.canExecute f)})]))]
+    (vec (sort (for [[path file] (view-writes disk previous g opts)] (write-file! dir path file))))))
+
+(defn refresh-view!
+  "Rewrites what in `dir` no longer says what graph `g` says (`view-writes`).
   Answers the paths rewritten or removed."
   [dir previous g]
-  (let [text-at (fn [graph] (into {} (for [[id {:keys [path]}] (:files graph)] [path (delay (view/render graph id))])))
-        files (for [[path text] (text-at g)
-                    :let [f (io/file dir path)
-                          disk (when (.isFile f) (slurp f))
-                          says (syntax/parse @text)]
-                    :when (or (nil? disk) (not= (syntax/parse disk) says))]
-                (let [merged (when disk (keep-layout disk @text))]
-                  (io/make-parents f)
-                  (spit f (if (and merged (= says (syntax/parse merged))) merged @text))
-                  path))
-        assets (for [[path {:keys [content executable?]}] (:assets g)
-                     :let [f (io/file dir path)
-                           was (get-in previous [:assets path :content])]
-                     :when (or (nil? was) (not (.isFile f)) (not (java.util.Arrays/equals ^bytes was ^bytes content)))]
-                 (do (io/make-parents f) (io/copy ^bytes content f)
-                     (when executable? (.setExecutable f true))
-                     path))
-        now (into (set (keys (:assets g))) (map :path (vals (:files g))))
-        gone (for [path (concat (keys (:assets previous)) (map :path (vals (:files previous))))
-                   :when (not (now path))
-                   :let [f (io/file dir path)]
-                   :when (.isFile f)]
-               (do (.delete f) path))]
-    (vec (sort (distinct (concat files assets gone))))))
+  (refresh! dir previous g {}))
+
+(defn refresh-linked-view!
+  "As `refresh-view!`, keeping the layout of a directory the project lives in."
+  [dir previous g]
+  (refresh! dir previous g {:keep-layout? true}))
 
 (defn re-resolve
   "Graph `g` with units `ids` resolved again from its own view."

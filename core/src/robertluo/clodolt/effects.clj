@@ -5,6 +5,7 @@
   `robertluo.clodolt/transact`."
   (:require [clojure.string :as str]
             [clojure.walk :as walk]
+            [malli.core :as m]
             [robertluo.clodolt.api :as api]
             [robertluo.clodolt.api.schema :as schema]
             [robertluo.clodolt.api.views :as views]
@@ -67,6 +68,20 @@
                  (or (second effect) (peek effect)))
     (refuse :invalid-mutation "An effect is [collection query value], one of the last two nil at most")))
 
+(defn- set-project!
+  "Sets how the project is kept, outside its history: where it lives and how
+  its tests run, which is a server admin's to say."
+  [{:keys [conn name server-admin?]} q v]
+  (when-not (and server-admin? (server-admin?))
+    (refuse :forbidden "A project's directory and test command are a server admin's to set"))
+  (let [{:keys [query update]} (schema/writes (schema/trees :admin) :project)]
+    (when-not (and q v (m/validate query q) (m/validate update v))
+      (refuse :invalid-mutation "The project is only updated: [:project {:project/name n} {attribute value}]")))
+  (when (not= name (:project/name q)) (refuse :not-found (str "No project " (:project/name q) " here")))
+  (doseq [[k x] v]
+    (ops/set-setting! conn (or (api/settings k) (refuse :forbidden (str "No effects on " k " here"))) x))
+  true)
+
 (defn- done
   "Does `effect` to `draft`, a repo on a draft made from `before`. Answers the
   temporary ids known after it."
@@ -78,11 +93,12 @@
         _ (when (contains? ids temp) (refuse :invalid-mutation (str "Two effects create " temp)))
         q (some->> (resolved q ids) (unmoved before))
         v (resolved (cond-> v temp (dissoc id-key)) ids)
+        project? (= :project k)
         _ (when-not (and (not= :commits k) (schema/writes (schema/trees role) k))
             (refuse :forbidden (str "No effects on " k " here")))
-        c (get (api/project-tree-of draft role false) k)
-        _ (when-not (satisfies? coll/Mutable c) (refuse :forbidden (str "No effects on " k " here")))
-        r (coll/mutate! c q v)]
+        c (when-not project? (get (api/project-tree-of draft role false) k))
+        _ (when-not (or project? (satisfies? coll/Mutable c)) (refuse :forbidden (str "No effects on " k " here")))
+        r (if project? (set-project! draft q v) (coll/mutate! c q v))]
     (when-let [{:keys [type message]} (when (map? r) (:error r))] (refuse type message))
     (cond-> ids temp (assoc temp (or (get r id-key) (refuse :invalid-mutation (str temp " names nothing")))))))
 
@@ -126,7 +142,8 @@
   (db/with-lock (db/name-of conn)
     (fn []
       (when ops/*op* (throw (ex-info "Effects are transacted outside of any operation" {})))
-      (let [{:keys [db-before db-after] ::keys [op] :as r} (applied repo role effects)]
-        (when op (ops/record! conn (:conn db-before) (:conn db-after) op))
+      (let [{:keys [db-before db-after] ::keys [op] :as r} (applied repo role effects)
+            changed? (not (identical? (:conn db-before) (:conn db-after)))]
+        (when changed? (ops/record! conn (:conn db-before) (:conn db-after) op))
         (cond-> (dissoc r ::op)
-          op (assoc :db-after (assoc repo :conn (ops/value conn))))))))
+          changed? (assoc :db-after (assoc repo :conn (ops/value conn))))))))

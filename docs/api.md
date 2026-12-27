@@ -1,6 +1,6 @@
 # CloDolt API: the schema
 
-**Status:** schema version 8, built: projects and grants (`registry`),
+**Status:** schema version 9, built: projects and grants (`registry`),
 reads, writes on history and on code, diffs, serving over HTTP, and change
 paths for sync (`robertluo.clodolt.api`; shapes in `api.shape`, writes on
 code in `api.edit`, code as text in `api.code`, the Malli schemas, read and write, in `api.schema`,
@@ -244,8 +244,8 @@ runs: a member's `:operations` takes squash, push and sync only.
 
 **A view written back.** A directory view of a change is files, but what it
 sends is entities: `:op/entities` holds, by collection, the entities it
-holds that commit `:op/base` of change `c` (the one it was taken from) did
-not, `:op/removed` the ids of those it no longer holds (`:conflicts` among
+holds that commit `:op/base` of change `c` (the one it was taken from; when
+left out, what `c` is now) did not, `:op/removed` the ids of those it no longer holds (`:conflicts` among
 them: conflicts resolved). The change gets the view as one operation:
 amended with it; merged with it when the change moved since `:op/base`,
 conflicts recorded in the change (labelled `change …` and `view`); or, when
@@ -532,8 +532,39 @@ details. A project is a value, and what is to be done to it is data:
   refused as `:conflict`.
 - **`with` and `transact` agree but for what is made anew each time**: change
   ids, new entities' ids and dates, so commit ids too.
-- Undo and restore are transactions of their own. `:project`, `:grants`,
-  `:registry` and `:commits` take no effects yet.
+- Undo and restore are transactions of their own. `:project` takes its
+  directory and test command, from a server admin; they are outside the
+  history, so undo leaves them. `:grants`, `:registry` and `:commits` take no
+  effects yet.
+
+**Directories** are connected to like projects. What goes between the two is
+effects, worked out from the values of both and data like any other:
+
+```clojure
+(def dir (clodolt/connect {:directory "/work/alpha"}))
+
+;; a project read in: a directory that is no view yet, onto a branch without code
+(clodolt/transact conn (clodolt/edits (clodolt/db dir) (clodolt/db conn)))
+;; a directory made a view of a change
+(clodolt/transact dir (clodolt/view (clodolt/db dir) (clodolt/db conn) "main"))
+;; its edits brought back, and what they changed elsewhere shown in it
+(let [d (clodolt/db dir)
+      r (clodolt/transact conn (clodolt/edits d (clodolt/db conn)))]
+  (when-let [{:op/keys [change]} (:operation r)]
+    (clodolt/transact dir (clodolt/view d (:db-after r) change {:edits-taken? true}))))
+```
+
+- `edits` also answers a `:report`: renames inferred, what was ambiguous,
+  macros not expanded.
+- **Effects on a directory** are on `:files` (`:file/text`), `:assets` and
+  `:view`, what it is a view of. One on a file holds a hash of what the file
+  held when it was read, so an edit made since is never written over: the
+  transaction is refused as `:conflict`, and nothing is written.
+- A directory is files: unlike a project's, its transaction can be cut short
+  by a crash. What it shows is written last, so files written by then are
+  edits of the view, and nothing is lost.
+- What is read of a directory is its files. The project's classpath, asked
+  for by `edits`, is that of the directory when it is called.
 
 ## 9. Not in the schema
 

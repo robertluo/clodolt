@@ -641,7 +641,7 @@
   (let [one #(project-entity reg name)]
     (listed #(vector (one)) (fn [q] (when (= name (:project/name q)) (one))))))
 
-(def ^:private settings
+(def settings
   "Project attributes kept as settings, outside its history, by setting."
   {:project/directory :directory :project/test-command :test-command})
 

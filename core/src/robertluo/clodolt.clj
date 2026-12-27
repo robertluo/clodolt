@@ -4,13 +4,16 @@
 
   `connect` to a project; `db` answers it as a value, which `pull` and `code`
   read. What is to be done to it is data, effects: `with` answers the value
-  they would make of one, `transact` does them. See docs/api.md, In process.
+  they would make of one, `transact` does them. A directory is connected to
+  in the same way: `edits` works out the effects that bring a project what it
+  says, `view` those that make it show a change. See docs/api.md, In process.
 
   The functions ending in `!` are on their way out: they take a connection
   (`repo`) and do one thing each. A revision (`rev`) is a branch, a change id
   or a commit hash, or a prefix of one. See docs/data-model.md."
   (:require [clojure.java.io :as io]
             [robertluo.clodolt.db :as db]
+            [robertluo.clodolt.directory :as directory]
             [robertluo.clodolt.effects :as effects]
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.history :as history]
@@ -38,7 +41,8 @@
 ;; Values and effects
 
 (defn connect
-  "A connection to a project, for `:user`, an identity ({:user/name
+  "A connection to a directory, `{:directory path}`, which need not exist
+  yet; or to a project, for `:user`, an identity ({:user/name
   :user/email}; the process's user by default), who what is done through it
   is on behalf of:
 
@@ -47,14 +51,23 @@
   - `{:database name}`: the project in that database, made when missing, as
     an admin, no registry asked. `{}` is the configured database."
   ([] (connect {}))
-  ([{:keys [project database user] reg :registry}]
-   (if project
+  ([{:keys [project database user] dir :directory reg :registry}]
+   (cond
+     dir {:directory (.getCanonicalPath (io/file dir))}
+
+     project
      (let [reg (registry/open (if reg {:db reg} {}))
            known (registry/repo reg project)
-           conn (assoc known :author user :role-of #(registry/role-of reg (:user/name user) project))]
+           conn (assoc known :name project :author user :server-admin? #(registry/server-admin? reg (:user/name user))
+                       :role-of #(registry/role-of reg (:user/name user) project))]
        (when-not (and known ((:role-of conn))) (throw (ex-info (str "No project " project) {:type :not-found :project project})))
        conn)
-     (assoc (repo (if database {:db database} {})) :author user))))
+
+     :else
+     (let [r (repo (if database {:db database} {}))]
+       (assoc r :name (:db r) :author user :server-admin? (constantly true))))))
+
+(defn- directory? [x] (contains? x :directory))
 
 (defn- role
   "The role `conn` is held in, now."
@@ -63,10 +76,12 @@
       (throw (ex-info (str "No role in project " (:db conn)) {:type :forbidden}))))
 
 (defn db
-  "The project at `conn` as it is now: a value, which never changes. What
-  reads a project takes it."
+  "The project, or the directory, at `conn` as it is now: a value, which never
+  changes. What reads a project takes it; `edits` and `view` take both."
   [conn]
-  (assoc conn :conn (ops/value (:conn conn)) :role-of (constantly (role conn))))
+  (if (directory? conn)
+    (directory/value (:directory conn))
+    (assoc conn :conn (ops/value (:conn conn)) :role-of (constantly (role conn)))))
 
 (defn pull
   "What `pattern` (lasagna-pattern) finds in `db`, whose collections are those
@@ -88,7 +103,9 @@
   anywhere. `:db-after` is a value like any other: to be read, or to have
   more effects tried on it."
   [db effects]
-  (effects/with db (role db) effects))
+  (if (directory? db)
+    (directory/with db effects)
+    (effects/with db (role db) effects)))
 
 (defn transact
   "Does `effects` to the project at `conn`, in order, as one operation: all of
@@ -111,9 +128,48 @@
   Answers {:db-before :db-after :tempids :operation}: the values before and
   after, the ids that temporary ones became, and the log's entry, nil when
   nothing changed. A refusal is thrown: its ex-data holds `:type`, and the
-  `:effect` refused with its `:index`."
+  `:effect` refused with its `:index`.
+
+  On a directory, effects are on `:files`, `:assets` and `:view`, most often
+  those `view` answers; all are checked before any is done. Answers {:db-before
+  :db-after :written}, the paths written or removed."
   [conn effects]
-  (effects/transact conn (role conn) effects))
+  (if (directory? conn)
+    (if (:files conn)
+      (throw (ex-info "A directory's value does not change: transact effects to its connection" {:type :forbidden}))
+      (directory/transact (:directory conn) effects))
+    (effects/transact conn (role conn) effects)))
+
+(defn edits
+  "The effects on a project that bring it what a directory says, worked out from
+  the values of both, for `transact`:
+
+  - of a view of a change (`view`), what was edited in it: written into the
+    change, or a new one on top when it is immutable; merged when the change
+    went on since;
+  - of any other directory, all of the project in it, as one change that
+    `:branch` (\"main\"), which must hold no code yet, moves to.
+
+  Text is read here: renames are inferred, and `:expand? true` expands unknown
+  macros, which runs the directory's code. Answers {:tx-data :tx-meta
+  :report}: `:tx-data` is empty when there is nothing to bring; `:report` says
+  what was found. The change written is the operation's `:op/change`."
+  ([directory db] (edits directory db {}))
+  ([directory db opts] (directory/edits directory db opts)))
+
+(defn view
+  "The effects on a directory that make it show the change at `rev` of project
+  `db`, worked out from the values of both, for `transact`. An empty directory,
+  or one not there yet, gets all of its files (laid out by zprint `:options`);
+  one the project lives in already, a Git clone say, is left as it is, and
+  must say what the change says; a view of another change gets what differs.
+
+  Refused when a view holds edits: bring them to the project first (`edits`).
+  With `:edits-taken? true` they are known to be in the change, being those
+  just brought there. A file edited after `directory` was read is not written
+  over: transacting refuses it (`:conflict`)."
+  ([directory db rev] (view directory db rev {}))
+  ([directory db rev opts] (directory/view directory db rev opts)))
 
 ;; ---------------------------------------------------------------------------
 ;; Reading

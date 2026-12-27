@@ -30,10 +30,10 @@
             [robertluo.clodolt.view :as view]
             [sg.flybot.pullable.remote.format :as format]))
 
-(def ^:private state-path ".clodolt/working-copy.edn")
+(def state-path ".clodolt/working-copy.edn")
 (def ^:private base-path ".clodolt/base.transit")
 
-(def ^:private colls [:namespaces :vars :definitions :methods :extensions :files :assets :conflicts])
+(def colls [:namespaces :vars :definitions :methods :extensions :files :assets :conflicts])
 
 (def ^:private transit (format/transit-json {:strict? false}))
 
@@ -97,7 +97,7 @@
 ;; ---------------------------------------------------------------------------
 ;; The view's own files
 
-(defn- write-state! [dir st]
+(defn write-state! [dir st]
   (let [f (io/file dir state-path)]
     (io/make-parents f)
     (spit f (pr-str st))))
@@ -111,12 +111,12 @@
       (throw (ex-info (str "Not a view: no " state-path " (export it again)") {:dir (str dir)})))
     (edn/read-string (slurp f))))
 
-(defn- write-base! [dir es]
+(defn write-base! [dir es]
   (let [f (io/file dir base-path)]
     (io/make-parents f)
     (spit f (format/encode transit (update-vals es (fn [xs] (mapv #(dissoc % :change/id) xs)))))))
 
-(defn- read-base [dir] (format/decode transit (slurp (io/file dir base-path))))
+(defn read-base [dir] (format/decode transit (slurp (io/file dir base-path))))
 
 (defn- edits
   "What the files of view `dir` say that the entities `base` (its change's,
@@ -126,10 +126,10 @@
   (let [{:keys [graph]} (project/rebuild dir (unshape/graph base) {})]
     (views/delta base (shape/entities change graph))))
 
-(defn- edited? [{:keys [entities removed]}]
+(defn edited? [{:keys [entities removed]}]
   (boolean (or (some seq (vals entities)) (some seq (vals removed)))))
 
-(defn- edit-summary [{:keys [entities removed]}]
+(defn edit-summary [{:keys [entities removed]}]
   (str/join ", " (concat (for [[k es] entities :when (seq es)] (str (count es) " " (name k) " written"))
                          (for [[k ids] removed :when (seq ids)] (str (count ids) " " (name k) " removed")))))
 

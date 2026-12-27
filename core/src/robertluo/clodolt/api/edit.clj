@@ -11,6 +11,7 @@
   (:require [clojure.string :as str]
             [robertluo.clodolt.api.code :as code]
             [robertluo.clodolt.api.shape :as shape]
+            [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.graph :as graph]))
 
 (defn- refuse
@@ -272,7 +273,7 @@
    (let [derived (set (for [[ns items] (:requires before), {:keys [edge]} items
                             :when (= :derived (:origin edge))]
                         [ns (:target edge)]))
-         g (update (graph/with-origins after) :requires
+         g (update (graph/with-origins (decisions/pruned after)) :requires
                    (fn [requires]
                      (into {} (for [[ns items] requires
                                     :let [items (filterv (fn [{:keys [edge]}]
@@ -515,6 +516,9 @@
 ;; ---------------------------------------------------------------------------
 ;; Files
 
+(defn- not-decisions! [path]
+  (when (= decisions/path path) (refuse (str path " is where a directory has the decisions: write :decisions"))))
+
 (defn put-file
   "Creates (path nil) a file without a namespace, or updates file `path`:
   its path, its order, its head."
@@ -524,12 +528,14 @@
             (the-file g path)
             (let [p (:file/path v)]
               (when (file-at g p) (refuse (str "File " p " exists")))
+              (not-decisions! p)
               {:id (random-uuid) :path p :dialect (or (:file/dialect v) (dialect-of p)) :units []}))
         head (some #(when (= :head (get-in g [:units % :kind])) %) (:units f))
         hid (or head (random-uuid))
         head-items (when (or (nil? path) (contains? v :file/head))
                      (internal-items {:g g* :ns (:ns f) :defined (volatile! {})} (:file/head v [])))
         moved (when (and path (:file/path v) (not= path (:file/path v)))
+                (not-decisions! (:file/path v))
                 (when (file-at g (:file/path v)) (refuse (str "File " (:file/path v) " exists")))
                 (:file/path v))
         order (when-let [ids (:file/order v)]
@@ -563,6 +569,7 @@
 (defn create-asset [g path v]
   (when (get-in g [:assets path]) (refuse (str "Asset " path " exists")))
   (when (file-at g path) (refuse (str path " is a Clojure file")))
+  (not-decisions! path)
   (put-asset g path v))
 
 (defn put-asset [g path v]
@@ -604,6 +611,7 @@
                 (-> g
                     (drop-conflict c)
                     (as-> g2 (delete-unit g2 (kind-prefix (:kind main)) unit)))))
+      :decision (-> g (decisions/take-side c side) (drop-conflict c))
       :rename (-> g (assoc-in [:vars var :name] (or (get detail side) (refuse (str "No " (name side) " side"))))
                   (drop-conflict c))
       (refuse (str "A " (name kind) " conflict is resolved by deleting it, once its subject is as wanted")))))

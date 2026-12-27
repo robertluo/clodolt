@@ -22,6 +22,7 @@
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.api.unshape :as unshape]
             [robertluo.clodolt.api.views :as views]
+            [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.folder :as folder]
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.history :as history]
@@ -108,10 +109,12 @@
         _ (when (seq (:files (history/graph-at db tip)))
             (refuse :invalid-mutation "The branch already holds a graph; import needs an empty one"))
         {:keys [sources assets]} (sources-and-assets files)
+        [sources decided] (decisions/taken sources)
         title (str "Import " (.getName (io/file directory)))
         cp (project/classpath directory)
         ex (when expand? (project/expansion directory cp sources))
         g (assoc (graph/build sources {:externals (project/externals directory cp) :expansion ex}) :assets assets)
+        g (decisions/with-decisions g (decisions/read-back decided {} g))
         entities (into {} (for [[k es] (shape/entities :import g) :when (seq es)] [k (vec es)]))]
     {:tx-data (cond-> [[:changes nil {:change/id :import :change/parents [branch] :change/description title}]
                        [:operations nil {:op/kind :sync :op/change :import :op/entities entities}]

@@ -12,7 +12,7 @@
 (def id-keys
   "The collections a view is made of, and the id key of each."
   {:namespaces :ns/id :vars :var/id :definitions :definition/id :methods :method/id
-   :extensions :extension/id :files :file/path :assets :asset/path :conflicts :conflict/id})
+   :extensions :extension/id :files :file/path :assets :asset/path :decisions :decision/id :conflicts :conflict/id})
 
 (defn keyed
   "Entities by collection, as {collection {id entity}}."
@@ -65,6 +65,7 @@
                                       (assoc f :id fid :units (mapv unit-id (:units f)))
                                       (get-in old [:files fid]))]))
              :assets (:assets g)}
+      (seq (:decisions g)) (assoc :decisions (:decisions g))
       (seq (:conflicts g)) (assoc :conflicts (into {} (for [[id c] (:conflicts g)]
                                                         [id (if (touched? [:conflicts id])
                                                               (update c :sides #(some-> % (update-vals unit-id)))

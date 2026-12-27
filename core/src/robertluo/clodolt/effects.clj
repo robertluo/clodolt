@@ -20,7 +20,7 @@
 (def ^:private id-keys
   "What a created entity is known by, where its id is made for it."
   (merge {:changes :change/id}
-         (select-keys views/id-keys [:namespaces :definitions :methods :extensions])))
+         (select-keys views/id-keys [:namespaces :definitions :methods :extensions :decisions])))
 
 (def ^:private naming
   "The attributes whose value is an id, or a vector of them: there, a keyword
@@ -28,7 +28,7 @@
   #{:change/id :change/parents :branch/change :op/change
     :ns/id :require/ns :ref/ns :keyword/ns-ref :map/ns-ref
     :definition/id :definition/follows :method/id :method/follows :extension/id :extension/follows
-    :file/order})
+    :file/order :decision/id})
 
 (defn- refuse [type message] (throw (ex-info message {:type type})))
 

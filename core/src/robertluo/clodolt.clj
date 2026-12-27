@@ -267,13 +267,15 @@
   change at `base`, and what in it depends on that:
 
     {:changed [{:in :name :file :how}] :direct [{:in :name :file :uses}]
-     :reached [{:in :name :file}] :tests [namespace-name]}
+     :reached [{:in :name :file}] :tests [namespace-name]
+     :decisions [{:in :name :why :about}]}
 
   `:changed` is what differs, `:how` a set of :added :removed :renamed
   :arguments (what callers must pass) :body :requires :text (docs, comments,
   spelling); `:direct` what uses one of those whose doing changed, `:uses`
   naming them; `:reached` what uses those, and so on; `:tests` the test
-  namespaces among them. `:in` is the id `pull` takes, {:definition/id id} say.
+  namespaces among them; `:decisions` those about something whose doing
+  changed, to be read again. `:in` is the id `pull` takes, {:definition/id id} say.
 
   It goes by the references in the graph, so it is at least these: what is
   called through data, a var looked up by name or a macro not expanded is
@@ -313,6 +315,24 @@
    (let [d (dag db)]
      (history/stale-uses db d (history/resolve-rev db d a) (history/resolve-rev db d b) nil))))
 
+(defn violations
+  "What the change at `rev` adds that its decisions (`:decisions`) are against:
+  what their rules find in it and not in what it sits on. Answers
+
+    [{:decision id :name :why :enforced? :found [{:in :name :file :with}]}]
+
+  `:in` is what a rule's ?unit is, or else its ?var or ?ns, `:with` the names of
+  the others it has. Of a rule that does not run, `:error` says why. With
+  `base`, a revision, what was not in that; with nil, all there is.
+
+  Nothing is refused for them when a change is written; a protected branch
+  does not move to what adds one to it that is `:enforced?`."
+  ([db rev]
+   (let [d (dag db)] (history/violations-in db d (history/resolve-rev db d rev))))
+  ([db base rev]
+   (let [d (dag db)]
+     (history/violations db (when base [(history/resolve-rev db d base)]) (history/resolve-rev db d rev)))))
+
 (defn conflicts
   "The conflicts open in the change at `rev`: [{:id :kind :subject :tag}], `:tag`
   being how the markers of one name it in a file."
@@ -325,6 +345,7 @@
                                (str (get-in g [:files (:file u) :path]) " "
                                     (or (get-in g [:vars (:var u) :name]) (name (:kind u)))))
                        (:rename :name-clash) (get-in g [:vars (:var c) :name])
+                       :decision (get-in g [:decisions (:decision c) :name])
                        :asset (:path c))}))))
 
 (defn change

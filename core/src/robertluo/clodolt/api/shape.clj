@@ -1,6 +1,7 @@
 (ns robertluo.clodolt.api.shape
   "The graph of a change in the shapes of the API's schema (docs/api.md):
-  pure functions from the internal graph to entities and nodes.")
+  pure functions from the internal graph to entities and nodes."
+  (:require [robertluo.clodolt.decisions :as decisions]))
 
 ;; ---------------------------------------------------------------------------
 ;; Nodes
@@ -219,24 +220,35 @@
 (defn asset-entity [change {:keys [path content executable?]}]
   {:change/id change :asset/path path :asset/content content :asset/executable? (boolean executable?)})
 
+(defn decision-entity [change {:keys [id name why about where enforced?]}]
+  (cond-> {:change/id change
+           :decision/id id
+           :decision/name name
+           :decision/why why
+           :decision/about (vec (for [[kind id] (sort-by str about)] {(case kind :var :var/id :ns :ns/id) id}))}
+    where (assoc :decision/where (decisions/rule-text where))
+    enforced? (assoc :decision/enforced? true)))
+
 (defn- unit-entity [change g u]
   (case (:kind u)
     :method (method change g u)
     :extend (extension change g u)
     (definition change g u)))
 
-(defn conflict-entity [change g {:keys [id kind unit var path labels detail sides]}]
+(defn conflict-entity [change g {:keys [id kind unit var path decision labels detail sides]}]
   (cond-> {:change/id change
            :conflict/id id
            :conflict/kind kind
            :conflict/subject (case kind
                                :unit {:definition/id unit}
                                (:rename :name-clash) {:var/id var}
+                               :decision {:decision/id decision}
                                :asset {:asset/path path})
            :conflict/labels labels}
     (= :unit kind) (assoc :conflict/sides (into {} (for [[side uid] sides
                                                          :let [u (get-in g [:units uid])]]
                                                      [side (when u (unit-entity change g u))])))
+    (= :decision kind) (assoc :conflict/sides (update-vals detail #(some->> % (decision-entity change))))
     (= :rename kind) (assoc :conflict/sides (select-keys detail [:base :ours :theirs]))
     (= :name-clash kind) (assoc :conflict/sides {:name (:name detail)})))
 
@@ -256,4 +268,5 @@
      :extensions (mapv #(extension change g %) (of :extend))
      :files (mapv #(file-entity change g %) (vals (:files g)))
      :assets (mapv #(asset-entity change %) (vals (:assets g)))
+     :decisions (mapv #(decision-entity change %) (vals (:decisions g)))
      :conflicts (mapv #(conflict-entity change g %) (vals (:conflicts g)))}))

@@ -68,6 +68,8 @@ export type PaneChange = {
   conflicts: PaneConflict[]
   /** Uses written for what the used was before it changed elsewhere, in words. */
   stale: string[]
+  /** What it adds that a decision of the project is against, in words. */
+  against: string[]
   tests?: PaneTests
   /** It is no longer there (abandoned elsewhere). */
   isGone?: boolean

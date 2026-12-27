@@ -113,6 +113,24 @@
     (is (str/includes? (run "rebase" b "main") "Rebased"))
     (is (= "No conflicts" (run "status" b)) "back on what it was written for")))
 
+(deftest what-is-decided
+  (db/drop! dbname)
+  (run "import" (project-dir))
+  (let [conn (clodolt/connect {:database dbname})
+        c (get-in (clodolt/transact conn [[:changes nil {:change/id :c :change/parents ["main"]}]
+                                          [:decisions nil {:change/id :c :decision/name "no more" :decision/why "Enough.\nReally." :decision/enforced? true
+                                                           :decision/where '[(named ?var "more")]}]
+                                          [:branches {:branch/name "main"} {:branch/change :c}]])
+                  [:tempids :c])
+        b (id-in (run "new" c "-m" "B"))
+        view (str (io/file (temp-dir) "view"))]
+    (run "export" b view)
+    (is (.isFile (io/file view "clodolt/decisions.edn")))
+    (edit! view "core.clj" #(str % "\n(defn more [] 1)\n"))
+    (run "sync" view)
+    (is (= "No conflicts\nDecided: core/more (core.clj) is against \"no more\": Enough." (run "status" b)))
+    (is (thrown-with-msg? Exception #"\"no more\" is against core/more" (run "branch" "main" b)))))
+
 (deftest elsewhere
   (run! db/drop! [dbname (str dbname "_served") (str dbname "_registry")])
   (let [served (clodolt/connect {:database (str dbname "_served")})

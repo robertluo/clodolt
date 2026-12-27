@@ -54,6 +54,11 @@
          [:conflict/item :string]        ; the conflict, as EDN
          [:conflict/units :ref :many]    ; its sides
 
+         [:decision/id :uuid :id] [:decision/name :string :index] [:decision/why :string]
+         [:decision/about :ref :many]    ; vars and namespaces
+         [:decision/where :string]       ; its rule, as EDN
+         [:decision/enforced? :boolean]
+
          ;; one entity: what all of it adds up to (see `code-id`)
          [:code/key :keyword :id] [:code/sum :string]]
         :let [flags (set flags)]]
@@ -95,6 +100,8 @@
   [x]
   (cond (map? x) (into (sorted-map) (map (fn [[k v]] [k (sorted v)])) x)
         (set? x) (into (sorted-set-by #(compare (pr-str %1) (pr-str %2))) (map sorted) x)
+        ;; a clause of a rule; no other list is told from a vector
+        (and (seq? x) (symbol? (first x))) (apply list (map sorted x))
         (sequential? x) (mapv sorted x)
         :else x))
 
@@ -131,7 +138,7 @@
   name is one thing's. Datahike checks neither. `base` is a graph known to
   be consistent: units it has too are read only when something is gone."
   [g base]
-  (let [{:keys [namespaces vars files units requires conflicts]} g
+  (let [{:keys [namespaces vars files units requires conflicts decisions]} g
         fail (fn [msg data] (throw (ex-info msg (assoc data :type :invalid-mutation))))
         need (fn [m id what from]
                (when (and id (not (contains? m id)))
@@ -169,6 +176,11 @@
       (doseq [{:keys [target refers]} (keep :edge items)]
         (need namespaces target "namespace" from)
         (doseq [r refers :when (uuid? r)] (need vars r "var" from))))
+    (distinct! "decisions" (map :name (vals decisions)))
+    (doseq [d (vals decisions), [kind id] (:about d)]
+      (case kind
+        :var (need vars id "var" (str "decision " (:name d)))
+        :ns (need namespaces id "namespace" (str "decision " (:name d)))))
     (doseq [c (vals conflicts), :let [from (str "conflict " (:id c))]]
       (need units (:unit c) "unit" from)
       (need vars (:var c) "var" from)
@@ -196,7 +208,7 @@
   {[attr id] thing}, enough to tell what differs between two graphs.
   `existing` holds the order keys stored, {:units {id pos} :requires {id
   pos}}: they are kept where the order allows."
-  [{:keys [namespaces vars files units requires assets conflicts]} existing]
+  [{:keys [namespaces vars files units requires assets conflicts decisions]} existing]
   (let [pos (into {} (mapcat (fn [f] (map vector (:units f) (order/keep-or-fill (map (:units existing) (:units f))))))
                   (vals files))]
     (-> {}
@@ -211,6 +223,7 @@
                                items (order/keep-or-fill (map (comp (:requires existing) first) items))))))
               requires)
         (into (map (fn [[path x]] [[:asset/path path] x])) assets)
+        (into (map (fn [[id x]] [[:decision/id id] x])) decisions)
         (into (map (fn [[id x]] [[:conflict/id id] x])) conflicts))))
 
 (defn- same? [a b]
@@ -246,6 +259,9 @@
                      :require/target (ref-to :ns/id (:target (:edge item)))
                      :require/item (write-edn item)})
       :asset/path {:asset/content (blob/blob-id (:content thing)) :asset/executable? (boolean (:executable? thing))}
+      :decision/id {:decision/name (:name thing) :decision/why (:why thing)
+                    :decision/about (into #{} (map (fn [[kind id]] (->Ref (case kind :var :var/id :ns :ns/id) id))) (:about thing))
+                    :decision/where (some-> (:where thing) write-edn) :decision/enforced? (when (:enforced? thing) true)}
       :conflict/id {:conflict/kind (:kind thing) :conflict/unit (ref-to :unit/id (:unit thing))
                     :conflict/var (ref-to :var/id (:var thing)) :conflict/item (write-edn thing)})
     attr id)))
@@ -353,7 +369,12 @@
         id-of (fn [attr] (into {} (keep (fn [[e m]] (when-let [id (attr m)] [e id]))) entities))
         [ns-id var-id file-id unit-id] (map id-of [:ns/id :var/id :file/id :unit/id])
         units-in (group-by :unit/file (sort-by :unit/pos (filter :unit/pos (having :unit/id))))
-        conflicts (into {} (map (fn [c] [(:conflict/id c) (edn/read-string (:conflict/item c))])) (having :conflict/id))]
+        conflicts (into {} (map (fn [c] [(:conflict/id c) (edn/read-string (:conflict/item c))])) (having :conflict/id))
+        decisions (into {} (for [{:decision/keys [id name why about where enforced?]} (having :decision/id)]
+                             [id (cond-> {:id id :name name :why why
+                                          :about (into #{} (map #(if-let [v (var-id %)] [:var v] [:ns (ns-id %)])) about)}
+                                   where (assoc :where (edn/read-string where))
+                                   enforced? (assoc :enforced? true))]))]
     {:sum (BigInteger. ^String (or (:code/sum (first (having :code/key))) "0") 16)
      :units (into {} (map (juxt :unit/id :unit/pos)) (filter :unit/pos (having :unit/id)))
      :requires (into {} (map (juxt :require/id :require/pos)) (having :require/id))
@@ -376,6 +397,7 @@
                                var (assoc :var (var-id var))
                                ns (assoc :ns (ns-id ns))
                                macros (assoc :macros (into #{} (map var-id) macros)))]))}
+       (seq decisions) (assoc :decisions decisions)
        (seq conflicts) (assoc :conflicts conflicts))}))
 
 ;; ---------------------------------------------------------------------------
@@ -482,6 +504,7 @@
              :units (into {} (for [[id [u]] units] [id u]))
              :requires (update-vals requires #(mapv second %))
              :assets (into {} (of :asset/path))}
+      (seq (of :decision/id)) (assoc :decisions (into {} (of :decision/id)))
       (seq conflicts) (assoc :conflicts conflicts))))
 
 (defn- new-blobs
@@ -604,13 +627,15 @@
   (doseq [[[attr id :as k] x] put]
     (when-not (and (vector? k) (= 2 (count k))
                    (case attr
-                     (:ns/id :var/id :file/id :conflict/id) (and (uuid? id) (map? x) (= id (:id x)))
+                     (:ns/id :var/id :file/id :conflict/id :decision/id) (and (uuid? id) (map? x) (= id (:id x)))
                      :unit/id (and (uuid? id) (vector? x) (= id (:id (first x))) (or (nil? (second x)) (string? (second x))))
                      :require/id (and (string? id) (vector? x) (= 3 (count x)) (uuid? (first x)) (string? (peek x)))
                      :asset/path (and (string? id) (map? x) (= id (:path x)) (bytes? (:content x)))
                      false)
                    (case attr
                      (:ns/id :var/id) (string? (:name x))
+                     :decision/id (and (string? (:name x)) (string? (:why x)) (set? (:about x))
+                                       (every? #(and (vector? %) (#{:var :ns} (first %))) (:about x)))
                      :file/id (string? (:path x))
                      true))
       (throw (ex-info "Not a pack CloDolt reads" {:type :invalid-mutation :thing k})))))

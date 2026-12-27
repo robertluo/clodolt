@@ -15,6 +15,7 @@
   sees the second. The rest reach what uses the unit's vars, and what uses
   that, and so on."
   (:require [clojure.set :as set]
+            [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.syntax :as syntax]))
 
 ;; ---------------------------------------------------------------------------
@@ -147,7 +148,7 @@
                                  (into #{} (mapcat protocols) (uses u))
                                  :else #{})}]))))
 
-(defn- entry
+(defn entry
   "What names unit `u` of `g`: `:in`, the API's id of it, its `:name` and
   `:file`."
   [g u]
@@ -174,6 +175,33 @@
     {:in {:asset/path path} :name path :file path
      :how (cond (nil? a) #{:added} (nil? b) #{:removed} :else #{:body})}))
 
+(defn- decisions-changed [before after]
+  (for [id (sort (set (mapcat (comp keys :decisions) [before after])))
+        :let [[a b] (map #(get-in % [:decisions id]) [before after])]
+        :when (not= a b)]
+    {:in {:decision/id id} :name (:name (or b a)) :file decisions/path
+     :how (cond (nil? a) #{:added} (nil? b) #{:removed}
+                (= (dissoc a :name) (dissoc b :name)) #{:renamed}
+                :else #{:body})}))
+
+(defn- to-reread
+  "The decisions of `after` that are about something whose doing changed, by
+  `does`, [[unit how]], or that is gone."
+  [before after does]
+  (let [vars-of (fn [g] (reduce (fn [m [id v]] (cond-> m (:unit v) (update (:unit v) (fnil conj #{}) [:var id]))) {} (:vars g)))
+        by-unit (map vars-of [before after])
+        touched (into #{} (for [[u _] does, link (concat (mapcat #(% (:id u)) by-unit)
+                                                          (keep (fn [g] (when-let [n (get-in g [:files (:file u) :ns])] [:ns n])) [before after]))]
+                            link))]
+    (for [{:keys [id name why about]} (sort-by :name (vals (:decisions after)))
+          :let [was (get-in before [:decisions id :about])
+                gone (when was (remove (partial decisions/there? after) was))
+                hit (concat (map (partial decisions/name-of after) (filter touched about))
+                            (map (partial decisions/name-of before) gone))]
+          ;; one written here was written knowing
+          :when (and was (seq hit))]
+      {:in {:decision/id id} :name name :why why :about (vec (sort (distinct (map str hit))))})))
+
 (defn affected
   "What graph `after` has different from graph `before`, and what in `after`
   depends on it, as far as references tell:
@@ -182,7 +210,10 @@
     :direct   [{:in :name :file :uses}], what uses one of those itself, `:uses`
               being their names; it may have changed too
     :reached  [{:in :name :file}], what uses those, and so on
-    :tests    the names of the namespaces of tests among all of these"
+    :tests    the names of the namespaces of tests among all of these
+    :decisions [{:in :name :why :about}], those about something whose doing
+              changed, `:about` naming it: whether they still hold is to be
+              read again"
   [before after]
   (let [was (into {} (map (juxt :id identity)) (placed before))
         units (placed after)
@@ -216,7 +247,8 @@
         ns-of (fn [uid] (get-in after [:files (:file (is uid)) :ns]))
         runs (into (set (keep (comp ns-of :id first) does)) (keep ns-of) reached)]
     {:changed (into (vec (for [[u h] changed] (assoc (entry (if (h :removed) before after) u) :how h)))
-                    (assets-changed before after))
+                    (concat (assets-changed before after) (decisions-changed before after)))
+     :decisions (vec (to-reread before after does))
      :direct (vec (for [u units :let [of (direct (:id u))] :when of]
                     (assoc (entry after u) :uses (vec (sort (set (map name-of of)))))))
      :reached (vec (for [u units :when (and (reached (:id u)) (not (direct (:id u))))] (entry after u)))

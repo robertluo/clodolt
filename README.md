@@ -103,6 +103,17 @@ value, and what is to be done to it is data, effects, done by one function (docs
                         [:vars {:change/id :fix :var/id v} {:var/name "assist"}]])
 ```
 
+Why the code is as it is can be kept with it: a decision names what it is about, and may have a rule, a
+query for what must not be. A change is told what it adds against one, and `main` does not move to that when the
+decision is enforced (docs/data-model.md, Decisions):
+
+```clojure
+[:decisions nil {:change/id c :decision/name "layers" :decision/why "The db layer knows nothing of the web."
+                 :decision/where '[(uses-ns ?unit ?ns) (under ?unit "src/db/") (under ?ns "src/web/")]
+                 :decision/enforced? true}]
+(clodolt/violations db c)
+```
+
 One server serves many projects, each a database; a registry database (`clodolt_registry`) says who holds
 which role in each. A caller's tree, and its schema, hold the projects it has a role in:
 

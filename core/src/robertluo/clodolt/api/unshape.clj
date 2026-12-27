@@ -6,7 +6,8 @@
   What the API leaves out is made up: node ids, file and unit ids that
   are not entity ids (a file, its head, a namespace's form), and how macros
   were expanded. Printing does not need them."
-  (:require [robertluo.clodolt.api.edit :as edit]))
+  (:require [robertluo.clodolt.api.edit :as edit]
+            [robertluo.clodolt.decisions :as decisions]))
 
 (defn- by [k es] (into {} (map (juxt k identity)) es))
 
@@ -64,6 +65,11 @@
   (cond-> (edit/internal-require g* ns r)
     (and (:require/origin r) (not (:require/form r))) (assoc-in [:edge :origin] (:require/origin r))))
 
+(defn- decision [{:decision/keys [id name why about where enforced?]}]
+  (cond-> {:id id :name name :why why :about (set (map decisions/link about))}
+    where (assoc :where (decisions/rule-of where))
+    enforced? (assoc :enforced? true)))
+
 (defn- conflict [side-unit {:conflict/keys [id kind subject labels sides]}]
   (cond-> {:id id :kind kind :labels labels}
     (= :unit kind) (assoc :unit (:definition/id subject)
@@ -71,12 +77,14 @@
     (#{:rename :name-clash} kind) (assoc :var (:var/id subject))
     (= :rename kind) (assoc :detail (select-keys sides [:base :ours :theirs]))
     (= :name-clash kind) (assoc :detail {:name (:name sides)})
+    (= :decision kind) (assoc :decision (:decision/id subject)
+                              :detail (update-vals sides #(some-> % decision decisions/as-side)))
     (= :asset kind) (assoc :path (:asset/path subject))))
 
 (defn graph
   "The graph of a change whose entities are `es`, by collection, as
   `api.shape/entities` gives them (with or without :change/id)."
-  [{:keys [namespaces vars definitions methods extensions files assets conflicts]}]
+  [{:keys [namespaces vars definitions methods extensions files assets decisions conflicts]}]
   (let [g* (volatile! {:namespaces (into {} (for [{:ns/keys [id name external?]} namespaces]
                                               [id {:id id :name name :external? (boolean external?)}]))
                        :vars (into {} (for [{:var/keys [id ns name macro? external? definition]} vars]
@@ -116,4 +124,6 @@
                                                                      (for [x order] (or (:id (ns-units x)) x))))}
                                           ns (assoc :ns ns))])))
           (assoc :requires requires)
+          (decisions/with-decisions
+           (into {} (map (juxt :decision/id decision)) decisions))
           (cond-> (seq cs) (assoc :conflicts (into {} (for [c cs] [(:id c) (update c :sides #(some-> % (update-vals :id)))]))))))))

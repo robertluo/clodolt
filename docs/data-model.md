@@ -225,6 +225,7 @@ holds no graph yet, as one new change, its code sent as entities. An export is
 - **Every other file is an asset**, stored whole (`assets`: path, bytes,
   executable bit) and exported byte for byte, so an export is the whole
   project. Assets have no structure and no edges.
+- **`clodolt/decisions.edn` is the decisions** (Decisions, below), and neither.
 - **Dependencies are analyzed, not stored.** Which library vars are macros
   comes from the project's classpath (`clojure -Spath` with the aliases that only add to it),
   analyzed by clj-kondo at import. Without it every library call would be an
@@ -372,6 +373,50 @@ them.
   passes it, a `reify`'s protocol, a symbol in a macro not expanded, nor what
   an EDN file or other file is for. So tests it does not name may still fail.
 
+- **It says which decisions to read again**: those about a var, or a
+  namespace, whose doing changed or that is gone.
+
+## Decisions
+
+A decision (`robertluo.clodolt.decisions`; `:decisions` in the API) is why the
+code is as it is, kept with it: a name, the reason, the vars and namespaces it
+is about, and, when it can be checked, a rule.
+
+    {:name "core-internals"
+     :why "Outside core, CloDolt is its gateway: what is under it may change."
+     :about [robertluo.clodolt]
+     :where [(uses-ns ?unit ?ns) (under ?ns "core/src/") (not (under ?unit "core/")) (not [?ns :ns/name "robertluo.clodolt"])]
+     :enforced? true}
+
+- **It is code's equal**: in the graph and in the id of a commit, branched,
+  compared and merged with the code. What it is about is edges, so a rename
+  needs no edit; what is deleted falls out. Merged attribute by attribute; one
+  both sides wrote is a conflict, ours standing; one deleted on one side and
+  written on the other stays.
+- **A rule is a query for what must not be.** What it binds to `?unit`, else
+  `?var`, else `?ns` is against it. It is written with relations
+  (`robertluo.clodolt.rules`): `(uses unit var)` `(uses-ns unit ns)`
+  `(defines unit var)` `(requires ns ns)` `(in-ns x ns)` `(named x name)`
+  `(in-file x path)` `(under x dir)` `(test x)` `(macro var)`
+  `(private var)` `(external x)`; with the attributes under Storage,
+  `[?ns :ns/name "a.b"]`; and with `=` `not=` `<` `>` `<=` `>=` `contains?`
+  `starts-with?` `ends-with?` `includes?`, as `[(= ?a ?b)]`; under `not`, `or`
+  (its branches may be `(and …)`), `not-join`, `or-join`. Nothing else: Datalog would call any function
+  on the classpath, and a rule may be fetched from anyone. So it is checked
+  whenever it runs.
+- **Only what a change adds is told** (`violations`): what the rule finds in it
+  and not in what it sits on, by the same rule. A new rule starts with what is
+  there already accepted; `(violations db nil rev)` lists all of it.
+- **A write is never refused for one.** Work passes through states no one would
+  keep. What is refused is a protected branch moving, by hand or by a push, to
+  what adds one to it that is `:enforced?`. A change may loosen the decision
+  it breaks: that is in its diff, for who reviews it. Not checked: the first
+  code a branch gets, and a fetch, which only follows what was accepted
+  elsewhere.
+- **In a directory they are `clodolt/decisions.edn`**, a vector of maps as
+  above, which goes along with an export, and with Git. Read back, one is known
+  by its name, or when only that was edited by what it says.
+
 ## Changes and rewriting
 
 CloDolt's history follows jj: work happens in **changes**, which are
@@ -484,6 +529,8 @@ The attributes of code (`store/schema`), each entity known by its first:
               :unit/defines>> :unit/uses>> :unit/uses-ns>> :unit/macros>>
 :require/id   :require/ns> :require/pos :require/target> :require/item :require/refers>>
 :asset/path   :asset/content :asset/executable?
+:decision/id  :decision/name :decision/why :decision/about :decision/where
+              :decision/enforced?
 :conflict/id  :conflict/kind :conflict/unit> :conflict/var> :conflict/item :conflict/units>>
                                               > a reference, >> many
 ```

@@ -1,6 +1,6 @@
 # CloDolt API: the schema
 
-**Status:** schema version 12, built: projects and grants (`registry`),
+**Status:** schema version 13, built: projects and grants (`registry`),
 reads, writes on history and on code, diffs, serving over HTTP, and change
 paths for sync (`robertluo.clodolt.api`; shapes in `api.shape`, writes on
 code in `api.edit`, code as text in `api.code`, the Malli schemas, read and write, in `api.schema`,
@@ -51,7 +51,7 @@ data shapes, not operations.
 ```clojure
 {:projects {:alpha {:project … :changes … :branches … :operations …
                     :namespaces … :vars … :definitions … :methods … :extensions …
-                    :files … :assets … :conflicts … :references … :files/text … :diffs …
+                    :files … :assets … :decisions … :conflicts … :references … :files/text … :diffs …
                     :assets/index … :history …
                     :grants …}         ; an admin's tree only
             :beta  {…}}
@@ -372,18 +372,36 @@ Every file of the project that is not code, whole.
 | `:asset/content` | bytes | |
 | `:asset/executable?` | boolean | |
 
+### `:decisions`
+
+Why the project is as it is (data-model.md, Decisions).
+
+| Attribute | Type | |
+|---|---|---|
+| `:decision/id` | UUID | key, with `:change/id` |
+| `:decision/name` | string | one decision's in a change; looks it up too |
+| `:decision/why` | string | |
+| `:decision/about` | `[{:var/id} or {:ns/id}]` | what is gone from the change is gone from here |
+| `:decision/where` | string, absent for none | a rule, its clauses as text: what must not be |
+| `:decision/enforced?` | `true`, absent otherwise | only with a rule |
+
+Writes: create (`:decision/name` at least), update, delete.
+`{:decision/where nil}` takes the rule out. A rule that is none is refused. It is text because a
+pattern takes a `?unit` in it for a variable of its own; an effect, in process,
+may hold the clauses themselves.
+
 ### `:conflicts`
 
 | Attribute | Type | |
 |---|---|---|
 | `:conflict/id` | UUID | key, with `:change/id` |
-| `:conflict/kind` | `:unit :rename :name-clash :asset` | |
-| `:conflict/subject` | `{:definition/id}`, `{:var/id}` or `{:asset/path}` | |
-| `:conflict/sides` | `{:base :ours :theirs}` | each the side's definition (its full shape) or nil, the side's name or the asset |
+| `:conflict/kind` | `:unit :rename :name-clash :decision :asset` | |
+| `:conflict/subject` | `{:definition/id}`, `{:var/id}`, `{:decision/id}` or `{:asset/path}` | |
+| `:conflict/sides` | `{:base :ours :theirs}` | each the side's definition (its full shape) or nil, the side's name, decision or the asset |
 | `:conflict/labels` | `{:ours :theirs}` | |
 
-Writes: update `{:conflict/take :base|:ours|:theirs}` resolves a unit or
-rename conflict with that side (a side that deleted the definition deletes
+Writes: update `{:conflict/take :base|:ours|:theirs}` resolves a unit,
+rename or decision conflict with that side (a side that deleted the definition deletes
 it); delete resolves with the subject as it is now (write it first: a unit
 conflict whose definition has no form yet is refused). Name clashes and asset
 conflicts are resolved by delete, once their subject is as wanted.
@@ -398,9 +416,10 @@ conflicts are resolved by delete, once their subject is as wanted.
 | `:assets/index` `{:change/id}` | the change's assets without their content, by path: `[{:asset/path :asset/size :asset/executable?}]`, size in bytes |
 | `:test-runs` `{:change/id}`, with `:test/namespaces`, `:test/run?` and `:test/wait-ms` | the run of the change's tests kept for its commit and namespaces, or nil: `{:test/change :test/commit :test/namespaces :test/state :test/started :test/finished :test/passed? :test/exit :test/counts {:tests :assertions :failures :errors} :test/failures [{:test/var :test/kind :test/file :test/line :test/message :test/expected :test/actual}] :test/output}`, or `:test/error` when it could not run. `:test/run? true` starts one when none is kept (a member or admin; `:not-found` when the project has no directory); `:test/wait-ms` waits that long at most for it. The project's test command runs in a directory holding the commit's files, its deps.edn resolving as in the project's directory; failures are read from what clojure.test printed, in the printed files' lines |
 | `:files/diffs` `{:change/id}`, with `:diff/base` (another change) and `:file/path` (one file) | the files whose text the change changed from its first parent (or from `:diff/base`), by path: `[{:file/path :diff/status :text/old :text/new}]`, a text absent on the side without the file; another file's bytes that are no UTF-8 text are `:file/binary? true` instead. Only files whose file, units or requires changed, or that print a renamed var or namespace, are printed to be compared; kept per pair of commits |
-| `:affected` `{:change/id}`, with `:diff/base` (another change) | what the change has different from its first parent (or from `:diff/base`), and what in it depends on that: `{:affected/changed :affected/direct :affected/reached :affected/tests}`, each but the last of `[{:affected/in key :affected/name :affected/file}]`, `key` as in `:references`, or `{:asset/path}`. `:affected/changed` says `:affected/how` (`:added :removed :renamed :arguments :body :requires :text`), `:affected/direct` which of the changed it `:affected/uses`; `:affected/tests` names test namespaces, as `:test-runs` takes them in `:test/namespaces`. At least these: data-model.md, What a change affects. Kept per pair of commits |
+| `:affected` `{:change/id}`, with `:diff/base` (another change) | what the change has different from its first parent (or from `:diff/base`), and what in it depends on that: `{:affected/changed :affected/direct :affected/reached :affected/tests :affected/decisions}`, the first three `[{:affected/in key :affected/name :affected/file}]`, `key` as in `:references`, or `{:asset/path}`. `:affected/changed` says `:affected/how` (`:added :removed :renamed :arguments :body :requires :text`), `:affected/direct` which of the changed it `:affected/uses`; `:affected/tests` names test namespaces, as `:test-runs` takes them in `:test/namespaces`; `:affected/decisions`, `[{:affected/in :affected/name :affected/why :affected/about}]`, those about something whose doing changed or that is gone, to be read again. At least these: data-model.md, What a change affects. Kept per pair of commits |
 | `:stale-uses` `{:change/id}`, or with `:change/with` (another change) | uses in the change written for what the used was before someone else changed it: one side of a merge added a use of what the other changed, or the change was rebased onto other code. `[{:stale/in key :stale/name :stale/file :stale/side change-id :stale/uses [{:affected/in key :affected/name :affected/how}]}]`, `:stale/side` being who added them, `:affected/how` of `:arguments` and `:body`; gone once the user or the used is edited there. With `:change/with`, what merging the two would make |
-| `:diffs` `{:change/id}` | what the change did to its first parent: `{:diff/change :diff/base :diff/entries}`, an entry `{:diff/collection :diff/status :diff/old :diff/new}` per entity added, removed or changed (`:namespaces :files :vars :definitions :methods :extensions :assets`), both sides in full; `:diff/base` nil for a change with no CloDolt parent |
+| `:violations` `{:change/id}`, with `:diff/base` (another change, or nil) | what the change adds that its decisions are against: what their rules find in it, and by the same rules not in what it sits on (or in `:diff/base`; with nil, all there is). `[{:violation/decision {:decision/id} :violation/name :violation/why :violation/enforced? :violation/found [{:violation/in key :violation/item :violation/file :violation/with}]}]`, `key` as in `:references`, or `{:var/id}`, `:violation/with` naming what else the rule bound; `:violation/error` when a rule does not run |
+| `:diffs` `{:change/id}` | what the change did to its first parent: `{:diff/change :diff/base :diff/entries}`, an entry `{:diff/collection :diff/status :diff/old :diff/new}` per entity added, removed or changed (`:namespaces :files :vars :definitions :methods :extensions :assets :decisions`), both sides in full; `:diff/base` nil for a change with no CloDolt parent |
 
 ## 6. Nodes
 
@@ -480,7 +499,7 @@ only you reach. The served schema refers to `api.schema`'s registry
   who holds no role in the project finds nothing there (404). The source
   is the change's code, its collections keyed by their own id
   (`live/layout`: `:namespaces :vars :definitions :methods :extensions
-  :files :assets :conflicts`, without `:change/id`). A client connects
+  :files :assets :decisions :conflicts`, without `:change/id`). A client connects
   with `live/handlers` (an asset's bytes travel as `#clodolt/bytes`, base64),
   subscribes with `{:mode :replica}` and edits its replica; the accept
   function writes the whole change as one amend, under the API's write
@@ -538,6 +557,10 @@ details. A project is a value, and what is to be done to it is data:
 - **`:commits` are stored as they come**, before the rest is done: they never
   change, and nothing shows them until a branch moves to them. A transaction
   cut short, or refused, leaves those it had, so the next goes on from there.
+- **A protected branch keeps to what is decided**: moving it to what adds
+  something an enforced decision is against is refused, `:violations` in the
+  ex-data. `(clodolt/violations db rev)` says so beforehand, of a value `with`
+  answered too.
 - Undo and restore are transactions of their own. `:project` takes its
   directory, test command and remotes, from a server admin; they are outside the
   history, so undo leaves them. Its description, its deletion and its

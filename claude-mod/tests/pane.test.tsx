@@ -61,6 +61,8 @@ function serve(on: On, sent: string[], told: string[]) {
     const id = /:change\/id "([a-z0-9]+)"/.exec(body)?.[1]
     if (body.includes(':stale-uses'))
       return ok(id !== MERGE ? '{st []}' : '{st [{:stale/name "a.u/g", :stale/file "src/a/u.clj", :stale/side "x", :stale/uses [{:affected/name "a.u/f", :affected/how [:arguments]}]}]}')
+    if (body.includes(':violations'))
+      return ok(id !== MERGE ? '{vs []}' : '{vs [{:violation/name "layers", :violation/why "", :violation/enforced? true, :violation/found [{:violation/item "a.u/g", :violation/with ["b.x"]}]}]}')
     if (id === MERGE && body.includes(':files/diffs'))
       return ok(`{c {:change/id "${MERGE}", :change/description "x", :change/parents ["${SESSION}" "${AGENT}"], :change/immutable? false, :change/conflicted? false} fs [] t nil}`)
     if (body.includes(':files/diffs')) {
@@ -114,6 +116,7 @@ test("accepting an agent's change made on main merges it with the session's, whi
   expect((await ui.find({ key: `c:${MERGE}` }))?.text).toContain('session merg3333merg')
   await ui.press({ key: `c:${MERGE}` })
   expect((await ui.find({ type: 'Text', text: /^check/ }))?.text).toBe('check a.u/g: it uses a.u/f, whose arguments changed elsewhere')
+  expect((await ui.find({ type: 'Text', text: /is against/ }))?.text).toBe('a.u/g is against "layers", by b.x')
   expect(await ui.find({ key: `c:${AGENT}` })).toBeUndefined()
   await ui.unmount()
 })

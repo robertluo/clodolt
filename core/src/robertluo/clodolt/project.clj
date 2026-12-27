@@ -16,6 +16,7 @@
             [clojure.java.shell :as shell]
             [clojure.string :as str]
             [robertluo.clodolt.analysis :as analysis]
+            [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.expansion :as expansion]
             [robertluo.clodolt.folder :as folder]
             [robertluo.clodolt.graph :as graph]
@@ -166,6 +167,8 @@
     (vec (sort (concat
                 (for [[id {:keys [path]}] (:files g)]
                   (write path #(spit % (view/render g id options))))
+                (when-let [text (decisions/text g view/conflict-tag)]
+                  [(write decisions/path #(spit % text))])
                 (for [{:keys [path content executable?]} (vals (:assets g))]
                   (write path #(do (io/copy ^bytes content ^File %)
                                    (when executable? (.setExecutable ^File % true))))))))))
@@ -215,7 +218,8 @@
   "What was read of a view of graph `old`, with what conflicts are still marked:
   {:sources :assets :open}."
   [{:keys [sources assets]} old]
-  (let [stripped (mapv #(strip-conflicts (:text %) (:conflicts old)) sources)
+  (let [[_ decided] (decisions/taken sources)
+        stripped (mapv #(strip-conflicts (:text %) (:conflicts old)) sources)
         open-assets (for [c (vals (:conflicts old)) :when (= :asset (:kind c))
                           :let [a (get assets (:path c))]
                           :when (and a (str/includes? (String. ^bytes (:content a) "UTF-8")
@@ -223,23 +227,30 @@
                       (:id c))]
     {:sources (mapv (fn [src {:keys [lines]}] (assoc src :text lines)) sources stripped)
      :assets assets
-     :open (into (set open-assets) (mapcat :open stripped))}))
+     :open (-> (set open-assets)
+               (into (mapcat :open stripped))
+               (into (for [c (vals (:conflicts old))
+                           :when (and decided (= :decision (:kind c)) (str/includes? decided (str (view/conflict-tag (:id c)) ":")))]
+                       (:id c))))}))
 
 (defn rebuild-from
   "Reconciles graph `old` with `files`, what was read (`read-view`) of the view
   of it in `dir`: reconcile's answer, with :expansion-errors."
   [dir files old {:keys [expand? re-resolve]}]
   (let [{:keys [sources assets open]} (marked files old)
+        [sources decided] (decisions/taken sources)
         cp (classpath dir)
         ex (when (or expand? (expanded? old)) (expansion dir cp sources))
-        new (assoc (graph/build sources {:externals (externals dir cp) :expansion ex}) :assets assets)]
-    (assoc (sync/reconcile old new {:open open :re-resolve (or re-resolve #{})})
+        new (assoc (graph/build sources {:externals (externals dir cp) :expansion ex}) :assets assets)
+        r (sync/reconcile old new {:open open :re-resolve (or re-resolve #{})})]
+    (assoc (update r :graph #(decisions/with-decisions % (decisions/read-back decided old %)))
            :expansion-errors (vec (for [[path {:keys [errors]}] ex, e errors] (str path ": " e))))))
 
 (defn paths-of
   "The paths of the files and assets of graph `g`."
   [g]
-  (into (set (keys (:assets g))) (map :path (vals (:files g)))))
+  (cond-> (into (set (keys (:assets g))) (map :path (vals (:files g))))
+    (seq (:decisions g)) (conj decisions/path)))
 
 (defn rebuild
   "`rebuild-from` the files in `dir` now."
@@ -293,9 +304,12 @@
                                      (java.util.Arrays/equals ^bytes (:content here) ^bytes content)
                                      (= (boolean executable?) (boolean (:executable? here)))))]
                  [path {:content content :executable? (boolean executable?)}])
+        decided (decisions/text g view/conflict-tag)
+        here (:text (disk decisions/path))
         now (paths-of g)]
     (-> (into {} (for [path (paths-of previous) :when (and (not (now path)) (disk path))] [path nil]))
         (into files)
+        (into (when (and decided (not (and here (decisions/same-text? here decided)))) {decisions/path {:text decided}}))
         (into assets))))
 
 (defn write-file!

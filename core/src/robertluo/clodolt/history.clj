@@ -10,6 +10,7 @@
             [robertluo.clodolt.merge :as merge]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.project :as project]
+            [robertluo.clodolt.rules :as rules]
             [robertluo.clodolt.store :as store]))
 
 ;; ---------------------------------------------------------------------------
@@ -253,6 +254,72 @@
            (assoc s :change (:change (dag c)))))))
 
 ;; ---------------------------------------------------------------------------
+;; Decisions, and what is against them
+
+(defn- found-at
+  "What `where` finds in commit `c`, as `rules/found` answers it."
+  [repo c where]
+  (if (= store/no-code (:code (ops/commit (:conn repo) c)))
+    #{}
+    (rules/found (store/snapshot-db (:conn repo) (snapshot-of repo c)) (graph-at repo c) where)))
+
+(defn violations
+  "What in commit `c` the decisions there are against, and is in none of the
+  commits `bases` by the same rules: [{:decision :name :why :enforced? :found
+  [{:in :name :file :with}]}], those of which something was found, or whose
+  rule does not run, `:error` saying why."
+  [repo bases c]
+  (let [g (graph-at repo c)
+        named (fn [[kind id]]
+                (case kind
+                  :unit (affected/entry g (get-in g [:units id]))
+                  :var (let [v (get-in g [:vars id])]
+                         {:in {:var/id id} :name (str (get-in g [:namespaces (:ns v) :name]) "/" (:name v))
+                          :file (get-in g [:files (get-in g [:units (:unit v) :file]) :path])})
+                  :ns {:in {:ns/id id} :name (get-in g [:namespaces id :name])
+                       :file (some #(when (= id (:ns %)) (:path %)) (vals (:files g)))}))
+        kinds [[:unit :unit/id] [:var :var/id] [:ns :ns/id]]
+        entry (fn [x]
+                (let [[one & more] (for [[kind k] kinds :when (x k)] (named [kind (x k)]))]
+                  (cond-> one (seq more) (assoc :with (mapv :name more)))))]
+    (vec (for [{:keys [id name why where enforced?]} (sort-by :name (vals (:decisions g)))
+               :when where
+               :let [r (try {:found (reduce (fn [left b] (if (seq left) (reduce disj left (found-at repo b where)) left))
+                                            (found-at repo c where) bases)}
+                            (catch Exception e {:found [] :error (or (ex-message e) (str (class e)))}))]
+               :when (or (:error r) (seq (:found r)))]
+           (assoc r :decision id :name name :why why :enforced? (boolean enforced?)
+                  :found (vec (sort-by (juxt (comp str :file) :name (comp str :with)) (map entry (:found r)))))))))
+
+(def ^:private against
+  "What a change has against its decisions, by [database commit]."
+  (atom {}))
+
+(defn violations-in
+  "The `violations` the change at commit `c` adds to what it sits on."
+  [repo dag c]
+  (let [k [(:db repo) c]]
+    (or (@against k)
+        (let [r (violations repo (:parents (dag c)) c)]
+          (swap! against #(assoc (if (> (count %) 512) {} %) k r))
+          r))))
+
+(defn keep-decisions!
+  "Throws when protected branch `branch` moving from commit `from` to `to` would
+  bring it something an enforced decision there is against. One that held no
+  code has nothing to keep to yet."
+  [repo branch from to]
+  (when (and from (not= from to) (not= store/no-code (:code (ops/commit (:conn repo) from))))
+    (when-let [broken (seq (filter :enforced? (violations repo [from] to)))]
+      (throw (ex-info (str "Branch " branch " keeps to what is decided: "
+                           (str/join "; " (for [{:keys [name found error]} broken]
+                                            (if error
+                                              (str "the rule of \"" name "\" does not run (" error ")")
+                                              (str "\"" name "\" is against " (str/join ", " (map :name (take 5 found)))
+                                                   (when (< 5 (count found)) (str " and " (- (count found) 5) " more")))))))
+                      {:type :invalid-mutation :violations (vec broken)})))))
+
+;; ---------------------------------------------------------------------------
 ;; Making commits
 
 (defn- write-commit!
@@ -481,6 +548,7 @@
           (when (and now (contains? (:immutable repo) branch)
                      (not ((ancestors-of dag [c]) now)))
             (throw (ex-info (str "Branch " branch " is protected: it only moves forward") {})))
+          (when (contains? (:immutable repo) branch) (keep-decisions! repo branch now c))
           (ops/move-branch! conn branch c)
           (normalize-hidden! conn)
           {:branch branch :change change :commit c}))))

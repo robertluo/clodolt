@@ -32,7 +32,7 @@ type On = Parameters<Register>[0]
 /** A change as the pane shows it, read from the server. */
 async function paneChange($: $, id: string, name: string): Promise<PaneChange> {
   const gone: PaneChange = {
-    id, name, description: '', parent: '', isImmutable: false, isConflicted: false, files: [], conflicts: [], stale: [], isGone: true,
+    id, name, description: '', parent: '', isImmutable: false, isConflicted: false, files: [], conflicts: [], stale: [], against: [], isGone: true,
   }
   const q = `{:change/id ${ednString(id)}}`
   const r = await ask($, `{:changes {${q} ?c} :files/diffs {${q} ?fs} :test-runs {${q} ?t}}`)
@@ -63,6 +63,9 @@ async function paneChange($: $, id: string, name: string): Promise<PaneChange> {
   let stale: string[] = []
   const st = await ask($, `{:stale-uses {${q} ?st}}`)
   if (!('deny' in st)) stale = asList(st.value['st']).map(asMap).flatMap(staleOf)
+  let against: string[] = []
+  const vs = await ask($, `{:violations {${q} ?vs}}`)
+  if (!('deny' in vs)) against = asList(vs.value['vs']).map(asMap).flatMap(againstOf)
   const tests = testsOf(r.value['t'])
   return {
     id,
@@ -75,6 +78,7 @@ async function paneChange($: $, id: string, name: string): Promise<PaneChange> {
     files,
     conflicts,
     stale,
+    against,
   }
 }
 
@@ -114,6 +118,17 @@ function staleOf(s: EdnMap): string[] {
   return asList(s[':stale/uses']).map(asMap).map(u => {
     const what = asList(u[':affected/how']).map(String).includes(':arguments') ? 'arguments' : 'body'
     return `check ${asString(s[':stale/name']) ?? ''}: it uses ${asString(u[':affected/name']) ?? ''}, whose ${what} changed elsewhere`
+  })
+}
+
+/** What a decision is against, a line per thing found. */
+function againstOf(v: EdnMap): string[] {
+  const name = asString(v[':violation/name']) ?? ''
+  const error = asString(v[':violation/error'])
+  if (error) return [`the rule of "${name}" does not run: ${error}`]
+  return asList(v[':violation/found']).map(asMap).map(f => {
+    const by = asList(f[':violation/with']).map(String).join(', ')
+    return `${asString(f[':violation/item']) ?? ''} is against "${name}"${by ? `, by ${by}` : ''}`
   })
 }
 
@@ -359,6 +374,9 @@ export function registerPane(on: On) {
             ))}
             {picked.stale.map(s => (
               <Text key={`s:${s}`} color="warning">{s}</Text>
+            ))}
+            {picked.against.map(s => (
+              <Text key={`v:${s}`} color="warning">{s}</Text>
             ))}
             {picked.files.length === 0 && <Text dimColor>No file changed yet.</Text>}
             {picked.files.map(f => (

@@ -8,7 +8,7 @@
   (:require [malli.core :as m]
             [malli.util :as mu]))
 
-(def version "12")
+(def version "13")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -50,6 +50,12 @@
 (def ^:private nodes [:vector [:ref ::node]])
 
 (def ^:private change-id :string)
+
+(def ^:private about "What a decision is about." [:vector [:or (closed [:var/id :uuid]) (closed [:ns/id :uuid])]])
+(def ^:private rule
+  "Datalog clauses, or the text of them, which a pattern can hold; what they may
+  be is `rules/check`'s to say."
+  [:or [:string {:min 1}] [:vector {:min 1} :any]])
 
 (defn- in-change [& entries] (apply closed [:change/id change-id] entries))
 
@@ -179,22 +185,41 @@
                      [:file/head nodes]
                      [:file/order [:vector :uuid]])
    ::asset (in-change [:asset/path :string] [:asset/content bytes?] [:asset/executable? :boolean])
+   ::decision (in-change [:decision/id :uuid]
+                         [:decision/name :string]
+                         [:decision/why :string]
+                         [:decision/about about]
+                         (opt :decision/where :string)
+                         (opt :decision/enforced? :boolean))
+   ::violation (closed [:violation/decision (closed [:decision/id :uuid])]
+                       [:violation/name :string]
+                       [:violation/why :string]
+                       [:violation/enforced? :boolean]
+                       [:violation/found
+                        [:vector (closed [:violation/in [:or (closed [:definition/id :uuid]) (closed [:method/id :uuid])
+                                                         (closed [:extension/id :uuid]) (closed [:ns/id :uuid])
+                                                         (closed [:file/path :string]) (closed [:var/id :uuid])]]
+                                         [:violation/item :string]
+                                         (opt :violation/file :string)
+                                         (opt :violation/with [:vector :string]))]]
+                       (opt :violation/error :string))
    ::conflict (in-change [:conflict/id :uuid]
-                         [:conflict/kind [:enum :unit :rename :name-clash :asset]]
+                         [:conflict/kind [:enum :unit :rename :name-clash :decision :asset]]
                          [:conflict/subject [:or (closed [:definition/id :uuid])
                                              (closed [:var/id :uuid])
+                                             (closed [:decision/id :uuid])
                                              (closed [:asset/path :string])]]
                          [:conflict/labels (closed [:ours :string] [:theirs :string])]
                          (opt :conflict/sides [:map-of :keyword :any]))
    ::diff (closed [:diff/change change-id]
                   [:diff/base [:maybe change-id]]
                   [:diff/entries [:vector [:ref ::diff-entry]]])
-   ::diff-entry (closed [:diff/collection [:enum :namespaces :vars :definitions :methods :extensions :files :assets]]
+   ::diff-entry (closed [:diff/collection [:enum :namespaces :vars :definitions :methods :extensions :files :assets :decisions]]
                         [:diff/status [:enum :added :removed :changed]]
                         (opt :diff/old [:or [:ref ::namespace] [:ref ::var] [:ref ::definition] [:ref ::method]
-                                        [:ref ::extension] [:ref ::file] [:ref ::asset]])
+                                        [:ref ::extension] [:ref ::file] [:ref ::asset] [:ref ::decision]])
                         (opt :diff/new [:or [:ref ::namespace] [:ref ::var] [:ref ::definition] [:ref ::method]
-                                        [:ref ::extension] [:ref ::file] [:ref ::asset]]))
+                                        [:ref ::extension] [:ref ::file] [:ref ::asset] [:ref ::decision]]))
    ::reference (closed [:reference/in [:or (closed [:definition/id :uuid]) (closed [:method/id :uuid])
                                        (closed [:extension/id :uuid]) (closed [:ns/id :uuid])
                                        (closed [:file/path :string])]]
@@ -206,14 +231,16 @@
                                                        [:affected/how [:vector [:enum :arguments :body]]])]]))
    ::affected (let [in [:or (closed [:definition/id :uuid]) (closed [:method/id :uuid])
                         (closed [:extension/id :uuid]) (closed [:ns/id :uuid])
-                        (closed [:file/path :string]) (closed [:asset/path :string])]
+                        (closed [:file/path :string]) (closed [:asset/path :string]) (closed [:decision/id :uuid])]
                     entry (fn [& more] [:vector (apply closed [:affected/in in] [:affected/name :string]
                                                        [:affected/file :string] more)])]
                 (closed [:affected/changed (entry [:affected/how [:vector [:enum :added :removed :renamed :arguments
                                                                            :body :requires :text]]])]
                         [:affected/direct (entry [:affected/uses [:vector :string]])]
                         [:affected/reached (entry)]
-                        [:affected/tests [:vector :string]]))})
+                        [:affected/tests [:vector :string]]
+                        [:affected/decisions [:vector (closed [:affected/in in] [:affected/name :string] [:affected/why :string]
+                                                              [:affected/about [:vector :string]])]]))})
 
 (def ^:private options {:registry (merge (m/default-schemas) (mu/schemas) registry)})
 
@@ -274,7 +301,8 @@
                                     (opt :methods [:vector [:ref ::method]])
                                     (opt :extensions [:vector [:ref ::extension]])
                                     (opt :files [:vector [:ref ::file]])
-                                    (opt :assets [:vector [:ref ::asset]])))
+                                    (opt :assets [:vector [:ref ::asset]])
+                                    (opt :decisions [:vector [:ref ::decision]])))
           (opt :op/removed (closed (opt :namespaces [:vector :uuid])
                                    (opt :vars [:vector :uuid])
                                    (opt :definitions [:vector :uuid])
@@ -282,6 +310,7 @@
                                    (opt :extensions [:vector :uuid])
                                    (opt :files [:vector :string])
                                    (opt :assets [:vector :string])
+                                   (opt :decisions [:vector :uuid])
                                    (opt :conflicts [:vector :uuid])))))
 
 (defn- code-writes
@@ -312,6 +341,12 @@
               :create (closed [:change/id change-id] [:asset/path :string] [:asset/content bytes?]
                               (opt :asset/executable? :boolean))
               :update (closed (opt :asset/content bytes?) (opt :asset/executable? :boolean))}
+     :decisions {:query (q [:decision/id :uuid])
+                 :create (closed [:change/id change-id] [:decision/name [:string {:min 1}]] (opt :decision/why :string)
+                                 (opt :decision/about about) (opt :decision/where rule) (opt :decision/enforced? :boolean))
+                 :update (closed (opt :decision/name [:string {:min 1}]) (opt :decision/why :string)
+                                 (opt :decision/about about) (opt :decision/where [:maybe rule])
+                                 (opt :decision/enforced? :boolean))}
      :conflicts {:query (q [:conflict/id :uuid])
                  :update (closed [:conflict/take [:enum :base :ours :theirs]])}}))
 
@@ -383,6 +418,7 @@
    [:extensions (code ::extension [[:extension/id :uuid]])]
    [:files (code ::file [[:file/path :string]])]
    [:assets (code ::asset [[:asset/path :string]])]
+   [:decisions (code ::decision [[:decision/id :uuid] [:decision/name :string]])]
    [:conflicts (code ::conflict [[:conflict/id :uuid]])]
    [:references [:map-of {:ilookup true} (closed [:change/id change-id] [:var/id :uuid]) [:vector [:ref ::reference]]]]
    [:files/text [:map-of {:ilookup true} (closed [:change/id change-id] [:file/path :string]) :string]]
@@ -395,6 +431,7 @@
                                    (opt :file/binary? :boolean))]]]
    [:affected [:map-of {:ilookup true} (closed [:change/id change-id] (opt :diff/base change-id)) [:ref ::affected]]]
    [:stale-uses [:map-of {:ilookup true} (closed [:change/id change-id] (opt :change/with change-id)) [:vector [:ref ::stale-use]]]]
+   [:violations [:map-of {:ilookup true} (closed [:change/id change-id] (opt :diff/base [:maybe change-id])) [:vector [:ref ::violation]]]]
    [:test-runs [:map-of {:ilookup true} (closed [:change/id change-id]
                                                 (opt :test/namespaces [:vector [:string {:min 1}]])
                                                 (opt :test/run? :boolean)

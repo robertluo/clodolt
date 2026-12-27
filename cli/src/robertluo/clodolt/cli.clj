@@ -95,10 +95,21 @@
     (str (if (how :arguments) "Check: " "Note: ") name " (" file "), added in " (short-change side) ", uses " used
          (if (how :arguments) ", whose arguments changed elsewhere" ", whose body changed elsewhere"))))
 
+(defn- violation-lines [violations]
+  (for [{:keys [name why found error]} violations
+        line (if error
+               [(str "the rule of \"" name "\" does not run: " error)]
+               (for [{:keys [file with] item :name} found]
+                 (str item (when file (str " (" file ")")) " is against \"" name "\"" (when with (str ", by " (str/join ", " with)))
+                      (when-not (str/blank? why) (str ": " (first (str/split-lines why)))))))]
+    (str "Decided: " line)))
+
 (defn- open-lines
-  "What there is to look at in change `id`: its conflicts, its stale uses."
+  "What there is to look at in change `id`: its conflicts, its stale uses, what
+  it adds that a decision is against."
   [db id]
-  (concat (conflict-lines (clodolt/conflicts db id)) (stale-lines (clodolt/stale-uses db id))))
+  (concat (conflict-lines (clodolt/conflicts db id)) (stale-lines (clodolt/stale-uses db id))
+          (violation-lines (clodolt/violations db id))))
 
 (defn- rebased-lines
   "The stale uses that going from `before` to `after` made in other changes than

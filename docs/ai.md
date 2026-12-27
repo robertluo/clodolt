@@ -175,7 +175,7 @@ exact:
   closes it) shows the session's change and the agents' changes, each with
   its description and files (lines added and removed; a file pressed shows
   its patch), its conflicts with a button per side (`:conflict/take`), its stale uses
-  (`:stale-uses`), and
+  (`:stale-uses`), what it adds that a decision is against (`:violations`), and
   the operation log with undo. It reads them again after every write the
   mod makes and every 15 s while open, so edits from the web interface or
   another session show too (polling: a mod's fetch answers once, so it

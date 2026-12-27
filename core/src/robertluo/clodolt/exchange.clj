@@ -133,6 +133,7 @@
                  (when-not (ops/commit conn to) (refuse :invalid-mutation (str "No commit " to)))
                  (when (and now (not ((history/ancestors-of #(ops/commit conn %) [to]) now)))
                    (refuse :invalid-mutation (str "Branch " b " only moves forward by a push")))
+                 (when (contains? (:immutable repo) b) (history/keep-decisions! repo b now to))
                  (ops/move-branch! conn b to))
                (history/normalize-hidden! conn)
                moves)

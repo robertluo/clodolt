@@ -17,7 +17,8 @@
 (def id-keys
   "The collections of a live change and the id key of each."
   {:namespaces :ns/id :vars :var/id :definitions :definition/id :methods :method/id
-   :extensions :extension/id :files :file/path :assets :asset/path :conflicts :conflict/id})
+   :extensions :extension/id :files :file/path :assets :asset/path
+   :decisions :decision/id :conflicts :conflict/id})
 
 (def layout
   "The lww layout of a live change's code, the same on the server and every

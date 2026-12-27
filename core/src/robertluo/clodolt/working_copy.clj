@@ -12,7 +12,7 @@
 (def state-path ".clodolt/working-copy.edn")
 (def ^:private base-path ".clodolt/base.transit")
 
-(def colls [:namespaces :vars :definitions :methods :extensions :files :assets :conflicts])
+(def colls [:namespaces :vars :definitions :methods :extensions :files :assets :decisions :conflicts])
 
 (def ^:private transit (format/transit-json {:strict? false}))
 

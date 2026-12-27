@@ -20,6 +20,7 @@
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.api.views :as views]
             [robertluo.clodolt.db :as db]
+            [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.exchange :as exchange]
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.ops :as ops]
@@ -181,6 +182,7 @@
    :extensions [:extension/id]
    :files [:file/path]
    :assets [:asset/path]
+   :decisions [:decision/id :decision/name]
    :conflicts [:conflict/id]})
 
 (defn- collection-of [k change g]
@@ -194,6 +196,7 @@
       :extensions (mapv #(shape/extension change g %) (units :extend))
       :files (mapv #(shape/file-entity change g %) (vals (:files g)))
       :assets (mapv #(shape/asset-entity change %) (vals (:assets g)))
+      :decisions (mapv #(shape/decision-entity change %) (vals (:decisions g)))
       :conflicts (mapv #(shape/conflict-entity change g %) (vals (:conflicts g))))))
 
 (def ^:private cache
@@ -266,11 +269,11 @@
 (def code-key
   "The id key of each collection of a change's code."
   {:vars :var/id :namespaces :ns/id :definitions :definition/id :methods :method/id
-   :extensions :extension/id :files :file/path :assets :asset/path :conflicts :conflict/id})
+   :extensions :extension/id :files :file/path :assets :asset/path :decisions :decision/id :conflicts :conflict/id})
 
 (def ^:private diffed
   "The collections a diff compares, in the order it lists them."
-  [:namespaces :files :vars :definitions :methods :extensions :assets])
+  [:namespaces :files :vars :definitions :methods :extensions :assets :decisions])
 
 (defn- same-entity?
   "Whether entities `a` and `b` (of two changes) are the same, their change
@@ -432,8 +435,13 @@
                  (cond-> {:file/path path :diff/status (cond (nil? x) :added (nil? y) :removed :else :changed)}
                    (and (or tx (nil? x)) (or ty (nil? y)))
                    (cond-> tx (assoc :text/old tx) ty (assoc :text/new ty))
-                   (not (and (or tx (nil? x)) (or ty (nil? y)))) (assoc :file/binary? true)))]
-    (vec (sort-by :file/path (concat files assets)))))
+                   (not (and (or tx (nil? x)) (or ty (nil? y)))) (assoc :file/binary? true)))
+        [da db] (map #(decisions/text % view/conflict-tag) [a b])
+        decided (when (not= da db)
+                  [(cond-> {:file/path decisions/path :diff/status (cond (nil? da) :added (nil? db) :removed :else :changed)}
+                     da (assoc :text/old da)
+                     db (assoc :text/new db))])]
+    (vec (sort-by :file/path (concat files assets decided)))))
 
 (def ^:private file-diffs
   "Text diffs by [database commit base-commit]: commits never change."
@@ -478,10 +486,12 @@
                                uses (assoc :affected/uses uses)))]
                  (when (or base (nil? b))
                    (or (@affected-by k)
-                       (let [{:keys [changed direct reached tests]}
+                       (let [{:keys [changed direct reached tests decisions]}
                              (affected/affected (if base (history/graph-at repo base) {}) @g)
                              r {:affected/changed (mapv entry changed) :affected/direct (mapv entry direct)
-                                :affected/reached (mapv entry reached) :affected/tests tests}]
+                                :affected/reached (mapv entry reached) :affected/tests tests
+                                :affected/decisions (vec (for [{:keys [in name why about]} decisions]
+                                                           {:affected/in in :affected/name name :affected/why why :affected/about about}))}]
                          (swap! affected-by #(assoc (if (> (count %) 64) {} %) k r))
                          r)))))))
 
@@ -501,6 +511,29 @@
                            :stale/uses (vec (for [{:keys [in name how]} uses]
                                               {:affected/in in :affected/name name :affected/how (vec (sort how))}))})))))))
 
+(defn- violations-of
+  "What lookup `q` of `:violations` names: what in the change its decisions are
+  against, and was not in what it sits on, or in change `:diff/base`; with that
+  nil, all there is."
+  [repo q]
+  (at-change repo q
+             (fn [_ c _]
+               (let [dag (history/commits (:conn repo))
+                     b (:diff/base q)
+                     base (some->> b (change-commit dag))]
+                 (when (or base (nil? b))
+                   (vec (for [{:keys [decision name why enforced? found error]}
+                              (if (contains? q :diff/base)
+                                (history/violations repo (when base [base]) c)
+                                (history/violations-in repo dag c))]
+                          (cond-> {:violation/decision {:decision/id decision} :violation/name name :violation/why why
+                                   :violation/enforced? enforced?
+                                   :violation/found (vec (for [{:keys [in name file with]} found]
+                                                           (cond-> {:violation/in in :violation/item name}
+                                                             file (assoc :violation/file file)
+                                                             with (assoc :violation/with with))))}
+                            error (assoc :violation/error error)))))))))
+
 (defn- tree
   "A project's collections as `role` holds them."
   [repo role]
@@ -517,6 +550,7 @@
           :files/diffs (lookup (fn [q] (files-diffs repo q)))
           :affected (lookup (fn [q] (affected-of repo q)))
           :stale-uses (lookup (fn [q] (stale-uses-of repo q)))
+          :violations (lookup (fn [q] (violations-of repo q)))
           :history (lookup (fn [q] (history-of repo q)))
           :test-runs (lookup (fn [q] (at-change repo q
                                                 (fn [change c g]
@@ -655,6 +689,7 @@
       :assets (cond create? (edit/create-asset g id v)
                     delete? (edit/delete-asset g id)
                     :else (edit/put-asset g id v))
+      :decisions (if delete? (decisions/delete g id) (decisions/put g id v))
       :conflicts (if delete? (edit/resolve-as-is g id) (edit/take-side g id (:conflict/take v))))))
 
 (defn write-code!
@@ -921,7 +956,7 @@
 ;; Where data changed
 
 (def ^:private code-collections
-  (into [:references :files/text :files/diffs :affected :stale-uses :diffs :assets/index :history :test-runs] (keys code-keys)))
+  (into [:references :files/text :files/diffs :affected :stale-uses :violations :diffs :assets/index :history :test-runs] (keys code-keys)))
 
 (defn changed-paths
   "Where operation `op` (an entry of `ops/log`) of project `project`

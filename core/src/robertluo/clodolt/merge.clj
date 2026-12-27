@@ -12,10 +12,13 @@
     :rename      :var renamed on both sides; :detail {:base :ours :theirs}
     :name-clash  :var added on both sides under one name; it is renamed until
                  resolved; :detail {:name}
+    :decision    :decision written on both sides, ours standing; :detail
+                 {:base :ours :theirs}, each whole
     :asset       :path, a text file holding both versions between markers"
   (:require [clojure.set :as set]
             [clojure.string :as str]
             [clojure.walk :as walk]
+            [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.graph :as graph])
   (:import (java.nio ByteBuffer)
            (java.nio.charset CharacterCodingException CodingErrorAction StandardCharsets)))
@@ -286,13 +289,16 @@
                                      (some-> v (update :content byte-array)))]
                            :when v]
                        [path v]))
+        {:keys [decisions] decision-conflicts :conflicts} (decisions/merged base ours theirs labels id-fn)
         conflicts (merge carried
                          (into {} (for [m (vals made)] [(:id (:conflict m)) (:conflict m)]))
-                         (into {} (map (juxt :id identity)) (concat renames clashes @asset-conflicts)))
+                         (into {} (map (juxt :id identity)) (concat renames clashes @asset-conflicts decision-conflicts)))
         result (graph/with-origins
+                 (decisions/pruned
                  (cond-> {:namespaces namespaces :vars vars :requires requires :files files :units units
                           :assets assets}
-                   (seq conflicts) (assoc :conflicts conflicts)))
+                   (seq decisions) (assoc :decisions decisions)
+                   (seq conflicts) (assoc :conflicts conflicts))))
         ;; units resolved against what the other side changed
         from (into {} (for [d decided :when (#{:same :ours :theirs} (:how d)) :when (:unit d)]
                         [(:id d) (if (= :theirs (:how d)) theirs ours)]))
@@ -317,6 +323,7 @@
                                             (:rename :name-clash) (let [v (or (vars (:var c)) {})]
                                                                     (str (get-in namespaces [(:ns v) :name]) "/"
                                                                          (or (get-in c [:detail :name]) (get-in c [:detail :base]))))
+                                            :decision (get-in decisions [(:decision c) :name])
                                             :asset (:path c))}))
               :repairs @repairs
               :re-resolve re-resolve

@@ -37,7 +37,7 @@
                   (clodolt/affected db-after (:x tempids))))
         code (fn [ns nm text] [:definitions {:change/id :x :definition/id (unit-of ns nm)} {:definition/code text}])]
     (testing "nothing, when nothing is done"
-      (is (= {:changed [] :direct [] :reached [] :tests []} (after))))
+      (is (= {:changed [] :direct [] :reached [] :tests [] :decisions []} (after))))
     (testing "a body reaches who uses it, and who uses that"
       (let [r (after (code "a.util" "helper" "(defn helper\n  \"Helps.\"\n  [x]\n  (+ 1 x))"))]
         (is (= {"a.util/helper" #{:body}} (hows r)))
@@ -90,7 +90,7 @@
         (is (= ["a.core-test" "a.shape-test"] (:tests r)))))
     (testing "between any two"
       (let [r (affected/affected (clodolt/graph db "main") (clodolt/graph db "main"))]
-        (is (= {:changed [] :direct [] :reached [] :tests []} r (clodolt/affected db "main" "main")))))
+        (is (= {:changed [] :direct [] :reached [] :tests [] :decisions []} r (clodolt/affected db "main" "main")))))
     (testing "over the API"
       (let [x (get-in (clodolt/transact conn [[:changes nil {:change/id :x :change/parents ["main"]}]
                                               (code "a.util" "helper" "(defn helper [x y] (+ x y))")]) [:tempids :x])

@@ -36,6 +36,18 @@
   (let [g (build {"src/a/u.clj" "(ns a.u)\n\n(defn helper \"Helps. See [[helper]] and [[clojure.string/join]].\" [x] x)\n"})]
     (is (= (texts g) (texts (unshape/graph (shape/entities "c" g)))))))
 
+(deftest printing-what-stands-inside-a-prefixed-form
+  (doseq [form ["[1 #_#_ 2 3 4]" "{:a 1 #_#_ :b 2}" "[1 #_ #_ #_ 2 3 4 5]" "[' ;; why\n b]"
+                "[^:a ;; why\n b]" "[^:a #_x b]" "[@ #_x b]" "[#_ ;; why\n a b]" "[#inst #_x \"2020\"]"
+                "[\"a\tb\"]"]]
+    (testing form
+      (let [text (str "(ns a.b)\n\n(def x (quote " form "))\n")
+            g (build {"src/a/b.clj" text})
+            [printed] (vals (texts (unshape/graph (shape/entities "c" g))))
+            forms (fn [s] (binding [*print-meta* true] (pr-str (read-string (str "[" s "\n]")))))]
+        (is (= (forms text) (forms printed)) "Clojure reads the same")
+        (is (= (texts g) {"src/a/b.clj" printed}))))))
+
 (deftest printing-conflicts
   (let [base (build {"src/a/util.clj" "(ns a.util)\n\n(defn helper [x] (inc x))\n\n(defn other [x] (helper x))\n"
                      "src/a/core.clj" "(ns a.core\n  (:require [a.util :as u]))\n\n(defn run [x] (u/helper x))\n"})

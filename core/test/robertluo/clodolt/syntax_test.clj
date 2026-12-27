@@ -12,7 +12,7 @@
   (are [s] (= s (roundtrip s))
     "0x10" "\\u0041" "\"a\\nb\"" "\"a\nb\"" "##Inf" ":k" "::k" "#\"re\""
     "'x" "`(a ~b ~@c)" "#'x" "@x" "#=(+ 1)" "#(inc %)" "#{1}"
-    "^:p x" "#^:p x" "^{:a 1} x" "#_x" "#_#_a b"
+    "^:p x" "#^:p x" "^{:a 1} x" "#_x"
     "#:a{:b 1}" "#::{:b 1}" "#::s{:b 1}"
     "#?(:clj 1 :cljs 2)" "#?@(:clj [1])" "#inst \"2020\""))
 
@@ -56,3 +56,14 @@
   (testing "a line comment always ends its line when printed"
     (is (= "(a ; t\n\n;; s\n b)" (roundtrip "(a ; t\n ;; s\n b)")))
     (is (= [:list] (map :tag (syntax/parse (roundtrip "(a ; t\n b)")))))))
+
+(deftest asides-stand-before-what-takes-a-fixed-number-of-forms
+  (are [s printed] (= printed (syntax/children->str (syntax/parse s)))
+    "#_#_ a b" "#_a #_b"
+    "#_ #_ #_ a b c" "#_a #_b #_c"
+    "#_ #_a b" "#_a #_b"
+    "' ;; why\n b" ";; why\n 'b"
+    "^:a ;; why\n b" ";; why\n ^:a b"
+    "^:a #_x b" "#_x ^:a b"
+    "@ #_x b" "#_x @b"
+    "#inst #_x \"2020\"" "#_x #inst \"2020\""))

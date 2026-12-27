@@ -13,6 +13,10 @@
   carry :auto-resolved? true, with :ns being the alias as written.
   Optional keys are only present when they have a value.
 
+  What takes a fixed number of forms ('x, #_x, ^m x, #tag x) has just those as
+  children: a comment or a discarded form written inside it stands before it.
+  So #_#_ a b is #_a #_b, which reads the same.
+
   Every parsed node carries its source position as metadata ({:row :col}),
   which equality ignores."
   (:require [clojure.string :as str]
@@ -42,6 +46,21 @@
 
 (declare convert)
 
+(def ^:private fixed-tags
+  "Tags of nodes that take a fixed number of forms."
+  #{:quote :syntax-quote :unquote :unquote-splicing :var :deref :eval :uneval
+    :meta :meta* :reader-macro})
+
+(defn- raise-asides
+  "Node `node` as the nodes to put in its place: the comments and discarded
+  forms among its children, where it takes a fixed number of them, and it."
+  [{:keys [tag children] :as node}]
+  (if (fixed-tags tag)
+    (let [aside? (comp #{:comment :uneval} :tag)]
+      (-> (mapv #(dissoc % :trailing?) (filter aside? children))
+          (conj (assoc node :children (vec (remove aside? children))))))
+    [node]))
+
 (defn- convert-children
   "Converts rewrite-clj children, dropping layout. A comment is trailing when it
   follows a non-comment sibling with no newline in between."
@@ -56,7 +75,7 @@
           (= :comment tag)
           (let [trailing? (and prev (not= :comment (n/tag prev)) (not newline?))]
             (recur more c false (conj out (comment-node c trailing?))))
-          :else (recur more c false (conj out (convert c))))))))
+          :else (recur more c false (into out (raise-asides (convert c)))))))))
 
 (defn- with-parts
   "Adds :ns / :name / :auto-resolved? to a leaf, omitting empty parts."

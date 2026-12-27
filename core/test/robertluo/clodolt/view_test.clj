@@ -39,3 +39,7 @@
                 "#{:b :a :c}\n"
                 "(ns a.b)\n\n(def m {:b 1 :a 2})\n\n(def s #{3 1 2})\n"]]
     (is (= (syntax/parse text) (syntax/parse (syntax-view text))))))
+
+(deftest tabs-are-kept
+  (let [text "(defn f\n  \"a\tb\n\tc\"\n  [x]\n  (re-find #\"p\tq\" x))\n"]
+    (is (= (syntax/parse text) (syntax/parse (syntax-view text))))))

@@ -13,6 +13,8 @@
   "Options that keep the rendered text syntactically identical to the graph;
   they override any viewer preference."
   {:comment {:wrap? false}
+   ;; a tab is part of the string, or regex, it is in
+   :tab {:expand? false}
    ;; element order is syntax: zprint sorts maps outside code by default
    :map {:sort? false :sort-in-code? false}
    :set {:sort? false :sort-in-code? false}})

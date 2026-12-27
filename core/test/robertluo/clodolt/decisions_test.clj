@@ -63,8 +63,8 @@
     (is (= [[:decisions :added]] (map (juxt :diff/collection :diff/status) (:diff/entries (lookup db :diffs {:change/id c})))))
     (is (= [[decisions/path :added]] (map (juxt :file/path :diff/status) (lookup db :files/diffs {:change/id c}))))
     (testing "written, by a pull too"
-      (is (= "Why not." (:decision/why ('decisions ((api/local conn) {:projects {(keyword dbname) {:decisions {{:change/id c :decision/id id} {:decision/why "Why not."}}}}})))))
-      (is (= "[(uses ?unit ?v)]" (:decision/where ('decisions ((api/local conn) {:projects {(keyword dbname) {:decisions {{:change/id c :decision/id id} {:decision/where "[(uses ?unit ?v)]"}}}}}))))))
+      (is (= "Why not." (:decision/why ('decisions ((api/local conn) {:projects {(keyword dbname) {:decisions {[{:change/id c :decision/id id} {:decision/why "Why not."}] '?decisions}}}})))))
+      (is (= "[(uses ?unit ?v)]" (:decision/where ('decisions ((api/local conn) {:projects {(keyword dbname) {:decisions {[{:change/id c :decision/id id} {:decision/where "[(uses ?unit ?v)]"}] '?decisions}}}}))))))
     (testing "refused, when it is none"
       (let [try-it (fn [v] (refusal #(clodolt/with (clodolt/db conn) [[:decisions nil (assoc v :change/id c)]])))]
         (is (str/includes? (try-it {:decision/name "layers"}) "exists"))

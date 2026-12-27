@@ -7,9 +7,9 @@
             [robertluo.clodolt.db :as db]
             [robertluo.clodolt.server :as server]
             [robertluo.clodolt.wire :as wire]
-            [sg.flybot.pullable.remote.sync :as remote-sync]
-            [sg.flybot.pullable.remote.sync.sse :as sse]
-            [sg.flybot.pullable.sync.connection :as conn])
+            [sg.flybot.lasagna.remote.sync :as remote-sync]
+            [sg.flybot.lasagna.remote.sync.sse :as sse]
+            [sg.flybot.lasagna.sync.connection :as conn])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
 
@@ -57,7 +57,7 @@
         as-max (clodolt/connect {:registry (str dbname "_registry") :user (who "max")})
         pull (fn [p] (clodolt/pull as-max {:projects {:t p}}))
         main (:change/id ('c (pull '{:changes {{:branch/name "main"} ?c}})))
-        x (:change/id ('changes (pull {:changes {nil {:change/parents [main] :change/description "x"}}})))
+        x (:change/id ('changes (pull {:changes {[nil {:change/parents [main] :change/description "x"}] '?changes}})))
         helper (:var/id ('v (pull {:vars {{:change/id x :var/ns "a.util" :var/name "helper"} '?v}})))
         srv (server/start! server {:port 0 :identity-of #(some->> (:query-string %) (re-find #"user=([^&]+)") second who)})
         url #(str "http://127.0.0.1:" (server/port srv) "/sync?user=" %)
@@ -72,12 +72,12 @@
         (is (:result (answer #(conn/subscribe! c :project '{:projects {:t {:project ?ps}}} (fn [_]) %))))
         (is (= ["t"] (map :project/name ('ps (result c :project)))) "the project too: plain data, as a pull answers"))
       (testing "an operation pushes what it changed"
-        (pull {:branches {nil {:branch/name "feature" :branch/change x}}})
+        (pull {:branches {[nil {:branch/name "feature" :branch/change x}] '?branches}})
         (is (eventually #(= #{"main" "feature"} (set (map :branch/name ('bs (result c :branches))))))))
       (testing "code, by the full change id, follows writes"
         (is (:result (answer #(conn/subscribe! c :vars {:projects {:t {:vars {{:change/id x :var/id helper} '?v}}}} (fn [_]) %))))
         (is (= "helper" (:var/name ('v (result c :vars)))))
-        (pull {:vars {{:change/id x :var/id helper} {:var/name "assist"}}})
+        (pull {:vars {[{:change/id x :var/id helper} {:var/name "assist"}] '?vars}})
         (is (eventually #(= "assist" (:var/name ('v (result c :vars)))))))
       (finally
         (server/stop! srv)))))

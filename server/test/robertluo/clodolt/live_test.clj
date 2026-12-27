@@ -8,10 +8,10 @@
             [robertluo.clodolt.db :as db]
             [robertluo.clodolt.live :as live]
             [robertluo.clodolt.server :as server]
-            [sg.flybot.pullable.remote.sync :as remote-sync]
-            [sg.flybot.pullable.remote.sync.sse :as sse]
-            [sg.flybot.pullable.sync.connection :as conn]
-            [sg.flybot.pullable.sync.lww :as lww])
+            [sg.flybot.lasagna.remote.sync :as remote-sync]
+            [sg.flybot.lasagna.remote.sync.sse :as sse]
+            [sg.flybot.lasagna.sync.connection :as conn]
+            [sg.flybot.lasagna.sync.lww :as lww])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
 
@@ -70,7 +70,7 @@
         as-max (clodolt/connect {:registry (str dbname "_registry") :user (who "max")})
         pull (fn [p] (clodolt/pull as-max {:projects {:t p}}))
         main (:change/id ('c (pull '{:changes {{:branch/name "main"} ?c}})))
-        x (:change/id ('changes (pull {:changes {nil {:change/parents [main]}}})))
+        x (:change/id ('changes (pull {:changes {[nil {:change/parents [main]}] '?changes}})))
         text #('t (pull {:files/text {{:change/id x :file/path %} '?t}}))
         helper (:var/id ('v (pull {:vars {{:change/id x :var/ns "a.util" :var/name "helper"} '?v}})))
         srv (server/start! server {:port 0 :identity-of #(some->> (:query-string %) (re-find #"user=([^&]+)") second who)})
@@ -135,11 +135,11 @@
                                       [:error :type])))
             (finally (remote-sync/close! r)))))
       (testing "a write from elsewhere reaches the clients"
-        (pull {:definitions {nil {:change/id x :definition/file "src/a/util.clj"
-                                  :definition/form {:node/kind :list
-                                                    :node/items [{:node/kind :ref :ref/name "clojure.core/def"}
-                                                                 {:node/kind :name :name/new "limit"}
-                                                                 {:node/kind :number :literal/text "3"}]}}}})
+        (pull {:definitions {[nil {:change/id x :definition/file "src/a/util.clj"
+                                   :definition/form {:node/kind :list
+                                                     :node/items [{:node/kind :ref :ref/name "clojure.core/def"}
+                                                                  {:node/kind :name :name/new "limit"}
+                                                                  {:node/kind :number :literal/text "3"}]}}] '?definitions}})
         (is (eventually #(some (fn [v] (= "limit" (:var/name v))) (:vars (conn/data b :code))))))
       (testing "an unknown change, and a project held no role in"
         (is (= 404 (:status (live-get (str live "t/nochange?user=max&client=z")))))

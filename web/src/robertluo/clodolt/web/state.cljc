@@ -36,11 +36,11 @@
 
 (defn- role-of
   "The role a project's tree in the schema gives: an admin's holds
-  `:grants`, a member's `:changes` takes writes, a reader's nothing."
+  `:grants`, a member's `:changes` are created, a reader's only read."
   [tree]
   (cond
     (entry tree :grants) :admin
-    (:writes (second (entry tree :changes))) :member
+    (some-> (entry tree :changes) (nth 2) second :ilookup (entry :create)) :member
     :else :reader))
 
 (defn projects-of

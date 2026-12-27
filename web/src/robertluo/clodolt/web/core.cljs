@@ -13,10 +13,10 @@
             [robertluo.clodolt.web.state :as state]
             [robertluo.clodolt.web.views :as views]
             [robertluo.clodolt.wire :as wire]
-            [sg.flybot.pullable.remote.sync :as remote-sync]
-            [sg.flybot.pullable.remote.sync.sse :as sse]
-            [sg.flybot.pullable.sync.connection :as conn]
-            [sg.flybot.pullable.sync.lww :as lww]))
+            [sg.flybot.lasagna.remote.sync :as remote-sync]
+            [sg.flybot.lasagna.remote.sync.sse :as sse]
+            [sg.flybot.lasagna.sync.connection :as conn]
+            [sg.flybot.lasagna.sync.lww :as lww]))
 
 (defonce app (atom state/initial))
 (defonce ^:private subs-conn (atom nil))
@@ -56,7 +56,7 @@
                      :headers #js {"Content-Type" transit "Accept" transit}
                      :body (t/write (t/writer :json) {:pattern pattern})}
          (fn [body]
-           (if-let [e (some :error (filter map? (vals body)))]
+           (if-let [e (first (:errors body))]
              (dispatch! [:write-failed what e])
              (dispatch! [:wrote what body then])))
          #(dispatch! [:write-failed what %])))

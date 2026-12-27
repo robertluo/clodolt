@@ -180,13 +180,13 @@
         _ (when (next others) (refuse "A project elsewhere takes commits, then one effect at most, in a transaction"))
         before (value conn)
         r (reduce-kv (fn [_ i [k q v :as effect]]
-                       (try (working-copy/ask pull {k {q v}})
+                       (try (working-copy/ask pull (working-copy/write k q v))
                             (catch clojure.lang.ExceptionInfo e
                               (throw (ex-info (ex-message e) (assoc (ex-data e) :effect effect :index i) e)))))
                      nil (vec effects))]
     {:db-before before
      :db-after (value conn)
-     :operation (get r 'operations)}))
+     :operation (when (= :operations (first (peek (vec effects)))) (get r 'written))}))
 
 (defn transact-server
   "Does the one effect in `effects`, on `:registry`, to the server at `conn`:
@@ -196,4 +196,4 @@
         [[k q v :as effect] & more] (when (sequential? effects) effects)]
     (when (or more (not= :registry k) (not= 3 (count effect)))
       (refuse "A server takes one effect in a transaction, on :registry"))
-    {:registry (get (working-copy/ask pull {:registry {q v}}) 'registry)}))
+    {:registry (get (working-copy/ask pull (working-copy/write :registry q v)) 'written)}))

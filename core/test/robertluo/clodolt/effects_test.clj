@@ -98,7 +98,7 @@
     (testing "and takes no commands"
       (is (= :forbidden (:type (refusal #(history/describe! db was "x")))))
       (is (= :forbidden (:type (refusal #(clodolt/transact db (rename-on-main db "x")))))))
-    (is (:errors (clodolt/pull db {:branches {nil {:branch/name "b" :branch/change was}}})) "a pull writes nothing")))
+    (is (:errors (clodolt/pull db {:branches {[nil {:branch/name "b" :branch/change was}] '?branches}})) "a pull writes nothing")))
 
 (deftest doing-effects
   (let [conn (setup)

@@ -1,6 +1,6 @@
 # CloDolt API: the schema
 
-**Status:** schema version 13, built: projects and grants (`registry`),
+**Status:** schema version 14, built: projects and grants (`registry`),
 reads, writes on history and on code, diffs, serving over HTTP, and change
 paths for sync (`robertluo.clodolt.api`; shapes in `api.shape`, writes on
 code in `api.edit`, code as text in `api.code`, the Malli schemas, read and write, in `api.schema`,
@@ -11,16 +11,22 @@ lower-level, in-process layer this API is built on.
 
 CloDolt is used as an API in the style of
 [lasagna-pattern](https://github.com/flybot-sg/lasagna-pattern): one data tree
-of collections, read with patterns, written with `{collection {query value}}`.
+of collections, read with patterns, written through a key of its own, `{collection
+{[query value] ?written}}`.
 Its success depends on the schema staying stable, so this document is about
 data shapes, not operations.
 
 ## 1. Principles
 
 - **Nouns only.** The tree holds collections. A read is a pattern; a write
-  creates (`{nil value}`), updates (`{query value}`) or deletes (`{query
-  nil}`) one entity. One write per request. Every write is one CloDolt
-  operation: all or nothing, recorded in the operation log, undone with it.
+  is a pattern too, with a key `[query value]` in a collection: it creates
+  (`[nil value]`), updates (`[query value]`) or deletes (`[query nil]`) one
+  entity, and what stands at the key reads what was written, `?x` or
+  `{:change/id ?id}`. It is the only key of its map. A request may hold
+  several writes, one to a collection, and reads, which see what they did.
+  Every write is one CloDolt operation: all or nothing, recorded in the
+  operation log, undone with it; what is to be done as one is an effect's
+  (section 8).
 - **Specialized shapes, not text.** Each kind of thing has a shape of its own:
   a namespace, a var, a definition, a syntax node. Code is data: a use of a
   var is a reference to its id, never a name to look up.
@@ -39,8 +45,9 @@ data shapes, not operations.
   the tree and from the schema, so a pattern reaching for it is rejected
   as one reaching for something that does not exist. Nothing is checked by
   hand that the tree's shape can say.
-- **Errors are data**: `{:error {:type … :message …}}`. A write answers the
-  whole entity.
+- **Errors are data**: `{:errors [{:code … :reason … :path …}]}`, beside the
+  bindings of what did not fail. Nothing is written when any part of a
+  request is not in the schema. A write answers the whole entity.
 - **The schema grows, never changes.** New collections, new optional
   attributes, new node kinds are added; nothing is renamed, retyped or removed.
   Readers ignore node kinds and attributes they do not know. The root schema
@@ -69,9 +76,10 @@ A caller holds at most one role in a project, and sees only the projects it
 holds one in. Its root schema (`api.schema/root`, served at `_schema`)
 names those projects, each with one of three fixed trees
 (`api.schema/trees`); a project it holds none in is not in it, just like
-one that does not exist. The schema of each collection carries the writes
-it takes as a property, `{:writes {:query … :create … :update …}}` (Malli
-forms), and the collection takes those and no others:
+one that does not exist. The schema of each collection says what keys it takes, reads and
+writes alike (its `:ilookup`, or the key of its `:map-of`): served, an `:orn`
+of `:read`, `:create`, `:update` and `:delete`, those the role may do, and the
+collection takes those and no others:
 
 | Role | Its tree |
 |---|---|
@@ -79,7 +87,7 @@ forms), and the collection takes those and no others:
 | member | the same, its changes, branches and code taking writes; sending commits; `:operations` takes squash, push and sync |
 | admin | what a member's holds, protected branches writable, `:operations` taking undo and restore too (jj-exact: they move every branch); `:project` taking writes; and `:grants` |
 
-A reader's write finds no writable collection (`:invalid-collection`);
+A reader's write is outside its schema (`:schema-violation`);
 a member moving a protected branch is `:forbidden` (which branches are
 protected is data, not shape).
 
@@ -89,8 +97,8 @@ The project itself, a collection like any other holding one entity,
 `{:project/name :project/description :project/created :project/directory
 :project/test-command :project/remotes}`: listed, `{:project ?ps}`, or looked up,
 `{:project {{:project/name n} ?p}}`. An admin describes it with
-`{{:project/name n} {:project/description d}}` and deletes it with
-`{{:project/name n} nil}`: a deleted project is no one's to see, grants and
+`[{:project/name n} {:project/description d}]` and deletes it with
+`[{:project/name n} nil]`: a deleted project is no one's to see, grants and
 all, until a server admin restores or purges it. `:project/directory`
 (where it lives on the server's machine; an import records it) and
 `:project/test-command` (an argv, `["clojure" "-X:test"]` by default) are
@@ -113,10 +121,10 @@ Every project, deleted ones too: `{:project/name :project/description
 
 | Write | Does |
 |---|---|
-| `{nil {:project/name n}}`, optional `:project/description`, `:project/database` (`n` by default), `:project/admin` (the caller by default) | creates project `n`: a new database with CloDolt's tables, or an existing one holding a CloDolt graph |
-| `{{:project/name n} {:project/description d}}` | describes it |
-| `{{:project/name n} {:project/deleted? false}}` | restores a deleted project |
-| `{{:project/name n} nil}` | purges a deleted project: drops its databases |
+| `[nil {:project/name n}]`, optional `:project/description`, `:project/database` (`n` by default), `:project/admin` (the caller by default) | creates project `n`: a new database with CloDolt's tables, or an existing one holding a CloDolt graph |
+| `[{:project/name n} {:project/description d}]` | describes it |
+| `[{:project/name n} {:project/deleted? false}]` | restores a deleted project |
+| `[{:project/name n} nil]` | purges a deleted project: drops its databases |
 
 A server admin holds no role in a project by being one: to see one, it is
 granted a role like anyone. Server admins are named in the registry
@@ -169,10 +177,10 @@ asset content is bytes, carried by transit (EDN cannot carry it).
 
 | Write | Means |
 |---|---|
-| `{nil {:change/parents [p] :change/description d}}` | a new change on top of `p`; two parents merge them, conflicts recorded |
-| `{{:change/id c} {:change/description d}}` | describe |
-| `{{:change/id c} {:change/parents [p]}}` | rebase `c` and its descendants onto `p` |
-| `{{:change/id c} nil}` | abandon: children move to its parent |
+| `[nil {:change/parents [p] :change/description d}]` | a new change on top of `p`; two parents merge them, conflicts recorded |
+| `[{:change/id c} {:change/description d}]` | describe |
+| `[{:change/id c} {:change/parents [p]}]` | rebase `c` and its descendants onto `p` |
+| `[{:change/id c} nil]` | abandon: children move to its parent |
 
 Writing an immutable change is `:invalid-mutation`. Descendants are rebased
 by every write that rewrites a change. An update giving both a description
@@ -209,7 +217,7 @@ They are for clone, fetch and push; everything else works with changes.
 
 Looked up only: `{:commit/id c}` answers one with its pack; `{:branch/name b
 :commit/since [c …]}` answers those `b` reaches and none of `since` does,
-parents first, without packs. A member creates one, `{nil commit}`, its
+parents first, without packs. A member creates one, `[nil commit]`, its
 parents being there: it is refused unless it is what its id says. It is on no
 branch until an operation of kind `:push` moves one to it.
 
@@ -232,17 +240,16 @@ here, as records of what they do:
 
 | Write | Role | Means |
 |---|---|---|
-| `{nil {:op/kind :squash :op/change c}}` | member | fold `c` into its parent |
-| `{nil {:op/kind :sync :op/change c :op/base commit :op/entities {...} :op/removed {...}}}` | member | write a directory view into `c` (below) |
-| `{nil {:op/kind :push :op/moves {branch {:from commit-or-nil :to commit}}}}` | member | move branches forward to commits sent before, all or none; refused when one is no longer at `:from`. A protected branch is an admin's to push |
-| `{nil {:op/kind :fetch :op/remote r :op/seen {branch commit} :op/moves {branch {:from commit :to commit}}}}` | admin | note where all branches of remote `r` are (`branch@r`), their commits sent before, and move local ones along: forward only, but for an unprotected one rewritten there with nothing added here |
-| `{nil {:op/kind :undo}}` | admin | every branch back to before the last operation not undone yet |
-| `{nil {:op/kind :restore :op/restores o}}` | admin | every branch where operation `o` left them |
+| `[nil {:op/kind :squash :op/change c}]` | member | fold `c` into its parent |
+| `[nil {:op/kind :sync :op/change c :op/base commit :op/entities {...} :op/removed {...}}]` | member | write a directory view into `c` (below) |
+| `[nil {:op/kind :push :op/moves {branch {:from commit-or-nil :to commit}}}]` | member | move branches forward to commits sent before, all or none; refused when one is no longer at `:from`. A protected branch is an admin's to push |
+| `[nil {:op/kind :fetch :op/remote r :op/seen {branch commit} :op/moves {branch {:from commit :to commit}}}]` | admin | note where all branches of remote `r` are (`branch@r`), their commits sent before, and move local ones along: forward only, but for an unprotected one rewritten there with nothing added here |
+| `[nil {:op/kind :undo}]` | admin | every branch back to before the last operation not undone yet |
+| `[nil {:op/kind :restore :op/restores o}]` | admin | every branch where operation `o` left them |
 
 A write answers the operation recorded. Operations are only created: updating
-or deleting one is `:invalid-mutation`. The writes a collection takes are in
-its schema (section 2), checked with lasagna's `validated` before anything
-runs: a member's `:operations` takes squash, push and sync only.
+or deleting one is outside the schema (section 2), which is checked before
+anything runs: a member's `:operations` takes squash, push and sync only.
 
 **A view written back.** A directory view of a change is files, but what it
 sends is entities: `:op/entities` holds, by collection, the entities it
@@ -387,8 +394,8 @@ Why the project is as it is (data-model.md, Decisions).
 
 Writes: create (`:decision/name` at least), update, delete.
 `{:decision/where nil}` takes the rule out. A rule that is none is refused. It is text because a
-pattern takes a `?unit` in it for a variable of its own; an effect, in process,
-may hold the clauses themselves.
+pattern takes no variable, as a `?unit` in it would be, in a key; an effect, in
+process, may hold the clauses themselves.
 
 ### `:conflicts`
 
@@ -471,8 +478,10 @@ signatures).
 protocol (`POST /api` with `{:pattern :params}`, transit or EDN; the
 caller's schema at `GET /api/_schema`). It takes `:identity-of`, request ->
 identity (or nil): authentication is the application's. Refusals carry their
-status: `:forbidden` and a pattern outside the schema 403, `:not-found` and
-a write on a collection taking none 404, `:invalid-mutation` 422.
+status: `:forbidden` and `:schema-violation` (a key, attribute or write the
+schema does not have) 403, `:not-found` 404, `:invalid-pattern` (a value of the
+wrong shape) and `:invalid-mutation` 422. A request that did some of what it
+asked is a 200 with `:errors` beside its bindings.
 `server/start!` serves it with Jetty on 127.0.0.1 (and, as `:web`, a Ring
 handler for every path that is not the API's), and `clodolt serve
 [--port p] [--user u] [--email e]` takes every request as from one user, for a server

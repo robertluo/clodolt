@@ -51,7 +51,7 @@ function serve(on: On, sent: string[], told: string[]) {
     sent.push(body)
     const ok = (text: string) => ({ value: { status: 200, ok: true, headers: {}, text } })
     if (body.includes('{:branch/name "main"}')) return ok(`{c {:change/id "${MAIN}", :change/immutable? true}}`)
-    if (body.includes(':changes {nil')) {
+    if (body.includes(':changes {[nil')) {
       if (body.includes(`[\"${SESSION}\" \"${AGENT}\"]`)) return ok(`{changes {:change/id "${MERGE}"}}`)
       return ok(`{changes {:change/id "${body.includes('"Agent ') ? AGENT : SESSION}", :change/description "x"}}`)
     }
@@ -110,7 +110,7 @@ test("accepting an agent's change made on main merges it with the session's, whi
   await ui.press({ key: `accept:${AGENT}` })
 
   expect(sent).toContain(
-    `{:pattern {:projects {:t {:changes {nil {:change/parents ["${SESSION}" "${AGENT}"] :change/description "x"}}}}}}`,
+    `{:pattern {:projects {:t {:changes {[nil {:change/parents ["${SESSION}" "${AGENT}"] :change/description "x"}] ?changes}}}}}`,
   )
   expect(told.join('\n')).toContain(`The session's change is now ${MERGE}`)
   expect((await ui.find({ key: `c:${MERGE}` }))?.text).toContain('session merg3333merg')
@@ -131,7 +131,7 @@ test('undo in the pane undoes the last operation and tells the model', async ($,
 
   await ui.press({ key: 'undo' })
 
-  expect(sent).toContain('{:pattern {:projects {:t {:operations {nil {:op/kind :undo}}}}}}')
+  expect(sent).toContain('{:pattern {:projects {:t {:operations {[nil {:op/kind :undo}] ?operations}}}}}')
   expect(told.join('\n')).toContain('undid the last operation')
   expect((await ui.find({ type: 'Text', text: /Undone/ }))?.text).toBe('Undone: amend change sess1111')
   await ui.unmount()

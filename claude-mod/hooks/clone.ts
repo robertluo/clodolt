@@ -46,7 +46,7 @@ export async function init($: $, asked: string): Promise<Said> {
   if (found.kind === 'project')
     return { ok: false, text: `This folder is CloDolt project ${found.name} already${found.isLinked ? '' : ': /clodolt link links it'}` }
   const name = asked ? projectName(asked) : projectName(folder)
-  const made = await registry($, `{nil {:project/name ${ednString(name)}}}`)
+  const made = await registry($, `{[nil {:project/name ${ednString(name)}}] ?registry}`)
   if (!made.ok) return { ok: false, text: `The registry did not take project ${name}: ${made.text}` }
   const imported = await cli($, ['import', folder], name)
   if (!imported.ok) return { ok: false, text: `Project ${name} is made, but the import failed:\n${imported.text}` }

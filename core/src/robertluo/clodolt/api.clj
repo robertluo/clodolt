@@ -29,11 +29,10 @@
             [robertluo.clodolt.value :as value]
             [robertluo.clodolt.test-run :as test-run]
             [robertluo.clodolt.view :as view]
-            [sg.flybot.pullable.collection :as coll]
-            [sg.flybot.pullable.collection.malli :as coll-malli]
-            [sg.flybot.pullable.malli]
-            [sg.flybot.pullable.remote :as remote]
-            [sg.flybot.pullable.remote.format :as format]))
+            [sg.flybot.lasagna.collection :as coll]
+            [sg.flybot.lasagna.pattern.malli]
+            [sg.flybot.lasagna.remote :as remote]
+            [sg.flybot.lasagna.remote.format :as format]))
 
 ;; ---------------------------------------------------------------------------
 ;; Collections
@@ -554,9 +553,9 @@
           :history (lookup (fn [q] (history-of repo q)))
           :test-runs (lookup (fn [q] (at-change repo q
                                                 (fn [change c g]
-                                                  (when (and (:test/run? q) (value/state-of (:conn repo)))
-                                                    (throw (ex-info "Reading a database value starts no tests" {:type :forbidden})))
-                                                  (test-run/lookup repo change c g q (not= :reader role))))))
+                                                  (if (and (:test/run? q) (value/state-of (:conn repo)))
+                                                    (coll/error :forbidden "Reading a database value starts no tests")
+                                                    (test-run/lookup repo change c g q (not= :reader role)))))))
           :assets/index (lookup (fn [q] (at-change repo q
                                                    (fn [_ _ g]
                                                      (vec (for [{:keys [path content executable?]} (sort-by :path (vals (:assets @g)))]
@@ -568,8 +567,6 @@
 ;; ---------------------------------------------------------------------------
 ;; Writes on history
 
-(defn- error [type message] {:error {:type type :message message}})
-
 (defn error-type
   "The type of error `e`, an ex-info."
   [e]
@@ -577,11 +574,12 @@
       (if (re-find #"^No (branch|operation|change)" (str (ex-message e))) :not-found :invalid-mutation)))
 
 (defn- guarded
-  "Calls `f`; a refusal (ex-info) answers as an error, as lasagna expects."
+  "Calls `f`; a refusal (ex-info) is answered as an error value, as lasagna
+  expects."
   [f]
   (try (f)
        (catch clojure.lang.ExceptionInfo e
-         (error (error-type e) (ex-message e)))))
+         (coll/error (error-type e) (ex-message e)))))
 
 (defn- change-now [repo id]
   (let [{:keys [dag] :as st} (history-state repo)]
@@ -607,7 +605,7 @@
                                (when-let [[p] (:change/parents v)]
                                  (history/rebase! repo id p)))
                              (get-in repo [:author :user/name]))
-                    (or (change-now repo id) (error :not-found (str "No change " id))))
+                    (or (change-now repo id) (coll/error :not-found (str "No change " id))))
         :else (do (history/abandon! repo (:change/id q)) true)))))
 
 (defn- write-commits
@@ -615,7 +613,7 @@
   [repo]
   (fn [_ q v]
     (if (some? q)
-      (error :invalid-mutation "Commits do not change")
+      (coll/error :invalid-mutation "Commits do not change")
       (guarded #(do (exchange/receive! repo v) (dissoc v :commit/pack))))))
 
 (defn- write-branches
@@ -630,14 +628,14 @@
                         (or protected? (not (contains? (:immutable repo) nm))))]
         (cond
           (and (not protected?) (contains? (:immutable repo) nm))
-          (error :forbidden (str "Branch " nm " is protected"))
+          (coll/error :forbidden (str "Branch " nm " is protected"))
 
           (nil? q) (if (contains? heads nm)
-                     (error :invalid-mutation (str "Branch " nm " exists"))
+                     (coll/error :invalid-mutation (str "Branch " nm " exists"))
                      (do (history/set-branch! repo nm (:branch/change v))
                          (get (branches repo (constantly true)) {:branch/name nm})))
 
-          (not shown?) (error :not-found (str "No branch " nm))
+          (not shown?) (coll/error :not-found (str "No branch " nm))
 
           (some? v) (do (history/set-branch! repo nm (:branch/change v))
                         (get (branches repo (constantly true)) {:branch/name nm}))
@@ -650,7 +648,7 @@
   [repo protected?]
   (fn [_ q v]
     (if (some? q)
-      (error :invalid-mutation "Operations are records: they are only created")
+      (coll/error :invalid-mutation "Operations are records: they are only created")
       (guarded
        #(do (case (:op/kind v)
               :squash (history/squash! repo (:op/change v))
@@ -730,11 +728,6 @@
           :else (get (code repo k) {:change/id (:change r)
                                     key (if (= :files k) (get v :file/path id) id)}))))))
 
-(defn- writable
-  "Collection `c` written by `f`, its input checked by `schemas`."
-  [c f schemas]
-  (coll-malli/validated (coll/wrap-mutable c f) schemas))
-
 ;; ---------------------------------------------------------------------------
 ;; Projects
 
@@ -769,11 +762,11 @@
   (fn [_ q v]
     (guarded
      #(cond
-        (nil? q) (error :invalid-mutation "Projects are created in the registry")
-        (not= name (:project/name q)) (error :not-found (str "No project " (:project/name q)))
+        (nil? q) (coll/error :invalid-mutation "Projects are created in the registry")
+        (not= name (:project/name q)) (coll/error :not-found (str "No project " (:project/name q)))
         (nil? v) (registry/delete! reg name user)
         (and (some (set (keys settings)) (keys v)) (not (registry/server-admin? reg user)))
-        (error :forbidden "A project's directory, test command and remotes are a server admin's to set")
+        (coll/error :forbidden "A project's directory, test command and remotes are a server admin's to set")
         :else (let [repo (registry/repo reg name)]
                 (when (contains? v :project/description)
                   (registry/describe! reg name (:project/description v) user))
@@ -796,10 +789,10 @@
             held (registry/role-of reg who name)]
         (cond
           (nil? q) (if held
-                     (error :invalid-mutation (str who " holds a role in " name))
+                     (coll/error :invalid-mutation (str who " holds a role in " name))
                      (grant-entity (registry/grant! reg name who (:grant/role v) user)))
           (not (some (fn [g] (= who (:user g))) (registry/grants reg name)))
-          (error :not-found (str who " holds no role in " name))
+          (coll/error :not-found (str who " holds no role in " name))
           (some? v) (grant-entity (registry/grant! reg name who (:grant/role v) user))
           :else (registry/revoke! reg name who user))))))
 
@@ -808,17 +801,15 @@
   else the project holds), each taking the writes the role's schema says,
   written by `fs` (by collection) or as code."
   [repo role t fs]
-  (let [s (schema/trees role)
-        fs (merge {:changes (write-changes repo)
+  (let [fs (merge {:changes (write-changes repo)
                    :branches (write-branches repo (= :admin role))
                    :commits (write-commits repo)
                    :operations (write-operations repo (= :admin role))}
                   fs)]
     (reduce-kv (fn [t k c]
-                 (if-let [w (schema/writes s k)]
-                   (if-let [f (get fs k (when (code-key k) (write-code repo k)))]
-                     (assoc t k (writable c f w))
-                     t)
+                 (if-let [f (when (schema/writes role k)
+                              (get fs k (when (code-key k) (write-code repo k))))]
+                   (assoc t k (coll/wrap-mutable c f))
                    t))
                t t)))
 
@@ -852,7 +843,7 @@
                     (registry/create! reg {:name (:project/name v) :database (:project/database v)
                                            :description (:project/description v) :admin (:project/admin v)}
                                       user))
-          (nil? (registry/project reg name)) (error :not-found (str "No project " name))
+          (nil? (registry/project reg name)) (coll/error :not-found (str "No project " name))
           (nil? v) (registry/purge! reg name user)
           :else (do (when (contains? v :project/description)
                       (registry/describe! reg name (:project/description v) user))
@@ -863,14 +854,10 @@
 (defn- the-registry [reg user]
   (let [all #(map registered-entity (registry/projects reg))
         c (listed all (fn [{:project/keys [name]}] (some-> (registry/project reg name) registered-entity)))]
-    (writable c (write-registry reg user) (schema/writes (schema/root {} true) :registry))))
+    (coll/wrap-mutable c (write-registry reg user))))
 
 ;; ---------------------------------------------------------------------------
 ;; The API
-
-(def ^:private errors
-  {:detect :error
-   :codes {:forbidden 403 :not-found 404 :invalid-mutation 422}})
 
 (def ^:private valid-identity? (m/validator schema/identity))
 
@@ -881,7 +868,7 @@
 
 (defn api-fn
   "The API of the projects in registry `reg`, as `remote` takes it:
-  context -> {:data :schema :errors}. The context's :user is who asks, an
+  context -> {:data :schema}. The context's :user is who asks, an
   identity, {:user/name :user/email} (`schema/identity`): the data and the
   schema hold the projects the user holds a role in, each as the role has
   it, and the registry for a server admin; what it writes is done on its
@@ -895,14 +882,21 @@
       {:data (cond-> {:projects (into {} (for [[name role] visible]
                                             [(keyword name) (project-tree reg name role who)]))}
                admin? (assoc :registry (the-registry reg user)))
-       :schema (schema/root visible admin?)
-       :errors errors})))
+       :schema (schema/root visible admin?)})))
+
+(defn- executed
+  "`pattern` run against `api`: its bindings, with the :errors of the paths
+  that failed beside them, as over HTTP."
+  [api pattern opts]
+  (let [r (remote/execute api pattern opts)
+        es (::remote/errors (meta r))]
+    (cond-> r es (assoc :errors es))))
 
 (defn pull
   "Runs `pattern` against the API of registry `reg` as `who`, an identity
   ({:user/name :user/email}): the bindings, or {:errors [...]}."
   [reg who pattern]
-  (remote/execute (api-fn reg) pattern {:context {:user who}}))
+  (executed (api-fn reg) pattern {:context {:user who}}))
 
 (defn local
   "The API of `repo` alone, in this process and without a registry, as a
@@ -915,9 +909,8 @@
          repo (assoc repo :author (checked-identity who))
          p (:db repo)
          api (fn [_] {:data {:projects {(keyword p) (repo-tree repo :admin (tree repo :admin) {})}}
-                      :schema (schema/root {p :admin} false)
-                      :errors errors})]
-     (fn [pattern] (remote/execute api pattern {})))))
+                      :schema (schema/root {p :admin} false)})]
+     (fn [pattern] (executed api pattern {})))))
 
 (defn project-tree-of
   "`repo`'s collections as `role` holds them, history and code: each taking
@@ -929,8 +922,7 @@
   "Runs `pattern` on `repo`'s own collections as `role` holds them, reading
   only: the bindings, or {:errors [...]}."
   [repo role pattern]
-  (remote/execute (fn [_] {:data (project-tree-of repo role true) :schema (schema/trees role) :errors errors})
-                  pattern {}))
+  (executed (fn [_] {:data (project-tree-of repo role true) :schema (schema/trees role)}) pattern {}))
 
 (defn code-entities
   "The entities of code collection `k` (as in `code-keys`) of the change

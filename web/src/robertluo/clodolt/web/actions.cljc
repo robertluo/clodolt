@@ -102,7 +102,7 @@
 (defmethod act* :history/new
   [s [_ parents open?]]
   [s [(write s (if (= 2 (count parents)) "Merge" "New change")
-             {:changes {nil {:change/parents (vec parents)}}}
+             {:changes {[nil {:change/parents (vec parents)}] '?changes}}
              [:history/made open?])]])
 
 (defmethod act* :history/made
@@ -117,21 +117,21 @@
   [s [_ c text]]
   (let [text (if (some? text) text (get-in s [:ui :describe]))]
     [(update s :ui dissoc :describe)
-     [(write s "Describe" {:changes {{:change/id c} {:change/description (str/trim (or text ""))}}})]]))
+     [(write s "Describe" {:changes {[{:change/id c} {:change/description (str/trim (or text ""))}] '?changes}})]]))
 
 (defmethod act* :history/abandon
   [s [_ c parent]]
-  [s [(write s "Abandon" {:changes {{:change/id c} nil}}
+  [s [(write s "Abandon" {:changes {[{:change/id c} nil] '?changes}}
              (when (= c (:change/id (state/change-of s)))
                [:navigate (if parent {:page :change :project (project s) :rev parent} {:page :log :project (project s)})]))]])
 
 (defmethod act* :history/squash
   [s [_ c]]
-  [s [(write s "Squash" {:operations {nil {:op/kind :squash :op/change c}}})]])
+  [s [(write s "Squash" {:operations {[nil {:op/kind :squash :op/change c}] '?operations}})]])
 
 (defmethod act* :history/rebase
   [s [_ c dest]]
-  [s [(write s "Rebase" {:changes {{:change/id c} {:change/parents [dest]}}})]])
+  [s [(write s "Rebase" {:changes {[{:change/id c} {:change/parents [dest]}] '?changes}})]])
 
 (defmethod act* :history/merge
   [s [_ a b]]
@@ -145,32 +145,33 @@
       [s []]
       [(update s :ui dissoc :branch)
        [(write s (str "Branch " nm)
-               {:branches (if exists?
-                            {{:branch/name nm} {:branch/change c}}
-                            {nil {:branch/name nm :branch/change c}})})]])))
+               {:branches {(if exists?
+                             [{:branch/name nm} {:branch/change c}]
+                             [nil {:branch/name nm :branch/change c}])
+                           '?branches}})]])))
 
 (defmethod act* :branch/delete
   [s [_ nm]]
-  [s [(write s (str "Delete branch " nm) {:branches {{:branch/name nm} nil}})]])
+  [s [(write s (str "Delete branch " nm) {:branches {[{:branch/name nm} nil] '?branches}})]])
 
 (defmethod act* :ops/undo
   [s _]
-  [s [(write s "Undo" {:operations {nil {:op/kind :undo}}})]])
+  [s [(write s "Undo" {:operations {[nil {:op/kind :undo}] '?operations}})]])
 
 (defmethod act* :ops/restore
   [s [_ op]]
-  [s [(write s "Restore" {:operations {nil {:op/kind :restore :op/restores op}}})]])
+  [s [(write s "Restore" {:operations {[nil {:op/kind :restore :op/restores op}] '?operations}})]])
 
 ;; ---------------------------------------------------------------------------
 ;; Code
 
 (defmethod act* :conflict/take
   [s [_ c id side]]
-  [s [(write s (str "Take " (name side)) {:conflicts {{:change/id c :conflict/id id} {:conflict/take side}}})]])
+  [s [(write s (str "Take " (name side)) {:conflicts {[{:change/id c :conflict/id id} {:conflict/take side}] '?conflicts}})]])
 
 (defmethod act* :conflict/resolve
   [s [_ c id]]
-  [s [(write s "Resolve" {:conflicts {{:change/id c :conflict/id id} nil}})]])
+  [s [(write s "Resolve" {:conflicts {[{:change/id c :conflict/id id} nil] '?conflicts}})]])
 
 (defn- ns-file
   "The path of a new namespace's file, by the project's habit: under the
@@ -191,12 +192,12 @@
       [(state/toast s :error "A namespace's name is a symbol: a.b.c") []]
       [(update s :ui dissoc :new-ns)
        [(write s (str "New namespace " nm)
-               {:namespaces {nil {:change/id c :ns/name nm :ns/file (ns-file (state/code-of s) nm)}}}
+               {:namespaces {[nil {:change/id c :ns/name nm :ns/file (ns-file (state/code-of s) nm)}] '?namespaces}}
                [:navigate {:page :ns :ns nm}])]])))
 
 (defmethod act* :ns/delete
   [s [_ c id]]
-  [s [(write s "Delete namespace" {:namespaces {{:change/id c :ns/id id} nil}} [:navigate {:page :change}])]])
+  [s [(write s "Delete namespace" {:namespaces {[{:change/id c :ns/id id} nil] '?namespaces}} [:navigate {:page :change}])]])
 
 ;; ---------------------------------------------------------------------------
 ;; Editing

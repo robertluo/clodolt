@@ -9,7 +9,7 @@
             [robertluo.clodolt.db :as db]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.server :as server]
-            [sg.flybot.pullable.remote.client :as client])
+            [sg.flybot.lasagna.remote.client :as client])
   (:import (clojure.lang ExceptionInfo)
            (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
@@ -90,14 +90,15 @@
             (is (= 200 (.statusCode (answer {"Content-Type" "application/edn" "Accept" "application/transit+msgpack"})))
                 "answered in one it speaks")))
         (testing "writes, bytes and all"
-          (let [x (:change/id ('changes (as-member {:projects {:t {:changes {nil {:change/parents [main]}}}}})))
-                a ('assets (as-member {:projects {:t {:assets {nil {:change/id x :asset/path "NOTES" :asset/content (.getBytes "hi")}}}}}))]
+          (let [x (:change/id ('changes (as-member {:projects {:t {:changes {[nil {:change/parents [main]}] '?changes}}}})))
+                a ('assets (as-member {:projects {:t {:assets {[nil {:change/id x :asset/path "NOTES" :asset/content (.getBytes "hi")}] '?assets}}}}))]
             (is (= "hi" (String. ^bytes (:asset/content a))))))
         (testing "refusals carry their HTTP status"
-          (is (= 404 (status #(as-reader {:projects {:t {:changes {nil {:change/parents [main]}}}}})))
+          (is (= 403 (status #(as-reader {:projects {:t {:changes {[nil {:change/parents [main]}] '?changes}}}})))
               "a reader's collections take no writes")
+          (is (= 404 (status #(as-member {:projects {:t {:branches {[{:branch/name "nope"} nil] '?branches}}}}))))
           (is (= 403 (status #(as-reader '{:projects {:t {:grants ?gs}}}))) "nor hold grants")
-          (is (= 422 (status #(as-member {:projects {:t {:changes {{:change/id main} {:change/description "No"}}}}}))))))
+          (is (= 422 (status #(as-member {:projects {:t {:changes {[{:change/id main} {:change/description "No"}] '?changes}}}}))))))
       (is (thrown? clojure.lang.ExceptionInfo (clodolt/handler server {})) "no identity-of, no handler")
       (finally (server/stop! srv)))))
 

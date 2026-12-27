@@ -25,7 +25,7 @@ client.
 - **Graph tools only.** An agent reads and writes code through the API, never
   through files: no view, no sync, nothing to drift.
 - **The API's verbs.** `schema`, `pull` (a pattern) and `write`
-  (`{coll {query value}}`), as EDN. Nothing special, the same API the web
+  (`{coll {[query value] ?x}}`), as EDN. Nothing special, the same API the web
   interface uses; a section of the system prompt teaches the patterns.
 - **Code as Clojure.** An agent reads and writes a definition as Clojure
   source, resolved as Clojure resolves it in its namespace, never by
@@ -56,7 +56,7 @@ through `$.http.fetch` (4 MiB a response). It needs `clodolt serve` running;
 |---|---|---|
 | `schema` | | the caller's schema, as EDN (`GET /api/_schema`) |
 | `pull` | an EDN pattern inside the project, `{:changes ?cs}` | the bindings, as EDN |
-| `write` | an EDN write inside the project, `{coll {query value}}` | the entity written, or the refusal and what to fix |
+| `write` | an EDN write inside the project, `{coll {[query value] ?x}}` | the entity written, or the refusal and what to fix |
 | `test` | a change, optionally namespaces | the change's test results (section 6) |
 
 **Built** (`claude-mod/`, step 2 of section 8). Patterns and writes are

@@ -17,7 +17,8 @@
             [clojure.walk :as walk]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.project :as project]
-            [robertluo.clodolt.view :as view])
+            [robertluo.clodolt.view :as view]
+            [sg.flybot.lasagna.collection :as coll])
   (:import (java.io File)
            (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)
@@ -200,12 +201,11 @@
         kept (@runs k)]
     (cond
       (and (nil? kept) (:test/run? q) (not may-run?))
-      {:error {:type :forbidden :message "Running tests is for members and admins"}}
+      (coll/error :forbidden "Running tests is for members and admins")
 
       (and (nil? kept) (:test/run? q) (nil? (:directory (ops/settings (:conn repo)))))
-      {:error {:type :not-found
-               :message (str "Project " (:db repo) " has no directory to run its tests beside: "
-                             "a server admin sets :project/directory")}}
+      (coll/error :not-found (str "Project " (:db repo) " has no directory to run its tests beside: "
+                                  "a server admin sets :project/directory"))
 
       (and (nil? kept) (not (:test/run? q))) nil
 

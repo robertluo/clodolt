@@ -216,14 +216,14 @@ async function accept($: $, name: string) {
   if (!a || !s || found.kind !== 'project') return say($, 'Nothing to accept')
   let text: string
   if (a.parent === s.id) {
-    const r = await send($, a.project, `{:operations {nil {:op/kind :squash :op/change ${ednString(a.id)}}}}`)
+    const r = await send($, a.project, `{:operations {[nil {:op/kind :squash :op/change ${ednString(a.id)}}] ?operations}}`)
     if ('deny' in r) return say($, r.deny)
     text = `The work of agent ${name} (change ${a.id}) is now in the session's change ${s.id}.`
   } else {
     const r = await send(
       $,
       a.project,
-      `{:changes {nil {:change/parents [${ednString(s.id)} ${ednString(a.id)}] :change/description ${ednString(s.description)}}}}`,
+      `{:changes {[nil {:change/parents [${ednString(s.id)} ${ednString(a.id)}] :change/description ${ednString(s.description)}}] ?changes}}`,
     )
     if ('deny' in r) return say($, r.deny)
     const id = asString(asMap(asMap(readEdn(r.result))['changes'])[':change/id']) ?? ''
@@ -241,7 +241,7 @@ async function accept($: $, name: string) {
 async function abandon($: $, name: string) {
   const a = (await read($, agentChanges))[name]
   if (!a) return
-  const r = await send($, a.project, `{:changes {{:change/id ${ednString(a.id)}} nil}}`)
+  const r = await send($, a.project, `{:changes {[{:change/id ${ednString(a.id)}} nil] ?changes}}`)
   if ('deny' in r && !/No change/.test(r.deny)) return say($, r.deny)
   await update($, agentChanges, xs => Object.fromEntries(Object.entries(xs).filter(([n]) => n !== name)))
   await say($, `Abandoned ${name}'s change ${short(a.id)}: undo brings it back`)
@@ -262,7 +262,7 @@ async function workIn($: $, c: PaneChange) {
 
 async function undo($: $) {
   if (found.kind !== 'project') return
-  const r = await send($, found.name, '{:operations {nil {:op/kind :undo}}}')
+  const r = await send($, found.name, '{:operations {[nil {:op/kind :undo}] ?operations}}')
   if ('deny' in r) return say($, r.deny)
   const op = asMap(asMap(readEdn(r.result))['operations'])
   await tell($, 'The person undid the last operation of the CloDolt project: read again what you rely on.')
@@ -275,7 +275,7 @@ async function take($: $, c: PaneChange, k: PaneConflict, side: 'ours' | 'theirs
   const r = await send(
     $,
     found.name,
-    `{:conflicts {{:change/id ${ednString(c.id)} :conflict/id #uuid ${ednString(k.id)}} {:conflict/take :${side}}}}`,
+    `{:conflicts {[{:change/id ${ednString(c.id)} :conflict/id #uuid ${ednString(k.id)}} {:conflict/take :${side}}] ?conflicts}}`,
   )
   if ('deny' in r) return say($, r.deny)
   await say($, `Took ${side === 'ours' ? k.ours : k.theirs} for ${k.subject}`)

@@ -3,13 +3,13 @@
   pages; and serving its files."
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
-            [malli.core :as m]
             [robertluo.clodolt.api.schema :as schema]
             [robertluo.clodolt.web :as web]
             [robertluo.clodolt.web.actions :as actions]
             [robertluo.clodolt.web.route :as route]
             [robertluo.clodolt.web.state :as state]
-            [robertluo.clodolt.web.views :as views]))
+            [robertluo.clodolt.web.views :as views]
+            [sg.flybot.lasagna.collection :as coll]))
 
 (deftest routes
   (testing "a path and its page, both ways"
@@ -36,7 +36,7 @@
 (defn- served-schema
   "A caller's schema as the client gets it: the Malli form, as sent."
   [projects admin?]
-  (m/form (schema/root projects admin?)))
+  (coll/realize (schema/root projects admin?)))
 
 (deftest roles-come-from-the-schema
   (is (= {"a" :admin "b" :member "c" :reader}
@@ -215,23 +215,23 @@
 (deftest history-actions-write-the-api
   (let [s (page-at "/p/alpha")
         at #(hash-map :projects {:alpha %})]
-    (is (= [(at {:changes {nil {:change/parents [main]}}})] (written s [:history/new [main] false])))
-    (is (= [(at {:changes {{:change/id "x"} {:change/description "Hi"}}})] (written s [:history/describe "x" " Hi "])))
-    (is (= [(at {:operations {nil {:op/kind :squash :op/change "x"}}})] (written s [:history/squash "x"])))
-    (is (= [(at {:changes {{:change/id "x"} {:change/parents [main]}}})] (written s [:history/rebase "x" main])))
-    (is (= [(at {:branches {nil {:branch/name "f" :branch/change "x"}}})] (written s [:branch/set "f" "x" false])))
-    (is (= [(at {:branches {{:branch/name "f"} {:branch/change "x"}}})] (written s [:branch/set "f" "x" true])))
-    (is (= [(at {:operations {nil {:op/kind :undo}}})] (written s [:ops/undo])))
+    (is (= [(at {:changes {[nil {:change/parents [main]}] '?changes}})] (written s [:history/new [main] false])))
+    (is (= [(at {:changes {[{:change/id "x"} {:change/description "Hi"}] '?changes}})] (written s [:history/describe "x" " Hi "])))
+    (is (= [(at {:operations {[nil {:op/kind :squash :op/change "x"}] '?operations}})] (written s [:history/squash "x"])))
+    (is (= [(at {:changes {[{:change/id "x"} {:change/parents [main]}] '?changes}})] (written s [:history/rebase "x" main])))
+    (is (= [(at {:branches {[nil {:branch/name "f" :branch/change "x"}] '?branches}})] (written s [:branch/set "f" "x" false])))
+    (is (= [(at {:branches {[{:branch/name "f"} {:branch/change "x"}] '?branches}})] (written s [:branch/set "f" "x" true])))
+    (is (= [(at {:operations {[nil {:op/kind :undo}] '?operations}})] (written s [:ops/undo])))
     (testing "picking a change to rebase onto"
       (let [[s] (actions/act s [:log/pick :rebase "x"])]
-        (is (= [(at {:changes {{:change/id "x"} {:change/parents [main]}}})] (written s [:log/select main])))))
+        (is (= [(at {:changes {[{:change/id "x"} {:change/parents [main]}] '?changes}})] (written s [:log/select main])))))
     (testing "abandoning asks first"
       (let [[s fx] (actions/act s [:confirm [:history/abandon "x"]])]
         (is (empty? fx))
-        (is (= [(at {:changes {{:change/id "x"} nil}})] (written s [:confirm [:history/abandon "x"]])))))
+        (is (= [(at {:changes {[{:change/id "x"} nil] '?changes}})] (written s [:confirm [:history/abandon "x"]])))))
     (testing "Enter in a text input does what its button does"
       (let [[s] (actions/act s [:ui/set :branch "g"])]
-        (is (= [(at {:branches {nil {:branch/name "g" :branch/change "x"}}})]
+        (is (= [(at {:branches {[nil {:branch/name "g" :branch/change "x"}] '?branches}})]
                (written s [:ui/enter {:key "Enter"} :branch [:branch/set :ui/value "x" false]])))))
     (testing "a new change, opened"
       (let [[_ fx] (actions/act s [:wrote "New change" {'changes {:change/id "y"}} [:history/made true]])]

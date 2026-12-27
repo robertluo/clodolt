@@ -15,7 +15,7 @@
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.value :as value]
             [robertluo.clodolt.working-copy :as working-copy]
-            [sg.flybot.pullable.collection :as coll]))
+            [sg.flybot.lasagna.collection :as coll]))
 
 (def ^:private id-keys
   "What a created entity is known by, where its id is made for it."
@@ -70,13 +70,24 @@
                  (or (second effect) (peek effect)))
     (refuse :invalid-mutation "An effect is [collection query value], one of the last two nil at most")))
 
+(defn- check-write!
+  "Checks write `q` `v` on collection `k` against what `role` may make there."
+  [role k q v]
+  (let [{:keys [query create update delete]} (or (schema/writes role k) (refuse :forbidden (str "No effects on " k " here")))
+        check (fn [what s x]
+                (when-not s (refuse :invalid-mutation (str (name k) " are not " what " here")))
+                (when-let [e (m/explain s x)] (refuse :invalid-mutation (pr-str (me/humanize e)))))]
+    (cond (nil? q) (check "created" create v)
+          (nil? v) (check "deleted" delete q)
+          :else (do (check "written" query q) (check "written" update v)))))
+
 (defn- set-project!
   "Sets how the project is kept, outside its history: where it lives and how
   its tests run, which is a server admin's to say."
   [{:keys [conn name server-admin?]} q v]
   (when-not (and server-admin? (server-admin?))
     (refuse :forbidden "A project's directory, test command and remotes are a server admin's to set"))
-  (let [{:keys [query update]} (schema/writes (schema/trees :admin) :project)]
+  (let [{:keys [query update]} (schema/writes :admin :project)]
     (when-not (and q v (m/validate query q) (m/validate update v))
       (refuse :invalid-mutation "The project is only updated: [:project {:project/name n} {attribute value}]")))
   (when (not= name (:project/name q)) (refuse :not-found (str "No project " (:project/name q) " here")))
@@ -97,12 +108,12 @@
         q (some->> (resolved q ids) (unmoved before))
         v (resolved (cond-> v temp (dissoc id-key)) ids)
         project? (= :project k)
-        _ (when-not (schema/writes (schema/trees role) k)
-            (refuse :forbidden (str "No effects on " k " here")))
+        _ (when-not (schema/writes role k) (refuse :forbidden (str "No effects on " k " here")))
+        _ (when-not project? (check-write! role k q v))
         c (when-not project? (get (api/project-tree-of draft role false) k))
         _ (when-not (or project? (satisfies? coll/Mutable c)) (refuse :forbidden (str "No effects on " k " here")))
         r (if project? (set-project! draft q v) (coll/mutate! c q v))]
-    (when-let [{:keys [type message]} (when (map? r) (:error r))] (refuse type message))
+    (when (coll/error? r) (let [{:keys [type message]} (::coll/error r)] (refuse type message)))
     (cond-> ids temp (assoc temp (or (get r id-key) (refuse :invalid-mutation (str temp " names nothing")))))))
 
 (defn- code-edit
@@ -116,15 +127,10 @@
         given (get v id-key)
         temp (when (keyword? given) given)
         _ (when (contains? ids temp) (refuse :invalid-mutation (str "Two effects create " temp)))
-        {:keys [query create update]} (or (schema/writes (schema/trees role) k) (refuse :forbidden (str "No effects on " k " here")))
+        _ (when-not (schema/writes role k) (refuse :forbidden (str "No effects on " k " here")))
         q (some->> (resolved q ids) (unmoved before))
         v (resolved (cond-> v (or temp (uuid? given)) (dissoc id-key)) ids)
-        check (fn [what s x]
-                (when-not s (refuse :invalid-mutation (str (name k) " are not " what " here")))
-                (when-let [e (m/explain s x)] (refuse :invalid-mutation (pr-str (me/humanize e)))))
-        _ (cond (nil? q) (check "created" create v)
-                (nil? v) (check "deleted" query q)
-                :else (do (check "written" query q) (check "written" update v)))
+        _ (check-write! role k q v)
         id (cond q (get q (api/code-key k))
                  (nil? id-key) (get v (api/code-key k))
                  (uuid? given) given
@@ -216,10 +222,11 @@
           (refuse :invalid-mutation "What the registry holds of a project, its grants and description, is written in transactions of their own"))
         e))))
 
-(defn- write-registry! [{:keys [conn root name] :as repo} [k q v :as effect]]
+(defn- write-registry! [{:keys [conn root name] :as repo} role [k q v :as effect]]
   (when-not root (refuse :forbidden (str "No effects on " k " here: the project is not connected to by a registry")))
   (let [before (assoc repo :conn (ops/value conn))]
-    (located [effect] 0 #(working-copy/ask root {:projects {(keyword name) {k {q v}}}}))
+    (located [effect] 0 #(do (check-write! role k q v)
+                             (working-copy/ask root (working-copy/in-project name (working-copy/write k q v)))))
     {:db-before before :db-after (assoc repo :conn (ops/value conn)) :tempids {} :operation nil}))
 
 (defn- transact-own [{:keys [conn] :as repo} role effects]
@@ -238,5 +245,5 @@
   [{:keys [conn] :as repo} role effects]
   (value/writable! conn)
   (if-let [effect (registry's effects)]
-    (write-registry! repo effect)
+    (write-registry! repo role effect)
     (transact-own repo role effects)))

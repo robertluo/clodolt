@@ -373,7 +373,7 @@
                          (tree-seq #(or (map? %) (sequential? %)) #(if (map? %) (vals %) %) (:form parts))))]
     (when (and v (not (named v)))
       (refuse (str "The " prefix " of " (get-in g [:vars v :name]) " no longer names it: rename a var with "
-                   "{:vars {{:change/id c :var/id id} {:var/name new-name}}}, which every use follows")))
+                   "{:vars {[{:change/id c :var/id id} {:var/name new-name}] ?v}}, which every use follows")))
     parts))
 
 (defn put-unit

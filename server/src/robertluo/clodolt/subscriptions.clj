@@ -11,10 +11,10 @@
   to the API."
   (:require [robertluo.clodolt :as clodolt]
             [robertluo.clodolt.wire :as wire]
-            [sg.flybot.pullable.remote.sync :as remote-sync]
-            [sg.flybot.pullable.remote.sync.sse :as sse]
-            [sg.flybot.pullable.sync :as sync]
-            [sg.flybot.pullable.sync.server :as server]))
+            [sg.flybot.lasagna.remote.sync :as remote-sync]
+            [sg.flybot.lasagna.remote.sync.sse :as sse]
+            [sg.flybot.lasagna.sync :as sync]
+            [sg.flybot.lasagna.sync.server :as server]))
 
 (defn- client-of
   "The default client id: who the request is from and its `client` query

@@ -52,7 +52,7 @@ function serve(
       const dirs = made.map(n => ` {:project/name "${n}", :project/directory "/${n}", :project/deleted? false}`).join('')
       return { value: { status: 200, ok: true, headers: {}, text: `{rs [{:project/name "t", :project/directory "/w", :project/deleted? false}${dirs}]}` } }
     }
-    const making = /^\{:pattern \{:registry \{nil \{:project\/name "([a-z0-9_-]+)"\}\}\}\}$/.exec(body)
+    const making = /^\{:pattern \{:registry \{\[nil \{:project\/name "([a-z0-9_-]+)"\}\] \?registry\}\}\}$/.exec(body)
     if (making) {
       sent.push(body)
       made.push(making[1]!)
@@ -63,7 +63,7 @@ function serve(
     if (refuse && body.includes(':definitions')) return { value: { status: 422, ok: false, headers: {}, text: refuse } }
     if (body.includes(':test-runs')) return ok(runs.shift() ?? '{r nil}')
     if (body.includes('{:branch/name "main"}')) return ok('{c {:change/id "main0000main0000", :change/immutable? true}}')
-    if (body.includes(':changes {nil'))
+    if (body.includes(':changes {[nil'))
       return body.includes('"Agent ')
         ? ok('{changes {:change/id "agen2222agen2222", :change/description "Agent w1"}}')
         : ok('{changes {:change/id "sess1111sess1111", :change/description "Claude Code session"}}')
@@ -85,7 +85,7 @@ test('a session works in a change of its own on main, which the system prompt na
   await start($)
 
   expect(sent[1]).toBe(
-    '{:pattern {:projects {:t {:changes {nil {:change/parents ["main0000main0000"] :change/description "Claude Code session"}}}}}}',
+    '{:pattern {:projects {:t {:changes {[nil {:change/parents ["main0000main0000"] :change/description "Claude Code session"}] ?changes}}}}}',
   )
   const { sections } = await $.prompt.compose({
     model: 'm', promptModel: 'm', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [],
@@ -94,7 +94,7 @@ test('a session works in a change of its own on main, which the system prompt na
   expect(guide?.scope).toBe('session')
   expect(guide?.text).toContain('CloDolt project `t`')
   expect(guide?.text).toContain('Your change is `sess1111sess1111`')
-  expect(sent.filter(b => b.includes(':changes {nil'))).toHaveLength(1)
+  expect(sent.filter(b => b.includes(':changes {[nil'))).toHaveLength(1)
 })
 
 test('a pull is a pattern inside the project, answered as the server answers', async ($, on) => {
@@ -112,7 +112,7 @@ test('a refused write says why', async ($, on) => {
   serve(on, [], { refuse: '{:errors [{:code :invalid-mutation, :reason "No var a.util/nope"}]}' })
   await start($)
 
-  const r = await $.tool.call({ tool: 'mcp__clodolt__write', write: '{:definitions {nil {}}}' })
+  const r = await $.tool.call({ tool: 'mcp__clodolt__write', write: '{:definitions {[nil {}] ?definitions}}' })
 
   expect(r.isError).toBe(true)
   expect(r.text).toContain('No var a.util/nope')
@@ -150,7 +150,7 @@ test('/clodolt says what the change holds, and describes it', async ($, on) => {
 
   await $.command.run({ command: 'clodolt', args: 'describe Bump g', ...RUN })
   expect(sent.at(-1)).toBe(
-    '{:pattern {:projects {:t {:changes {{:change/id "sess1111sess1111"} {:change/description "Bump g"}}}}}}',
+    '{:pattern {:projects {:t {:changes {[{:change/id "sess1111sess1111"} {:change/description "Bump g"}] ?changes}}}}}',
   )
 })
 
@@ -160,7 +160,7 @@ test('a change the session made and left empty is abandoned at its end', async (
   await start($)
   await $.session.end({ reason: 'other', sessionId: 's', resume: { id: 's' } })
 
-  expect(sent.at(-1)).toBe('{:pattern {:projects {:t {:changes {{:change/id "sess1111sess1111"} nil}}}}}')
+  expect(sent.at(-1)).toBe('{:pattern {:projects {:t {:changes {[{:change/id "sess1111sess1111"} nil] ?changes}}}}}')
 })
 
 test('a server that does not answer is said so', async ($, on) => {
@@ -189,7 +189,7 @@ test('a subagent isolated by the mod works in a change of its own, on the sessio
   const copy = await $.vcs.isolate({ name: 'w1', from: '/w', for: 'agent', agentId: 'a1', base: 'head' })
   expect(copy).toEqual({ path: '/w', vcs: 'clodolt', branch: 'agen2222agen', revision: 'agen2222agen2222' })
   expect(sent.at(-1)).toBe(
-    '{:pattern {:projects {:t {:changes {nil {:change/parents ["sess1111sess1111"] :change/description "Agent w1"}}}}}}',
+    '{:pattern {:projects {:t {:changes {[nil {:change/parents ["sess1111sess1111"] :change/description "Agent w1"}] ?changes}}}}}',
   )
   // the same name is the same copy
   expect(await $.vcs.isolate({ name: 'w1', from: '/w', for: 'agent', agentId: 'a1', base: 'head' })).toEqual(copy)
@@ -202,7 +202,7 @@ test('a subagent isolated by the mod works in a change of its own, on the sessio
 
   const r = await $.tool.call({
     tool: 'mcp__clodolt__write',
-    write: '{:definitions {{:change/id "sess1111" :definition/id "d"} nil}}',
+    write: '{:definitions {[{:change/id "sess1111" :definition/id "d"} nil] ?definitions}}',
     agentId: 'a1',
   } as never)
   expect(r.isError).toBe(true)
@@ -225,7 +225,7 @@ test("an agent's change with work is kept; an empty one is abandoned", async ($,
   work = false
   const gone = await $.vcs.release({ path: '/w', name: 'w1', vcs: 'clodolt', agentId: 'a1', isDiscard: false, reason: 'the subagent ended' })
   expect(gone.isReleased).toBe(true)
-  expect(sent.at(-1)).toBe('{:pattern {:projects {:t {:changes {{:change/id "agen2222agen2222"} nil}}}}}')
+  expect(sent.at(-1)).toBe('{:pattern {:projects {:t {:changes {[{:change/id "agen2222agen2222"} nil] ?changes}}}}}')
 })
 
 test("test runs the session's change's tests, asking again while the run goes on", async ($, on) => {
@@ -288,7 +288,7 @@ test('/clodolt init in an empty folder, no git in it, starts a new project and l
   expect(sections.find(s => s.id === 'clodolt:guide')?.text).toContain('an empty folder starts a new project')
 
   const r = await $.command.run({ command: 'clodolt', args: 'init', ...RUN })
-  expect(sent).toContain('{:pattern {:registry {nil {:project/name "n"}}}}')
+  expect(sent).toContain('{:pattern {:registry {[nil {:project/name "n"}] ?registry}}}')
   expect(ran.some(c => c.includes("'clodolt' 'import' '/n'"))).toBe(true)
   expect(ran.at(-1)).toContain("'clodolt' 'link' '/n' 'sess1111sess1111'")
   expect((r as { text?: string }).text).not.toContain('not one to import')
@@ -300,5 +300,5 @@ test('/clodolt init refuses the home folder', async ($, on) => {
   await $.session.start({ cwd: '/home/me', surface: 'terminal', isInteractive: true })
   const r = await $.command.run({ command: 'clodolt', args: 'init', ...RUN })
   expect((r as { text?: string }).text).toContain('not one to import')
-  expect(sent.some(b => b.includes(':registry {nil'))).toBe(false)
+  expect(sent.some(b => b.includes(':registry {[nil'))).toBe(false)
 })

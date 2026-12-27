@@ -26,11 +26,11 @@
             [malli.error :as me]
             [robertluo.clodolt :as clodolt]
             [robertluo.clodolt.wire :as wire]
-            [sg.flybot.pullable.remote.sync :as remote-sync]
-            [sg.flybot.pullable.remote.sync.sse :as sse]
-            [sg.flybot.pullable.sync :as sync]
-            [sg.flybot.pullable.sync.lww :as lww]
-            [sg.flybot.pullable.sync.server :as server]))
+            [sg.flybot.lasagna.remote.sync :as remote-sync]
+            [sg.flybot.lasagna.remote.sync.sse :as sse]
+            [sg.flybot.lasagna.sync :as sync]
+            [sg.flybot.lasagna.sync.lww :as lww]
+            [sg.flybot.lasagna.sync.server :as server]))
 
 (def id-keys
   "The live collections and the id key of each."

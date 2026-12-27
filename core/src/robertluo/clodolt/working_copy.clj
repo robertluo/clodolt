@@ -7,7 +7,7 @@
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
-            [sg.flybot.pullable.remote.format :as format]))
+            [sg.flybot.lasagna.remote.format :as format]))
 
 (def state-path ".clodolt/working-copy.edn")
 (def ^:private base-path ".clodolt/base.transit")
@@ -47,6 +47,12 @@
     (when-let [[e] (:errors r)]
       (throw (ex-info (str (:reason e)) {:type (:code e) :errors (:errors r)})))
     r))
+
+(defn write
+  "The pattern of a write on collection `k`, `[query value]`, its answer bound
+  to `written`."
+  [k q v]
+  {k {[q v] '?written}})
 
 (defn in-project
   "`tree` as a pattern inside `project`."

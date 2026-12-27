@@ -378,15 +378,16 @@
 
 (defn schema
   "What `role` may do in a project, collection by collection: {collection
-  {:query :create :update}}, Malli schemas, those that take no writes aside."
+  {:query :create :update :delete}}, those there are, Malli schemas; those
+  that take no writes aside."
   [role]
   (into {} (for [k (cons :commits (concat [:project :grants :changes :branches :operations] (keys api/code-key)))
-                 :let [w (schema/writes (schema/trees role) k)] :when w]
+                 :let [w (schema/writes role k)] :when w]
              [k w])))
 
 (defn api
   "The API of the projects of server `conn` as `user` (an identity) has it, for
-  lasagna-remote and lasagna-sync: {:data :schema :errors}."
+  lasagna-remote and lasagna-sync: {:data :schema}."
   [conn user]
   ((api/api-fn (:reg conn)) {:user user}))
 

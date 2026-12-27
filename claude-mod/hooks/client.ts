@@ -183,7 +183,7 @@ export async function makeChange($: $, parent: string, description: string): Pro
   const r = await send(
     $,
     found.name,
-    `{:changes {nil {:change/parents [${ednString(parent)}] :change/description ${ednString(description)}}}}`,
+    `{:changes {[nil {:change/parents [${ednString(parent)}] :change/description ${ednString(description)}}] ?changes}}`,
   )
   if ('deny' in r) return r
   return sessionOf(asMap(asMap(readEdn(r.result))['changes']), true)

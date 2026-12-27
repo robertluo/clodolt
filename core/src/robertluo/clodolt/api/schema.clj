@@ -2,13 +2,15 @@
   "The API's schema (docs/api.md) in Malli: the shape of every entity and
   node, of a project's tree as each role sees it, and of a caller's root,
   the projects it can see. Roles are not in it: a role is what its tree
-  holds and what its collections say they take (`:writes`). It only grows:
-  new collections, new optional attributes, new node kinds."
+  holds and the keys its collections take, a read's and those of the writes
+  it may make. It only grows: new collections, new optional attributes, new
+  node kinds."
   (:refer-clojure :exclude [identity])
   (:require [malli.core :as m]
-            [malli.util :as mu]))
+            [malli.util :as mu]
+            [sg.flybot.lasagna.collection.malli :as coll-malli]))
 
-(def version "13")
+(def version "14")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -249,16 +251,11 @@
   [k]
   (m/schema [:ref k] options))
 
-(def ^:private refusal
-  "What a lookup answers in place of what was asked, for the API to tell as an
-  error."
-  (closed [:error (closed [:type :keyword] [:message :string])]))
-
 (defn- code
   "A collection of a change's code: looked up with :change/id and the entity's
   key, or :change/id alone for all of them."
   [k key-entries]
-  [:map-of {:ilookup true}
+  [:map-of
    (apply closed [:change/id change-id] (for [[kk s] key-entries] (opt kk s)))
    [:or [:ref k] [:vector [:ref k]]]])
 
@@ -412,7 +409,7 @@
   [[:project [:vector {:ilookup (closed [:project/name :string])} [:ref ::project]]]
    [:changes [:vector {:ilookup (closed (opt :change/id change-id) (opt :branch/name :string))} [:ref ::change]]]
    [:branches [:vector {:ilookup (closed [:branch/name :string])} [:ref ::branch]]]
-   [:commits [:map-of {:ilookup true} [:or (closed [:commit/id :string])
+   [:commits [:map-of [:or (closed [:commit/id :string])
                                            (closed [:branch/name :string] (opt :commit/since [:vector :string]))]
               [:or [:ref ::commit] [:vector [:ref ::commit]]]]]
    [:operations [:vector {:ilookup (closed [:op/id :string])} [:ref ::operation]]]
@@ -425,49 +422,71 @@
    [:assets (code ::asset [[:asset/path :string]])]
    [:decisions (code ::decision [[:decision/id :uuid] [:decision/name :string]])]
    [:conflicts (code ::conflict [[:conflict/id :uuid]])]
-   [:references [:map-of {:ilookup true} (closed [:change/id change-id] [:var/id :uuid]) [:vector [:ref ::reference]]]]
-   [:files/text [:map-of {:ilookup true} (closed [:change/id change-id] [:file/path :string]) :string]]
-   [:diffs [:map-of {:ilookup true} (closed [:change/id change-id]) [:ref ::diff]]]
-   [:files/diffs [:map-of {:ilookup true} (closed [:change/id change-id] (opt :diff/base change-id) (opt :file/path :string))
+   [:references [:map-of (closed [:change/id change-id] [:var/id :uuid]) [:vector [:ref ::reference]]]]
+   [:files/text [:map-of (closed [:change/id change-id] [:file/path :string]) :string]]
+   [:diffs [:map-of (closed [:change/id change-id]) [:ref ::diff]]]
+   [:files/diffs [:map-of (closed [:change/id change-id] (opt :diff/base change-id) (opt :file/path :string))
                   [:vector (closed [:file/path :string]
                                    [:diff/status [:enum :added :removed :changed]]
                                    (opt :text/old :string)
                                    (opt :text/new :string)
                                    (opt :file/binary? :boolean))]]]
-   [:affected [:map-of {:ilookup true} (closed [:change/id change-id] (opt :diff/base change-id)) [:ref ::affected]]]
-   [:stale-uses [:map-of {:ilookup true} (closed [:change/id change-id] (opt :change/with change-id)) [:vector [:ref ::stale-use]]]]
-   [:violations [:map-of {:ilookup true} (closed [:change/id change-id] (opt :diff/base [:maybe change-id])) [:vector [:ref ::violation]]]]
-   [:test-runs [:map-of {:ilookup true} (closed [:change/id change-id]
+   [:affected [:map-of (closed [:change/id change-id] (opt :diff/base change-id)) [:ref ::affected]]]
+   [:stale-uses [:map-of (closed [:change/id change-id] (opt :change/with change-id)) [:vector [:ref ::stale-use]]]]
+   [:violations [:map-of (closed [:change/id change-id] (opt :diff/base [:maybe change-id])) [:vector [:ref ::violation]]]]
+   [:test-runs [:map-of (closed [:change/id change-id]
                                                 (opt :test/namespaces [:vector [:string {:min 1}]])
                                                 (opt :test/run? :boolean)
                                                 (opt :test/wait-ms [:int {:min 0 :max 600000}]))
-                ;; or why none is started: what is read is trimmed to what is
-                ;; said here, a refusal too
-                [:maybe [:or [:ref ::test-run] refusal]]]]
-   [:history [:map-of {:ilookup true} [:or (closed [:change/id change-id] [:var/id :uuid])
+                [:maybe [:ref ::test-run]]]]
+   [:history [:map-of [:or (closed [:change/id change-id] [:var/id :uuid])
                                            (closed [:change/id change-id] [:ns/id :uuid])
                                            (closed [:change/id change-id] [:asset/path :string])]
               [:vector (closed [:history/change change-id]
                                [:history/base [:maybe change-id]]
                                [:history/entries [:vector [:ref ::diff-entry]]])]]]
-   [:assets/index [:map-of {:ilookup true} (closed [:change/id change-id])
+   [:assets/index [:map-of (closed [:change/id change-id])
                    [:vector (closed [:asset/path :string] [:asset/size :int] [:asset/executable? :boolean])]]]])
 
-(defn- as-form [x] (m/form (m/schema x options)))
+(def ^:private role-taken
+  "What each role may write, per collection; a server admin, in the registry.
+  What is looked up by a :query is deleted by it too, but a var: it goes with
+  its definition."
+  (update-vals {:reader (role-writes :reader)
+                :member (role-writes :member)
+                :admin (role-writes :admin)
+                :server-admin {:registry registry-writes}}
+               (fn [writes]
+                 (into {} (for [[k w] writes]
+                            [k (update-vals (cond-> w (and (:query w) (not= :vars k)) (assoc :delete (:query w)))
+                                            #(m/schema % options))])))))
+
+(defn writes
+  "The writes `role` (:server-admin for the registry) may make on collection
+  `k`: its :query :create :update :delete, those there are, as Malli schemas.
+  Nil when it takes none."
+  [role k]
+  (get-in role-taken [role k]))
 
 (defn- entry
-  "Collection entry [k schema], its writes `w` (Malli forms by :query
-  :create :update) in its properties."
-  [[k s] w]
-  (if w [k {:writes (update-vals w as-form)} s] [k s]))
+  "Collection entry [k schema], its keys those it is read by and those of the
+  writes `w`."
+  [[k [type a b]] {:keys [query create update delete]}]
+  (let [keys-of (fn [read]
+                  (coll-malli/key-schema (cond-> {:read (m/schema read options)}
+                                           create (assoc :create create)
+                                           update (assoc :update [query update])
+                                           delete (assoc :delete delete))))]
+    [k (case type
+         :vector [:vector {:ilookup (keys-of (:ilookup a))} b]
+         :map-of [:map-of (keys-of a) b])]))
 
 (defn- tree [role]
-  (let [w (role-writes role)]
-    (m/schema (into [:map {:closed true}]
-                    (map #(entry % (w (first %))))
-                    (cond-> collections
-                      (= :admin role) (conj [:grants [:vector {:ilookup (closed [:grant/user :string])} [:ref ::grant]]])))
-              options)))
+  (m/schema (into [:map {:closed true}]
+                  (map #(entry % (writes role (first %))))
+                  (cond-> collections
+                    (= :admin role) (conj [:grants [:vector {:ilookup (closed [:grant/user :string])} [:ref ::grant]]])))
+            options))
 
 (def trees
   "A project's tree as each role sees it. A reader's collections take no
@@ -479,7 +498,8 @@
    :admin (tree :admin)})
 
 (def ^:private registry-entry
-  (entry [:registry [:vector {:ilookup (closed [:project/name :string])} [:ref ::registered]]] registry-writes))
+  (entry [:registry [:vector {:ilookup (closed [:project/name :string])} [:ref ::registered]]]
+         (writes :server-admin :registry)))
 
 (defn root
   "A caller's schema: `projects`, {project-name role}, the projects it can
@@ -491,13 +511,3 @@
                                       (for [[p r] (sort-by key projects)] [(keyword p) (trees r)]))]]
               server-admin? (conj registry-entry))
             options))
-
-(defn writes
-  "The writes collection `k` takes in `tree` (a Malli map schema): its
-  :query :create :update, as Malli schemas, as `collection.malli/validated`
-  takes them. Nil when it takes none."
-  [tree k]
-  (some (fn [[ck props]]
-          (when (= ck k)
-            (some-> (:writes props) (update-vals #(m/schema % options)))))
-        (m/children tree)))

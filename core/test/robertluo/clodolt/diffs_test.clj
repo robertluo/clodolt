@@ -36,21 +36,21 @@
         pull (fn [p] (api/pull reg (who "max") {:projects {:t p}}))
         diff #('d (pull {:diffs {{:change/id %} '?d}}))
         main (:change/id ('c (pull '{:changes {{:branch/name "main"} ?c}})))
-        x (:change/id ('changes (pull {:changes {nil {:change/parents [main]}}})))
+        x (:change/id ('changes (pull {:changes {[nil {:change/parents [main]}] '?changes}})))
         helper (:var/id ('v (pull {:vars {{:change/id x :var/ns "a.util" :var/name "helper"} '?v}})))]
     (testing "a change with nothing done holds no entries"
       (is (= {:diff/change x :diff/base main :diff/entries []} (diff x))))
     (testing "a rename is one var changed, both sides there"
-      (pull {:vars {{:change/id x :var/id helper} {:var/name "assist"}}})
+      (pull {:vars {[{:change/id x :var/id helper} {:var/name "assist"}] '?vars}})
       (let [{:diff/keys [entries] :as d} (diff x)]
         (is (m/validate (schema/schema ::schema/diff) d))
         (is (= [[:vars :changed "helper" "assist"]]
                (for [{:diff/keys [collection status old new]} entries]
                  [collection status (:var/name old) (:var/name new)])))))
     (testing "an asset changed, compared by its bytes"
-      (pull {:assets {{:change/id x :asset/path "NOTES"} {:asset/content (.getBytes "notes\n")}}})
+      (pull {:assets {[{:change/id x :asset/path "NOTES"} {:asset/content (.getBytes "notes\n")}] '?assets}})
       (is (not-any? #(= :assets (:diff/collection %)) (:diff/entries (diff x))) "the same bytes again are no change")
-      (pull {:assets {{:change/id x :asset/path "NOTES"} {:asset/content (.getBytes "more\n")}}})
+      (pull {:assets {[{:change/id x :asset/path "NOTES"} {:asset/content (.getBytes "more\n")}] '?assets}})
       (is (= [:changed] (keep #(when (= :assets (:diff/collection %)) (:diff/status %)) (:diff/entries (diff x))))))
     (testing "the import adds everything"
       (let [{:diff/keys [entries]} (diff main)]
@@ -65,13 +65,13 @@
         steps (fn [h] (for [{:history/keys [change entries]} h]
                         [change (vec (for [{:diff/keys [collection status]} entries] [collection status]))]))
         main (:change/id ('c (pull '{:changes {{:branch/name "main"} ?c}})))
-        x (:change/id ('changes (pull {:changes {nil {:change/parents [main]}}})))
+        x (:change/id ('changes (pull {:changes {[nil {:change/parents [main]}] '?changes}})))
         helper (:var/id ('v (pull {:vars {{:change/id x :var/ns "a.util" :var/name "helper"} '?v}})))
         util (:ns/id ('n (pull {:namespaces {{:change/id x :ns/name "a.util"} '?n}})))
-        _ (pull {:vars {{:change/id x :var/id helper} {:var/name "assist"}}})
-        _ (pull {:assets {{:change/id x :asset/path "NOTES"} {:asset/content (.getBytes "more\n")}}})
-        y (:change/id ('changes (pull {:changes {nil {:change/parents [x]}}})))
-        _ (pull {:vars {{:change/id y :var/id helper} {:var/name "aid"}}})]
+        _ (pull {:vars {[{:change/id x :var/id helper} {:var/name "assist"}] '?vars}})
+        _ (pull {:assets {[{:change/id x :asset/path "NOTES"} {:asset/content (.getBytes "more\n")}] '?assets}})
+        y (:change/id ('changes (pull {:changes {[nil {:change/parents [x]}] '?changes}})))
+        _ (pull {:vars {[{:change/id y :var/id helper} {:var/name "aid"}] '?vars}})]
     (testing "a var: each change that touched it, newest first, its entries only"
       (let [h (history {:change/id y :var/id helper})]
         (is (m/validate (schema/schema ::schema/diff) {:diff/change y :diff/base x :diff/entries (vec (mapcat :history/entries h))}))

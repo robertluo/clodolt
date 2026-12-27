@@ -1,6 +1,6 @@
 {
   "name": "clodolt",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Work on Clojure code through CloDolt: import a Git clone, change its code as a graph in a change of the session's own, export it back for git",
   "types": "./types/index.d.ts",
   "userConfig": {

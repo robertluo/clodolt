@@ -117,14 +117,14 @@ async function command($: $, args: string): Promise<{ text: string; context?: st
       const c = await current($)
       if (!c) return { text: 'No change' }
       if (!arg) return { text: 'Usage: /clodolt describe <text>' }
-      const r = await send($, project, `{:changes {{:change/id ${ednString(c.id)}} {:change/description ${ednString(arg)}}}}`)
+      const r = await send($, project, `{:changes {[{:change/id ${ednString(c.id)}} {:change/description ${ednString(arg)}}] ?changes}}`)
       if ('deny' in r) return { text: r.deny }
       await update($, sessionChange, () => ({ ...c, description: arg }))
       await showStatus($)
       return { text: `Described ${short(c.id)}: ${arg}` }
     }
     case 'undo': {
-      const r = await send($, project, '{:operations {nil {:op/kind :undo}}}')
+      const r = await send($, project, '{:operations {[nil {:op/kind :undo}] ?operations}}')
       if ('deny' in r) return { text: r.deny }
       const op = asMap(asMap(readEdn(r.result))['operations'])
       return {
@@ -275,8 +275,8 @@ export const register: Register = (on, options) => {
       name: 'write',
       title: 'CloDolt write',
       description:
-        'Writes the project: {collection {query value}}, EDN, inside the project. query nil creates, ' +
-        'value nil deletes: {:definitions {{:change/id c :definition/id id} {:definition/code "(defn f [x] x)"}}}. ' +
+        'Writes the project: {collection {[query value] ?x}}, EDN, inside the project, ?x the entity written. query nil creates, ' +
+        'value nil deletes: {:definitions {[{:change/id c :definition/id id} {:definition/code "(defn f [x] x)"}] ?definitions}}. ' +
         "Each write is one operation of the project's log. Answers the entity written, or the refusal and what to fix.",
       inputSchema: {
         type: 'object',
@@ -295,7 +295,7 @@ export const register: Register = (on, options) => {
     // a change this session made and left empty is not kept
     const c = await read($, sessionChange)
     if (c && c.isMade && found.kind === 'project' && c.project === found.name && (await holdsWork($, c.id)) === false) {
-      await send($, c.project, `{:changes {{:change/id ${ednString(c.id)}} nil}}`)
+      await send($, c.project, `{:changes {[{:change/id ${ednString(c.id)}} nil] ?changes}}`)
       await update($, sessionChange, () => null)
     }
     return next(e)
@@ -458,7 +458,7 @@ export const register: Register = (on, options) => {
     const a = (await read($, agentChanges))[e.name]
     if (!a) return { isReleased: true }
     if (!e.isDiscard && (await holdsWork($, a.id)) !== false) return { kept: `change ${a.id} holds work` }
-    const r = await send($, a.project, `{:changes {{:change/id ${ednString(a.id)}} nil}}`)
+    const r = await send($, a.project, `{:changes {[{:change/id ${ednString(a.id)}} nil] ?changes}}`)
     if ('deny' in r && !/No change/.test(r.deny)) return { kept: r.deny }
     await update($, agentChanges, xs => Object.fromEntries(Object.entries(xs).filter(([n]) => n !== e.name)))
     void refresh($).catch(() => undefined)
@@ -521,8 +521,8 @@ function guide(c: SessionChange | null): string {
         ? '\n\nThis folder is not in CloDolt yet: the person imports it with /clodolt init (an empty folder starts a new project).'
         : ''
   const change = c
-    ? `Your change is \`${c.id}\`${c.description ? ` ("${c.description}")` : ''}, on ${baseBranch}: read and write in it, and describe it (\`{:changes {{:change/id "${c.id}"} {:change/description "what and why"}}}\`) once it holds work. The person switches it with /clodolt.`
-    : 'Work in a change of your own: `{:changes {nil {:change/parents [base-change-id] :change/description "what and why"}}}` makes one and answers it.'
+    ? `Your change is \`${c.id}\`${c.description ? ` ("${c.description}")` : ''}, on ${baseBranch}: read and write in it, and describe it (\`{:changes {[{:change/id "${c.id}"} {:change/description "what and why"}] ?changes}}\`) once it holds work. The person switches it with /clodolt.`
+    : 'Work in a change of your own: `{:changes {[nil {:change/parents [base-change-id] :change/description "what and why"}] ?changes}}` makes one and answers it.'
   return `# CloDolt
 
 This session works on the code of ${where}: a Clojure code graph in a database, where every reference is an edge to what it names and work is done in changes (as in jj), each write an operation that can be undone. Read and change the code with the clodolt tools \`pull\` and \`write\`, never by editing files: files are only exported from the graph.
@@ -534,11 +534,11 @@ The API is one data tree, read with lasagna patterns, EDN, written inside the pr
 - History: \`{:changes {{:branch/name "main"} ?c}}\` is the change main is at; \`{:changes ?cs}\` the log; \`{:branches ?bs}\`; \`{:operations ?ops}\`, newest first.
 - Code, per change (\`:change/id\`, or a unique prefix of it): \`{:namespaces {{:change/id c} ?nss}}\`; \`{:vars {{:change/id c :var/ns "a.util" :var/name "helper"} ?v}}\` (its \`:var/definition\` is the definition's id); \`{:definitions {{:change/id c :definition/id d} {:definition/code ?code}}}\`; \`{:files/text {{:change/id c :file/path "src/a/util.clj"} ?text}}\`; \`{:references {{:change/id c :var/id v} ?refs}}\`, where a var is used; \`{:diffs {{:change/id c} ?diff}}\`, what a change did to entities; \`{:files/diffs {{:change/id c} ?fs}}\`, the files whose text it changed, before and after.
 - Code is Clojure text: \`:definition/code\` is a definition with the comments before it and the forms after it, as its namespace writes it, and is written back the same way. Symbols mean what Clojure resolves them to in the namespace (aliases, refers, clojure.core, its own vars); a symbol bound by a let or a parameter is a local. \`#clj/sym x\` keeps a symbol that would otherwise name a var.
-- Writes are \`{collection {query value}}\`: query nil creates, value nil deletes. \`{:definitions {nil {:change/id c :definition/file "src/a/util.clj" :definition/code "(defn twice [x] (* 2 x))"}}}\`; \`{:definitions {{:change/id c :definition/id d} {:definition/code "…"}}}\`; a rename is \`{:vars {{:change/id c :var/id v} {:var/name "new-name"}}}\`, which every use follows; \`{:namespaces {nil {:change/id c :ns/name "a.b" :ns/file "src/a/b.clj"}}}\`.
-- Each write amends the change as one operation; \`{:operations {nil {:op/kind :undo}}}\` undoes the project's last. A change on a protected branch (main) is immutable.
-- CloDolt is the version control: a change is the unit of work, described as a commit message is. Work is delivered by moving main to it, \`{:branches {{:branch/name "main"} {:branch/change c}}}\` (main moves only forward, to a change after it), once the person agrees; a new change on top (\`{:changes {nil {:change/parents [c]}}}\`) starts the next piece of work.
+- Writes are \`{collection {[query value] ?x}}\`, the key a vector: query nil creates, value nil deletes. \`?x\` is the entity as it now is, all of it; \`{:definition/id ?id}\` in its place answers just that. Without the vector it is a read. \`{:definitions {[nil {:change/id c :definition/file "src/a/util.clj" :definition/code "(defn twice [x] (* 2 x))"}] ?definitions}}\`; \`{:definitions {[{:change/id c :definition/id d} {:definition/code "…"}] ?definitions}}\`; a rename is \`{:vars {[{:change/id c :var/id v} {:var/name "new-name"}] ?vars}}\`, which every use follows; \`{:namespaces {[nil {:change/id c :ns/name "a.b" :ns/file "src/a/b.clj"}] ?namespaces}}\`.
+- Each write amends the change as one operation; \`{:operations {[nil {:op/kind :undo}] ?operations}}\` undoes the project's last. A change on a protected branch (main) is immutable.
+- CloDolt is the version control: a change is the unit of work, described as a commit message is. Work is delivered by moving main to it, \`{:branches {[{:branch/name "main"} {:branch/change c}] ?branches}}\` (main moves only forward, to a change after it), once the person agrees; a new change on top (\`{:changes {[nil {:change/parents [c]}] ?changes}}\`) starts the next piece of work.
 - \`{:affected {{:change/id c} ?a}}\` is what a change changed and what depends on it, with the test namespaces among them. After a merge, or a rebase (as when a change under yours was rewritten), \`{:stale-uses {{:change/id c} ?s}}\` are the uses written for what the used was before it changed elsewhere: no conflict, but check each, most of all where \`:arguments\` changed.
 - \`{:decisions {{:change/id c} ?ds}}\` is why the project is as it is: read it before you change its shape. A decision is \`{:decision/name :decision/why :decision/about [{:var/id v} {:ns/id n}] :decision/where rule :decision/enforced? boolean}\`, written like code; record one the person makes, in the change that carries it out. \`:decision/where\` is Datalog, as text, for what must not be, finding \`?unit\`, \`?var\` or \`?ns\`: \`"[(uses-ns ?unit ?ns) (under ?unit \\"src/web/\\") (under ?ns \\"src/db/\\")]"\`. \`{:violations {{:change/id c} ?vs}}\` is what your change adds that a decision is against: look before you call it done; main does not move to one that is enforced. \`:affected/decisions\` are those about what you changed: see if they still hold, and never change one without the person.
 - \`test\` runs a change's tests (yours by default; \`namespaces\` to run fewer) and answers the failures with the lines of the printed files; run them after a change of behaviour, before you call it done.
-- A refused write says what to fix. \`schema\` answers every collection, attribute and write.`
+- A refused write says what to fix; the parts of a request that failed are under \`:errors\`, beside what did not. \`schema\` answers every collection, attribute and write.`
 }

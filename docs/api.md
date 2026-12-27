@@ -612,13 +612,16 @@ no source file, into a process of its own, and evaluates an expression there
 
 ```clojure
 (clodolt/eval db change {:ns "a.util" :code "(helper 3)"})
-;; => {:value "4" :out "" :loaded ["a.util"] :commit "…"}
+;; => {:value "4" :out "" :loaded ["a.util"] :again [] :commit "…"}
 (clodolt/eval db change {})                    ; does all of it load?
 ;; => {:failed [{:name "a.util/helper" :id … :line 2 :message "…"}] …}
 ```
 
-`db` may be what `with` answered: code is tried before it is written. It is not
-served over HTTP yet.
+`db` may be what `with` answered: code is tried before it is written. The
+process is kept for the next call, which evaluates only what differs, `:again`;
+`:loaded` is what was loaded for this one. It answers as a new process would, and
+where that is not certain is replaced by one, `:restarted` saying why; `:fresh
+true` asks for that. It is not served over HTTP yet.
 
 **Directories** are connected to like projects. What goes between the two is
 effects, worked out from the values of both and data like any other:

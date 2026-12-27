@@ -129,12 +129,12 @@
   [u]
   (for [n (nodes-of u) :when (= :reference (:role n)), v (cons (:target-var n) (:derived n)) :when v] v))
 
-(defn- uses
+(defn uses
   "The vars unit `u` refers to, or was expanded by."
   [u]
   (into (set (:macros u)) (references u)))
 
-(defn- provided
+(defn provided
   "Of graph `g`: {unit-id {:own vars :part vars}}, what depends on a unit being
   what uses these: the vars it defines, and those it is a part of, the
   multimethod of a method, the methods of a protocol it implements."

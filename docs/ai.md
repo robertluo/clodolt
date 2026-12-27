@@ -354,11 +354,12 @@ and an expression.
   expands to it, `defmethod`, `extend`, `alter-var-root`, …) is refused before any
   of it runs: it is to be written to the graph. This guards against drift; it is
   no sandbox, and a function called may still do any of it.
-- **Nothing is kept from one call to the next.** Whatever process is kept later,
-  to be fast, is to answer as a fresh one would, `defonce` included.
+- **An answer depends on nothing evaluated before.** The process is kept to be
+  fast, and is to answer as a new one would, `defonce` included. Where that is not
+  known to hold, a new one is started: right, and only slow.
 
-Built (`robertluo.clodolt.runtime`, and `loader`, what runs in the process),
-a new process for each call:
+Built (`robertluo.clodolt.runtime`; `loader`, what runs in the process; `redo`,
+what a kept one evaluates again):
 
 - `require` asks `load` for a namespace, and `load` is what the loader replaces,
   with the graph: namespaces load when and in the order Clojure would load
@@ -371,5 +372,32 @@ a new process for each call:
   So are the frames of an exception.
 - `:jvm-opts` of the project's aliases are not used. ClojureScript is not run.
 
-Next: keep a process per change and bring it to a commit by what differs; then
-`:evals` in the API and an `eval` tool in the mod.
+**A process that is kept** is brought from the graph it ran to the next one:
+
+- Evaluated again are the units that read otherwise (or whose names stand for
+  something else), those that ran such code as they loaded (`(def table (mapv f xs))`
+  when `f`, or what it calls, was edited), and those a macro expanded that did. A
+  function that calls an edited one is not: it finds it by its var.
+- Vars that are gone are unmapped. An ns form is evaluated in place of the old one.
+- A new process takes over when something evaluated once would have to be
+  evaluated twice (a record, a protocol, a `defmulti`, an `extend`, a top-level call), a
+  method is gone, a `set!` or the order of definitions is another, a var is used
+  before its definition, what is compiled into callers changed (`^:const`,
+  `^:dynamic`, private, type hints), or a file that is no namespace did. Of the
+  1,902 units of CloDolt, editing one, its kind and place kept, asks for that in 12.
+- What does not load is evaluated again next time, the rest stays.
+- After an evaluation the vars of the project, and the atoms they hold, get back
+  what they held. A process where a thread or future still runs is not used again,
+  nor one that timed out.
+- A namespace loaded earlier that adds methods or the like to those asked for now
+  would not be there in a new process: another process is taken.
+- Not undone: files written, the state of libraries, atoms inside other values.
+  `:fresh true` starts a new one.
+- Three are kept, each for 10 minutes after its last use. One serves any change of
+  its project whose deps.edn, assets and EDN files are the same.
+
+On CloDolt itself: 23 s for the first call at the gateway, 0.2 s for the next,
+edited or not. Tested by random edits of a small project made of the hard cases,
+each compared with a new process.
+
+Next: `:evals` in the API and an `eval` tool in the mod.

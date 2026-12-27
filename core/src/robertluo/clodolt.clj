@@ -395,7 +395,7 @@
   `:ns` of it, in a process that loads what that takes from the graph.
 
     (eval db change {:ns \"a.util\" :code \"(helper 3)\"})
-    => {:value \"4\" :out \"\" :loaded [\"a.util\"] :commit id}
+    => {:value \"4\" :out \"\" :loaded [\"a.util\"] :again [] :commit id}
 
   Nothing is defined by it: code that would is `:refused`, for what is
   defined is defined in the graph. In place of `:value` it may also answer
@@ -404,14 +404,20 @@
   or without that all namespaces, so whether the change compiles. It gives up
   after `:timeout-ms`.
 
-  Each call starts a new process, so nothing is kept from one to the next. It
-  runs the project's code, as a run of its tests does, so a reader may not."
+  The process is kept for the next call, and brought to the code of that by
+  evaluating `:again` what differs. It answers as a new one would: what an
+  evaluation did to vars and the atoms in them is put back, and where nothing
+  less is safe a new one is started, `:restarted` saying why. With `:fresh`
+  true it is a new one. What evaluated code does elsewhere, to files or to the
+  state of libraries, is not undone in one that is kept.
+
+  This runs the project's code, as a run of its tests does, so a reader may not."
   [db rev opts]
   (here! db "Code of a project elsewhere is not run")
   (when (or (directory? db) (= :reader (role db)))
     (throw (ex-info "Running code is for members and admins of a project" {:type :forbidden})))
   (let [commit (history/resolve-rev db (dag db) rev)]
-    (assoc (runtime/evaluate (history/graph-at db commit) (:directory (ops/settings (:conn db))) opts)
+    (assoc (runtime/evaluate (history/graph-at db commit) (:directory (ops/settings (:conn db))) [(get-in @(:conn db) [:config :store]) (str rev)] opts)
            :commit commit)))
 
 (defn op-log

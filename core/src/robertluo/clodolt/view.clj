@@ -115,12 +115,14 @@
   (let [hook (graph-hook g (get-in g [:files (:file unit) :ns]))]
     (str/join "\n" (map #(syntax/node->str % hook) (:items unit)))))
 
-(defn unit-source
-  "Unit `unit` of graph `g` as Clojure reads it, laid out as in its file."
+(defn unit-layout
+  "How unit `unit` of graph `g` is laid out as in its file, a function of no
+  arguments, and what that depends on: [text layout]."
   [g unit]
-  (let [hook (graph-hook g (get-in g [:files (:file unit) :ns]))]
-    (try (render-units [unit] hook default-options)
-         (catch Exception _ (unit-text g unit)))))
+  (let [hook (graph-hook g (get-in g [:files (:file unit) :ns]))
+        text (unit->str hook unit)]
+    [text #(try (render-units [unit] hook default-options)
+                (catch Exception _ (unit-text g unit)))]))
 
 ;; ---------------------------------------------------------------------------
 ;; Conflicts, written with markers in comments so that the file still parses

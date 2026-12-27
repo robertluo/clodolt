@@ -1,6 +1,6 @@
 (ns robertluo.clodolt.runtime-test
-  "Code run from the graph. Each evaluation starts a JVM. Makes anew database
-  clodolt_runtime_test."
+  "Code run from the graph, in JVMs of its own. Makes anew databases
+  clodolt_runtime_test and clodolt_kept_test."
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [robertluo.clodolt :as clodolt]
@@ -24,7 +24,7 @@
   (let [conn (files/project "clodolt_runtime_test" sources)
         db (clodolt/db conn)
         c (change-of conn)
-        ev (fn ([ns code] (clodolt/eval db "main" {:ns ns :code code})))
+        ev (fn ([ns code] (clodolt/eval db "main" {:ns ns :code code :fresh true})))
         ;; each starts a JVM: at once
         results (into {} (pmap (fn [[k f]] [k (f)])
                                {:all #(clodolt/eval db "main" {})
@@ -69,3 +69,63 @@
     (testing "asked for wrongly"
       (is (= :not-found (try (ev "no.such" "1") (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))
       (is (= :forbidden (try (clodolt/eval (assoc db :role-of (constantly :reader)) "main" {}) (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))))))
+
+;; ---------------------------------------------------------------------------
+;; A process kept from one evaluation to the next
+
+(def ^:private kept-sources
+  {"deps.edn" "{:paths [\"src\"] :deps {org.clojure/clojure {:mvn/version \"1.12.6\"}}}\n"
+   "src/b/low.clj" (str "(ns b.low)\n\n(defn base [x] (+ x 1))\n\n(def table (mapv base [1 2]))\n\n(def size (count table))\n\n"
+                        "(def seen (atom 0))\n\n(defn see [] (swap! seen inc))\n\n(defn build [x] (list 'inc x))\n\n(defmacro made [x] (build x))\n\n"
+                        "(defmulti kind :k)\n\n(defmethod kind :a [_] (base 1))\n\n(defn spare [] 1)\n\n(def ^:dynamic *mode* :low)\n")
+   "src/b/top.clj" (str "(ns b.top\n  (:require [b.low :as low]))\n\n(defn sum [] (reduce + low/table))\n\n(def total (sum))\n\n(defn compiled [] (low/made 5))\n\n"
+                        "(defrecord Box [w])\n\n(defn boxed [] (:w (->Box total)))\n\n(defmethod low/kind :b [_] total)\n\n(defn mode [] (binding [low/*mode* :top] low/*mode*))\n")
+   "src/b/apart.clj" "(ns b.apart)\n\n(defn one [] 1)\n"})
+
+(def ^:private everything
+  "[low/table total (compiled) (boxed) (low/see) (low/kind {:k :a}) (low/kind {:k :b}) (mode)]")
+
+(deftest keeping-a-process
+  (let [conn (files/project "clodolt_kept_test" kept-sources)
+        c (change-of conn)
+        g (clodolt/graph (clodolt/db conn) c)
+        unit (fn [nm] (some #(when (= nm (:name %)) (:unit %)) (vals (:vars g))))
+        edit (fn [db nm text] (:db-after (clodolt/with db [[:definitions {:change/id c :definition/id (unit nm)} (when text {:definition/code text})]])))
+        top {:ns "b.top" :code everything}
+        ;; what the process kept answers, and that a new one says the same
+        both (fn [db opts]
+               (let [[kept fresh] (map deref [(future (clodolt/eval db c opts)) (future (clodolt/eval db c (assoc opts :fresh true)))])
+                     said #(select-keys % [:value :failed :thrown :refused])]
+                 (is (= (said fresh) (said kept)))
+                 kept))
+        db (clodolt/db conn)
+        start (both db top)]
+    (is (= "[[2 3] 5 6 5 1 2 5 :top]" (:value start)))
+    (testing "nothing is loaded again, and state is as loading left it"
+      (is (= [(:value start) [] [] nil] ((juxt :value :loaded :again :restarted) (both db top)))))
+    (testing "what ran the code edited as it was loaded runs again, nothing else"
+      (let [r (both (edit db "base" "(defn base [x] (+ x 10))") top)]
+        (is (= ["[[11 12] 23 6 23 1 11 23 :top]" nil] ((juxt :value :restarted) r)))
+        (is (= #{"b.low/base" "b.low/table" "b.low/size" "b.top/total"} (set (:again r))))))
+    (testing "and what a macro expanded, when what it calls is another"
+      (let [r (both (edit db "build" "(defn build [x] (list 'dec x))") top)]
+        (is (= ["[[2 3] 5 4 5 1 2 5 :top]" nil] ((juxt :value :restarted) r)))
+        (is (some #{"b.top/compiled"} (:again r)))))
+    (testing "what does not load is told, and is over once it does"
+      (is (= ["b.low/base"] (map :name (:failed (both (edit db "base" "(defn base [x] (if x 1 2 3))") top)))))
+      (is (= [(:value start) nil] ((juxt :value :restarted) (both db top)))))
+    (testing "what was removed is not there"
+      (is (= "2" (:value (both db {:ns "b.low" :code "(inc (spare))"}))))
+      (is (:thrown (both (edit db "spare" nil) {:ns "b.low" :code "(inc (spare))"}))))
+    (testing "where that cannot be told to be right, a new process"
+      (both db top)
+      (is (:restarted (both (edit db "Box" "(defrecord Box [w h])") {:ns "b.top" :code "(count (->Box 1 2))"})))
+      (both db top)
+      (is (:restarted (both (edit db "*mode*" "(def *mode* :low)") {:ns "b.top" :code "1"}))))
+    (testing "nor one where what was evaluated still runs"
+      (both db top)
+      (clodolt/eval db c {:ns "b.top" :code "(do (future (Thread/sleep 100000)) nil)"})
+      (is (seq (:loaded (clodolt/eval db c top)))))
+    (testing "a namespace loaded for another evaluation adds nothing to this"
+      (both db top)
+      (is (:thrown (both db {:ns "b.low" :code "(kind {:k :b})"}))))))

@@ -12,4 +12,26 @@ databases and build graphs."
           (not [?ns :ns/name "robertluo.clodolt.wire"])
           (not (test ?unit))
           (not (in-ns ?unit ?n) (test ?n))]
+  :enforced? true}
+
+ {:name "effects-as-data"
+  :why "The gateway describes effects, and transact alone does them.
+An API is for programs, not a script of side effects; so it is in Datomic and Datahike.
+Nothing public in it ends in !."
+  :about [robertluo.clodolt robertluo.clodolt/transact robertluo.clodolt/with]
+  :where [(in-ns ?var ?n)
+          [?n :ns/name "robertluo.clodolt"]
+          (named ?var ?name)
+          [(ends-with? ?name "!")]
+          (not (private ?var))]
+  :enforced? true}
+
+ {:name "no-git-in-core"
+  :why "CloDolt is the version control, a replacement for git.
+Syncing with git is a bonus, never a step anything needs: it is git-interop's, and core
+does without. The rule sees the namespaces used, not what a shell is told to run."
+  :about [robertluo.clodolt.git]
+  :where [(uses-ns ?unit ?ns)
+          (under ?unit "core/")
+          (under ?ns "git-interop/")]
   :enforced? true}]

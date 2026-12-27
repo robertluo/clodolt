@@ -16,6 +16,7 @@
             [robertluo.clodolt.affected :as affected]
             [robertluo.clodolt.api.code :as qcode]
             [robertluo.clodolt.api.edit :as edit]
+            [robertluo.clodolt.api.move :as move]
             [robertluo.clodolt.api.schema :as schema]
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.api.views :as views]
@@ -666,6 +667,14 @@
 
 (def ^:private unit-prefix {:definitions "definition" :methods "method" :extensions "extension"})
 
+(defn- moved
+  "Definition `id` in the file `v` names, and what else `v` says written there."
+  [g id {:definition/keys [file follows] :as v}]
+  (let [here? (= file (get-in g [:files (get-in g [:units id :file]) :path]))
+        g (if here? g (move/definition g id file follows))
+        v (cond-> (dissoc v :definition/file) (not here?) (dissoc :definition/follows))]
+    (if (seq (dissoc v ::edit/id)) (edit/put-unit g "definition" id v) g)))
+
 (defn- edit-graph
   "Graph `g` with the write `q` `v` to collection `k` done; `id` names the
   entity (made up for a new one)."
@@ -680,6 +689,7 @@
       (:definitions :methods :extensions) (let [p (unit-prefix k)]
                                             (cond create? (edit/put-unit g p nil v)
                                                   delete? (edit/delete-unit g p id)
+                                                  (:definition/file v) (moved g id v)
                                                   :else (edit/put-unit g p id v)))
       :files (cond create? (edit/put-file g nil v)
                    delete? (edit/delete-file g id)

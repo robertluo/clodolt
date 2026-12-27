@@ -1,6 +1,6 @@
 # CloDolt API: the schema
 
-**Status:** schema version 14, built: projects and grants (`registry`),
+**Status:** schema version 15, built: projects and grants (`registry`),
 reads, writes on history and on code, diffs, serving over HTTP, and change
 paths for sync (`robertluo.clodolt.api`; shapes in `api.shape`, writes on
 code in `api.edit`, code as text in `api.code`, the Malli schemas, read and write, in `api.schema`,
@@ -357,6 +357,27 @@ around it binds it); an update whose code no longer names the definition's var i
 (a rename is a `:vars` write). A form that leaves a used var undefined, or whose
 references do not resolve, is `:invalid-mutation`, with the places.
 
+**An update of `:definition/file` moves the definition** to the namespace of
+that file, after `:definition/follows` or, without it, before the first thing
+there that uses it. Its id and its vars' ids stay, so whatever uses it, or a decision
+about it, goes on doing so; what changes is how it reads:
+
+- each use is spelled as its namespace now reaches the var, and that namespace
+  requires the new one; a `:refer` stays a refer, and a full name in a docstring,
+  a quoted form or an EDN file is the new full name;
+- the new namespace requires and imports what the definition needs, under the aliases it
+  had where those are free; requires no longer needed go;
+- `::k` in the definition is written in full, so it stays the same keyword; a
+  `declare` of it goes, and others attached to it stay where they were.
+
+It is `:invalid-mutation`, saying what is in the way, when: a private var
+would be used from another namespace; namespaces would depend on each other
+in a circle; the name is taken there; something would be used before it is
+defined; it is a `defrecord` or `deftype`, or uses the class of one in its
+namespace; the files are of different dialects; or, inside a macro that is
+not understood, a symbol may be the var or a local. A var looked up by a
+computed name is not seen.
+
 ### `:files`
 
 | Attribute | Type | |
@@ -574,6 +595,16 @@ details. A project is a value, and what is to be done to it is data:
   directory, test command and remotes, from a server admin; they are outside the
   history, so undo leaves them. Its description, its deletion and its
   `:grants` are its registry's: each is a transaction of its own.
+
+**A refactoring is a function from a value to effects**, to be tried, looked at, and
+done like others. `move` takes a definition to another namespace (section 5,
+`:definitions`):
+
+```clojure
+(def effects (clodolt/move db change "a.util/helper" "a.text"))
+(clodolt/affected (:db-after (clodolt/with db effects)) change)   ; what it would touch
+(clodolt/transact conn effects)
+```
 
 **Directories** are connected to like projects. What goes between the two is
 effects, worked out from the values of both and data like any other:

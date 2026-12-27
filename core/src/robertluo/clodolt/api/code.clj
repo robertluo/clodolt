@@ -597,3 +597,47 @@
         items (mapv strip (printable cx (mapv #(plain-node cx %) (:items u))))]
     (try (str/trimr (view/render-units [{:items items}] nil view/default-options))
          (catch Exception _ (compact items)))))
+
+;; ---------------------------------------------------------------------------
+;; What text would say, against what the graph says
+
+(defn- alongside
+  "Internal items with what their text says of each symbol: `(f node plain
+  decision)` in place of each symbol the graph and the text both have."
+  [cx items f]
+  (let [go (fn go [n p]
+             (cond
+               (::decision p) (if (= :symbol (:tag n)) (f n p (::decision p)) n)
+               (and (:children n) (= (count (:children n)) (count (:children p))))
+               (assoc n :children (mapv go (:children n) (:children p)))
+               :else n))]
+    (mapv go items (annotate cx (mapv #(plain-node cx %) items)))))
+
+(defn unknown
+  "The symbols of unit `u` that are no reference in graph `g`, and would be
+  read as one: [{:symbol text :var full-name}]. None in an ns form."
+  [g u]
+  (let [cx (context g (get-in g [:files (:file u) :ns]))
+        acc (volatile! [])]
+    (alongside cx (when (not= :ns (:kind u)) (:items u))
+               (fn [n p d]
+                 (when (and (= :literal (::was p)) (#{:ref :missing} (:kind d)))
+                   (vswap! acc conj {:symbol (:value n) :var (if (= :ref (:kind d)) (full-name cx (:target d)) (:name d))}))
+                 n))
+    @acc))
+
+(defn settled
+  "Unit `u` with each reference written bare that would name something else in
+  its namespace, a local or another var, written in full."
+  [g u]
+  (if (= :ns (:kind u))
+    u
+    (let [cx (context g (get-in g [:files (:file u) :ns]))]
+      (update u :items
+              (fn [items]
+                (alongside cx items
+                           (fn [n p d]
+                             (if (and (= :ref (::was p)) (nil? (:ns p))
+                                      (not (and (= :ref (:kind d)) (= (full-name cx (:target d)) (full-name cx {:var (::var p)})))))
+                               (assoc n :spelling :qualified)
+                               n))))))))

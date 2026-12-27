@@ -14,7 +14,7 @@
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.graph :as graph]))
 
-(defn- refuse
+(defn refuse
   ([msg] (refuse msg {}))
   ([msg data] (throw (ex-info msg (merge {:type :invalid-mutation} data)))))
 
@@ -32,10 +32,10 @@
 
 (defn- file-at [g path] (some #(when (= path (:path %)) %) (vals (:files g))))
 
-(defn- the-file [g path]
+(defn the-file [g path]
   (or (file-at g path) (not-found (str "No file " path))))
 
-(defn- the-unit [g id kind]
+(defn the-unit [g id kind]
   (let [u (get-in g [:units id])]
     (if (and u (= kind (:kind u))) u (not-found (str "No " (name kind) " " id)))))
 
@@ -90,7 +90,7 @@
     (vswap! g* update-in [:requires ns-id] (fnil conj []) {:edge edge})
     edge))
 
-(defn- spell!
+(defn spell!
   "How a reference from namespace `ns-id` to var `var-id` (or namespace
   `target-ns`) is printed, adding the require it needs: the spelling asked
   for, or the plainest that works."
@@ -264,7 +264,7 @@
 
       :else u)))
 
-(defn- finish
+(defn finish
   "`after` made consistent with `before`: require origins worked out again,
   derived requires no reference needs dropped, except those `kept` asks for
   ({ns-id #{target}}), and every ns form printing its requires."
@@ -351,7 +351,7 @@
         macro? (= "defmacro" (get-in @g* [:vars (:target-var (first refs)) :name]))]
     [@g* u (for [v (vals @defined)] (assoc v :unit id :macro? (and macro? (= first-name (:id v)))))]))
 
-(defn- place
+(defn place
   "Unit `uid` placed in file `file-id` after `follows` (a unit id, or a
   namespace id for its ns form), or last."
   [g file-id uid follows]

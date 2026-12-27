@@ -101,10 +101,12 @@
     (let [called (fn [g u] (if (= :ns (:kind u))
                              (get-in g [:namespaces (:ns u) :name])
                              (when (= :def (:kind u)) (select-keys (get-in g [:vars (:var u)]) [:ns :name]))))
-          code (fn [u] (into [] (keep said) (read-as u)))
+          ;; a declare around the form says nothing but that something comes later
+          code (fn [g u] (let [form (anchor u)]
+                           (into [] (comp (remove #(and (not (identical? % form)) (= "declare" (name-of-head g %)))) (keep said)) (read-as u))))
           reads? (not= (read-as a) (read-as b))
           args? (not= (arguments before a) (arguments after b))
-          code? (and reads? (not= (code a) (code b)))
+          code? (and reads? (not= (code before a) (code after b)))
           hows (cond-> #{}
                  (not= (called before a) (called after b)) (conj :renamed)
                  args? (conj :arguments)

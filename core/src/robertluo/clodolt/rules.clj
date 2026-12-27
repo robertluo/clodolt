@@ -156,7 +156,7 @@
                            (flagged? inner)))))]
     [head (boolean (some-> nm flagged?))]))
 
-(defn- privates
+(defn privates
   "The ids of the private vars of graph `g`."
   [g]
   (set (for [[id {:keys [unit]}] (:vars g)

@@ -13,6 +13,7 @@
   Nothing here is done but by `transact`. A revision (`rev`) is a branch, a
   change id or a commit id, or a prefix of one. See docs/data-model.md."
   (:require [clojure.java.io :as io]
+            [clojure.string :as str]
             [robertluo.clodolt.affected :as affected]
             [robertluo.clodolt.api :as api]
             [robertluo.clodolt.api.schema :as schema]
@@ -359,6 +360,33 @@
     ('change (first (remote/change db rev)))
     (let [d (dag db)]
       ('c (pull db {:changes {{:change/id (:change (d (history/resolve-rev db d rev)))} '?c}})))))
+
+(defn move
+  "The effects that move a definition of the change at `rev` to namespace `to`,
+  by name. `what` is the definition's id, its var's, or the var's name:
+
+    (transact conn (move db change \"a.util/helper\" \"a.text\"))
+
+  What uses it goes on doing so: its uses are spelled, and namespaces required,
+  as that takes; the var keeps its id, and what is decided about it. `with`
+  and `transact` refuse it, saying why, when it cannot be: a private var would
+  be used from another namespace, namespaces would depend on each other in a
+  circle, the name is taken."
+  [db rev what to]
+  (here! db "Code of a project elsewhere is not moved")
+  (let [c (change db rev)
+        g (graph db rev)
+        none (fn [x] (throw (ex-info (str "No " x " in change " (:change/id c)) {:type :not-found})))
+        ns-named (fn [nm] (some #(when (= nm (:name %)) (:id %)) (vals (:namespaces g))))
+        var-id (if (string? what)
+                 (let [[n v] (str/split what #"/" 2)
+                       n (ns-named n)]
+                   (or (some #(when (and n (= n (:ns %)) (= v (:name %))) (:id %)) (vals (:vars g))) (none what)))
+                 what)
+        unit (if (contains? (:units g) var-id) var-id (or (get-in g [:vars var-id :unit]) (none (str "definition of " what))))
+        target (ns-named to)
+        file (or (some #(when (and target (= target (:ns %))) (:path %)) (vals (:files g))) (none (str "namespace " to)))]
+    [[:definitions {:change/id (:change/id c) :change/commit (:change/commit c) :definition/id unit} {:definition/file file}]]))
 
 (defn op-log
   "The operations, newest first, at most `limit`: [{:id :kind :description :user

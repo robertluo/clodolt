@@ -12,6 +12,7 @@
    robertluo.clodolt.api {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.api.code {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.api.edit {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.api.move {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.api.schema {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.api.shape {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.api.unshape {:message "A detail of core: use robertluo.clodolt"}

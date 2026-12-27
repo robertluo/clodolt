@@ -588,3 +588,18 @@
                (:test/failures r)))
         (testing "and the run is kept for the commit"
           (is (= (:test/started r) (:test/started ('r (pull {:reader {:test-runs {{:change/id main} '?r}}}))))))))))
+
+(deftest moving-a-definition
+  (let [repo (setup {"src/a/text.clj" "(ns a.text)\n"})
+        pull (puller repo)
+        main (get-in (pull '{:member {:changes {{:branch/name "main"} ?c}}}) ['c :change/id])
+        c (get-in (pull {:member {:changes {[nil {:change/parents [main]}] '?c}}}) ['c :change/id])
+        d (get-in (pull {:member {:vars {{:change/id c :var/ns "a.util" :var/name "helper"} '?v}}}) ['v :var/definition])
+        move (fn [role file] (pull {role {:definitions {[{:change/id c :definition/id d} {:definition/file file}] '?d}}}))
+        text (fn [path] ('t (pull {:reader {:files/text {{:change/id c :file/path path} '?t}}})))]
+    (is (seq (:errors (move :reader "src/a/text.clj"))) "not by a reader")
+    (is (= :invalid-mutation (-> (move :member "deps.edn") :errors first :code)))
+    (is (= ["src/a/text.clj" d] ((juxt :definition/file :definition/id) ('d (move :member "src/a/text.clj")))))
+    (is (= "(ns a.text)\n\n(defn helper [x] (inc x))\n" (text "src/a/text.clj")))
+    (is (= "(ns a.core\n  (:require [a.text :as text]))\n\n(defn run [x] (text/helper x))\n" (text "src/a/core.clj")))
+    (is (= "(ns a.util\n  (:require [a.text :as text]))\n\n(defn other [x] (text/helper x))\n" (text "src/a/util.clj")))))

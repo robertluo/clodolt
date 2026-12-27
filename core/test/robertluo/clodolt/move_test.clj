@@ -1,0 +1,151 @@
+(ns robertluo.clodolt.move-test
+  "Moving a definition to another namespace. What the graph then prints is read
+  back, and is to be the same graph: every use resolves to what it did. The
+  last test makes anew database clodolt_move_test."
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [robertluo.clodolt :as clodolt]
+            [robertluo.clodolt.api.move :as move]
+            [robertluo.clodolt.files :as files]
+            [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.view :as view]))
+
+(defn- file-id [g path] (some #(when (= path (:path %)) (:id %)) (vals (:files g))))
+(defn- text [g path] (view/render g (file-id g path)))
+(defn- unit-of [g nm]
+  (let [[n v] (str/split nm #"/")
+        n (some #(when (= n (:name %)) (:id %)) (vals (:namespaces g)))]
+    (some #(when (and (= n (:ns %)) (= v (:name %))) (:unit %)) (vals (:vars g)))))
+
+(defn- build [sources]
+  (graph/build (for [[path text] sources] {:path path :text text})
+               ;; known to be functions, as a project's dependencies are
+               {:externals (assoc @graph/default-externals "clojure.string/trim" {:macro? false} "clojure.set/union" {:macro? false})}))
+
+(defn- moved
+  "The texts of `sources` once `nm` is moved to `path`, having checked that they
+  read back as the graph that printed them."
+  ([sources nm path] (moved sources nm path nil))
+  ([sources nm path follows]
+   (let [g (build sources)
+         g2 (move/definition g (unit-of g nm) path (some->> follows (unit-of g)))
+         texts (into {} (for [p (keys sources) :when (file-id g2 p)] [p (text g2 p)]))]
+     (is (= (graph/canonical (build texts)) (graph/canonical g2)) "what is printed says the same")
+     texts)))
+
+(defn- refusal [sources nm path & [follows]]
+  (let [g (build sources)]
+    (try (move/definition g (unit-of g nm) path (some->> follows (unit-of g))) nil
+         (catch clojure.lang.ExceptionInfo e (ex-message e)))))
+
+(def ^:private util
+  (str "(ns a.util\n  (:require [clojure.string :as s]\n            [clojure.set :refer [union]])\n  (:import (java.io File)))\n\n"
+       "(defn low [x] x)\n\n(declare helper)\n\n(defn early [x] (helper x))\n\n"
+       ";; Helps.\n(defn helper\n  \"Like [[low]].\"\n  [^File x]\n  (if (File. \"a\") (s/trim (low (union x #{::k}))) (helper x)))\n"))
+
+(def ^:private sources
+  {"src/a/util.clj" util
+   "src/a/text.clj" "(ns a.text)\n\n(defn shout [x] (str x \"!\"))\n"
+   "src/a/core.clj" (str "(ns a.core\n  \"Uses [[a.util/helper]].\"\n  (:require [a.util :as u]))\n\n"
+                         "(defn run [x] (u/helper x))\n\n(def q 'a.util/helper)\n")
+   "src/a/both.clj" "(ns a.both\n  (:require [a.util :as u :refer [helper]]))\n\n(defn go [x] (map helper (u/low x)))\n"})
+
+(deftest uses-follow
+  (let [t (moved (update sources "src/a/util.clj" str/replace "(declare helper)\n\n(defn early [x] (helper x))\n\n" "") "a.util/helper" "src/a/text.clj")]
+    (testing "where it goes: what it needs is required, as it was, and imported"
+      (is (str/includes? (t "src/a/text.clj") "[clojure.string :as s]"))
+      (is (str/includes? (t "src/a/text.clj") "[clojure.set :refer [union]]"))
+      (is (str/includes? (t "src/a/text.clj") "[a.util :as util]"))
+      (is (str/includes? (t "src/a/text.clj") "(java.io File)"))
+      (is (str/includes? (t "src/a/text.clj") "(util/low (union x #{:a.util/k}))") "::k is still the same keyword")
+      (is (str/includes? (t "src/a/text.clj") ";; Helps.\n(defn helper\n  \"Like [[util/low]].\"")))
+    (testing "where it was"
+      (is (not (str/includes? (t "src/a/util.clj") "helper")))
+      (is (not (str/includes? (t "src/a/util.clj") "clojure.string")) "what only it needed goes"))
+    (testing "what uses it"
+      (is (str/includes? (t "src/a/core.clj") "(text/helper x)"))
+      (is (not (str/includes? (t "src/a/core.clj") "a.util")) "its full name too, in a docstring and quoted")
+      (is (str/includes? (t "src/a/core.clj") "'a.text/helper"))
+      (is (str/includes? (t "src/a/both.clj") "[a.text :refer [helper]]"))
+      (is (str/includes? (t "src/a/both.clj") "[a.util :as u]")))))
+
+(deftest declares-stay-behind
+  (let [src {"src/a/util.clj" "(ns a.util)\n\n(declare helper other)\n\n(defn early [x] (helper (other x)))\n\n(defn helper [x] x)\n\n(declare late)\n\n(defn other [x] (late x))\n\n(defn late [x] x)\n"
+             "src/a/text.clj" "(ns a.text)\n"}
+        t (moved src "a.util/helper" "src/a/text.clj")]
+    (is (str/includes? (t "src/a/util.clj") "(declare other)"))
+    (is (str/includes? (t "src/a/util.clj") "(declare late)"))
+    (is (not (str/includes? (t "src/a/text.clj") "declare")))
+    (is (str/includes? (t "src/a/util.clj") "(text/helper (other x))"))))
+
+(deftest bare-names-stay-what-they-were
+  (let [src {"src/a/util.clj" "(ns a.util\n  (:refer-clojure :exclude [update]))\n\n(defn update [x] x)\n\n(defn helper [x] x)\n"
+             "src/a/text.clj" "(ns a.text\n  (:require [a.util :as u]))\n\n(defn f [helper] (u/helper helper))\n\n(defn g [x] (update x :a inc))\n"}]
+    (testing "a local of its name"
+      (is (str/includes? ((moved src "a.util/helper" "src/a/text.clj") "src/a/text.clj") "(a.text/helper helper)")))
+    (testing "a name of the language's"
+      (is (str/includes? ((moved src "a.util/update" "src/a/text.clj") "src/a/text.clj") "(clojure.core/update x :a inc)")))))
+
+(deftest its-place
+  (let [src {"src/a/util.clj" "(ns a.util)\n\n(defn helper [x] x)\n"
+             "src/a/text.clj" "(ns a.text\n  (:require [a.util :as u]))\n\n(defn a [x] x)\n\n(defn b [x] (u/helper x))\n\n(defn c [x] x)\n"}
+        at (fn [t] (map second (re-seq #"defn (\w+)" (t "src/a/text.clj"))))]
+    (is (= ["a" "helper" "b" "c"] (at (moved src "a.util/helper" "src/a/text.clj"))) "before what uses it")
+    (is (= ["helper" "a" "b" "c"] (at (moved (update src "src/a/text.clj" str/replace "[x] x)\n\n(defn b" "[x] (u/helper x))\n\n(defn b")
+                                             "a.util/helper" "src/a/text.clj"))))
+    (is (str/includes? (refusal src "a.util/helper" "src/a/text.clj" "a.text/c") "before it is defined"))))
+
+(deftest what-is-refused
+  (let [src {"src/a/util.clj" "(ns a.util\n  (:require [x.y :refer [with-it]]))\n\n(defn- secret [x] x)\n\n(defn open [x] (secret x))\n\n(defn by-var [x] (#'secret x))\n\n(defn lone [x] x)\n\n(defn uses-lone [x] (lone x))\n\n(defrecord R [a])\n\n(defn make [a] (R. a))\n\n(defn hidden [x] (with-it [lone x] lone))\n"
+             "src/a/text.clj" "(ns a.text\n  (:require [a.util :as u]))\n\n(defn make [x] (u/open x))\n"
+             "src/a/util.cljs" "(ns b.util)\n"
+             "src/a/free.clj" "(ns a.free)\n"
+             "data.edn" "{}\n"}
+        no #(refusal src %1 %2)]
+    (is (str/includes? (no "a.util/open" "src/a/free.clj") "a.util/secret, used by a.util/open"))
+    (is (str/includes? (no "a.util/secret" "src/a/free.clj") "a.util/secret") "private itself")
+    (is (nil? (refusal (update src "src/a/util.clj" str/replace "(defn open [x] (secret x))" "") "a.util/by-var" "src/a/free.clj")) "#' may")
+    (is (str/includes? (no "a.util/make" "src/a/text.clj") "has a make already"))
+    (is (str/includes? (no "a.util/make" "src/a/free.clj") "class"))
+    (is (str/includes? (no "a.util/R" "src/a/free.clj") "class"))
+    (is (str/includes? (no "a.util/lone" "src/a/free.clj") "lone in a.util/hidden") "a use or a local: not known")
+    (is (str/includes? (no "a.util/open" "src/a/util.cljs") "dialect"))
+    (is (str/includes? (no "a.util/open" "data.edn") "namespace"))
+    (is (str/includes? (no "a.util/open" "nope.clj") "No file"))
+    (testing "a circle, which it names"
+      (let [src {"src/a/util.clj" "(ns a.util)\n\n(defn helper [x] x)\n\n(defn f [x] (helper x))\n"
+                 "src/a/mid.clj" "(ns a.mid\n  (:require [a.util :as u]))\n\n(defn m [x] (u/f x))\n"
+                 "src/a/text.clj" "(ns a.text\n  (:require [a.mid :as m]))\n\n(defn t [x] (m/m x))\n"}]
+        (is (str/includes? (refusal src "a.util/helper" "src/a/text.clj") "a.util -> a.text -> a.mid -> a.util"))))))
+
+(deftest a-multimethods-methods-are-still-loaded
+  (let [src {"src/a/util.clj" "(ns a.util)\n\n(defmulti named :kind)\n\n(defmethod named :a [_] \"a\")\n"
+             "src/a/core.clj" "(ns a.core\n  (:require [a.util :as u]))\n\n(defn run [x] (u/named x))\n"
+             "src/a/text.clj" "(ns a.text)\n"}
+        g (build src)
+        g2 (move/definition g (unit-of g "a.util/named") "src/a/text.clj" nil)]
+    (is (str/includes? (text g2 "src/a/core.clj") "(text/named x)"))
+    (is (str/includes? (text g2 "src/a/core.clj") "a.util"))
+    (is (str/includes? (text g2 "src/a/util.clj") "(defmethod text/named :a"))))
+
+(deftest moved-in-a-project
+  (let [conn (files/project "clodolt_move_test" (assoc sources "deps.edn" "{:paths [\"src\"]}\n"))
+        {{c :x} :tempids} (clodolt/transact conn [[:changes nil {:change/id :x :change/parents ["main"]}]])
+        db (clodolt/db conn)
+        effects (clodolt/move db c "a.util/low" "a.text")
+        {:keys [db-after operation]} (clodolt/with db effects)
+        v (fn [db nm] ('v (clodolt/pull db {:vars {{:change/id c :var/ns (namespace nm) :var/name (name nm)} '?v}})))]
+    (is (= [[:definitions {:definition/file "src/a/text.clj"}]] (map (juxt first peek) effects)) "one write, as anyone may send")
+    (is (= :amend (:op/kind operation)))
+    (is (= (:var/id (v db 'a.util/low)) (:var/id (v db-after 'a.text/low))) "the same var")
+    (is (= [[] []] ((juxt :direct :reached) (clodolt/affected db-after c))) "which reaches nothing")
+    (testing "computed from a value, refused once that has changed"
+      (clodolt/transact conn [[:changes {:change/id c} {:change/description "Other"}]])
+      (is (= :conflict (try (clodolt/transact conn effects) (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))))
+    (testing "and written with it, what it is to say there"
+      (let [id (second (first effects))
+            {:keys [db-after]} (clodolt/transact conn [[:definitions (dissoc id :change/commit) {:definition/file "src/a/text.clj" :definition/code "(defn low [x] (shout x))"}]])]
+        (is (= "(defn low [x] (shout x))"
+               (:definition/code ('d (clodolt/pull db-after {:definitions {(dissoc id :change/commit) {:definition/code '?c}}})) 
+                                 ('c (clodolt/pull db-after {:definitions {(dissoc id :change/commit) {:definition/code '?c}}})))))))
+    (is (= :not-found (try (clodolt/move db c "a.util/nope" "a.text") (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))))

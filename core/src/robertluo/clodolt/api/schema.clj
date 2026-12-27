@@ -10,7 +10,7 @@
             [malli.util :as mu]
             [sg.flybot.lasagna.collection.malli :as coll-malli]))
 
-(def version "14")
+(def version "15")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -325,7 +325,9 @@
                  {:query (q [(k "id") :uuid])
                   :create (apply closed [:change/id change-id] [(k "file") :string] (opt (k "form") [:ref ::node])
                                  (opt (k "code") :string) parts)
-                  :update (apply closed (opt (k "form") [:ref ::node]) (opt (k "code") :string) parts)}))
+                  :update (apply closed (opt (k "form") [:ref ::node]) (opt (k "code") :string)
+                                 ;; another file: it moves there
+                                 (cond->> parts (= "definition" prefix) (cons (opt :definition/file :string))))}))
         ns-parts [(opt :ns/meta [:ref ::node]) (opt :ns/doc [:ref ::node]) (opt :ns/requires [:vector [:ref ::require]])
                   (opt :ns/clauses nodes) (opt :ns/requires-at [:int {:min 0}]) (opt :ns/before nodes) (opt :ns/after nodes)]]
     {:vars {:query (q [:var/id :uuid]) :update (closed [:var/name [:string {:min 1}]])}

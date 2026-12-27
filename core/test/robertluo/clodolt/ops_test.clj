@@ -70,8 +70,8 @@
         before (ops/heads conn)]
     (testing "an operation that fails leaves every branch as it was"
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"boom"
-                            (clodolt/transact repo "x"
-                                              (fn [repo]
+                            (ops/op! conn (constantly {:kind :transact :description "x"})
+                                              (fn []
                                                 (clodolt/new! repo ["main"])
                                                 (clodolt/set-branch! repo "half" "main")
                                                 (is (not= before (ops/heads conn)) "it sees what it did")
@@ -80,7 +80,7 @@
       (is (= before (ops/heads conn)))
       (is (= [:import :init] (kinds conn))))
     (testing "several calls are one operation"
-      (clodolt/transact repo "two" (fn [repo] (clodolt/set-branch! repo "a" "main") (clodolt/set-branch! repo "b" "main")))
+      (ops/op! conn (constantly {:kind :transact :description "two"}) (fn [] (clodolt/set-branch! repo "a" "main") (clodolt/set-branch! repo "b" "main")))
       (is (= [:transact :import :init] (kinds conn)))
       (is (= [["a" nil (main conn)] ["b" nil (main conn)]] (:changes (first (ops/log conn 1)))))
       (ops/undo! conn)

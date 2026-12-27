@@ -59,7 +59,7 @@
   "The code of `rev`, or of the commit of `rev` (an answer with :commit), as
   a database value."
   [repo rev]
-  (clodolt/database repo (if (map? rev) (:commit rev) rev)))
+  (clodolt/code repo (if (map? rev) (:commit rev) rev)))
 
 (defn- edit! [view path f] (let [file (io/file view path)] (spit file (f (slurp file)))))
 

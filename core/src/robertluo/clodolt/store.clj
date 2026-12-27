@@ -16,7 +16,8 @@
             [datahike.experimental.diff :as diff]
             [datahike.versioning :as versioning]
             [konserve.core :as k]
-            [robertluo.clodolt.order :as order])
+            [robertluo.clodolt.order :as order]
+            [robertluo.clodolt.value :as value])
   (:import (java.math BigInteger)
            (java.security MessageDigest)
            (java.util HexFormat)))
@@ -386,10 +387,17 @@
   nothing."
   :clodolt/snapshot)
 
+(defn- pending
+  "Snapshot `id` as value or draft `conn` holds it, written nowhere: {:db (a
+  delay) :loaded :base :blobs}; nil for one that is stored."
+  [conn id]
+  (get-in (value/state-of conn) [:snapshots id]))
+
 (defn snapshot-db
   "The database value of snapshot `id`."
   [conn id]
-  (or (versioning/commit-as-db (:store @conn) id)
+  (or (some-> (pending conn id) :db force)
+      (versioning/commit-as-db (:store @conn) id)
       (throw (ex-info (str "No snapshot " id) {:snapshot id}))))
 
 ;; snapshots never change: the last few loaded, or written
@@ -400,7 +408,8 @@
   x)
 
 (defn- loaded [conn id]
-  (or (@cache id) (remember! id (load-snapshot (:store @conn) (snapshot-db conn id)))))
+  (or (:loaded (pending conn id))
+      (@cache id) (remember! id (load-snapshot (:store @conn) (snapshot-db conn id)))))
 
 (defn graph-of
   "The graph in snapshot `id`."
@@ -411,39 +420,127 @@
   "What the code in snapshot `id` is, whoever stored it and how: a hash of
   all it says, the same on every machine."
   [conn id]
-  (let [sum (some-> (first (d/datoms (snapshot-db conn id) :aevt :code/sum)) :v)]
-    (id-of-sum (BigInteger. ^String (or sum "0") 16))))
+  (if-let [p (pending conn id)]
+    (id-of-sum (:sum (:loaded p)))
+    (let [sum (some-> (first (d/datoms (snapshot-db conn id) :aevt :code/sum)) :v)]
+      (id-of-sum (BigInteger. ^String (or sum "0") 16)))))
+
+;; ---------------------------------------------------------------------------
+;; Graph -> snapshot
+
+(defn- as-read
+  "`thing` as it is read back once stored."
+  [[attr] thing]
+  (case attr
+    :ns/id (update (select-keys thing [:id :name :external?]) :external? boolean)
+    :var/id (let [{:keys [id ns name macro? external? unit]} thing]
+              (cond-> {:id id :ns ns :name name :macro? (boolean macro?) :external? (boolean external?)}
+                unit (assoc :unit unit)))
+    :file/id (let [{:keys [id path dialect ns]} thing] {:id id :path path :dialect dialect :ns ns})
+    :unit/id (let [[{:keys [id file kind var ns anchor items macros]} pos] thing]
+               [(cond-> {:id id :file file :kind kind :anchor anchor :items (mapv canonical-node items)}
+                  var (assoc :var var)
+                  ns (assoc :ns ns)
+                  (seq macros) (assoc :macros (set macros)))
+                pos])
+    :asset/path (update (select-keys thing [:path :content :executable?]) :executable? boolean)
+    thing))
+
+(defn- graph-from
+  "The graph made of `things`."
+  [things]
+  (let [of (fn [attr] (keep (fn [[[a id] x]] (when (= attr a) [id x])) things))
+        units (of :unit/id)
+        in-file (update-vals (group-by (comp :file first second) (sort-by (comp second second) (filter (comp second second) units)))
+                             #(mapv first %))
+        requires (group-by first (sort-by peek (map second (of :require/id))))
+        conflicts (into {} (of :conflict/id))]
+    (cond-> {:namespaces (into {} (of :ns/id))
+             :vars (into {} (of :var/id))
+             :files (into {} (for [[id f] (of :file/id)] [id (assoc f :units (get in-file id []))]))
+             :units (into {} (for [[id [u]] units] [id u]))
+             :requires (update-vals requires #(mapv second %))
+             :assets (into {} (of :asset/path))}
+      (seq conflicts) (assoc :conflicts conflicts))))
+
+(defn- new-blobs
+  "The contents in graph `g` that `old-graph` does not hold."
+  [old-graph g]
+  (for [[path {:keys [content]}] (:assets g)
+        :when (not (identical? content (get-in old-graph [:assets path :content])))]
+    content))
+
+(defn- write-blobs! [conn contents]
+  (let [store (:store @conn)]
+    (doseq [^bytes content contents
+            :let [id (blob/blob-id content)]
+            :when (not (k/exists? store id {:sync? true}))]
+      (k/bassoc store id content {:sync? true}))))
+
+(defn- write-db!
+  "Writes database value `db` as a snapshot made from `base`. Answers its id."
+  [conn base db]
+  (versioning/force-branch! db scratch #{base})
+  (versioning/commit-id (versioning/branch-as-db (:store @conn) scratch)))
+
+(defn- hold!
+  "Keeps in draft `conn` the snapshot `write-snapshot!` would write. Answers
+  the id it has there."
+  [conn base old-graph old new sum db]
+  (let [{:keys [put]} (differing old new)
+        new (reduce (fn [m k] (update m k #(as-read k %))) new put)
+        g (graph-from new)
+        id (random-uuid)]
+    (value/update-draft! conn assoc-in [:snapshots id]
+                         {:base base :db db :blobs (vec (new-blobs old-graph g))
+                          :loaded {:sum sum :graph g
+                                   :units (into {} (keep (fn [[[a id] x]] (when (and (= :unit/id a) (second x)) [id (second x)]))) new)
+                                   :requires (into {} (keep (fn [[[a id] x]] (when (= :require/id a) [id (peek x)]))) new)}})
+    id))
+
+(defn write-held!
+  "Writes snapshot `id`, which `state` (a value's or a draft's) may hold, to
+  connection `conn`. Answers the id it is stored under. Within the lock of the
+  database."
+  [conn state id]
+  (letfn [(held [id] (get-in state [:snapshots id]))]
+    (if-let [{:keys [db loaded]} (held id)]
+      ;; those it was made from are written as part of it
+      (let [line (take-while some? (iterate (comp held :base) (held id)))]
+        (write-blobs! conn (mapcat :blobs line))
+        (let [stored (write-db! conn (:base (last line)) @db)]
+          (remember! stored loaded)
+          stored))
+      id)))
 
 (defn- write-snapshot!
   "Writes graph `g`, whose things are `new`, as a snapshot made from `base`,
-  whose are `old`. `expected`, when given, is the `code-id` it must have."
+  whose are `old`; in a draft, holds it. `expected`, when given, is the
+  `code-id` it must have."
   [conn base {old-graph :graph sum :sum} old new g expected]
   (check! g old-graph)
-  (let [base-db (snapshot-db conn base)
-        missing (remove #(contains? (d/schema base-db) (:db/ident %)) schema)
+  (let [held? (value/draft? conn)
+        ;; made only when asked for: a draft may never be
+        base-db (delay (snapshot-db conn base))
+        missing (delay (remove #(contains? (d/schema @base-db) (:db/ident %)) schema))
         tx (transaction old new)
-        sum (sum-of sum old new)]
+        sum (sum-of sum old new)
+        db (delay (cond-> @base-db
+                    (seq @missing) (d/db-with (vec @missing))
+                    true (d/db-with (conj (vec tx) {:code/key :code :code/sum (.toString ^BigInteger sum 16)}))))]
     (when (and expected (not= expected (id-of-sum sum)))
       (throw (ex-info "The code is not what its commit says it is" {:type :invalid-mutation :expected expected})))
-    (if (and (empty? tx) (empty? missing))
-      base
-      (let [store (:store @conn)]
-        (doseq [[path {:keys [^bytes content]}] (:assets g)
-                :when (not (identical? content (get-in old-graph [:assets path :content])))
-                :let [id (blob/blob-id content)]
-                :when (not (k/exists? store id {:sync? true}))]
-          (k/bassoc store id content {:sync? true}))
-        (versioning/force-branch! (cond-> base-db
-                                    (seq missing) (d/db-with (vec missing))
-                                    true (d/db-with (conj (vec tx) {:code/key :code :code/sum (.toString sum 16)})))
-                                  scratch #{base})
-        (versioning/commit-id (versioning/branch-as-db store scratch))))))
+    (cond
+      (and (empty? tx) (or held? (empty? @missing))) base
+      held? (hold! conn base old-graph old new sum db)
+      :else (do (write-blobs! conn (new-blobs old-graph g))
+                (write-db! conn base @db)))))
 
 (defn snapshot!
   "Writes graph `g` as a snapshot made from snapshot `base`, and answers its
   id: `base` when they hold the same. Throws, writing nothing, when `g` is
   not consistent (see `check!`). Within the lock of the database
-  (`db/with-lock`)."
+  (`db/with-lock`); a draft holds it instead, and writes nothing."
   [conn base g]
   (let [{old :graph :as existing} (loaded conn base)]
     (write-snapshot! conn base existing (things old existing) (things g existing) g nil)))
@@ -478,23 +575,6 @@
                                     :put (into {} (map (fn [k] [k (sent k (get new k))])) put)
                                     :drop (vec drop)})))
     (.toByteArray out)))
-
-(defn- graph-from
-  "The graph made of `things`."
-  [things]
-  (let [of (fn [attr] (keep (fn [[[a id] x]] (when (= attr a) [id x])) things))
-        units (of :unit/id)
-        in-file (update-vals (group-by (comp :file first second) (sort-by (comp second second) (filter (comp second second) units)))
-                             #(mapv first %))
-        requires (group-by first (sort-by peek (map second (of :require/id))))
-        conflicts (into {} (of :conflict/id))]
-    (cond-> {:namespaces (into {} (of :ns/id))
-             :vars (into {} (of :var/id))
-             :files (into {} (for [[id f] (of :file/id)] [id (assoc f :units (get in-file id []))]))
-             :units (into {} (for [[id [u]] units] [id u]))
-             :requires (update-vals requires #(mapv second %))
-             :assets (into {} (of :asset/path))}
-      (seq conflicts) (assoc :conflicts conflicts))))
 
 (defn- check-things!
   "Throws unless every thing in `put` is one its identity may name: a pack
@@ -550,8 +630,10 @@
   "Whether the code in snapshot `id` holds open conflicts."
   [conn id]
   (let [known @conflicted]
-    (if (contains? known id)
-      (known id)
+    (cond
+      (contains? known id) (known id)
+      (pending conn id) (boolean (seq (:conflicts (graph-of conn id))))
+      :else
       (let [x (boolean (seq (d/datoms (snapshot-db conn id) :aevt :conflict/id)))]
         (swap! conflicted #(assoc (if (> (count %) 10000) {} %) id x))
         x))))

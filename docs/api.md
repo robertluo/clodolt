@@ -499,7 +499,43 @@ only you reach. The served schema refers to `api.schema`'s registry
   needs (`clodolt export <rev> <dir> --server <url> --project <p>`; the
   view remembers its server).
 
-## 8. Not in the schema
+## 8. In process: values and effects
+
+`robertluo.clodolt` is the way in for a program; the namespaces under it are
+details. A project is a value, and what is to be done to it is data:
+
+```clojure
+(require '[robertluo.clodolt :as clodolt])
+(def conn (clodolt/connect {:project "alpha" :user {:user/name "ann" :user/email "ann@example.com"}}))
+(def db (clodolt/db conn))                     ; the project now; it never changes
+(clodolt/pull db '{:changes ?cs})              ; a project's collections, as above
+(clodolt/code db "main")                       ; a change's code, for Datalog
+
+(def effects
+  [[:changes  nil {:change/id :fix :change/parents ["main"] :change/description "Rename helper"}]
+   [:vars     {:change/id :fix :var/id helper} {:var/name "assist"}]
+   [:branches {:branch/name "main"} {:branch/change :fix}]])
+(clodolt/with db effects)                      ; what they would make of it: nothing is written
+(clodolt/transact conn effects)                ; does them
+;; both => {:db-before … :db-after … :tempids {:fix "kmo…"} :operation {:op/id …}}
+```
+
+- **An effect is `[collection query value]`**, a write of this schema: query
+  nil creates, value nil deletes. Roles say what is taken, as over HTTP.
+- **Effects are one operation**: done in order, each seeing those before it,
+  all or none. A refusal is thrown, with `:type`, `:effect` and `:index`.
+- **A keyword as an id is temporary**: what an effect creates, for those after
+  it. `:tempids` says what each became.
+- **Computed from a value, checked against now**: a query may hold
+  `:change/commit` (on `:changes` and code) or `:branch/commit`; when the
+  change or branch is elsewhere by the time of the transaction, the effect is
+  refused as `:conflict`.
+- **`with` and `transact` agree but for what is made anew each time**: change
+  ids, new entities' ids and dates, so commit ids too.
+- Undo and restore are transactions of their own. `:project`, `:grants`,
+  `:registry` and `:commits` take no effects yet.
+
+## 9. Not in the schema
 
 Node ids and positions, order keys, storage rows, `resolved-by` and the rest
 of resolution, hidden branches, commit hashes as identity, text as a way to

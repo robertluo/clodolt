@@ -365,8 +365,9 @@ everything built on it. CloDolt is used as an API (`robertluo.clodolt`); the
   graph, checked before it is stored), `describe!`, `abandon!`
   (children move to the parent), `squash!` (into the parent, descriptions
   joined), `rebase!`, `set-branch!`, `delete-branch!` (its changes stay
-  visible), `transact` (several calls as one operation). Each is one
-  operation: all or nothing, undone by `undo!`.
+  visible). Each is one
+  operation: all or nothing, undone by `undo!`. They are giving way to
+  effects as data (api.md, In process).
 - **Automatic rebasing.** Rewriting a commit rebases every visible commit
   descending from it, in order: when its new parents have the same content as
   the old ones (a description changed, a squash) the commit's content is kept
@@ -413,12 +414,17 @@ work side by side.
 - **A snapshot is the code of a commit**: a database value of its own, which
   never changes (`robertluo.clodolt.store`). Snapshots share what they have
   in common, so one costs what it changes.
+- **A project is a value too** (`robertluo.clodolt.value`): the Datahike value
+  of its database, with what effects tried on it would add (snapshots,
+  commits, an operation) held in memory. What reads a project takes one in
+  place of a connection. Transacting effects makes such a value, writes its
+  snapshots, then its commits, branches and record as one transaction.
 - **The log** holds the rest (`robertluo.clodolt.ops`): commits, branches,
   operations and the project's settings, on Datahike's main branch. CloDolt's
   branches are entities there, not Datahike's branches: that is what makes an
   operation that moves many of them one transaction.
 
-`robertluo.clodolt/database` answers the code of a change as a value, for
+`robertluo.clodolt/code` answers the code of a change as a value, for
 Datalog, across versions if need be:
 
 ```clojure
@@ -427,11 +433,11 @@ Datalog, across versions if need be:
 (d/q '[:find ?ns ?name
        :where [?s :ns/name "clojure.string"] [?v :var/ns ?s] [?v :var/name "join"]
               [?u :unit/uses ?v] [?u :unit/var ?w] [?w :var/name ?name] [?w :var/ns ?n] [?n :ns/name ?ns]]
-     (clodolt/database repo "main"))
+     (clodolt/code repo "main"))
 ;; what a change renamed
 (d/q '[:find ?was ?is :in $a $b
        :where [$a ?v :var/name ?was] [$b ?v :var/name ?is] [(not= ?was ?is)]]
-     (clodolt/database repo "main") (clodolt/database repo change))
+     (clodolt/code repo "main") (clodolt/code repo change))
 ```
 
 The attributes of code (`store/schema`), each entity known by its first:

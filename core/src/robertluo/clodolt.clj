@@ -1,16 +1,22 @@
 (ns robertluo.clodolt
-  "CloDolt: Clojure code kept as a graph in Datahike, worked on as in jj.
+  "CloDolt: Clojure code kept as a graph in Datahike. This namespace is the
+  way in; those under it are details.
 
-  Every function takes a repository handle (`repo`). A revision (`rev`) is a
-  branch, a change id or a commit hash, or a prefix of one. Every function
-  that changes something is one operation of the operation log: all or
-  nothing, undone by `undo!`. See docs/data-model.md."
+  `connect` to a project; `db` answers it as a value, which `pull` and `code`
+  read. What is to be done to it is data, effects: `with` answers the value
+  they would make of one, `transact` does them. See docs/api.md, In process.
+
+  The functions ending in `!` are on their way out: they take a connection
+  (`repo`) and do one thing each. A revision (`rev`) is a branch, a change id
+  or a commit hash, or a prefix of one. See docs/data-model.md."
   (:require [clojure.java.io :as io]
             [robertluo.clodolt.db :as db]
+            [robertluo.clodolt.effects :as effects]
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.project :as project]
+            [robertluo.clodolt.registry :as registry]
             [robertluo.clodolt.remote :as remote]
             [robertluo.clodolt.store :as store]
             [robertluo.clodolt.working-copy :as working-copy]
@@ -29,6 +35,87 @@
 (defn- dag [repo] (history/commits (:conn repo)))
 
 ;; ---------------------------------------------------------------------------
+;; Values and effects
+
+(defn connect
+  "A connection to a project, for `:user`, an identity ({:user/name
+  :user/email}; the process's user by default), who what is done through it
+  is on behalf of:
+
+  - `{:project name}`: of the registry in database `:registry` (the
+    configured one by default), as the role `:user` holds in it allows;
+  - `{:database name}`: the project in that database, made when missing, as
+    an admin, no registry asked. `{}` is the configured database."
+  ([] (connect {}))
+  ([{:keys [project database user] reg :registry}]
+   (if project
+     (let [reg (registry/open (if reg {:db reg} {}))
+           known (registry/repo reg project)
+           conn (assoc known :author user :role-of #(registry/role-of reg (:user/name user) project))]
+       (when-not (and known ((:role-of conn))) (throw (ex-info (str "No project " project) {:type :not-found :project project})))
+       conn)
+     (assoc (repo (if database {:db database} {})) :author user))))
+
+(defn- role
+  "The role `conn` is held in, now."
+  [{:keys [role-of] :as conn}]
+  (or (if role-of (role-of) :admin)
+      (throw (ex-info (str "No role in project " (:db conn)) {:type :forbidden}))))
+
+(defn db
+  "The project at `conn` as it is now: a value, which never changes. What
+  reads a project takes it."
+  [conn]
+  (assoc conn :conn (ops/value (:conn conn)) :role-of (constantly (role conn))))
+
+(defn pull
+  "What `pattern` (lasagna-pattern) finds in `db`, whose collections are those
+  of a project in docs/api.md: `(pull db '{:changes ?cs})` answers {cs [...]}.
+  Answers {:errors [...]} for a pattern the schema does not allow."
+  [db pattern]
+  (api/pull-project db (role db) pattern))
+
+(defn code
+  "The code of the change at `rev` (a branch, a change id or a commit id, or
+  a prefix of one) in `db` as a Datahike database value, to be queried with
+  Datalog, joined with another's if need be. Its attributes are in
+  docs/data-model.md, Storage."
+  [db rev]
+  (store/snapshot-db (:conn db) (history/snapshot-of db (history/resolve-rev db (dag db) rev))))
+
+(defn with
+  "What `transact` would make of `db`: its answer, with nothing written
+  anywhere. `:db-after` is a value like any other: to be read, or to have
+  more effects tried on it."
+  [db effects]
+  (effects/with db (role db) effects))
+
+(defn transact
+  "Does `effects` to the project at `conn`, in order, as one operation: all of
+  them or, when one is refused, none. It is one entry of the operation log,
+  undone as one.
+
+  An effect is [collection query value], a write of docs/api.md: query nil
+  creates, value nil deletes.
+
+    [[:changes  nil {:change/id :fix :change/parents [\"main\"]}]
+     [:vars     {:change/id :fix :var/id v} {:var/name \"assist\"}]
+     [:branches {:branch/name \"main\"} {:branch/change :fix}]]
+
+  A keyword as an id is a temporary one, naming what an effect creates to
+  those after it. A query may hold the commit its effect was computed from,
+  `:change/commit` or `:branch/commit`: it is refused (`:conflict`) when that
+  is not where the change or branch is any more. `effects` may be
+  {:tx-data effects :tx-meta {:description s}}, to say what the operation is.
+
+  Answers {:db-before :db-after :tempids :operation}: the values before and
+  after, the ids that temporary ones became, and the log's entry, nil when
+  nothing changed. A refusal is thrown: its ex-data holds `:type`, and the
+  `:effect` refused with its `:index`."
+  [conn effects]
+  (effects/transact conn (role conn) effects))
+
+;; ---------------------------------------------------------------------------
 ;; Reading
 
 (defn log
@@ -41,13 +128,6 @@
   "The graph of the change at `rev`."
   [repo rev]
   (history/graph-at repo (history/resolve-rev repo (dag repo) rev)))
-
-(defn database
-  "The code of the change at `rev` as a Datahike database value, to be
-  queried with Datalog, joined with another's if need be. Its attributes are
-  `robertluo.clodolt.store/schema`."
-  [repo rev]
-  (store/snapshot-db (:conn repo) (history/snapshot-of repo (history/resolve-rev repo (dag repo) rev))))
 
 (defn conflicts
   "The conflicts open in the change at `rev`: [{:id :kind :subject}]."
@@ -94,11 +174,6 @@
            #(let [r (history/new! repo [into from] {:description (str "Merge " from " into " into)})]
               (history/set-branch! repo into (:change r))
               r)))
-
-(defn transact
-  "Calls `(f repo)` as one operation: what it does is undone together."
-  [repo description f]
-  (ops/op! (:conn repo) (constantly {:kind :transact :description description}) #(f repo)))
 
 ;; ---------------------------------------------------------------------------
 ;; Operation log

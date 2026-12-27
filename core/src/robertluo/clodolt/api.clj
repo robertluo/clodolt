@@ -24,6 +24,7 @@
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.registry :as registry]
             [robertluo.clodolt.store :as store]
+            [robertluo.clodolt.value :as value]
             [robertluo.clodolt.test-run :as test-run]
             [robertluo.clodolt.view :as view]
             [sg.flybot.pullable.collection :as coll]
@@ -131,7 +132,7 @@
   [repo dag c]
   (:change (or (dag c) (ops/commit (:conn repo) c))))
 
-(defn- op-entities
+(defn project-operations
   "The operation log, newest first."
   [repo]
   (let [dag (history/commits (:conn repo))]
@@ -144,8 +145,8 @@
         restores (assoc :op/restores restores)))))
 
 (defn- operations [repo]
-  (listed #(op-entities repo)
-          (fn [{:op/keys [id]}] (some #(when (= id (:op/id %)) %) (op-entities repo)))))
+  (listed #(project-operations repo)
+          (fn [{:op/keys [id]}] (some #(when (= id (:op/id %)) %) (project-operations repo)))))
 
 ;; ---------------------------------------------------------------------------
 ;; Code
@@ -471,6 +472,8 @@
           :history (lookup (fn [q] (history-of repo q)))
           :test-runs (lookup (fn [q] (at-change repo q
                                                 (fn [change c g]
+                                                  (when (and (:test/run? q) (value/state-of (:conn repo)))
+                                                    (throw (ex-info "Reading a database value starts no tests" {:type :forbidden})))
                                                   (test-run/lookup repo change c g q (not= :reader role))))))
           :assets/index (lookup (fn [q] (at-change repo q
                                                    (fn [_ _ g]
@@ -568,7 +571,7 @@
                                        :entities (:op/entities v) :removed (:op/removed v)})
               :undo (ops/undo! (:conn repo) (get-in repo [:author :user/name]))
               :restore (ops/restore! (:conn repo) (:op/restores v) (get-in repo [:author :user/name])))
-            (first (op-entities repo)))))))
+            (first (project-operations repo)))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Writes on code
@@ -798,6 +801,19 @@
                       :schema (schema/root {p :admin} false)
                       :errors errors})]
      (fn [pattern] (remote/execute api pattern {})))))
+
+(defn project-tree-of
+  "`repo`'s collections as `role` holds them, history and code: each taking
+  the writes the role may make, or none of them any, with `read-only?`."
+  [repo role read-only?]
+  (if read-only? (tree repo role) (repo-tree repo role (tree repo role) {})))
+
+(defn pull-project
+  "Runs `pattern` on `repo`'s own collections as `role` holds them, reading
+  only: the bindings, or {:errors [...]}."
+  [repo role pattern]
+  (remote/execute (fn [_] {:data (project-tree-of repo role true) :schema (schema/trees role) :errors errors})
+                  pattern {}))
 
 (defn code-entities
   "The entities of code collection `k` (as in `code-keys`) of the change

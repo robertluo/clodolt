@@ -12,7 +12,8 @@
             [datahike.api :as d]
             [datahike.versioning :as versioning]
             [robertluo.clodolt.db :as db]
-            [robertluo.clodolt.store :as store])
+            [robertluo.clodolt.store :as store]
+            [robertluo.clodolt.value :as value])
   (:import (java.security MessageDigest)
            (java.util Date HexFormat)))
 
@@ -91,11 +92,10 @@
 ;; connection -> [transaction, what it left], read when asked for
 (defonce ^:private stored (java.util.Collections/synchronizedMap (java.util.WeakHashMap.)))
 
-(defn- current
-  "What is stored now: {:heads :commits :ops}, delays."
-  [conn]
-  (let [db @conn
-        [tx state] (.get ^java.util.Map stored conn)]
+(defn- stored-in
+  "What `db`, the database at `conn`, holds: {:heads :commits :ops}, delays."
+  [conn db]
+  (let [[tx state] (.get ^java.util.Map stored conn)]
     (if (= tx (:max-tx db))
       state
       (let [heads (delay (read-heads db))
@@ -103,19 +103,31 @@
         (.put ^java.util.Map stored conn [(:max-tx db) state])
         state))))
 
+(defn- current
+  "What there is now: {:heads :commits :ops}, each perhaps a delay."
+  [conn]
+  (or (value/state-of conn) (stored-in conn @conn)))
+
+(defn value
+  "The project database at `conn` as it is now, a value: what reads one takes
+  it for `conn`."
+  [conn]
+  (if (value/value? conn) conn (let [db @conn] (value/->Value db (stored-in conn db)))))
+
 (defn- own [conn] (when (and *op* (identical? conn (:conn *op*))) *op*))
 
 (defn heads
   "Where every branch of the database at `conn` is: {branch commit}."
   [conn]
-  (if-let [op (own conn)] @(:heads op) @(:heads (current conn))))
+  (if-let [op (own conn)] @(:heads op) (force (:heads (current conn)))))
 
 (defn commit
   "Commit `id`, whether a branch reaches it or not, or nil: {:commit :code
   :snapshot :parents :change :description :author :email :date}."
   [conn id]
   (or (when-let [op (own conn)] (get @(:commits op) id))
-      (get @(:commits (current conn)) id)))
+      (get (:made (value/state-of conn)) id)
+      (get (force (:commits (current conn))) id)))
 
 ;; ---------------------------------------------------------------------------
 ;; Settings
@@ -131,6 +143,7 @@
   "Sets setting `k` (a keyword) of the database at `conn` to `v`, an EDN
   value; nil removes it."
   [conn k v]
+  (value/writable! conn)
   (cond
     (some? v) (d/transact conn [{:setting/name k :setting/value (pr-str v)}])
     (contains? (settings conn) k) (d/transact conn [[:db/retractEntity [:setting/name k]]]))
@@ -157,14 +170,20 @@
   (let [c (assoc c :code (store/code-id conn (:snapshot c)))
         id (commit-id c)]
     ;; one there already is the same, wherever it is stored
-    (when-not (commit conn id) (swap! (:commits (the-op conn)) assoc id (assoc c :commit id)))
+    (when-not (commit conn id)
+      (if (value/draft? conn)
+        (value/update-draft! conn assoc-in [:made id] (assoc c :commit id))
+        (swap! (:commits (the-op conn)) assoc id (assoc c :commit id))))
     id))
 
 (defn move-branch!
   "Points `branch` at commit `c`, making it when missing; nil deletes it."
   [conn branch c]
   (when (and c (nil? (commit conn c))) (throw (ex-info (str "No commit " c) {:commit c})))
-  (swap! (:heads (the-op conn)) #(if c (assoc % branch c) (dissoc % branch)))
+  (let [move #(if c (assoc % branch c) (dissoc % branch))]
+    (if (value/draft? conn)
+      (value/update-draft! conn update :heads move)
+      (swap! (:heads (the-op conn)) move)))
   nil)
 
 ;; ---------------------------------------------------------------------------
@@ -201,14 +220,14 @@
 (defn- operation-tx
   "The transaction recording operation `entry`, which took the branches from
   `before` to `after`, with those of the commits it made that they reach."
-  [{:keys [id seq kind description user undoes restores change]} before after made]
+  [{:keys [id seq kind description user time undoes restores change]} before after made]
   (let [new (reached made (vals after))
         at #(when % (if (contains? new %) (str "commit " %) [:commit/id %]))]
     (concat
      (map #(commit-tx % at) (vals new))
      (for [[b _ to] (moves before after)]
        (if to {:branch/name b :branch/commit (at to)} [:db/retractEntity [:branch/name b]]))
-     [(known {:op/id id :op/seq seq :op/kind kind :op/description description :op/user user :op/time (Date.)
+     [(known {:op/id id :op/seq seq :op/kind kind :op/description description :op/user user :op/time (or time (Date.))
               :op/undoes (when undoes [:op/id undoes]) :op/restores (when restores [:op/id restores])
               :op/change change
               :op/moves (vec (for [[b from to] (moves before after)]
@@ -222,6 +241,7 @@
   whether it was new."
   [conn {:keys [parents] id :commit :as c} write-code]
   (let [refuse #(throw (ex-info % {:type :invalid-mutation :commit id}))]
+    (value/writable! conn)
     (db/with-lock (db/name-of conn)
       (fn []
         (cond
@@ -240,11 +260,26 @@
   behalf of user `who` (a name; the process's user by default). `entry`
   takes what `f` answers and answers {:kind :description :undoes :restores
   :change}. An operation that moves no branch is not recorded. When `f`
-  throws, nothing happened. Within an operation, `f` is just called."
+  throws, nothing happened. Within an operation, `f` is just called. In a
+  draft it is one of the things done to it, all of them one operation."
   ([conn entry f] (op! conn entry f nil))
   ([conn entry f who]
-   (if (own conn)
-     (f)
+   (cond
+     (own conn) (f)
+
+     (value/draft? conn)
+     (if (:doing? (value/state-of conn))
+       (f)
+       (let [before (heads conn)
+             _ (value/update-draft! conn assoc :doing? true)
+             result (f)]
+         (value/update-draft! conn dissoc :doing?)
+         (when (not= before (heads conn)) (value/update-draft! conn update :entries conj (entry result)))
+         result))
+
+     (value/value? conn) (value/writable! conn)
+
+     :else
      (db/with-lock (db/name-of conn)
        (fn []
          (let [before (heads conn)
@@ -263,14 +298,60 @@
   :change}]: :time an Instant, :heads where every branch is after it,
   :changes how branches moved, [[branch from to]]."
   [conn limit]
-  (vec (take limit @(:ops (current conn)))))
+  (vec (take limit (force (:ops (current conn))))))
 
 (defn since
   "The operations on the database at `conn` done after operation `id`,
   oldest first, as `log` answers them; with nil `id`, only the newest."
   [conn id]
-  (let [ops @(:ops (current conn))]
+  (let [ops (force (:ops (current conn)))]
     (vec (reverse (if id (take-while #(not= id (:id %)) ops) (take 1 ops))))))
+
+;; ---------------------------------------------------------------------------
+;; Values
+
+(defn- entry-of
+  "The one entry of the log for `entries`, the things done to a draft."
+  [entries description]
+  (let [[e & more] entries
+        about (distinct (map :change entries))]
+    (cond-> (if more
+              {:kind :transact
+               :change (when (= 1 (count about)) (first about))
+               :description (str (count entries) " effects: " (str/join "; " (map :description (take 3 entries)))
+                                 (when (> (count entries) 3) "; …"))}
+              e)
+      description (assoc :description description))))
+
+(defn finish
+  "The value that draft `conn`, made from value `before`, has become, what was
+  done to it one operation by `who` (as for `op!`), described as `description`
+  if given. Answers [value operation], the operation as `log` has it, nil
+  when no branch moved."
+  [conn before who description]
+  (let [{:keys [heads entries ops made commits snapshots]} (value/state-of conn)
+        was (value/state-of before)
+        moved (vec (moves (force (:heads was)) heads))]
+    (if (empty? moved)
+      [before nil]
+      (let [op (merge {:undoes nil :restores nil :change nil}
+                      (entry-of entries description)
+                      {:id (str (random-uuid)) :user (or who (user)) :time (.toInstant (Date.)) :heads heads :changes moved})]
+        [(value/->Value @conn {:heads heads :commits commits :made made :snapshots snapshots
+                               :ops (delay (into [op] (force ops)))})
+         op]))))
+
+(defn record!
+  "Makes what value `after` says so in the database at `conn`: `op` is the
+  operation (as `finish` answers it) that made it of `before`, the value of
+  `conn` now. Its snapshots are written first; its commits, branches and
+  record are one transaction. Within the lock of the database."
+  [conn before after op]
+  (let [{:keys [made heads] :as state} (value/state-of after)
+        made (update-vals (reached made (vals heads)) (fn [c] (update c :snapshot #(store/write-held! conn state %))))]
+    (d/transact conn {:tx-data (vec (operation-tx (assoc op :seq (next-seq conn) :time (Date/from (:time op)))
+                                                  (force (:heads (value/state-of before))) heads made))})
+    nil))
 
 ;; ---------------------------------------------------------------------------
 ;; Commands

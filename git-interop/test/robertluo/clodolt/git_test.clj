@@ -44,9 +44,9 @@
     (is (contains? paths "deps.edn") "files in the root")
     (is (contains? paths "core/src/robertluo/clodolt/graph.clj"))
     (is (contains? paths "git-interop/test/robertluo/clodolt/git_test.clj"))
-    (is (contains? paths ".clj-kondo/imports/babashka/sci/sci/core.clj") "a Clojure file outside the source paths")
-    (is (contains? paths ".clj-kondo/imports/babashka/fs/config.edn") "and EDN")
-    (is (not-any? #(re-find #"(^|/)(\.(devenv|cpcache|jj|git)|target)/" %) paths) "nothing git ignores"))
+    (is (contains? paths "dev/user.clj") "a Clojure file outside the source paths")
+    (is (contains? paths "web/shadow-cljs.edn") "and EDN")
+    (is (not-any? #(re-find #"(^|/)(\.(devenv|cpcache|jj|git)|target|\.clj-kondo/imports)/" %) paths) "nothing git ignores"))
   (let [{:keys [sources assets]} (project/read-project repo-root)]
     (is (every? (set (keys assets)) ["README.md" "docs/data-model.md" "devenv.nix" ".gitignore"
                                      "web/resources/public/index.html"])

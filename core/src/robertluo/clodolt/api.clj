@@ -566,6 +566,7 @@
        #(do (case (:op/kind v)
               :squash (history/squash! repo (:op/change v))
               :push (exchange/move! repo (:op/moves v) protected?)
+              :fetch (exchange/note! repo (:op/remote v) (:op/seen v) (:op/moves v))
               :sync (views/sync-view! repo (get-in repo [:author :user/name])
                                       {:change (:op/change v) :base (:op/base v) :branch (:op/branch v)
                                        :entities (:op/entities v) :removed (:op/removed v)})
@@ -629,10 +630,11 @@
 
 (defn- project-entity [reg name]
   (let [{:keys [description created]} (registry/project reg name)
-        {:keys [directory test-command]} (ops/settings (:conn (registry/repo reg name)))]
+        {:keys [directory test-command remotes]} (ops/settings (:conn (registry/repo reg name)))]
     (cond-> {:project/name name :project/description description :project/created created}
       directory (assoc :project/directory directory)
-      test-command (assoc :project/test-command test-command))))
+      test-command (assoc :project/test-command test-command)
+      remotes (assoc :project/remotes remotes))))
 
 (defn- project-collection
   "The project itself, a collection like any other: listed, it is its one
@@ -643,7 +645,12 @@
 
 (def settings
   "Project attributes kept as settings, outside its history, by setting."
-  {:project/directory :directory :project/test-command :test-command})
+  {:project/directory :directory :project/test-command :test-command :project/remotes :remotes})
+
+(defn set-setting!
+  "Sets project attribute `k`, one of `settings`, of the project at `conn`."
+  [conn k v]
+  (ops/set-setting! conn (settings k) (if (= :project/remotes k) (exchange/checked-remotes v) v)))
 
 (defn- write-project
   "Describe the project, set where it lives and how its tests run (a server
@@ -656,12 +663,12 @@
         (not= name (:project/name q)) (error :not-found (str "No project " (:project/name q)))
         (nil? v) (registry/delete! reg name user)
         (and (some (set (keys settings)) (keys v)) (not (registry/server-admin? reg user)))
-        (error :forbidden "A project's directory and test command are a server admin's to set")
+        (error :forbidden "A project's directory, test command and remotes are a server admin's to set")
         :else (let [repo (registry/repo reg name)]
                 (when (contains? v :project/description)
                   (registry/describe! reg name (:project/description v) user))
-                (doseq [[k setting] settings :when (contains? v k)]
-                  (ops/set-setting! (:conn repo) setting (get v k)))
+                (doseq [k (keys settings) :when (contains? v k)]
+                  (set-setting! (:conn repo) k (get v k)))
                 (project-entity reg name))))))
 
 (defn- grant-entity [{:keys [user role]}] {:grant/user user :grant/role role})

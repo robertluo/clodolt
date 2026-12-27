@@ -530,6 +530,11 @@ To reach it from another, tunnel (`ssh -L 8080:127.0.0.1:8080 host`), or
 serve `api/handler` from an application that authenticates, passing
 `:headers` to `clone!`, `fetch!` and `push!`; they are never stored.
 
+These three are giving way to effects (`remote/incoming` and `outgoing`; api.md,
+In process): a fetch is commits and one `:fetch` operation transacted here, a
+push commits and one `:push` operation transacted there. A fetch's commits are
+all in memory as packs, gzipped, before the first is stored.
+
 ## Roadmap for the core
 
 ### ✔ Milestone 0: a Clojure repo in a database

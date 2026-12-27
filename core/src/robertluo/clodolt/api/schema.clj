@@ -8,7 +8,7 @@
   (:require [malli.core :as m]
             [malli.util :as mu]))
 
-(def version "9")
+(def version "10")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -78,12 +78,17 @@
   name the user; commits it makes carry name and email as their author."
   [:map [:user/name [:string {:min 1}]] [:user/email [:string {:min 1}]]])
 
+(def ^:private remotes
+  "The projects elsewhere it fetches from and pushes to, by name."
+  [:map-of [:string {:min 1}] (closed [:url [:string {:min 1}]] [:project [:string {:min 1}]])])
+
 (def registry
   "Every shape of the schema, by name."
   {::node node
    ::project (closed [:project/name :string] [:project/description :string] [:project/created inst?]
                      (opt :project/directory :string)
-                     (opt :project/test-command [:vector :string]))
+                     (opt :project/test-command [:vector :string])
+                     (opt :project/remotes remotes))
    ::test-run (closed [:test/change change-id]
                       [:test/commit :string]
                       [:test/namespaces [:vector :string]]
@@ -232,6 +237,14 @@
   (closed [:op/kind [:= :push]]
           [:op/moves [:map-of {:min 1} [:string {:min 1}] (closed [:from [:maybe :string]] [:to :string])]]))
 
+(def ^:private fetch
+  "Where the branches of a remote are, all of them, their commits sent before;
+  and the branches here that move along."
+  (closed [:op/kind [:= :fetch]]
+          [:op/remote [:string {:min 1}]]
+          [:op/seen [:map-of [:string {:min 1}] :string]]
+          (opt :op/moves [:map-of [:string {:min 1}] (closed [:from :string] [:to :string])])))
+
 (def ^:private view-sync
   "A directory view written into its change: what it changed since commit
   :op/base (without it, the change as it is), as entities, and the ids of
@@ -291,7 +304,8 @@
   {:query (closed [:project/name :string])
    :update (closed (opt :project/description :string)
                    (opt :project/directory [:maybe [:string {:min 1}]])
-                   (opt :project/test-command [:maybe [:vector {:min 1} [:string {:min 1}]]]))})
+                   (opt :project/test-command [:maybe [:vector {:min 1} [:string {:min 1}]]])
+                   (opt :project/remotes [:maybe remotes]))})
 
 (def ^:private grant-writes
   {:query (closed [:grant/user :string])
@@ -329,6 +343,7 @@
                                            [:squash squash]
                                            [:push push]
                                            [:sync view-sync]
+                                           [:fetch fetch]
                                            [:undo (closed [:op/kind [:= :undo]])]
                                            [:restore (closed [:op/kind [:= :restore]] [:op/restores :string])]]}
                      :project project-writes

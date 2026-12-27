@@ -248,17 +248,18 @@
   whether it was new."
   [conn {:keys [parents] id :commit :as c} write-code]
   (let [refuse #(throw (ex-info % {:type :invalid-mutation :commit id}))]
-    (value/writable! conn)
-    (db/with-lock (db/name-of conn)
-      (fn []
-        (cond
-          (commit conn id) false
-          (not= id (commit-id c)) (refuse (str "Commit " id " is not what it says it is"))
-          (not (<= 1 (count parents) 2)) (refuse (str "Commit " id " needs one or two parents"))
-          (not-every? #(commit conn %) parents) (refuse (str "The parents of commit " id " are not here"))
-          :else (let [c (assoc c :snapshot (write-code))]
-                  (d/transact conn {:tx-data [(commit-tx c #(when % (if (= id %) "commit" [:commit/id %])))]})
-                  true))))))
+    (letfn [(keep! [store!]
+              (cond
+                (commit conn id) false
+                (not= id (commit-id c)) (refuse (str "Commit " id " is not what it says it is"))
+                (not (<= 1 (count parents) 2)) (refuse (str "Commit " id " needs one or two parents"))
+                (not-every? #(commit conn %) parents) (refuse (str "The parents of commit " id " are not here"))
+                :else (do (store! (assoc c :snapshot (write-code))) true)))]
+      (if (value/draft? conn)
+        (keep! #(value/update-draft! conn (fn [s] (-> s (assoc-in [:made id] %) (assoc :received? true)))))
+        (do (value/writable! conn)
+            (db/with-lock (db/name-of conn)
+              (fn [] (keep! (fn [c] (d/transact conn {:tx-data [(commit-tx c #(when % (if (= id %) "commit" [:commit/id %])))]}))))))))))
 
 (defn- next-seq [conn] (inc (or (d/q '[:find (max ?s) . :where [_ :op/seq ?s]] @conn) 0)))
 
@@ -336,12 +337,12 @@
   if given. Answers [value operation], the operation as `log` has it, nil
   when no branch moved; `before` itself when nothing changed at all."
   [conn before who description]
-  (let [{:keys [heads entries ops made commits snapshots settings]} (value/state-of conn)
+  (let [{:keys [heads entries ops made commits snapshots settings received?]} (value/state-of conn)
         was (value/state-of before)
         moved (vec (moves (force (:heads was)) heads))]
     (cond
-      (and (empty? moved) (= settings (:settings was))) [before nil]
-      (empty? moved) [(value/->Value @conn (assoc was :settings settings)) nil]
+      (and (empty? moved) (= settings (:settings was)) (not received?)) [before nil]
+      (empty? moved) [(value/->Value @conn (assoc was :settings settings :made made :snapshots snapshots)) nil]
       :else
       (let [op (merge {:undoes nil :restores nil :change nil}
                       (entry-of entries description)

@@ -1,6 +1,6 @@
 # CloDolt API: the schema
 
-**Status:** schema version 9, built: projects and grants (`registry`),
+**Status:** schema version 10, built: projects and grants (`registry`),
 reads, writes on history and on code, diffs, serving over HTTP, and change
 paths for sync (`robertluo.clodolt.api`; shapes in `api.shape`, writes on
 code in `api.edit`, code as text in `api.code`, the Malli schemas, read and write, in `api.schema`,
@@ -87,15 +87,16 @@ protected is data, not shape).
 
 The project itself, a collection like any other holding one entity,
 `{:project/name :project/description :project/created :project/directory
-:project/test-command}`: listed, `{:project ?ps}`, or looked up,
+:project/test-command :project/remotes}`: listed, `{:project ?ps}`, or looked up,
 `{:project {{:project/name n} ?p}}`. An admin describes it with
 `{{:project/name n} {:project/description d}}` and deletes it with
 `{{:project/name n} nil}`: a deleted project is no one's to see, grants and
 all, until a server admin restores or purges it. `:project/directory`
 (where it lives on the server's machine; `import!` records it) and
 `:project/test-command` (an argv, `["clojure" "-X:test"]` by default) are
-how its tests run (`:test-runs`); a server admin sets them, nil removes
-one. They are settings, outside history: undo does not touch them.
+how its tests run (`:test-runs`). `:project/remotes`, `{name {:url :project}}`,
+are the projects elsewhere it exchanges changes with; the server itself never
+goes there. A server admin sets all three, nil removes one. They are settings, outside history: undo does not touch them.
 
 ### `:grants` (admin)
 
@@ -234,6 +235,7 @@ here, as records of what they do:
 | `{nil {:op/kind :squash :op/change c}}` | member | fold `c` into its parent |
 | `{nil {:op/kind :sync :op/change c :op/base commit :op/entities {...} :op/removed {...}}}` | member | write a directory view into `c` (below) |
 | `{nil {:op/kind :push :op/moves {branch {:from commit-or-nil :to commit}}}}` | member | move branches forward to commits sent before, all or none; refused when one is no longer at `:from`. A protected branch is an admin's to push |
+| `{nil {:op/kind :fetch :op/remote r :op/seen {branch commit} :op/moves {branch {:from commit :to commit}}}}` | admin | note where all branches of remote `r` are (`branch@r`), their commits sent before, and move local ones along: forward only, but for an unprotected one rewritten there with nothing added here |
 | `{nil {:op/kind :undo}}` | admin | every branch back to before the last operation not undone yet |
 | `{nil {:op/kind :restore :op/restores o}}` | admin | every branch where operation `o` left them |
 
@@ -532,10 +534,12 @@ details. A project is a value, and what is to be done to it is data:
   refused as `:conflict`.
 - **`with` and `transact` agree but for what is made anew each time**: change
   ids, new entities' ids and dates, so commit ids too.
+- **`:commits` are stored as they come**, before the rest is done: they never
+  change, and nothing shows them until a branch moves to them. A transaction
+  cut short, or refused, leaves those it had, so the next goes on from there.
 - Undo and restore are transactions of their own. `:project` takes its
-  directory and test command, from a server admin; they are outside the
-  history, so undo leaves them. `:grants`, `:registry` and `:commits` take no
-  effects yet.
+  directory, test command and remotes, from a server admin; they are outside the
+  history, so undo leaves them. `:grants` and `:registry` take no effects yet.
 
 **Directories** are connected to like projects. What goes between the two is
 effects, worked out from the values of both and data like any other:
@@ -565,6 +569,33 @@ effects, worked out from the values of both and data like any other:
   edits of the view, and nothing is lost.
 - What is read of a directory is its files. The project's classpath, asked
   for by `edits`, is that of the directory when it is called.
+
+**A project elsewhere**, which another CloDolt serves, is connected to as
+well. What goes between it and one here is what each has and the other has
+not:
+
+```clojure
+(def origin (clodolt/connect {:url "https://code.example.com" :project "alpha" :headers {…}}))
+
+;; a clone: into a new project. Later on, what is new there (a fetch)
+(clodolt/transact conn (clodolt/incoming (clodolt/db conn) (clodolt/db origin)))
+;; what is new here (a push), then a note here of where it is there
+(let [r (clodolt/transact origin (clodolt/outgoing (clodolt/db conn) (clodolt/db origin)))]
+  (clodolt/transact conn (clodolt/incoming (clodolt/db conn) (:db-after r))))
+```
+
+- `incoming` moves `main@origin`, and `main` along with it when nothing was
+  added here; `:report` says which. Diverged, merge: a change whose parents are
+  `["main" "main@origin"]`.
+- The first `incoming` keeps the URL as remote `origin` (`:remote` names
+  another): `(clodolt/connect (get (clodolt/remotes db) "origin"))`, with
+  `:headers`, which are never kept.
+- **Its value** is where its branches are; commits never change, and are read
+  when asked for. It is not queried or tried effects on: bring it here. Its
+  connection answers `pull`, as of now.
+- **Its transactions** are commits, then one effect at most: that one happens
+  or not, and is checked there, by the role held there.
+- Two projects here exchange changes the same way, connections to both given.
 
 ## 9. Not in the schema
 

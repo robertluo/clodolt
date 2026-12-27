@@ -6,7 +6,9 @@
   read. What is to be done to it is data, effects: `with` answers the value
   they would make of one, `transact` does them. A directory is connected to
   in the same way: `edits` works out the effects that bring a project what it
-  says, `view` those that make it show a change. See docs/api.md, In process.
+  says, `view` those that make it show a change. So is a project elsewhere:
+  `incoming` and `outgoing` are what each side has and the other has not. See
+  docs/api.md, In process.
 
   The functions ending in `!` are on their way out: they take a connection
   (`repo`) and do one thing each. A revision (`rev`) is a branch, a change id
@@ -42,7 +44,9 @@
 
 (defn connect
   "A connection to a directory, `{:directory path}`, which need not exist
-  yet; or to a project, for `:user`, an identity ({:user/name
+  yet; to a project elsewhere, `{:url url :project name}`, which another
+  CloDolt serves, `:headers` being the credentials it takes, never stored
+  (one of `remotes` will do); or to a project here, for `:user`, an identity ({:user/name
   :user/email}; the process's user by default), who what is done through it
   is on behalf of:
 
@@ -51,8 +55,10 @@
   - `{:database name}`: the project in that database, made when missing, as
     an admin, no registry asked. `{}` is the configured database."
   ([] (connect {}))
-  ([{:keys [project database user] dir :directory reg :registry}]
+  ([{:keys [project database user url] dir :directory reg :registry :as to}]
    (cond
+     (or url (:pull to)) (remote/connection-to to)
+
      dir {:directory (.getCanonicalPath (io/file dir))}
 
      project
@@ -69,6 +75,11 @@
 
 (defn- directory? [x] (contains? x :directory))
 
+(defn- here!
+  "Throws when `x` is a project elsewhere, of which `what` is not to be had."
+  [x what]
+  (when (remote/remote? x) (throw (ex-info (str what ": bring it here first (incoming)") {:type :forbidden}))))
+
 (defn- role
   "The role `conn` is held in, now."
   [{:keys [role-of] :as conn}]
@@ -77,18 +88,25 @@
 
 (defn db
   "The project, or the directory, at `conn` as it is now: a value, which never
-  changes. What reads a project takes it; `edits` and `view` take both."
+  changes. What reads a project takes it; `edits` and `view` take both. Of a
+  project elsewhere it is where the branches are, for `incoming` and
+  `outgoing`."
   [conn]
-  (if (directory? conn)
-    (directory/value (:directory conn))
-    (assoc conn :conn (ops/value (:conn conn)) :role-of (constantly (role conn)))))
+  (cond
+    (directory? conn) (directory/value (:directory conn))
+    (remote/remote? conn) (remote/value conn)
+    :else (assoc conn :conn (ops/value (:conn conn)) :role-of (constantly (role conn)))))
 
 (defn pull
   "What `pattern` (lasagna-pattern) finds in `db`, whose collections are those
   of a project in docs/api.md: `(pull db '{:changes ?cs})` answers {cs [...]}.
-  Answers {:errors [...]} for a pattern the schema does not allow."
+  Answers {:errors [...]} for a pattern the schema does not allow. A project
+  elsewhere is asked by its connection, for what it holds now."
   [db pattern]
-  (api/pull-project db (role db) pattern))
+  (cond
+    (not (remote/remote? db)) (api/pull-project db (role db) pattern)
+    (:branches db) (here! db "The value of a project elsewhere is not read")
+    :else ((:pull db) pattern)))
 
 (defn code
   "The code of the change at `rev` (a branch, a change id or a commit id, or
@@ -96,6 +114,7 @@
   Datalog, joined with another's if need be. Its attributes are in
   docs/data-model.md, Storage."
   [db rev]
+  (here! db "The code of a project elsewhere is not read")
   (store/snapshot-db (:conn db) (history/snapshot-of db (history/resolve-rev db (dag db) rev))))
 
 (defn with
@@ -103,6 +122,7 @@
   anywhere. `:db-after` is a value like any other: to be read, or to have
   more effects tried on it."
   [db effects]
+  (here! db "Effects are not tried on a project elsewhere")
   (if (directory? db)
     (directory/with db effects)
     (effects/with db (role db) effects)))
@@ -132,13 +152,17 @@
 
   On a directory, effects are on `:files`, `:assets` and `:view`, most often
   those `view` answers; all are checked before any is done. Answers {:db-before
-  :db-after :written}, the paths written or removed."
+  :db-after :written}, the paths written or removed.
+
+  On a project elsewhere they are commits, then one effect at most, as
+  `outgoing` answers them. Answers {:db-before :db-after :operation}."
   [conn effects]
-  (if (directory? conn)
-    (if (:files conn)
-      (throw (ex-info "A directory's value does not change: transact effects to its connection" {:type :forbidden}))
-      (directory/transact (:directory conn) effects))
-    (effects/transact conn (role conn) effects)))
+  (when (or (:files conn) (:branches conn))
+    (throw (ex-info "A value does not change: transact effects to its connection" {:type :forbidden})))
+  (cond
+    (directory? conn) (directory/transact (:directory conn) effects)
+    (remote/remote? conn) (remote/transact conn effects)
+    :else (effects/transact conn (role conn) effects)))
 
 (defn edits
   "The effects on a project that bring it what a directory says, worked out from
@@ -170,6 +194,34 @@
   over: transacting refuses it (`:conflict`)."
   ([directory db rev] (view directory db rev {}))
   ([directory db rev opts] (directory/view directory db rev opts)))
+
+(defn incoming
+  "The effects on project `db` that bring it what project `there` has and it has
+  not, worked out from the values of both, for `transact`: the commits its
+  branches reach, and where they are, kept as branches named `main@origin`. A
+  local branch of the same name moves along when nothing was added to it
+  here; otherwise merge `main@origin` into it.
+
+  `:remote` is what `there` is called here (\"origin\"); the first time, that is
+  kept (`remotes`). On a new project, this makes a clone. Answers {:tx-data
+  :report}: `:tx-data` is empty when there is nothing new; `:report` is
+  {:commits n :branches [{:branch :commit :local}]}, `:local` being :same,
+  :moved, :ahead, :diverged, or :untracked when there is no such branch here."
+  ([db there] (incoming db there {}))
+  ([db there opts] (here! db "A project elsewhere is brought nothing") (remote/incoming db there opts)))
+
+(defn outgoing
+  "The effects on project `there` that bring it what `:branches` ([\"main\"]) of
+  `db` have and it has not, worked out from the values of both, for `transact`:
+  commits, and its branches of these names moved forward to them, all or none.
+  Refused (`:conflict`) when a branch there has what is not here, and for
+  changes with open conflicts. Answers {:tx-data :report}, `:report` being
+  {:commits n :branches [{:branch :from :to}]}.
+
+  `(incoming db (:db-after r))`, `r` being what transacting them answers,
+  then notes here where its branches are."
+  ([db there] (outgoing db there {}))
+  ([db there opts] (here! db "What a project elsewhere has is not sent on") (remote/outgoing db there opts)))
 
 ;; ---------------------------------------------------------------------------
 ;; Reading
@@ -253,7 +305,11 @@
   (let [r (remote/clone-to-database! #(repo {:db %}) db opts)]
     (assoc r :repo (repo {:db db}))))
 
-(defn remotes [repo] (remote/remotes repo))
+(defn remotes
+  "The projects elsewhere that project `db` knows: {name {:url :project}}, each to
+  be connected to."
+  [db]
+  (remote/remotes db))
 (defn set-remote! [repo name opts] (remote/set-remote! repo name opts))
 
 (defn fetch!

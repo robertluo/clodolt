@@ -73,13 +73,14 @@
   its tests run, which is a server admin's to say."
   [{:keys [conn name server-admin?]} q v]
   (when-not (and server-admin? (server-admin?))
-    (refuse :forbidden "A project's directory and test command are a server admin's to set"))
+    (refuse :forbidden "A project's directory, test command and remotes are a server admin's to set"))
   (let [{:keys [query update]} (schema/writes (schema/trees :admin) :project)]
     (when-not (and q v (m/validate query q) (m/validate update v))
       (refuse :invalid-mutation "The project is only updated: [:project {:project/name n} {attribute value}]")))
   (when (not= name (:project/name q)) (refuse :not-found (str "No project " (:project/name q) " here")))
   (doseq [[k x] v]
-    (ops/set-setting! conn (or (api/settings k) (refuse :forbidden (str "No effects on " k " here"))) x))
+    (when-not (api/settings k) (refuse :forbidden (str "No effects on " k " here")))
+    (api/set-setting! conn k x))
   true)
 
 (defn- done
@@ -94,7 +95,7 @@
         q (some->> (resolved q ids) (unmoved before))
         v (resolved (cond-> v temp (dissoc id-key)) ids)
         project? (= :project k)
-        _ (when-not (and (not= :commits k) (schema/writes (schema/trees role) k))
+        _ (when-not (schema/writes (schema/trees role) k)
             (refuse :forbidden (str "No effects on " k " here")))
         c (when-not project? (get (api/project-tree-of draft role false) k))
         _ (when-not (or project? (satisfies? coll/Mutable c)) (refuse :forbidden (str "No effects on " k " here")))
@@ -133,12 +134,26 @@
      :operation (when op (first (api/project-operations db-after)))
      ::op op}))
 
+(defn- store-commits!
+  "Stores the commits among `effects`, made elsewhere, each as it comes: they
+  never change and show nowhere until a branch moves to them, so what is cut
+  short goes on where it was, and one is held in memory at a time."
+  [repo role effects]
+  (let [effects (first (tx effects))]
+    (when (sequential? effects)
+      (doseq [[i [k q v :as effect]] (map-indexed vector effects)
+              :when (and (vector? effect) (= :commits k) (nil? q) (not (ops/commit (:conn repo) (:commit/id v))))]
+        (try (done nil repo role {} effect)
+             (catch clojure.lang.ExceptionInfo e
+               (throw (ex-info (ex-message e) (assoc (ex-data e) :effect effect :index i) e))))))))
+
 (defn with [repo role effects] (dissoc (applied repo role effects) ::op))
 
 (defn transact
   "Does `effects` to the project `repo` is connected to, as one operation."
   [{:keys [conn] :as repo} role effects]
   (value/writable! conn)
+  (store-commits! repo role effects)
   (db/with-lock (db/name-of conn)
     (fn []
       (when ops/*op* (throw (ex-info "Effects are transacted outside of any operation" {})))

@@ -505,14 +505,14 @@
 (defn ns-form
   "The internal `ns` form of namespace `ns-id`, its requires printing
   before clause `requires-at` (0 by default)."
-  [g* ns-id {:keys [meta doc clauses requires-at]}]
+  [g* ns-id {:keys [meta more-meta doc clauses requires-at]}]
   (let [env {:g g* :ns ns-id :defined (volatile! {})}
         name-node {:tag :symbol :role :definition :target-ns ns-id}
         clauses (internal-items env clauses)
         at (min (or requires-at 0) (count clauses))]
     {:tag :list
      :children (vec (concat [(symbol-leaf nil "ns")
-                             (if meta {:tag :meta :children [(internal env meta) name-node]} name-node)]
+                             (reduce (fn [named m] {:tag :meta :children [(internal env m) named]}) name-node (reverse (cond->> more-meta meta (cons meta))))]
                             (when doc [(internal env doc)])
                             (subvec clauses 0 at)
                             [{:tag :requires}]
@@ -538,7 +538,7 @@
         uid (or (:id u) (random-uuid))
         g* (volatile! (assoc-in g [:namespaces id] {:id id :name nm :external? false}))
         env {:g g* :ns id :defined (volatile! {})}
-        form (ns-form g* id {:meta (part :ns/meta) :doc (part :ns/doc) :clauses (part :ns/clauses)
+        form (ns-form g* id {:meta (part :ns/meta) :more-meta (part :ns/more-meta) :doc (part :ns/doc) :clauses (part :ns/clauses)
                              :requires-at (part :ns/requires-at)})
         before (internal-items env (or (part :ns/before) []))
         after (internal-items env (or (part :ns/after) []))

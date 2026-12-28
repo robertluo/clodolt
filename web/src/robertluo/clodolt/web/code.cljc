@@ -208,7 +208,7 @@
 (defn ns-form
   "Namespace `ns` (an entity) as its `ns` form, a node, for display."
   [ns]
-  (let [{:ns/keys [meta doc requires clauses requires-at]} ns
+  (let [{:ns/keys [meta more-meta doc requires clauses requires-at]} ns
         name-node {:node/kind :name :name/ns (:ns/id ns)}
         clause (fn [k rs] (when (seq rs) [{:node/kind :list :node/items (into [(kw k)] (map (fn [r] (on-branch r (require-node r))) rs))}]))
         reqs (concat (clause "require" (remove :require/macros? requires)) (clause "require-macros" (filter :require/macros? requires)))
@@ -217,7 +217,7 @@
                :always (into reqs)
                :always (into (drop at clauses)))]
     {:node/kind :list
-     :node/items (cond-> [(sym "ns") (if meta {:node/kind :meta :meta/value meta :node/form name-node} name-node)]
+     :node/items (cond-> [(sym "ns") (reduce (fn [named m] {:node/kind :meta :meta/value m :node/form named}) name-node (reverse (cond->> more-meta meta (cons meta))))]
                    doc (conj doc)
                    :always (into body))}))
 

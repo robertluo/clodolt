@@ -54,9 +54,9 @@
       (and (= :method kind) (a "multi")) (assoc :var (a "multi"))
       (and (= :extend kind) (a "protocol")) (assoc :var (a "protocol")))))
 
-(defn- ns-unit [g* requires fid {:ns/keys [id meta doc clauses requires-at before after]}]
+(defn- ns-unit [g* requires fid {:ns/keys [id meta more-meta doc clauses requires-at before after]}]
   (let [e (env g* id)
-        form (edit/ns-form g* id {:meta meta :doc doc :clauses clauses :requires-at requires-at})
+        form (edit/ns-form g* id {:meta meta :more-meta more-meta :doc doc :clauses clauses :requires-at requires-at})
         before (edit/internal-items e (or before []))
         u {:id (random-uuid) :file fid :kind :ns :ns id :anchor (count before)
            :items (vec (concat before [form] (edit/internal-items e (or after []))))}]

@@ -42,6 +42,14 @@
         (is (= (texts g) (texts (unshape/graph es))))
         (is (every? (partial m/validate (schema/schema ::schema/namespace)) (:namespaces es)))))))
 
+(deftest printing-the-marks-of-a-namespace
+  (doseq [marks ["^:a" "^:a ^:b" "^{:x 1} ^:b ^String ^{:c [1]}"]]
+    (testing marks
+      (let [g (build {"src/a/b.clj" (str "(ns " marks " a.b \"D\")\n\n(def x 1)\n")}), es (shape/entities "c" g)]
+        (is (str/includes? (get (texts g) "src/a/b.clj") marks))
+        (is (= (texts g) (texts (unshape/graph es))))
+        (is (every? (partial m/validate (schema/schema ::schema/namespace)) (:namespaces es)))))))
+
 (deftest printing-what-stands-inside-a-prefixed-form
   (doseq [form ["[1 #_#_ 2 3 4]" "{:a 1 #_#_ :b 2}" "[1 #_ #_ #_ 2 3 4 5]" "[' ;; why\n b]"
                 "[^:a ;; why\n b]" "[^:a #_x b]" "[@ #_x b]" "[#_ ;; why\n a b]" "[#inst #_x \"2020\"]"

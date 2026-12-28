@@ -175,10 +175,11 @@
   (let [children (vec (:children form))
         named? (fn [c] (some #(= :definition (:role %)) (tree-seq :children :children c)))
         i (first (keep-indexed #(when (named? %2) %1) children))
-        name-node (get children i)
+        metas (map (comp first :children) (take-while (comp #{:meta :meta*} :tag) (iterate (comp last :children) (get children i))))
         more (subvec children (inc i))
         [doc clauses] (if (= :doc (:tag (first more))) [(first more) (rest more)] [nil more])]
-    {:meta (when (#{:meta :meta*} (:tag name-node)) (first (:children name-node)))
+    {:meta (first metas)
+     :more-meta (rest metas)
      :doc doc
      :clauses (remove #(= :requires (:tag %)) clauses)
      :requires-at (or (first (keep-indexed #(when (= :requires (:tag %2)) %1) clauses)) 0)}))
@@ -186,12 +187,13 @@
 (defn namespace-entity [change g {:keys [id name external?]}]
   (let [u (ns-unit g id)
         [_ anchor] (when u (split-items u))
-        {:keys [meta doc clauses requires-at]} (when anchor (ns-form-parts anchor))
+        {:keys [meta more-meta doc clauses requires-at]} (when anchor (ns-form-parts anchor))
         file (some #(when (= id (:ns %)) (:path %)) (vals (:files g)))]
     (merge (cond-> {:change/id change :ns/id id :ns/name name :ns/external? (boolean external?)}
              file (assoc :ns/file file)
              doc (assoc :ns/doc (node doc))
              meta (assoc :ns/meta (node meta))
+             (seq more-meta) (assoc :ns/more-meta (mapv node more-meta))
              (not external?) (assoc :ns/requires (mapv require-entry (get-in g [:requires id]))
                                     :ns/clauses (items clauses))
              (and requires-at (pos? requires-at)) (assoc :ns/requires-at requires-at))

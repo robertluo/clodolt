@@ -71,7 +71,14 @@
   (let [t (does g [:namespaces nil {:ns/name "a.fresh" :ns/file "src/a/fresh.clj" :ns/doc {:node/kind :doc :doc/segments [{:doc/text "New."}]}} id])]
     (is (= "(ns a.fresh \"New.\")\n" (text t "src/a/fresh.clj")))
     (is (str/starts-with? (text (does t [:namespaces {} {:ns/name "a.fresher"} id]) "src/a/fresh.clj") "(ns a.fresher"))
-    (is (nil? (text (does t [:namespaces {} nil id]) "src/a/fresh.clj"))))
+    (is (nil? (text (does t [:namespaces {} nil id]) "src/a/fresh.clj")))
+    (let [mark (fn [k] {:node/kind :keyword :keyword/name k})
+          marked (fn [t v] (text (does t [:namespaces {} v id]) "src/a/fresh.clj"))
+          two (does t [:namespaces {} {:ns/meta (mark "a") :ns/more-meta [(mark "b") (mark "c")]} id])]
+      (is (= "(ns ^:a ^:b ^:c a.fresh \"New.\")\n" (text two "src/a/fresh.clj")))
+      (is (= "(ns ^:d ^:b ^:c a.fresh \"New.\")\n" (marked two {:ns/meta (mark "d")})))
+      (is (= "(ns ^:a a.fresh)\n" (marked two {:ns/more-meta [] :ns/doc nil})))
+      (is (= "(ns ^:b ^:c a.fresh \"New.\")\n" (marked two {:ns/meta nil})) "nil takes it away")))
   (let [nsp (:id (some #(when (= "a.util" (:name %)) %) (vals (:namespaces g))))
         ids [nsp (:unit (var-of g "other")) (:unit helper)]]
     (is (re-find #"(?s)defn other.*defn helper" (text (does g [:files {} {:file/order ids} "src/a/util.clj"]) "src/a/util.clj"))))

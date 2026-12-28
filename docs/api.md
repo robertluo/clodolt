@@ -292,6 +292,7 @@ more is dropped.
 | `:ns/external?` | boolean | read-only: a library's (`clojure.core`) |
 | `:ns/file` | path | read-only, project namespaces |
 | `:ns/meta` | node | metadata on the name, as written (`^:no-doc`) |
+| `:ns/more-meta` | `[node]` | the marks that follow the first, of `^:no-doc ^:deprecated a.b` |
 | `:ns/doc` | doc | see Nodes |
 | `:ns/requires` | `[require]` | |
 | `:ns/clauses` | `[node]` | the rest of the `ns` form: `:import`, `:refer-clojure`, `:gen-class` |
@@ -315,7 +316,7 @@ A require:
 | `:require/origin` | `:derived` or `:explicit` | read-only: derived requires come and go with the references that need them |
 
 Writes: create (a namespace and its file), update (`:ns/name` renames: one
-row; `:ns/doc`; explicit requires; clauses), delete (refused while used).
+row; `:ns/doc` and `:ns/meta`, nil for none; explicit requires; clauses), delete (refused while used).
 
 ### `:vars`
 

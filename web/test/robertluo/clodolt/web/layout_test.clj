@@ -29,6 +29,10 @@
 
 (defn- squeeze [s] (str/replace (str/trim s) #"\s+" " "))
 
+(deftest the-marks-of-a-namespace
+  (let [text "(ns ^:a ^{:b 1} ^:c x.y \"D\")", es (shape/entities "c" (graph/build [{:path "x/y.clj" :text text}])), ns (some #(when (= "x.y" (:ns/name %)) %) (:namespaces es))]
+    (is (= text (squeeze (layout/text (layout/layout (code/ns-form ns) {:ix (code/index es) :ns ns})))))))
+
 (deftest laying-out-the-repo
   (let [{:keys [definitions]} @es
         ix (code/index @es)

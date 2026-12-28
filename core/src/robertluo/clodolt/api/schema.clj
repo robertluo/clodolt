@@ -159,6 +159,7 @@
                           [:ns/external? :boolean]
                           (opt :ns/file :string)
                           (opt :ns/meta [:ref ::node])
+                          (opt :ns/more-meta nodes)
                           (opt :ns/doc [:ref ::node])
                           (opt :ns/requires [:vector [:ref ::require]])
                           (opt :ns/clauses nodes)
@@ -337,7 +338,7 @@
                   :update (apply closed (opt (k "form") [:ref ::node]) (opt (k "code") :string)
                                  ;; another file: it moves there
                                  (cond->> parts (= "definition" prefix) (cons (opt :definition/file :string))))}))
-        ns-parts [(opt :ns/meta [:ref ::node]) (opt :ns/doc [:ref ::node]) (opt :ns/requires [:vector [:ref ::require]])
+        ns-parts [(opt :ns/meta [:maybe [:ref ::node]]) (opt :ns/more-meta nodes) (opt :ns/doc [:maybe [:ref ::node]]) (opt :ns/requires [:vector [:ref ::require]])
                   (opt :ns/clauses nodes) (opt :ns/requires-at [:int {:min 0}]) (opt :ns/before nodes) (opt :ns/after nodes)]]
     {:vars {:query (q [:var/id :uuid]) :update (closed [:var/name [:string {:min 1}]])}
      :namespaces {:query (q [:ns/id :uuid])

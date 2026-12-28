@@ -51,6 +51,9 @@
         (is (= 2 (count (:violation/found (first (ask :violations {:change/id b :diff/base nil}))))))
         (is (= ["r"] (map :name (clodolt/violations db b)) (map :name (clodolt/violations db nil b))))
         (is (valid? ::schema/decision (ask :decisions {:change/id b :decision/name "r"})))))
+    (testing "what its tests reach"
+      (is (every? #(and (:key %) (seq (:reaches %))) (clodolt/tests db a)))
+      (is (= [] (clodolt/libraries db a))))
     (testing "a move is one write, refused once what it was computed from has changed"
       (let [effects (clodolt/move db a "a.util/helper" "a.text")]
         (is (= [[:definitions {:definition/file "src/a/text.clj"}]] (map (juxt first peek) effects)))

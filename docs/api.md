@@ -638,6 +638,16 @@ done like others. `move` takes a definition to another namespace (section 5,
 It answers `{:tx-data :tx-meta}`, a `:squash` (section 5) for each change, the
 newest first.
 
+`tests` says of each test of a change what its result follows from, `libraries`
+what is called that may need a mark (data-model.md, Tests):
+
+```clojure
+(clodolt/tests db change)
+;; => [{:name "a.util-test/helps" :in {:definition/id …} :file "test/a/util_test.clj"
+;;      :key "9f2c…" :reaches #{"a.util/helper" …}}
+;;     {:name "a.db-test/connects" … :impure [{:name "a.db/open" :asks ["clojure.core/slurp"] …}]}]
+```
+
 **Running code** is a component of its own, `runtime/` (`robertluo.clodolt.runtime`).
 Its `eval` loads the code of a change from the graph, writing
 no source file, into a process of its own, and evaluates an expression there

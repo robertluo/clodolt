@@ -27,7 +27,7 @@
 
 (defn graph-at [s c] (:snapshot (changes/commit s c)))
 
-(def env
+(def ^{:impure false} env
   "That of `changes`, `findings` and `writes`. No rule finds anything: a test says."
   (let [world (assoc (toy/world)
                      :graph-at graph-at

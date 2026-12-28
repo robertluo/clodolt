@@ -51,7 +51,7 @@
                      (d/q '[:find ?n ?u ?r :where [?g :grant/project ?p] [?p :project/name ?n] [?g :grant/user ?u] [?g :grant/role ?r]] now))
      :admins (set (d/q '[:find [?u ...] :where [_ :admin/user ?u]] now))}))
 
-(defn- write!
+(defn- ^:impure write!
   "Writes what `change` of `roles` says, unless it is nil."
   [reg {:keys [message tx]}]
   (when tx (d/transact (:conn reg) {:tx-data tx :tx-meta {:change/message message}})))

@@ -38,6 +38,7 @@
    robertluo.clodolt.ops {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.order {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.project {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.reach {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.registry {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.remote {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.roles {:message "A detail of core: use robertluo.clodolt"}

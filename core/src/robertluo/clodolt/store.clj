@@ -16,7 +16,7 @@
             [robertluo.clodolt.things :as things]
             [robertluo.clodolt.value :as value]))
 
-(defn- read-blob [store id]
+(defn- ^:impure read-blob [store id]
   (k/bget store id
           ;; bytes, where the store is in memory
           (fn [{:keys [input-stream]}] (.readAllBytes (io/input-stream input-stream)))
@@ -47,7 +47,7 @@
   [db]
   (fn [query rules] (d/q {:query query :args [db rules]})))
 
-(defn memory-db
+(defn ^:impure memory-db
   "The database value a snapshot of graph `g` would be, in memory and in no
   project."
   [g]
@@ -103,14 +103,14 @@
 ;; ---------------------------------------------------------------------------
 ;; Graph -> snapshot
 
-(defn- write-blobs! [conn contents]
+(defn- ^:impure write-blobs! [conn contents]
   (let [store (:store @conn)]
     (doseq [^bytes content contents
             :let [id (blob/blob-id content)]
             :when (not (k/exists? store id {:sync? true}))]
       (k/bassoc store id content {:sync? true}))))
 
-(defn- write-db!
+(defn- ^:impure write-db!
   "Writes database value `db` as a snapshot made from `base`. Answers its id."
   [conn base db]
   (versioning/force-branch! db scratch #{base})

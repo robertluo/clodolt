@@ -53,6 +53,12 @@ evaluates, and nothing is defined by it. What is to be defined is written to the
 image that is only a view of a value cannot drift from the source."
   :about [robertluo.clodolt.runtime robertluo.clodolt.runtime/eval]}
 
+ {:name "impurity-is-marked"
+  :why "Most code should be pure, so the exception carries the mark: ^:impure on the
+name, with the definition itself and in no table beside it. What reaches it is impure by
+the graph. A test's result is kept with the code it reaches, not with a commit."
+  :about [robertluo.clodolt.reach robertluo.clodolt/tests]}
+
  {:name "logic-is-tested-pure"
   :why "Logical soundness should be guarded by pure unit tests, not integration
 tests, property based where that can be. Integration tests only check correct setup, and

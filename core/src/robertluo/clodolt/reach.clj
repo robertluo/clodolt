@@ -1,0 +1,253 @@
+(ns robertluo.clodolt.reach
+  "What each test of a graph runs, and whether its result can be kept (see
+  docs/data-model.md, Tests). Pure.
+
+  A test's result follows from the code it reaches, when none of that asks the
+  world: `:key` is the hash of that code, by names, so it is the same on any
+  machine. What it reaches is never less than what it runs, as far as references
+  tell: a name in code that is not resolved counts as a use of what it may name.
+
+  Code is pure unless it is known not to be: it calls what is listed here, or
+  its name is marked `^:impure`. `^{:impure false}` says that what is under it
+  does not count: it asks the world, but always answers the same."
+  (:require [clojure.walk :as walk]
+            [robertluo.clodolt.affected :as affected]
+            [robertluo.clodolt.syntax :as syntax])
+  (:import (java.security MessageDigest)
+           (java.util HexFormat)))
+
+;; ---------------------------------------------------------------------------
+;; What asks the world
+
+(def ^:private impure-core
+  "Of clojure.core: files and streams, threads, chance, and what finds code by a
+  name no reference tells of. New ids are not: no code goes by what one is."
+  #{"slurp" "spit" "read-line" "file-seq" "load-file" "load" "load-reader" "load-string" "eval"
+    "future" "future-call" "agent" "send" "send-off" "send-via" "promise" "shutdown-agents"
+    "rand" "rand-int" "rand-nth" "random-sample" "shuffle"
+    "resolve" "ns-resolve" "requiring-resolve" "find-var" "require" "use" "find-ns" "the-ns" "all-ns"
+    "ns-publics" "ns-interns" "ns-map" "intern" "alter-var-root" "with-redefs" "with-redefs-fn"})
+
+(def ^:private impure-spaces #{"clojure.java.io" "clojure.java.shell" "clojure.java.process" "clojure.java.browse"})
+
+(def ^:private only-names "Of those namespaces, what is about a path and not the file there."
+  #{"clojure.java.io/file" "clojure.java.io/as-file" "clojure.java.io/as-relative-path"})
+
+(def ^:private chance #{"clojure.test.check" "clojure.test.check.clojure-test"})
+
+(def ^:private holders "What makes a place for state." #{"atom" "ref" "agent" "volatile!"})
+
+(def ^:private impure-java
+  #"(?x) (?:[a-z][\w]*\.)*
+    (?: System/(?:getProperty|getProperties|getenv|setProperty|exit|in|out|err|currentTimeMillis|nanoTime)
+      | (?:Instant|LocalDate|LocalDateTime|LocalTime|ZonedDateTime|OffsetDateTime|Clock)/(?:now|system\w*)
+      | (?:Files|Runtime|Thread|ProcessHandle|FileSystems|HttpClient|InetAddress|ThreadLocalRandom|Executors|Class)/.*
+      | (?:Thread|ProcessBuilder|Socket|ServerSocket|RandomAccessFile|SecureRandom
+         |FileInputStream|FileOutputStream|FileReader|FileWriter)\. )
+  | \.(?:exec|exists|isFile|isDirectory|list|listFiles|canExecute|setExecutable|delete|deleteOnExit|mkdir|mkdirs|createNewFile
+        |renameTo|lastModified|getCanonicalPath|getCanonicalFile|toRealPath|openStream|openConnection)")
+
+(def ^:private unsaid "What is the time, or chance, when made of nothing."
+  #{"Date." "java.util.Date." "Random." "java.util.Random."})
+
+;; ---------------------------------------------------------------------------
+;; A unit
+
+(defn- nodes [x] (tree-seq :children :children x))
+(defn- all-nodes [u] (mapcat nodes (:items u)))
+(defn- space [g id] (get-in g [:namespaces id :name]))
+(defn- var-name [g id] (let [{:keys [ns name]} (get-in g [:vars id])] (str (space g ns) "/" name)))
+
+(defn- open-name
+  "What symbol `node` says, when it is resolved to nothing: a local, a class, or a
+  name the analyzer does not follow."
+  [node]
+  (when (and (= :symbol (:tag node)) (not (:role node))) (:value node)))
+
+(defn- called [node] (when (= :list (:tag node)) (first (syntax/code-children node))))
+
+(def ^:private partly-followed
+  "Calls whose names the analyzer does not all resolve: only `is` knows what the
+  first two are, and bodies of methods are left as they are."
+  #{"thrown?" "thrown-with-msg?" "defrecord" "deftype" "reify" "proxy" "extend-type" "extend-protocol" "extend"})
+
+(defn- not-followed?
+  "Whether names in `node` may be uses that are not resolved, though a local has
+  that name too: it is a call to a macro of the project's, to anything of a
+  library, which may be a macro for all that is known here, or one of those
+  followed in part."
+  [g node]
+  (when-let [head (called node)]
+    (let [{:keys [ns name macro? external?]} (get-in g [:vars (:target-var head)])]
+      (or (contains? partly-followed (or name (:value head)))
+          (and (or macro? external?) (not (contains? #{"clojure.core" "clojure.test"} (space g ns))))))))
+
+(defn- bound
+  "The names unit `u` may bind to locals: those standing in its vectors, taken
+  apart or not, but in no call there."
+  [u]
+  (into #{} (comp (filter #(= :vector (:tag %)))
+                  (mapcat #(tree-seq (comp #{:vector :map :meta :meta*} :tag) :children %))
+                  (keep open-name))
+        (all-nodes u)))
+
+(defn- names-of
+  "By namespace `ns`, what a symbol in it that is not resolved may name: answers
+  a function of its text, to a var or nil. With `bare?`, one without an alias too,
+  though it may be a local; one with an alias is none."
+  [g]
+  (let [vars (into {} (for [[id v] (:vars g)] [[(:ns v) (:name v)] id]))
+        spaces (into {} (for [[id n] (:namespaces g)] [(:name n) id]))
+        aliases (update-vals (:requires g) (fn [items] (into {} (for [{:keys [edge]} items :when (:alias edge)] [(:alias edge) (:target edge)]))))]
+    (fn [ns bare? text]
+      (let [[_ alias nm] (re-matches #"(?:([^/]+)/)?(.+)" text)
+            ;; a record's constructors, and its class
+            record (second (or (re-matches #"(?:map)?->(.+)" nm) (re-matches #"([A-Z][^.]*)\.?" nm)))
+            in (if alias (or (get-in aliases [ns alias]) (spaces alias)) ns)]
+        (or (when (or alias bare?) (vars [in nm]))
+            (when record (vars [in record])))))))
+
+(defn- uses
+  "The vars unit `u` of namespace `ns` uses or may use: a name bound to nothing in
+  it is no local, and one that is may still be a use where names are not followed."
+  [g named ns u]
+  (let [loose (into #{} (comp (filter #(not-followed? g %)) (mapcat nodes) (keep open-name)) (all-nodes u))
+        local? (into #{} (remove loose) (bound u))]
+    (into (affected/uses u)
+          (keep (fn [n] (when-let [text (open-name n)] (named ns (not (local? text)) text))))
+          (all-nodes u))))
+
+(defn- mark
+  "What the name `unit` defines is marked, true or false, or nil: `:impure` in its
+  metadata, or in the attributes of a function."
+  [g {:keys [items kind] at :anchor}]
+  (when (= :def kind)
+    (let [[_ named & more] (some-> (nth items at nil) syntax/code-children)
+          metas (->> (iterate (comp last syntax/code-children) named) (take-while (comp #{:meta :meta*} :tag)) (map (comp first syntax/code-children)))
+          attributes (when (affected/defined-with? g {:items items :anchor at} #{"defn" "defn-" "defmacro" "defmulti"})
+                       (first (remove (comp #{:string :doc} :tag) more)))
+          said (fn [m]
+                 (cond (= ":impure" (:value m)) true
+                       (= :map (:tag m)) (first (for [[k v] (partition 2 (syntax/code-children m)) :when (= ":impure" (:value k))]
+                                                (not (contains? #{"false" "nil"} (:value v)))))))]
+      (first (remove nil? (map said (cond-> (vec metas) attributes (conj attributes))))))))
+
+(defn- asks
+  "What of the world unit `u`, which uses `vars`, asks itself, by name."
+  [g vars u]
+  (let [outside (for [v vars :let [x (get-in g [:vars v])] :when (:external? x)] [(space g (:ns x)) (:name x)])
+        state (when (affected/defined-with? g u #{"def" "defonce"})
+                (some-> (affected/anchor u) syntax/code-children last called :target-var (->> (var-name g))))]
+    (into (sorted-set)
+          (concat (for [[ns nm] outside
+                        :let [full (str ns "/" nm)]
+                        :when (or (and (= "clojure.core" ns) (impure-core nm))
+                                  (and (impure-spaces ns) (not (only-names full))))]
+                    full)
+                  (for [n (all-nodes u) :let [text (open-name n)] :when (and text (re-matches impure-java text))] text)
+                  (for [n (all-nodes u) :let [text (open-name (called n))] :when (and (unsaid text) (= 1 (count (syntax/code-children n))))] text)
+                  (when (contains? (into #{} (map #(str "clojure.core/" %)) holders) state) ["state"])))))
+
+;; ---------------------------------------------------------------------------
+;; Hashes
+
+(defn- digest [x]
+  (.formatHex (HexFormat/of)
+              (.digest (MessageDigest/getInstance "SHA-256")
+                       (if (bytes? x) x (.getBytes ^String (binding [*print-length* nil, *print-level* nil, *print-meta* false, *print-namespace-maps* false, *print-dup* false]
+                                                             (pr-str x))
+                                                   "UTF-8")))))
+
+(defn- code-hash
+  "The hash of what unit `u` does, what it refers to by names. Not of how it reads."
+  [g u]
+  (digest (walk/postwalk (fn [x]
+                           (if (and (map? x) (:tag x))
+                             (into (sorted-map) (cond-> (dissoc x :derived)
+                                                  (:target-var x) (update :target-var #(var-name g %))
+                                                  (:target-ns x) (update :target-ns #(space g %))))
+                             x))
+                         (into [(:kind u)] (keep affected/said) (:items u)))))
+
+(defn- settings
+  "The hash of what else code runs by: which libraries, how data is read."
+  [g]
+  (let [setting? (fn [path] (re-find #"(?:^|/)(?:deps\.edn|data_readers\.cljc?)$" path))]
+    (digest (into (sorted-map)
+                  (concat (for [{:keys [path units]} (vals (:files g)) :when (setting? path)] [path (mapv #(code-hash g (get-in g [:units %])) units)])
+                          (for [[path {:keys [content]}] (:assets g) :when (setting? path)] [path (digest content)]))))))
+
+;; ---------------------------------------------------------------------------
+;; A graph
+
+(defn- facts
+  "Of graph `g`: `:units` {id facts}, `:users-of` a var, the units that say what it
+  does, and `:loading` {ns ids}, those that do something by being loaded: a method or
+  an extension of a library's, and forms beside a definition."
+  [g]
+  (let [named (names-of g)
+        units (into {} (for [f (vals (:files g)), id (:units f), :let [u (get-in g [:units id])] :when u]
+                         (let [vars (uses g named (:ns f) u)]
+                           [id {:unit u :ns (:ns f) :path (:path f) :uses vars :mark (mark g u) :asks (asks g vars u)}])))
+        provided (affected/provided g)
+        external? (fn [v] (get-in g [:vars v :external?]))
+        beside? (fn [u] (next (remove #(or (= :comment (:tag %)) (= "clojure.core/declare" (some->> (called %) :target-var (var-name g)))) (:items u))))]
+    {:units units
+     :of (reduce (fn [m [id {:keys [own part]}]] (reduce #(update %1 %2 (fnil conj #{}) id) m (concat own part))) {} provided)
+     :loading (reduce (fn [m [id {:keys [unit ns uses]}]]
+                        (cond-> m
+                          (or (and (= :method (:kind unit)) (external? (:var unit)))
+                              (and (= :extend (:kind unit)) (some external? uses))
+                              (beside? unit))
+                          (update ns (fnil conj #{}) id)))
+                      {} units)}))
+
+(defn- closure
+  "The units reached from unit `id`, it among them; not through one that `stop?`."
+  [{:keys [units of loading]} stop? id]
+  (loop [seen #{id}, todo [id]]
+    (if-let [x (peek todo)]
+      (let [{:keys [uses ns]} (when-not (stop? x) (units x))
+            more (into #{} (remove seen) (concat (mapcat of uses) (loading ns)))]
+        (recur (into seen more) (into (pop todo) more)))
+      seen)))
+
+(defn- by-chance? [g vars] (boolean (some #(chance (space g (get-in g [:vars % :ns]))) vars)))
+
+(defn tests
+  "The tests of graph `g` by name: [{:in :name :file :key :reaches :impure}], and
+  `:chance? true` for one that makes up what it tries. `:reaches` are the names of
+  the project's vars it may use; `:impure`, when there is something, is why its
+  result is not to be kept: [{:in :name :file :asks [name]}], what it reaches
+  that asks the world itself, `:asks` empty where only a mark says so."
+  [g]
+  (let [{:keys [units] :as known} (facts g)
+        hashes (update-vals units (comp (partial code-hash g) :unit))
+        base (settings g)
+        names (reduce (fn [m [v {:keys [unit]}]] (update m unit (fnil conj []) v)) {} (filter (comp :unit val) (:vars g)))
+        overruled? (fn [id] (false? (get-in units [id :mark])))]
+    (vec (for [[id {:keys [unit]}] (sort-by (fn [[_ {:keys [unit]}]] (var-name g (:var unit))) units)
+               :when (and (= :def (:kind unit)) (affected/defined-with? g unit #{"deftest" "defspec"}))
+               :let [all (closure known (constantly false) id)
+                     why (for [x (closure known overruled? id)
+                               :let [{:keys [mark asks unit]} (units x)]
+                               :when (and (not (overruled? x)) (or mark (seq asks)))]
+                           (assoc (affected/entry g unit) :asks (vec asks)))]]
+           (cond-> (assoc (affected/entry g unit)
+                          :key (digest [base (sort (map hashes all))])
+                          :reaches (into (sorted-set) (comp (mapcat names) (map #(var-name g %))) all))
+             (seq why) (assoc :impure (vec (sort-by (juxt :name (comp str :in)) why)))
+             (some #(by-chance? g (:uses (units %))) all) (assoc :chance? true))))))
+
+(defn libraries
+  "The libraries that code of graph `g` calls with no mark on it: whether any of
+  them asks the world is not known here. [{:name :by [{:in :name :file}]}]; not those
+  of Clojure itself."
+  [g]
+  (let [{:keys [units]} (facts g)]
+    (vec (for [[library ids] (sort-by key (reduce (fn [m [library id]] (update m library (fnil conj #{}) id)) {}
+                                                  (for [[id {:keys [uses mark]}] units :when (nil? mark)
+                                                        v uses :let [{:keys [ns external?]} (get-in g [:vars v]), library (space g ns)]
+                                                        :when (and external? (not (re-find #"^cljs?\.|^clojure\." library)))]
+                                                    [library id])))]
+           {:name library :by (vec (sort-by (juxt :file :name) (map #(affected/entry g (:unit (units %))) ids)))}))))

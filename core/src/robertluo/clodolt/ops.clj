@@ -147,7 +147,7 @@
     (some? v) [{:setting/name k :setting/value (pr-str v)}]
     (contains? (settings conn) k) [[:db/retractEntity [:setting/name k]]]))
 
-(defn set-setting!
+(defn ^:impure set-setting!
   "Sets setting `k` (a keyword) of the database at `conn` to `v`, an EDN
   value; nil removes it."
   [conn k v]
@@ -186,7 +186,7 @@
               :op/moves (vec (for [[b from to] (changes/moves before after)]
                                (known {:move/branch b :move/from (at from) :move/to (at to)})))})])))
 
-(defn keep-commits!
+(defn ^:impure keep-commits!
   "Stores the commits that `(f value state)` adds to the state of the database at
   `conn`, before any branch reaches them: no operation, since no branch moves.
   Answers whether there were any."
@@ -229,7 +229,7 @@
                                         :user (or who (user)) :description description})]
     [(if (identical? s was) before (value/->Value @before s)) op]))
 
-(defn record!
+(defn ^:impure record!
   "Makes what value `after` says so in the database at `conn`: `op` is the
   operation (as `finish` answers it), if any, that made it of `before`, the
   value of `conn` now. Its snapshots are written first; its commits, branches and
@@ -273,7 +273,7 @@
 ;; ---------------------------------------------------------------------------
 ;; A project's database
 
-(defn- init!
+(defn- ^:impure init!
   "Gives a new database its schema and its first commit, which holds no
   code: `main` is there. It is the same commit in every database, so any
   two have a common ancestor."

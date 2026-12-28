@@ -117,7 +117,7 @@
   (let [hook (graph-hook g (get-in g [:files (:file unit) :ns]))]
     (str/join "\n" (map #(syntax/node->str % hook) (:items unit)))))
 
-(def ^:private layouts
+(def ^{:private true :impure false} layouts
   "How texts of units are laid out, those of the last few graphs: laying out is
   what takes long."
   (atom {}))

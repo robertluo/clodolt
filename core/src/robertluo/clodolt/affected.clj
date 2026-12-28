@@ -31,7 +31,7 @@
                          (:children node) (update :children #(into [] (comp (remove (comp #{:requires} :tag)) (map kept)) %))))]
     (cond->> (:items unit) (= :ns (:kind unit)) (mapv kept))))
 
-(defn- said
+(defn said
   "`node` without what only says how it reads; nil when that is all it is."
   [node]
   (when-not (#{:comment :doc :uneval} (:tag node))
@@ -45,9 +45,9 @@
     (let [head (first (syntax/code-children form))]
       (or (get-in g [:vars (:target-var head) :name]) (:value head)))))
 
-(defn- anchor [{:keys [items] at :anchor}] (when at (nth items at nil)))
+(defn anchor "The form unit is about." [{:keys [items] at :anchor}] (when at (nth items at nil)))
 
-(defn- defined-with? [g unit heads] (contains? heads (name-of-head g (anchor unit))))
+(defn defined-with? "Whether `unit` is a call to one of `heads`, bare names." [g unit heads] (contains? heads (name-of-head g (anchor unit))))
 
 (defn- parameters
   "What parameter vector `v` asks of a caller: how many, and the shape of what
@@ -129,12 +129,12 @@
   [u]
   (for [n (nodes-of u) :when (= :reference (:role n)), v (cons (:target-var n) (:derived n)) :when v] v))
 
-(defn- uses
+(defn uses
   "The vars unit `u` refers to, or was expanded by."
   [u]
   (into (set (:macros u)) (references u)))
 
-(defn- provided
+(defn provided
   "Of graph `g`: {unit-id {:own vars :part vars}}, what depends on a unit being
   what uses these: the vars it defines, and those it is a part of, the
   multimethod of a method, the methods of a protocol it implements."

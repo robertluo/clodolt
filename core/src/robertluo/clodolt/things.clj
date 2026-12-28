@@ -481,7 +481,7 @@
     :asset/path (update thing :content #(.decode (java.util.Base64/getDecoder) ^String %))
     thing))
 
-(defn pack
+(defn ^{:impure false} pack
   "What `is` changes from `was` (both as `read-back` answers), as bytes
   `unpacked` takes on another machine."
   ^bytes [was is]
@@ -514,7 +514,7 @@
                      true))
       (throw (ex-info "Not a pack CloDolt reads" {:type :invalid-mutation :thing k})))))
 
-(defn unpacked
+(defn ^{:impure false} unpacked
   "`made`, of the graph that `pack` (bytes) makes of `existing`. Throws unless its
   id is `code`."
   [existing ^bytes pack code]

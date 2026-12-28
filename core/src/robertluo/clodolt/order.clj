@@ -46,7 +46,7 @@
                 (str/replace s #"0+$" "")))
             (range n)))))
 
-(defn- jitter
+(defn- ^{:impure false} jitter
   "Key `k` with two random digits appended: still between the same keys, and
   unlikely to equal a key another branch made at the same place."
   [k]

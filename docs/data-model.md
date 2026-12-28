@@ -380,6 +380,36 @@ them.
 - **It says which decisions to read again**: those about a var, or a
   namespace, whose doing changed or that is gone.
 
+## Tests
+
+A test is a `deftest`, a definition like others. `tests`
+(`robertluo.clodolt.reach`) says of each what its result follows from, so that a
+result can be kept with the code it is of, not with a commit.
+
+- **The key** is the hash of all the code a test reaches, by names, and of the
+  deps.edn and data_readers files. How code reads is not in it. The same key is
+  the same result: in another change, after a rebase or a merge, elsewhere.
+- **Reached is never less than run.** A wrong "passed" is worse than a test run
+  again, so what the graph does not resolve counts as a use of what it may
+  name: a bare name that nothing in the definition binds, and any name inside a
+  macro of the project's, a library's call, `thrown?` or a method's body. With a
+  multimethod come its methods, with a protocol what implements it, with a
+  namespace its methods for a library's. `reach-traced-test` runs core's own
+  tests with every function telling when it is called, and compares.
+- **Code is pure unless known not to be.** It asks the world when it calls what
+  `reach` lists (files, processes, threads, the clock, chance, code found by
+  name, a global `atom`), or when its name is marked: `(defn ^:impure send [x] …)`,
+  for a library's or Java's doing that cannot be seen. Whatever reaches it is
+  impure with it, and needs no mark. `^{:impure false}` says that what is under a
+  definition does not count, its answer being always the same. A new id
+  (`random-uuid`) is not chance: no code may go by what it is.
+- **A forgotten mark is the danger**: a library is taken to be pure where
+  nothing marks its caller. `libraries` lists those, to be looked through once,
+  and when there is a new one.
+- **Made-up trials** (test.check) are `:chance?`: such a result is of its seed.
+
+Nothing runs by this yet, and no result is kept.
+
 ## Decisions
 
 A decision (`robertluo.clodolt.decisions`; `:decisions` in the API) is why the

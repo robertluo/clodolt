@@ -24,6 +24,7 @@
             [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.project :as project]
+            [robertluo.clodolt.reach :as reach]
             [robertluo.clodolt.registry :as registry]
             [robertluo.clodolt.remote :as remote]
             [robertluo.clodolt.store :as store]
@@ -320,6 +321,29 @@
      (affected/affected (if-let [p (first (:parents (d c)))] (history/graph-at db p) {}) (history/graph-at db c))))
   ([db base rev]
    (affected/affected (graph db base) (graph db rev))))
+
+(defn tests
+  "The tests of the change at `rev`, by name, and what each result follows from:
+
+    [{:in :name :file :key :reaches [var-name]
+      :impure [{:in :name :file :asks [name]}] :chance? true}]
+
+  `:key` is the hash of the code it reaches, the libraries' versions among it:
+  a result holds wherever the key is the same, in another change or on another
+  machine. Not one with `:impure`, which says what it reaches that asks the
+  world: files, threads, the clock, chance, or what is marked `^:impure`.
+  `^{:impure false}` on a name says that what is under it does not count, its
+  answer being always the same. `:chance?` when it makes up what it tries. A
+  library is taken to be pure where nothing marks its caller: see `libraries`."
+  [db rev]
+  (reach/tests (graph db rev)))
+
+(defn libraries
+  "The libraries called in the change at `rev` by code that has no `:impure` mark,
+  and what calls them: [{:name :by [{:in :name :file}]}]. Whether they ask the
+  world is for a person to say, with a mark, or `tests` takes them to be pure."
+  [db rev]
+  (reach/libraries (graph db rev)))
 
 (defn stale-uses
   "Uses written for what the used was before someone else changed it, which is

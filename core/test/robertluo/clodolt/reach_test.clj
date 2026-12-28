@@ -1,0 +1,105 @@
+(ns robertluo.clodolt.reach-test
+  "What tests reach, their keys, and whether they ask the world. That they run
+  nothing else is checked on this project's own in `reach-traced-test`."
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [robertluo.clodolt.graphs :as graphs]
+            [robertluo.clodolt.reach :as reach]))
+
+(def ^:private util "(ns a.util)\n\n(defn helper\n  \"Helps.\"\n  [x]\n  (inc x))\n\n(defn other [x] (dec x))\n")
+(def ^:private util-test "(ns a.util-test\n  (:require [a.util :as u]\n            [clojure.test :refer [deftest is]]))\n\n(deftest helps (is (= 2 (u/helper 1))))\n\n(deftest others (is (= 0 (u/other 1))))\n")
+(def ^:private files {"deps.edn" "{:paths [\"src\" \"test\"]}\n" "src/a/util.clj" util "test/a/util_test.clj" util-test})
+
+(defn- tests [files] (into {} (map (juxt :name identity)) (reach/tests (graphs/graph files))))
+(defn- keys-of [files] (update-vals (tests files) :key))
+(defn- same
+  "The tests whose key is the same with file `path` edited."
+  [path from to]
+  (assert (str/includes? (files path) from))
+  (let [before (keys-of files), after (keys-of (update files path str/replace from to))]
+    (set (for [[n k] before :when (= k (after n))] n))))
+
+(deftest keys-follow-the-code-reached
+  (let [all #{"a.util-test/helps" "a.util-test/others"}]
+    (is (= all (set (keys (tests files)))))
+    (is (= (keys-of files) (keys-of files)) "whatever ids things have")
+    (is (= #{"a.util-test/others"} (same "src/a/util.clj" "(inc x)" "(+ 1 x)")))
+    (is (= #{"a.util-test/others"} (same "test/a/util_test.clj" "(= 2 " "(= 3 ")) "its own code")
+    (is (= all (same "src/a/util.clj" "Helps." "Helps a lot.") (same "src/a/util.clj" "(defn other" ";; Yes.\n(defn other")) "not how it reads")
+    (is (= #{} (same "deps.edn" "\"src\"" "\"src\" \"more\"")) "how all is loaded")
+    (is (= ["a.util-test/helps" "a.util/helper"] (vec (:reaches ((tests files) "a.util-test/helps")))))))
+
+(defn- reaches
+  "What test t reaches of a.b, both of these forms, but for itself."
+  [code test]
+  (let [r ((tests {"src/a/b.clj" (str "(ns a.b)\n\n" code "\n")
+                   "test/a/b_test.clj" (str "(ns a.b-test\n  (:require [a.b :as b]\n            [clojure.string :as str]\n            [clojure.test :refer [deftest is use-fixtures]]))\n\n" test "\n")})
+           "a.b-test/t")]
+    (disj (into #{} (map #(str/replace % #"^a\.b/" "")) (:reaches r)) "a.b-test/t")))
+
+(deftest what-is-reached
+  (testing "through others"
+    (is (= #{"f" "g"} (reaches "(defn g [] 1)\n(defn f [] (g))\n(defn h [] 1)" "(deftest t (is (b/f)))"))))
+  (testing "by dispatch"
+    (is (= #{"f" "m" "g"} (reaches "(defmulti m :k)\n(defn g [] 1)\n(defmethod m :a [_] (g))\n(defn f [] (m {}))\n(defn h [] 1)" "(deftest t (is (b/f)))")))
+    (is (= #{"P" "p" "R" "g"} (disj (reaches "(defprotocol P (p [_]))\n(defn g [] 1)\n(defrecord R [] P (p [_] (g)))" "(deftest t (is (b/p nil)))") "->R" "map->R"))))
+  (testing "a method for a library's multimethod, once anything beside it is"
+    (is (contains? (reaches "(defn shown [] 1)\n(defn f [] 1)\n(defmethod print-method Long [_ _] (shown))" "(deftest t (is (b/f)))") "shown")))
+  (testing "where names are not resolved"
+    (is (= #{"f"} (reaches "(defn f [] 1)" "(deftest t (is (thrown? Exception (b/f))))")))
+    (is (= #{"f"} (reaches "(defn f [] 1)" "(deftest t (is (thrown-with-msg? Exception #\"\" (b/f))))")))
+    (is (= #{"a.b-test/own"} (reaches "(defn own [] 1)" "(defn own [] 1)\n(deftest t (is (thrown? Exception (own))))")))
+    (is (contains? (reaches "(defmacro twice [x] `(do ~x ~x))\n(defn f [] 1)" "(deftest t (b/twice (is (b/f))))") "f"))
+    (is (= #{"a.b-test/own" "f"} (reaches "(defn f [] 1)" "(defn own [] 1)\n(deftest t (is (str/unheard-of (own) (b/f))))")) "in a call to what may be a macro")
+    (is (contains? (reaches "(defrecord R [])" "(deftest t (is (b/->R)))") "R")))
+  (testing "a local is no use of what has its name"
+    (is (= #{} (reaches "(defn f [] 1)" "(defn own [] 1)\n(deftest t (let [own 1, {:keys [f]} {}] (is own)))")))
+    (is (contains? (reaches "(defmacro twice [x] `(do ~x ~x))" "(defn own [] 1)\n(deftest t (let [own 1] (b/twice (own))))") "a.b-test/own") "but where that is not certain: in a macro's call")
+    (is (contains? (reaches "(def x 1)" "(defn own [] 1)\n(deftest t (let [own 1] (str/unheard-of (own))))") "a.b-test/own") "in a library's")
+    (is (contains? (reaches "(defrecord R [f] Runnable (run [_] (f)))\n(defn f [] 1)" "(deftest t (is (b/->R 1)))") "f") "in a method"))
+  (testing "what a fixture runs"
+    (is (contains? (reaches "(defn f [] 1)" "(use-fixtures :each (fn [t] (b/f) (t)))\n\n(deftest t (is true))") "f"))))
+
+(defn- why
+  "What a test of function f, defined among `code`, asks of the world: {name asks}."
+  [code & [require]]
+  (->> ((tests {"src/a/b.clj" (str "(ns a.b" require ")\n\n" code "\n")
+                "test/a/b_test.clj" "(ns a.b-test\n  (:require [a.b :as b]\n            [clojure.test :refer [deftest is]]))\n\n(deftest t (is (b/f)))\n"})
+        "a.b-test/t")
+       :impure (into {} (map (juxt :name :asks)))))
+
+(deftest what-asks-the-world
+  (is (= {} (why "(defn f [] (map inc [1]))")))
+  (doseq [[call asks] {"(slurp \"x\")" "clojure.core/slurp", "(rand-int 3)" "clojure.core/rand-int", "(requiring-resolve 'a/b)" "clojure.core/requiring-resolve"
+                       "(System/getenv \"A\")" "System/getenv", "(java.time.Instant/now)" "java.time.Instant/now", "(.exists x)" ".exists"
+                       "(java.util.Date.)" "java.util.Date.", "(Random.)" "Random.", "(ProcessBuilder. x)" "ProcessBuilder."}]
+    (is (= {"a.b/g" [asks]} (why (str "(defn g [x] " call ")\n(defn f [] (g 1))"))) call))
+  (doseq [call ["(java.util.Date. 1)" "(Random. 1)" "(random-uuid)" "(.getName x)" "(System/identityHashCode x)" "(let [a (atom 1)] @a)"]]
+    (is (= {} (why (str "(defn f [x] " call ")"))) call))
+  (let [io "\n  (:require [clojure.java.io :as io])"]
+    (is (= {"a.b/f" ["clojure.java.io/reader"]} (why "(defn f [x] (io/reader (io/file x)))" io)))
+    (is (= {} (why "(defn f [x] (io/file x))" io)) "a path is no file"))
+  (is (= {"a.b/seen" ["state"]} (why "(def seen (atom {}))\n(defn f [] (swap! seen assoc 1 1))")))
+  (is (= {"a.b/seen" ["state"]} (why "(defonce ^:private seen (atom {}))\n(defn f [] @seen)"))))
+
+(deftest libraries-called
+  (let [called (fn [mark] (reach/libraries (graphs/graph {"src/a/b.clj" (str "(ns a.b\n  (:require [lib.core :as l]\n            [clojure.string :as str]))\n\n(defn " mark " f [x] (l/go (str/trim x)))\n")})))]
+    (is (= [["lib.core" ["a.b/f"]]] (map (juxt :name (comp #(map :name %) :by)) (called ""))) "Clojure's own are known")
+    (is (= [] (called "^:impure") (called "^{:impure false}")) "a mark says it")))
+
+(deftest marks
+  (testing "what cannot be seen to"
+    (doseq [f ["(defn ^:impure g [] 1)" "(defn ^{:impure \"It sends.\"} g [] 1)" "(defn- ^:impure ^String g [] 1)" "(defn g \"Doc.\" {:impure true} [] 1)" "(def ^:impure g 1)"]]
+      (is (= {"a.b/g" []} (why (str f "\n(defn f [] (g))"))) f)))
+  (testing "what does not count"
+    (doseq [f ["(defn ^{:impure false} g [] (h))" "(defn g {:impure false} [] (h))"]]
+      (is (= {} (why (str "(defn h [] (slurp \"x\"))\n" f "\n(defn f [] (g))"))) f)
+      (is (= {"a.b/h" ["clojure.core/slurp"]} (why (str "(defn h [] (slurp \"x\"))\n" f "\n(defn f [] (g) (h))"))) "but reached in another way")))
+  (is (= {} (why "(defn ^{:impure false} f [] (slurp \"x\"))")) "nor what it asks itself")
+  (testing "a mark is none in what a function takes or does"
+    (is (= {} (why "(defn g [{:keys [impure]}] {:impure true})\n(defn f [] (g {:impure true}))")))
+    (is (= {} (why "(def g {:impure true})\n(defn f [] g)"))))
+  (testing "what is under one that does not count is code all the same"
+    (let [key-of (fn [h] (:key ((tests {"src/a/b.clj" (str "(ns a.b)\n\n(defn h [] " h ")\n(defn ^{:impure false} f [] (h))\n")
+                                        "test/a/b_test.clj" "(ns a.b-test\n  (:require [a.b :as b]\n            [clojure.test :refer [deftest is]]))\n\n(deftest t (is (b/f)))\n"}) "a.b-test/t")))]
+      (is (not= (key-of "(slurp \"x\")") (key-of "(slurp \"y\")"))))))

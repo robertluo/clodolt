@@ -9,14 +9,16 @@
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
 
-(def ^:private empty-config-dir
+(def ^{:private true :impure false} empty-config-dir
   (delay (str (Files/createTempDirectory "clodolt-kondo" (make-array FileAttribute 0)))))
 
 (def ^:private kondo-config
   {:skip-lint true
    :analysis {:locals true :java-class-usages true}})
 
-(defn- run [opts]
+(defn- ^{:impure false} run
+  "What clj-kondo says, which for the same text is the same."
+  [opts]
   (kondo/run! (merge {:cache false :config-dir @empty-config-dir :config kondo-config} opts)))
 
 (defn- at [row col] (when (and row col) [row col]))
@@ -65,7 +67,7 @@
        :analysis :var-definitions
        (into {} (map (fn [{:keys [ns name macro]}] [(str ns "/" name) {:macro? (boolean macro)}])))))
 
-(defn runtime-vars
+(defn ^{:impure false} runtime-vars
   "Public vars of the namespaces `ns-syms`, loaded in this process, in the shape
   of `external-vars`."
   [ns-syms]

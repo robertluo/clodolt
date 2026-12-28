@@ -62,7 +62,7 @@
   [g path on]
   (for [{:keys [name] :as p} (or (seq (listed g)) [{:name :clj}])
         :let [place (place-in p path)]
-        :when (and (some #{name} on) place)]
+        :when (and (some #{name} names) (some #{name} on) place)]
     (assoc place :name name)))
 
 (defn made

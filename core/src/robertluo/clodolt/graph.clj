@@ -667,7 +667,9 @@
                                      e))))
         ns (when (#{:clj :cljs :cljc} d) (file-ns nodes))]
     {:path path :dialect d :nodes nodes :ns ns
-     :index (when ns (analysis/analyze text d))
+     :index (when ns
+              (cond-> (analysis/analyze text d)
+                (= :cljc d) (analysis/analyze-also (map (partial branches/bared text nodes) (branches/unread nodes)))))
      :expansion (when ns (get expansion path))}))
 
 (defn- tentative-macros

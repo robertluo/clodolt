@@ -109,6 +109,7 @@
                        "src/a/h.cljc" "(ns a.h)\n\n(defn half {:examples {[4] 2, [3] ratio?, [\"x\"] #(instance? ClassCastException %)}} [n] (/ n 2))\n\n(defn third {:examples {[3] {:n odd?}, [6] {:n odd?}}} [n] {:n (/ n 3)})\n\n(defn boom\n  [x]\n  ;; Throws.\n  (throw (ex-info \"Boom\" {:x x})))\n"
                        "src/a/h_test.clj" "(ns a.h-test\n  (:require [a.h :as h]\n            [clojure.test :refer [deftest is testing use-fixtures]]))\n\n(use-fixtures :each (fn [t] (println \"around\") (t)))\n\n(def seen (atom 0))\n\n(deftest first-one (is (= 1 (swap! seen inc))))\n\n(deftest second-one (is (= [1 :bb] [(swap! seen inc) #?(:bb :bb :clj :clj)])))\n\n(deftest bad\n  ;; It is not.\n  (testing \"it\"\n    (is (= 1 (h/half 4)))))\n\n(deftest through (is (= 1 (h/boom 1))))\n\n(deftest forever (while true))\n"
                        "src/a/broken_test.clj" "(ns a.broken-test\n  (:require [clojure.test :refer [deftest is]]))\n\n(deftest lost\n  ;; Is not.\n  (is (nope 1)))\n"
+                       "src/a/only_test.cljc" "(ns a.only-test\n  (:require #?(:bb [babashka.fs :as fs])\n            [a.h :as h]\n            [clojure.test :refer [deftest is]]))\n\n#?(:bb (deftest here (is (= [2 \"b\"] [(h/half 4) (fs/file-name \"a/b\")]))))\n\n#?(:cljs nil :bb (deftest wrong (is (= 1 (h/half 4)))))\n"
                        "web/in/w/w_test.clj" "(ns w.w-test\n  (:require [clojure.test :refer [deftest is]]))\n\n(deftest here\n  (is (= 1 2)))\n"
                        "src/a/fixed_test.clj" "(ns a.fixed-test\n  (:require [clojure.test :refer [deftest is use-fixtures]]))\n\n(use-fixtures :each (fn [_] (throw (ex-info \"No\" {}))))\n\n(deftest fixed (is true))\n"})
         c (change-of conn)
@@ -118,7 +119,7 @@
         failure (comp first :failures by-name)]
     (is (= [#{:bb} []] [(set (map :platform (:tests r))) (:unknown r [])]))
     (is (= {"a.h/half" true "a.h/third" false "a.h-test/first-one" true "a.h-test/second-one" true "a.h-test/bad" false "a.h-test/through" false
-            "a.h-test/forever" false "a.broken-test/lost" false "w.w-test/here" false "a.fixed-test/fixed" false}
+            "a.h-test/forever" false "a.broken-test/lost" false "w.w-test/here" false "a.fixed-test/fixed" false "a.only-test/here" true "a.only-test/wrong" false}
            (update-vals by-name :passed?)))
     (is (= {:arguments "[6]" :expected "{:n clojure.core/odd?}" :actual "{:n 2}" :path "[:n]" :found "2"} (failure "a.h/third")))
     (is (= {:message "it" :expected "(= 1 (h/half 4))" :actual "(not (= 1 2))" :line 3} (failure "a.h-test/bad")))

@@ -245,6 +245,19 @@
       (is (= [["a.b/g" :clj] ["a.b/g" :cljs] ["a.b/g" :bb]] (told everywhere (test-in "b.cljc" "(defn g {:examples {[1] 1}} [x] x)")))))
     (is (= [{:name "a.b/t" :file "b.cljs" :nowhere? true}] (map #(dissoc % :in) (reach/tests (graphs/graph (test-in "b.cljs"))))) "of one that runs nowhere no more is said")))
 
+(deftest a-test-in-any-branch
+  (let [all {:clj {:name :clj} :cljs {:name :cljs} :bb {:name :bb}}
+        told (fn [platforms src]
+               (for [t (reach/tests (assoc (graphs/graph {"src/a/b.cljc" "(ns a.b)\n(defn f [] 1)\n(defn g [] 2)\n"
+                                                          "test/a/b_test.cljc" (str "(ns a.b-test (:require [a.b :as b] [clojure.test :refer [deftest is]]))\n" src "\n")})
+                                           :platforms platforms))]
+                 [(:name t) (or (:platform t) (when (:nowhere? t) :nowhere)) (contains? (:reaches t) "a.b/f")]))
+        t "(deftest t (is (= 1 (b/f))))"]
+    (is (= [["a.b-test/t" :bb true]] (told all (str "#?(:bb " t ")"))))
+    (is (= [["a.b-test/t" :nowhere false]] (told nil (str "#?(:bb " t ")")) (told (assoc all :cljr {:name :cljr}) (str "#?(:cljr " t ")"))) "told of, where it is not run")
+    (is (= [["a.b-test/t" :clj true] ["a.b-test/t" :bb true]] (sort-by second #(compare %2 %1) (told all (str "#?(:bb " t " :clj " t ")")))
+           (sort-by second #(compare %2 %1) (told all (str "#?(:clj " t " :bb " t ")")))) "once on each, whichever comes first")))
+
 (deftest untested-on-each-platform
   (let [told (fn [platforms files] (into {} (map (juxt :name #(select-keys % [:impure? :connected?]))) (reach/untested (assoc (graphs/graph files) :platforms platforms))))
         files (fn [test] {"src/a/b.cljc" "(ns a.b)\n(defn f [] 1)\n(defn now [] #?(:clj (System/currentTimeMillis) :cljs 2))\n" "src/a/c.cljs" "(ns a.c)\n(defn page [] js/document)\n(defn g [] 1)\n"

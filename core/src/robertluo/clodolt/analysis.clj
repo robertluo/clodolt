@@ -64,6 +64,15 @@
   [text lang]
   (index lang (:analysis (with-in-str text (run {:lint ["-"] :lang lang})))))
 
+(defn analyze-also
+  "`index` of a cljc file, with what is in `texts` where it has nothing: that file as
+  other platforms than the two read it."
+  [index' texts]
+  (reduce (fn [found text]
+            (let [more (index :clj (:analysis (with-in-str text (run {:lint ["-"] :lang :cljc :config (assoc kondo-config :cljc {:features [:clj]})}))))]
+              (merge-with into more found)))
+          index' texts))
+
 (defn external-vars
   "Vars defined in `paths` (jars or directories), as
   {\"ns/name\" {:macro? bool}}: what is known about code outside the project."

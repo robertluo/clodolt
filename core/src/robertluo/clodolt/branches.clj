@@ -1,7 +1,8 @@
 (ns robertluo.clodolt.branches
   "Which platforms something in a reader conditional holds on (docs/platforms.md):
   `:on`, the branch it is in, and `:unless`, those before that a platform might take
-  instead. What has neither holds everywhere. Pure.")
+  instead. What has neither holds everywhere. Pure."
+  (:require [clojure.string :as str]))
 
 (def ^:private apart
   "Branches of which no platform takes more than one."
@@ -93,6 +94,45 @@
     (when (and branches (or (not splicing?) (every? #(#{:vector :list} (:tag (second %))) branches)))
       (vec (for [[i [k x]] (map-indexed vector branches), n (if splicing? (:children x) [x])]
              [n (mark {} (take i ks) k)])))))
+
+;; ---------------------------------------------------------------------------
+;; Laid bare: what the analyzer reads of a branch it does not know the key of
+
+(defn- taken
+  "The branches of `node`, [[key node]], that some platform takes, however it is
+  written; nil when it is no conditional."
+  [{:keys [tag children]}]
+  (when (and (= :reader-macro tag) (#{"?" "?@"} (:value (first children))))
+    (let [pairs (filter #(key-of (first %)) (partition 2 (remove #(#{:comment :uneval} (:tag %)) (:children (second children)))))
+          ks (map (comp key-of first) pairs)]
+      (for [[i [_ x]] (map-indexed vector pairs) :let [k (nth ks i)] :when (holds? {:on k :unless (take i ks)} k)] [k x]))))
+
+(defn unread
+  "The keys in `nodes` of branches for platforms that are not analysed."
+  [nodes]
+  (into (sorted-set) (comp (mapcat #(tree-seq :children :children %)) (mapcat taken) (map first) (remove #{:clj :cljs :default})) nodes))
+
+(defn- around
+  "What of `node` is not code where `k` is taken: [[from to]], positions."
+  [k node]
+  (let [start (comp (juxt :row :col) meta), end (comp (juxt :end-row :end-col) meta)]
+    (if-let [[_ x] (first (filter (comp #{k} first) (taken node)))]
+      (let [kept (if (= "?@" (:value (first (:children node)))) (remove #(#{:comment :uneval} (:tag %)) (:children x)) [x])]
+        (concat (map vector (cons (start node) (map end kept)) (concat (map start kept) [(end node)]))
+                (mapcat (partial around k) kept)))
+      (mapcat (partial around k) (:children node)))))
+
+(defn bared
+  "`text`, of `nodes`, with each branch `k` in place of its conditional, all of it
+  where it was: the rest is blank."
+  [text nodes k]
+  (let [lines (str/split text #"\r\n|\r|\n|\f" -1)
+        starts (vec (reductions + 0 (map (comp inc count) lines)))
+        at (fn [[row col]] (+ (starts (dec row)) (dec col)))
+        text (str/join "\n" lines)
+        [out from] (reduce (fn [[out from] [a b]] [(conj out (subs text from a) (str/replace (subs text a b) #"[^\n]" " ")) b])
+                           [[] 0] (sort (map (partial mapv at) (mapcat (partial around k) nodes))))]
+    (str (str/join out) (subs text from))))
 
 ;; ---------------------------------------------------------------------------
 ;; Written

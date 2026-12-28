@@ -93,8 +93,12 @@ A name counts where it is one: `js/Date.now` in a `:cljs` branch does not make t
 JVM's test impure, nor `slurp` the ClojureScript one. What both have, as `rand-int`,
 counts on all when Clojure's branch has it, and so does a mark.
 
-Not told of is a test in a `:bb` branch: the analyzer does not read those. None of the
-libraries looked at has one.
+A test in a branch the analyzer does not read, `:bb` or `:cljr`, is told of too: such a
+file is analysed once more for each such key, that branch in place of its conditional
+(`branches/bared`), and what is new there is added. It runs where the project is for
+the platform and it runs here; elsewhere it is `:nowhere`. What asks the world in a
+`:bb` branch counts on the JVM as well: a test is run again more often, never less.
+A project imported before needs a `reread`.
 
 ## 4. Running them
 

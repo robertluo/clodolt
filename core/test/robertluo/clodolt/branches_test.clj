@@ -6,6 +6,7 @@
             [clojure.test.check.properties :as properties]
             [clojure.walk :as walk]
             [robertluo.clodolt.affected :as affected]
+            [robertluo.clodolt.analysis :as analysis]
             [robertluo.clodolt.branches :as branches]
             [robertluo.clodolt.corpus :as corpus]
             [robertluo.clodolt.graph :as graph]
@@ -28,6 +29,32 @@
     "#?(:clj [a ;; why\n])" nil
     "#?@(:clj a)" nil
     "[a]" nil))
+
+(deftest a-branch-laid-bare
+  (let [bared (fn [k text] (branches/bared text (syntax/parse text) k))]
+    (are [k text bare] (= bare (bared k text))
+      :bb "(a #?(:cljs x :bb (y  z)) b)" "(a                (y  z)  b)"
+      :bb "(a #?@(:bb [x ;; c\n y]) b)" "(a          x     \n y   b)"
+      :bb "(a #?@(:bb []) b)" "(a             b)"
+      :bb "#?(:bb\n(a) ;; b\n)\r\n(c)" "      \n(a)     \n \n(c)"
+      :bb "#?(:cljs 1 :bb [#?(:bb a :clj b)]) #?(:clj c)" "               [       a        ]  #?(:clj c)"
+      :cljr "#?(:clj [#?(:cljr a)] :cljs b)" "#?(:clj [         a ] :cljs b)")
+    (is (= "#?(:clj a      :bb b)" (bared :bb "#?(:clj a      :bb b)")) "babashka takes the first"))
+  (are [text ks] (= ks (branches/unread (syntax/parse text)))
+    "#?(:clj a :cljs b :default c)" #{}
+    "(a #?(:cljs [#?@(:cljr [x])] :bb b))" #{:bb :cljr}
+    "#?(:clj a :bb b)" #{}
+    "#?(:cljs 1 #_2 :bb 3)" #{:bb}
+    "#:bb{:bb 1}" #{}))
+
+(deftest what-a-bare-branch-adds
+  (let [text "(ns a.b)\n(defn f [x] (inc x))\n#?(:bb (defn g [y] (dec y)))\n"
+        found (analysis/analyze text :cljc)
+        more (analysis/analyze-also found [(branches/bared text (syntax/parse text) :bb)])]
+    (is (= [#{:clj :cljs} nil] (map #(some-> (get-in found [:usages %]) keys set) [[2 14] [3 21]])))
+    (is (= (:usages found) (select-keys (:usages more) (keys (:usages found)))) "what was known stays")
+    (is (= #{:clj} (set (keys (get-in more [:usages [3 21]])))) "and is no ClojureScript")
+    (is (= [["f"] ["f" "g"]] (map (fn [x] (sort (map (comp str :name) (mapcat val (:defs x))))) [found more])))))
 
 (deftest neighbours-together
   (are [items text] (= text (str/join " " (map syntax/node->str (branches/together (for [[t at] items] [(parsed t) at])))))

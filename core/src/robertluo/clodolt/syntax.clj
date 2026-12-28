@@ -31,7 +31,7 @@
 (defn- positioned
   "Carries the source position of `rw-node` over to `node`, as metadata."
   [node rw-node]
-  (with-meta node (select-keys (meta rw-node) [:row :col])))
+  (with-meta node (select-keys (meta rw-node) [:row :col :end-row :end-col])))
 
 (defn position
   "The source position of a parsed node, [row col], or nil."

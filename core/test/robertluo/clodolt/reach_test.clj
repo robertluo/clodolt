@@ -86,6 +86,15 @@
   (is (= {"a.b/seen" ["state"]} (why "(def seen (atom {}))\n(defn f [] (swap! seen assoc 1 1))")))
   (is (= {"a.b/seen" ["state"]} (why "(defonce ^:private seen (atom {}))\n(defn f [] @seen)"))))
 
+(deftest what-never-runs
+  (let [reaches (fn [src] (set (:reaches ((tests {"src/a/b.clj" (str "(ns a.b)\n\n" src "\n") "test/a/b_test.clj" "(ns a.b-test\n  (:require [a.b :as b]\n            [clojure.test :refer [deftest is]]))\n\n(deftest t (is (b/f)))\n"}) "a.b-test/t"))))]
+    (doseq [never ["(comment (slurp \"x\") (g))" "^:rct/test (comment (require 'a.b) (g))" "#_(do (slurp \"x\") (g))"]
+            src [(str "(defn g [] 1)\n(defn f [] 1)\n" never) (str "(defn g [] 1)\n(defn f [] " never " 1)")]]
+      (is (= {} (why src)) src)
+      (is (= (reaches "(defn g [] 1)\n(defn f [] 1)") (reaches src)) src))
+    (is (= {"a.b/f" ["clojure.core/slurp"]} (why "(defn f [] 1)\n(comment (rand))\n(slurp \"x\")")) "but what stands with it does")
+    (is (= {"a.b/f" ["clojure.core/slurp"]} (why "(defn comment-of [x] x)\n(defn f [] (comment-of (slurp \"x\")))")))))
+
 (deftest libraries-called
   (let [called (fn [mark] (reach/libraries (graphs/graph {"src/a/b.clj" (str "(ns a.b\n  (:require [lib.core :as l]\n            [clojure.string :as str]))\n\n(defn " mark " f [x] (l/go (str/trim x)))\n")})))]
     (is (= [["lib.core" ["a.b/f"]]] (map (juxt :name (comp #(map :name %) :by)) (called ""))) "Clojure's own are known")

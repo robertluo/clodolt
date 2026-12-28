@@ -453,7 +453,8 @@ commit.
   `reach` lists for the platform (files, processes, threads, the clock, chance, code
   found by name, a global `atom`), or when its name is marked: `(defn ^:impure send [x] …)`,
   for a library's or Java's doing that cannot be seen. Whatever reaches it is
-  impure with it, and needs no mark. `^{:impure false}` says that what is under a
+  impure with it, and needs no mark. What is in a `(comment …)` or after `#_` never
+  runs, and says nothing. `^{:impure false}` says that what is under a
   definition does not count, its answer being always the same. A new id
   (`random-uuid`) is not chance: no code may go by what it is.
 - **A forgotten mark is the danger**: a library is taken to be pure where

@@ -104,6 +104,17 @@
 
 (defn- called [node] (when (= :list (:tag node)) (first (syntax/code-children node))))
 
+(defn- running
+  "Unit `u` without the code in it that never runs: `(comment …)`, and what the reader
+  leaves out."
+  [g u]
+  (let [dead? (fn [n] (or (= :uneval (:tag n))
+                          (contains? #{"clojure.core/comment" "cljs.core/comment"} (some->> (called n) :target-var (var-name g)))))
+        alive (fn alive [n] (cond (dead? n) {:tag :comment :value ""}
+                                  (some dead? (nodes n)) (update n :children (partial mapv alive))
+                                  :else n))]
+    (update u :items (partial mapv alive))))
+
 (def ^:private partly-followed
   "Calls whose names the analyzer does not all resolve: only `is` knows what the
   first two are, and bodies of methods are left as they are."
@@ -278,7 +289,7 @@
   [g]
   (let [named (names-of g)
         units (into {} (for [f (vals (:files g)), id (:units f), :let [u (get-in g [:units id])] :when u]
-                         [id (unit-facts g named (:ns f) u)]))
+                         [id (unit-facts g named (:ns f) (running g u))]))
         provided (affected/provided g)
         external? (fn [v] (get-in g [:vars v :external?]))
         beside? (fn [u] (next (remove #(or (= :comment (:tag %)) (#{"clojure.core/declare" "cljs.core/declare"} (some->> (called %) :target-var (var-name g)))) (:items u))))]

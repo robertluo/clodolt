@@ -428,8 +428,22 @@ ran: `:clj`, the default, is all of the above.
   else what deps.edn does. Its `:pods` and `:tasks` are not looked at.
 - `.bb` files are kept as they are, not in the graph: what fails there names no
   definition.
-- Without code or a namespace all namespaces on the classpath are loaded, those too
-  that were only ever meant for the JVM.
+
+`:cljs` is ClojureScript, in the `node` on that PATH.
+
+- A JVM compiles it, with the ClojureScript the project depends on (shadow-cljs brings
+  one), and Node loads what that made. Both are new each time, so what is told is always
+  so; that costs seconds. ClojureScript keeps what it compiled of libraries in jars
+  (`~/.cljs`); the project's code, and libraries from git, are compiled each time.
+- A name that is nothing does not load, as on the JVM, though the compiler only warns
+  of it. Its other warnings are not told.
+- What fails as it runs is told by definition too: Node goes by the source maps.
+- A value that is a promise is waited for.
+- There is no page: what asks for `js/document` as it loads does not load. Nor are
+  npm packages looked for.
+
+On either, without code or a namespace all namespaces there are for the platform are
+loaded, those too that were only ever meant for another.
 
 ## 11. Results of tests
 

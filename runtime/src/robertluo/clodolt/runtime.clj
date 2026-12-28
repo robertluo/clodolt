@@ -6,6 +6,7 @@
   (:refer-clojure :exclude [eval])
   (:require [robertluo.clodolt :as clodolt]
             [robertluo.clodolt.runtime.babashka :as babashka]
+            [robertluo.clodolt.runtime.clojurescript :as clojurescript]
             [robertluo.clodolt.runtime.code :as code]
             [robertluo.clodolt.runtime.kept-results :as kept-results]
             [robertluo.clodolt.runtime.process :as process]
@@ -17,7 +18,10 @@
   (when (or (:directory db) (= :reader (clodolt/role db)))
     (throw (ex-info "Running code is for members and admins of a project" {:type :forbidden}))))
 
-(def ^:private platforms "What evaluates code, by platform." {:clj process/evaluate :bb babashka/evaluate})
+(def ^:private platforms "What evaluates code, by platform." 
+  {:clj process/evaluate
+   :bb (fn [db rev opts] (process/in-turn #(babashka/evaluate db rev opts)))
+   :cljs (fn [db rev opts] (process/in-turn #(clojurescript/evaluate db rev opts)))})
 
 (defn eval
   "Runs the code of the change at `rev` of project value `db`: evaluates `:code`,
@@ -42,9 +46,11 @@
   state of libraries, is not undone in one that is kept.
 
   `:platform` is what runs it, and is answered: `:clj`, Clojure on the JVM, unless
-  said; or `:bb`, babashka, where the `:bb` branches of reader conditionals are
-  taken, and a new process each time. That goes by bb.edn, where it has :paths or
-  :deps, or else by deps.edn.
+  said; `:bb`, babashka; or `:cljs`, ClojureScript in Node. Of a reader conditional
+  the branch of that is taken. The latter two take a new process each time.
+  Babashka goes by bb.edn, where it has :paths or :deps, or else by deps.edn.
+  ClojureScript is the one the project depends on; a value that is a promise is
+  waited for, and code for a page, which Node has none of, does not load.
 
   A project elsewhere is not run, nor a directory; and a reader may not."
   [db rev opts]

@@ -5,7 +5,7 @@
 
 (deftest where-code-is-found
   (is (= [true true true false false false false]
-         (map (partial code/wanted? ["src" "src/more"]) ["src/a.clj" "src/a.cljc" "src/more/b.clj" "src/a.cljs" "srcs/a.clj" "test/a.clj" "src/a.edn"])))
+         (map (partial code/wanted? :clj ["src" "src/more"]) ["src/a.clj" "src/a.cljc" "src/more/b.clj" "src/a.cljs" "srcs/a.clj" "test/a.clj" "src/a.edn"])))
   (let [u {:id 1 :text "x"}
         by (code/by-path ["src" "src/more"] [{:path "src/a/my_b.clj" :ns "a.my-b" :units [u {:id 2 :conflict? true}]}
                                              {:path "src/a/my_b.cljc" :ns "no" :units []} {:path "src/more/c.cljc" :ns "c" :units []}])]

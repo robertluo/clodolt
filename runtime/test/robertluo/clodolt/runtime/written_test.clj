@@ -37,3 +37,21 @@
         "where in it, though it is known by where it begins")
     (is (= [["a.u/f" 3]] (map (juxt :name :line) (:failed (told {:failed [{:ns "a.u" :message "M" :frames [["/d/src/a/u.cljc" 5 false]]}]})))))
     (is (= {:failed [{:name "a.c" :message "M"}] :loaded ["a.u"] :again []} (told {:failed [{:ns "a.c" :message "M" :frames []}] :loaded ["a.c" "a.u"]})))))
+
+(deftest named-as-on-a-classpath
+  (let [{:keys [places]} (written/written sources), by (written/under ["src"] places)
+        told (fn [file] (map :name (:at (:thrown (written/told by (written/tops ["/real/d" "/d"] ["src"] ["/w"]) {:thrown {:frames [[file 5 false]]}})))))]
+    (is (= {"a/u.cljc" 1 "x/b.clj" 2} (written/under ["src" "src/in"] {"src/in/a/u.cljc" 1 "x/b.clj" 2})))
+    (is (= [["a.u/f"] ["a.u/f"] ["a.u/f"] ["a.u/f"] []] (map told ["/d/src/a/u.cljc" "/real/d/src/a/u.cljc" "/w/out/a/u.cljc" "a/u.cljc" "/other/a/u.cljc"])))))
+
+(deftest late-or-ended
+  (is (= {:thrown {:message "M" :type "timeout" :at []} :loaded [] :again []} (told {:ended true :thrown {:message "M" :type "timeout" :at []}}))))
+
+(deftest compiled-then-run
+  (is (= "{nses: [\"a_b.c\"], ours: [\"a-b.c\",\"d\"], js: [\"f(\\\"x\\\")\"]}" (written/for-node {:compiled ["a_b.c"] :js ["f(\"x\")"]} {:ours ["a-b.c" "d"]})))
+  (is (= {:value "1" :out "o"} (written/in-two {:js [] :compiled []} (constantly {:value "1" :out "o"}))))
+  (is (= {:failed []} (written/in-two {:js []} (constantly {:failed []}))))
+  (is (= [20001 20001] ((juxt (comp count :value) (comp count :out)) (written/in-two {:js []} (constantly {:value (apply str (repeat 30000 "x")) :out (apply str (repeat 30000 "x"))})))))
+  (is (re-find #"has no ClojureScript" (get-in (written/in-two {:ended true :thrown {:message "x Could not locate cljs/analyzer__init.class" :type "ended" :at []}} nil) [:thrown :message])))
+  (is (= "Other" (get-in (written/in-two {:ended true :thrown {:message "Other"}} nil) [:thrown :message])))
+  (is (= {:refused "R" :out "" :loaded []} (written/in-two {:refused "R"} #(throw (ex-info "Not run" {}))))))

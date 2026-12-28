@@ -298,7 +298,7 @@ test("eval runs code in the session's change", async ($, on) => {
 
   const asked = sent.length
   const other = await $.tool.call({ tool: 'mcp__clodolt__eval', platform: 'cljr' } as never)
-  expect(JSON.stringify(other)).toContain('platform is clj or bb')
+  expect(JSON.stringify(other)).toContain('platform is one of clj, bb, cljs')
   const no = await $.tool.call({ tool: 'mcp__clodolt__eval', code: '1' } as never)
   expect(no.isError).toBe(true)
   expect(no.text).toContain('give ns')

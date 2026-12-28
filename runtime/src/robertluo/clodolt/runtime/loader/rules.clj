@@ -223,6 +223,47 @@
     (distinct (filter ours (keep #(when (symbol? %) (namespace %)) (mapcat #(tree-seq coll? seq %) forms))))))
 
 ;; ---------------------------------------------------------------------------
+;; ClojureScript
+
+(defn as-core
+  "`sym`, what ClojureScript names, as `definition-in` knows it."
+  {:examples {['cljs.core/defmethod] 'clojure.core/defmethod, ['ns*] 'clojure.core/ns, ['defrecord*] 'clojure.core/extend, ['a/b] 'a/b, ['if] nil, [nil] nil}}
+  [sym]
+  (cond (nil? sym) nil
+        (#{"cljs.core" "clojure.core"} (namespace sym)) (symbol "clojure.core" (name sym))
+        (namespace sym) sym
+        :else ('{ns clojure.core/ns, ns* clojure.core/ns, defrecord* clojure.core/extend} sym)))
+
+(defn warning
+  "What the compiler warned of, as what may have failed."
+  [type message ns file line]
+  {:kind type :ns ns :message message :type (name type) :frames [[file line true]]})
+
+(defn unresolved
+  "Of `warnings`, those in one of `nses` of what the JVM would not compile either: a
+  name that is nothing."
+  [nses warnings]
+  (into [] (comp (filter #(and (some #{(:ns %)} nses) (#{:undeclared-var :undeclared-ns :undeclared-ns-form} (:kind %)))) (map #(dissoc % :kind)))
+        warnings))
+
+(defn not-compiled
+  "What is told of the exceptions `thrown`, outermost first, [{:message :type :data}],
+  the compiler gave up with: what the innermost says, where the innermost that knows
+  does."
+  [thrown]
+  (let [{:keys [message type]} (last thrown)
+        place (fn [{:keys [data]}]
+                (let [file (or (:clojure.error/source data) (:file data)), line (or (:clojure.error/line data) (:line data))]
+                  (when (and file line) [(str file) line true])))]
+    {:message (or message type) :type type :frames (vec (take 1 (keep place (reverse thrown))))}))
+
+(defn mentioned
+  "Those of namespaces `ours` that `text` may name in full."
+  {:examples {[["a.b" "c"] "(a.b/f 1)"] ["a.b"], [["b"] "(a.b/f)"] []}}
+  [ours text]
+  (filterv #(re-find (re-pattern (str "(?<![\\w.*+!?<>=-])" (java.util.regex.Pattern/quote %) "/")) text) ours))
+
+;; ---------------------------------------------------------------------------
 ;; Tests
 
 (defn up-to-late

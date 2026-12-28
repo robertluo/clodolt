@@ -100,3 +100,13 @@
     (is (= [nil nil nil nil nil nil] (map in '[(+ 1 2) (twice (+ 1 2)) '(def x 1) x (map f xs) {:def def}]))))
   (is (= {:refused "Nothing is defined here (defn): write it to the graph, where eval finds it"} (rules/refused 'defn)))
   (is (= ["b" "a"] (rules/named-namespaces code '[(b/x a/y) [b/z c/d :a/k]]))))
+
+(deftest what-is-not-compiled
+  (is (= {:message "M" :type "T" :frames [["/a.cljs" 4 true]]}
+         (rules/not-compiled [{:message "failed compiling" :type "E" :data {:file "/b.cljs"}} {:type "E" :data {:clojure.error/source "/a.cljs" :clojure.error/line 4}} {:message "M" :type "T" :data {:x 1}}]))
+      "what the innermost says, where one that knows does")
+  (is (= {:message "M" :type "T" :frames [["/a.cljs" 4 true]]} (rules/not-compiled [{:message "O" :type "O" :data {:file "/o" :line 1}} {:message "M" :type "T" :data {:file "/a.cljs" :line 4}}])))
+  (is (= {:message "T" :type "T" :frames []} (rules/not-compiled [{:type "T" :data {}}])))
+  (let [w (fn [type ns] (rules/warning type "M" ns "/a.cljs" 4))]
+    (is (= [{:ns "a" :message "M" :type "undeclared-var" :frames [["/a.cljs" 4 true]]}]
+           (rules/unresolved ["a" "b"] [(w :undeclared-var "a") (w :fn-arity "a") (w :undeclared-var "lib")])))))

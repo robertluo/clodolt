@@ -16,7 +16,7 @@
                                        (fn [[path text]] (if (layout/graph-file? path) {:text text} {:content (.getBytes ^String text "UTF-8") :executable? (str/ends-with? path ".sh")})))
                           {})))
 
-(defn sources [g] (code/by-path ["src"] (view/sources g (partial code/wanted? ["src"]))))
+(defn sources [g] (code/by-path ["src"] (view/sources g (partial code/wanted? :clj ["src"]))))
 (defn facts [g] (redo/facts g (sources g)))
 
 (defn unit

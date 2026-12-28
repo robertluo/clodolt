@@ -7,18 +7,20 @@
   (:import (java.security MessageDigest)
            (java.util Base64)))
 
-(defn- root-of [roots path] (some #(when (str/starts-with? path (str % "/")) %) (sort-by (comp - count) roots)))
+(defn root-of "The innermost of `roots` that `path` is in." [roots path] (some #(when (str/starts-with? path (str % "/")) %) (sort-by (comp - count) roots)))
 
-(defn clojure?
-  "Whether `path` is of code for a Clojure that has the JVM's classes."
-  {:examples {["a/b.clj"] true, ["b.cljc"] true, ["b.cljs"] false, ["b.edn"] false}}
-  [path]
-  (boolean (re-find #"\.cljc?$" path)))
+(defn read-by?
+  "Whether `platform` reads the code at `path`."
+  {:examples {[:clj "a/b.clj"] true, [:clj "b.cljc"] true, [:bb "b.cljs"] false, [:clj "b.edn"] false
+              [:cljs "b.cljs"] true, [:cljs "b.cljc"] true, [:cljs "b.clj"] false}}
+  [platform path]
+  (boolean (re-find (if (= :cljs platform) #"\.clj[cs]$" #"\.cljc?$") path)))
 
 (defn wanted?
-  "Whether `path` is of a namespace found under `roots`, directories in the project."
-  [roots path]
-  (boolean (and (clojure? path) (root-of roots path))))
+  "Whether `path` is of a namespace that `platform` finds under `roots`, directories
+  in the project."
+  [platform roots path]
+  (boolean (and (read-by? platform path) (root-of roots path))))
 
 (defn by-path
   "`sources` (`robertluo.clodolt/sources`) of the files `wanted?` under `roots`,
@@ -28,7 +30,7 @@
   (into {}
         (for [{:keys [path ns units]} (reverse (sort-by :path sources))
               :let [file (subs path (inc (count (root-of roots path))))]]
-          [(str "/" (str/replace file #"\.cljc?$" ""))
+          [(str "/" (str/replace file #"\.clj[cs]?$" ""))
            {:ns ns :file file
             :units (mapv #(if (:conflict? %) (assoc % :refused "It is in conflict: resolve that first") %) units)}])))
 

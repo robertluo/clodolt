@@ -14,6 +14,7 @@
     pkgs.clj-kondo # linter
     pkgs.babashka # scripting
     pkgs.typescript # tsc, for the types of the Claude Code mod
+    pkgs.nodejs # runs ClojureScript: `eval` on :cljs
   ];
 
   # https://devenv.sh/languages/

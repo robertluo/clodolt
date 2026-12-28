@@ -2,7 +2,9 @@
   "Code written to files, for a process that reads it from there: where each
   definition is in them, and what such a process answers, told by definition
   instead of by file and line. Pure."
-  (:require [clojure.string :as str]))
+  (:require [clojure.string :as str]
+            [robertluo.clodolt.runtime.code :as code]
+            [robertluo.clodolt.runtime.loader.rules :as rules]))
 
 (def ^:private in-conflict "(throw (ex-info \"It is in conflict: resolve that first\" {}))")
 
@@ -21,6 +23,22 @@
   (let [all (into {} (map (fn [{:keys [path ns units]}] [path (placed ns units)])) sources)]
     {:files (update-vals all (fn [units] {:text (str (str/join "\n\n" (map :text units)) "\n")}))
      :places (update-vals all (partial mapv #(select-keys % [:id :name :kind :ns :from :to])))}))
+
+;; ---------------------------------------------------------------------------
+;; What a process answers
+
+(defn under
+  "`places` by the path in that of `roots` each is in, as code is named on a
+  classpath; those in none as they are."
+  [roots places]
+  (update-keys places #(if-let [root (code/root-of roots %)] (subs % (inc (count root))) %)))
+
+(defn tops
+  "The directories that a process may name a file by, innermost first: the `roots`
+  in the run directory, by its names `dirs`, and `out` of compiled code in `works`."
+  {:examples {[["/d"] ["src"] ["/w"]] ["/d/src" "/w/out" "/d"]}}
+  [dirs roots works]
+  (vec (sort-by (comp - count) (concat dirs (for [d dirs, r roots] (str d "/" r)) (map #(str % "/out") works)))))
 
 (defn- place-of
   "What is on `line` of `file`, as a process that has the files in one of `dirs`
@@ -57,6 +75,38 @@
   (let [place (partial place-of places dirs)
         failed (into [] (comp (map (partial not-loaded place)) (distinct)) failed)
         broken (into #{} (map #(:ns % (:name %))) failed)]
-    (cond-> (assoc a :loaded (into [] (remove broken) (:loaded a)) :again [])
+    (cond-> (assoc (dissoc a :ended) :loaded (into [] (remove broken) (:loaded a)) :again [])
       (seq failed) (assoc :failed (mapv #(dissoc % :ns) failed))
       thrown (assoc :thrown (-> (dissoc thrown :frames) (assoc :at (where place (:frames thrown))))))))
+
+;; ---------------------------------------------------------------------------
+;; Compiling, then running
+
+(defn for-node
+  "The request `loader/node.js` reads, JavaScript: to load what was `compiled`, and
+  evaluate the forms of it."
+  [{:keys [compiled js]} {:keys [ours]}]
+  (let [strings (fn [xs] (str "[" (str/join "," (map #(binding [*print-length* nil] (pr-str %)) xs)) "]"))]
+    (str "{nses: " (strings compiled) ", ours: " (strings ours) ", js: " (strings js) "}")))
+
+(defn left
+  "Of `ms` since `start`, what is left `now`: some, so that what is late says so."
+  {:examples {[100 5 25] 80, [100 0 500] 1}}
+  [ms start now]
+  (max 1 (- ms (- now start))))
+
+(defn- without-compiler
+  "Why compiling ended without an answer, where that is for want of ClojureScript."
+  [{:keys [thrown]}]
+  (when (re-find #"Could not locate cljs/" (str (:message thrown)))
+    {:thrown {:type "ended" :at []
+              :message "The project has no ClojureScript: its deps.edn, or an alias there that adds :extra-deps, is to name org.clojure/clojurescript"}}))
+
+(defn in-two
+  "The answer when `compiled` is that of compiling: that one, when it says what is
+  wrong, or `(run)`, cut as others are."
+  [compiled run]
+  (if (:js compiled)
+    (let [cut #(some-> % (rules/cut 20000)), r (run)]
+      (cond-> r (:value r) (update :value cut) (:out r) (update :out cut)))
+    (assoc (or (without-compiler compiled) (dissoc compiled :compiled)) :out "" :loaded [])))

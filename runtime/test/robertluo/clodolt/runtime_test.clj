@@ -103,6 +103,32 @@
     (is (= ["timeout" "ended"] (map (comp :type :thrown) [(ev "a.c" "(Thread/sleep 60000)" {:timeout-ms 1500}) (ev "a.c" "(System/exit 0)")])))
     (is (= :not-found (try (ev "no.such" "1") (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))))
 
+(deftest running-in-node
+  (let [conn (project "clodolt_node_test"
+                      {"deps.edn" "{:paths [\"src\"] :aliases {:cljs {:extra-deps {org.clojure/clojurescript {:mvn/version \"1.12.145\"}}}}}\n"
+                       "src/a/m.clj" "(ns a.m)\n\n(defmacro twice [x] `[~x ~x])\n"
+                       "src/a/my_u.cljc" "(ns a.my-u)\n\n(defn f [x] #?(:cljs (js/parseInt x) :clj :jvm))\n\n(defn boom\n  [x]\n  ;; Throws.\n  (throw (ex-info \"Boom\" {:x x})))\n"
+                       "src/a/c.cljs" "(ns a.c\n  (:require [a.my-u :as u]\n            [clojure.string :as str])\n  (:require-macros [a.m :as m]))\n\n(defn- g [x] (m/twice (u/f x)))\n\n(defn through\n  [x]\n  ;; It is.\n  (u/boom x))\n"
+                       "src/a/bad.cljs" "(ns a.bad)\n\n(defn h\n  []\n  ;; Is not.\n  (nope 1))\n"
+                       "src/a/syntax.cljs" "(ns a.syntax)\n\n(defn h\n  []\n  ;; Is not.\n  (let [x] 1))\n"
+                       "src/a/page.cljs" "(ns a.page)\n\n(def title (.-title js/document))\n"})
+        c (change-of conn), db (clodolt/db conn)
+        ev (fn [ns code & [opts]] (runtime/eval db c (merge {:ns ns :code code :platform :cljs} opts)))
+        failed (fn [ns] (map (juxt :name :line) (:failed (runtime/eval db c {:ns ns :platform :cljs}))))
+        asked (mapv (fn [f] (future (f)))
+                    [#(ev "a.c" "(println \"hi\") [(g \"3\") ::u/x (str/upper-case \"a\") #?(:cljs :cljs :clj :clj)]")
+                     #(ev "a.c" "(through 1)") #(failed nil) #(ev "a.c" "(let [x 1] (defn other [] x))")
+                     #(ev "a.c" "(js/Promise.resolve 3)") #(ev "a.c" "(nope)") #(ev "a.c" "(while true)" {:timeout-ms 15000})])
+        [value through all refused promise unknown late] (mapv deref asked)]
+    (is (= {:value "[[3 3] :a.my-u/x \"A\" :cljs]" :out "hi\n" :loaded ["a.c" "a.my-u"] :again [] :platform :cljs} value))
+    (is (= ["Boom" "{:x 1}" [["a.my-u/boom" 4] ["a.c/through" 4]]] ((juxt :message :data (comp (partial map (juxt :name :line)) :at)) (:thrown through))))
+    (is (= #{["a.bad/h" 4] ["a.syntax/h" 4]} (set all)))
+    (is (= [["a.page/title" 1]] (failed "a.page")) "there is no page")
+    (is (:refused refused))
+    (is (= "3" (:value promise)))
+    (is (= "undeclared-var" (:type (:thrown unknown))))
+    (is (= "timeout" (:type (:thrown late))))))
+
 (deftest running-tests
   (let [files {"deps.edn" "{:paths [\"src\" \"test\"] :deps {org.clojure/clojure {:mvn/version \"1.12.6\"}}}\n"
                "src/a/half.clj" "(ns a.half)\n\n(defn half\n  {:examples {[4] 2, [3] ratio?, [\"x\"] #(instance? ClassCastException %)}}\n  [n]\n  (/ n 2))\n\n(defn third {:examples {[3] {:n 2}}} [n] {:n (/ n 3)})\n"

@@ -139,7 +139,7 @@
 (defn- turn!
   "Has process `p` do what `q` asks of graph `g`: [answer p'] (`turn/answered`)."
   [p db rev g {:keys [ns text timeout-ms tests limit]}]
-  (let [sources (code/by-path (:roots p) (clodolt/sources db rev (partial code/wanted? (:roots p))))
+  (let [sources (code/by-path (:roots p) (clodolt/sources db rev (partial code/wanted? :clj (:roots p))))
         all (code/all-in sources ns)
         now (redo/facts g sources)
         {:keys [request restart] again :p} (turn/asked p sources now {:nses (cond ns [ns] tests (code/spaces-of tests) :else all) :ns ns :text text :tests tests :limit limit})]

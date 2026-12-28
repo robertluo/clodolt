@@ -5,7 +5,7 @@
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
 
-(def ^:private platform [:enum :clj :bb])
+(def ^:private platform [:enum :clj :bb :cljs])
 
 (def evaluation
   "What `:evals` answers."

@@ -10,18 +10,20 @@
   (view/render-units (unit/group (syntax/parse text) (constantly nil))))
 
 (deftest syntax-roundtrip
-  (doseq [[name text] (corpus/all-sources)]
+  ;; files have nothing to do with each other, and printing one takes long
+  (doseq [[name same? again?] (pmap (fn [[name text]]
+                                      (let [rendered (syntax-view text)]
+                                        [name (= (syntax/parse text) (syntax/parse rendered)) (= rendered (syntax-view rendered))]))
+                                    (corpus/all-sources))]
     (testing name
-      (let [nodes (syntax/parse text)
-            rendered (syntax-view text)]
-        (is (= nodes (syntax/parse rendered)) "parse -> print -> parse is the identity")
-        (is (= rendered (syntax-view rendered)) "printing is idempotent")))))
+      (is same? "parse -> print -> parse is the identity")
+      (is again? "printing is idempotent"))))
 
 (deftest graph-roundtrip
   (let [sources (map (fn [[path text]] {:path path :text text}) (corpus/all-sources))
         g (graph/build sources)
         file-ids (into {} (map (fn [[id f]] [(:path f) id])) (:files g))
-        views (for [{:keys [path]} sources] {:path path :text (view/render g (file-ids path))})
+        views (doall (pmap (fn [{:keys [path]}] {:path path :text (view/render g (file-ids path))}) sources))
         g2 (graph/build views)
         [c1 c2] (map graph/canonical [g g2])
         source-text (into {} (map (juxt :path :text)) sources)]

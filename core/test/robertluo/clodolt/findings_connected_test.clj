@@ -5,7 +5,7 @@
   (:require [clojure.test :refer [deftest is testing]]
             [malli.core :as m]
             [robertluo.clodolt :as clodolt]
-            [robertluo.clodolt.api :as api]
+            [robertluo.clodolt.api.reads :as reads]
             [robertluo.clodolt.api.schema :as schema]
             [robertluo.clodolt.files :as files]
             [robertluo.clodolt.graphs :as graphs]))
@@ -42,7 +42,7 @@
         (is (= [["a.util/helper"]] (map :affected/uses (:affected/direct r))))
         (is (= r (ask :affected {:change/id a :diff/base (:change/id (clodolt/change db "main"))})))
         (is (nil? (ask :affected {:change/id a :diff/base "kzkzkzkzkz"})))
-        (is (some #{[:projects :p :affected {:change/id a}]} (api/changed-paths "p" {:changes [[(str "clodolt/change/" a) nil "c"]]})))))
+        (is (some #{[:projects :p :affected {:change/id a}]} (reads/changed-paths "p" {:changes [[(str "clodolt/change/" a) nil "c"]]})))))
     (testing "what decisions are against"
       (let [[v :as vs] (ask :violations {:change/id b})]
         (is (valid? ::schema/violation v))

@@ -533,7 +533,7 @@ not having them.
   as for a pull. A project's
   operation log says what changed: `clodolt/watch` polls it (operations from
   any process, and branches moved outside CloDolt) and gives each new
-  operation's paths (`api/changed-paths`), as lasagna-sync's `notify`
+  operation's paths (`api.reads/changed-paths`), as lasagna-sync's `notify`
   takes them: `[:projects p :changes]`, `[:projects p :branches]` and
   `[:projects p :operations]` when any branch moved, and `[:projects p
   <collection> {:change/id c}]` for the code of each change rewritten,

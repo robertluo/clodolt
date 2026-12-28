@@ -257,18 +257,24 @@
 ;; ---------------------------------------------------------------------------
 ;; Entities of a graph, by collection
 
+(defn collection
+  "The entities of collection `k` of graph `g`, the content of `change`."
+  [k change g]
+  (let [placed (set (mapcat :units (vals (:files g))))
+        of (fn [kind] (filter #(and (placed (:id %)) (= kind (:kind %))) (vals (:units g))))]
+    (case k
+      :namespaces (mapv #(namespace-entity change g %) (vals (:namespaces g)))
+      :vars (let [by-var (definitions-by-var g)] (mapv #(var-entity change g % by-var) (vals (:vars g))))
+      :definitions (mapv #(definition change g %) (of :def))
+      :methods (mapv #(method change g %) (of :method))
+      :extensions (mapv #(extension change g %) (of :extend))
+      :files (mapv #(file-entity change g %) (vals (:files g)))
+      :assets (mapv #(asset-entity change %) (vals (:assets g)))
+      :decisions (mapv #(decision-entity change %) (vals (:decisions g)))
+      :conflicts (mapv #(conflict-entity change g %) (vals (:conflicts g))))))
+
 (defn entities
   "Every entity of graph `g`, the content of `change`, by collection."
   [change g]
-  (let [placed (set (mapcat :units (vals (:files g))))
-        units (filter #(placed (:id %)) (vals (:units g)))
-        of (fn [kind] (filter #(= kind (:kind %)) units))]
-    {:namespaces (mapv #(namespace-entity change g %) (vals (:namespaces g)))
-     :vars (let [by-var (definitions-by-var g)] (mapv #(var-entity change g % by-var) (vals (:vars g))))
-     :definitions (mapv #(definition change g %) (of :def))
-     :methods (mapv #(method change g %) (of :method))
-     :extensions (mapv #(extension change g %) (of :extend))
-     :files (mapv #(file-entity change g %) (vals (:files g)))
-     :assets (mapv #(asset-entity change %) (vals (:assets g)))
-     :decisions (mapv #(decision-entity change %) (vals (:decisions g)))
-     :conflicts (mapv #(conflict-entity change g %) (vals (:conflicts g)))}))
+  (into {} (for [k [:namespaces :vars :definitions :methods :extensions :files :assets :decisions :conflicts]]
+             [k (collection k change g)])))

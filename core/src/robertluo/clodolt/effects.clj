@@ -25,7 +25,7 @@
         [after op] (ops/finish before state (:user/name author) (some-> description str/trim not-empty))
         db-after (assoc repo :conn after)]
     {:db-before (assoc repo :conn before) :db-after db-after :tempids tempids
-     :operation (when op (first (api/project-operations db-after)))
+     :operation (when op (api/last-operation db-after))
      ::op op}))
 
 (defn- store-commits!

@@ -1,0 +1,61 @@
+(ns robertluo.clodolt.api.projects
+  "Projects, and who holds roles in them, as the API has them, and what writing
+  them takes: steps, each [what & arguments], that `robertluo.clodolt.api` does
+  in order. Pure. What may not be is refused, an ex-info with a `:type`."
+  (:require [robertluo.clodolt.writes :as writes]))
+
+(defn- refuse [type msg] (throw (ex-info msg {:type type})))
+
+(defn entity
+  "A project of the registry with its settings, as its roles see it."
+  [{:keys [name description created]} {:keys [directory test-command remotes]}]
+  (cond-> {:project/name name :project/description description :project/created created}
+    directory (assoc :project/directory directory)
+    test-command (assoc :project/test-command test-command)
+    remotes (assoc :project/remotes remotes)))
+
+(defn registered
+  "The same, as a server admin sees it."
+  [{:keys [name db description created deleted?]} {:keys [directory]}]
+  (cond-> {:project/name name :project/description description :project/created created
+           :project/database db :project/deleted? deleted?}
+    directory (assoc :project/directory directory)))
+
+(defn grant [{:keys [user role]}] {:grant/user user :grant/role role})
+
+(defn project-steps
+  "Describe project `name`, set where it lives and how its tests run (a server
+  admin: they run commands on the server's machine), or delete it."
+  [name server-admin? q v]
+  (cond
+    (nil? q) (refuse :invalid-mutation "Projects are created in the registry")
+    (not= name (:project/name q)) (refuse :not-found (str "No project " (:project/name q)))
+    (nil? v) [[:delete name]]
+    (and (some writes/settings (keys v)) (not server-admin?))
+    (refuse :forbidden "A project's directory, test command and remotes are a server admin's to set")
+    :else (cond-> (mapv (fn [[k x]] [:set name k x]) (writes/kept v))
+            (contains? v :project/description) (conj [:describe name (:project/description v)]))))
+
+(defn grant-steps
+  "Grant a role in project `name`, whose roles are `held`, {user role}; change
+  it, revoke it."
+  [name held q v]
+  (let [who (:grant/user (or q v))]
+    (cond
+      (and (nil? q) (held who)) (refuse :invalid-mutation (str who " holds a role in " name))
+      (and q (not (held who))) (refuse :not-found (str who " holds no role in " name))
+      v [[:grant name who (:grant/role v)]]
+      :else [[:revoke name who]])))
+
+(defn registry-steps
+  "Create a project, describe or restore one, purge a deleted one. `known?` says
+  whether there is one of a name."
+  [known? {:project/keys [name] :as q} v]
+  (cond
+    (nil? q) [[:create {:name (:project/name v) :database (:project/database v)
+                        :description (:project/description v) :admin (:project/admin v)}]]
+    (not (known? name)) (refuse :not-found (str "No project " name))
+    (nil? v) [[:purge name]]
+    :else (cond-> []
+            (contains? v :project/description) (conj [:describe name (:project/description v)])
+            (false? (:project/deleted? v)) (conj [:restore name]))))

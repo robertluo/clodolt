@@ -113,7 +113,7 @@
 ;; ---------------------------------------------------------------------------
 ;; A graph
 
-(defn- placed
+(defn placed
   "The units of `g` that are in its files, by id, in order; the versions a
   conflict holds are not."
   [g]

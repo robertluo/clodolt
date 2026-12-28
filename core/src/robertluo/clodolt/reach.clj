@@ -104,7 +104,7 @@
 
 (defn- called [node] (when (= :list (:tag node)) (first (syntax/code-children node))))
 
-(defn- running
+(defn running
   "Unit `u` without the code in it that never runs: `(comment …)`, and what the reader
   leaves out."
   [g u]

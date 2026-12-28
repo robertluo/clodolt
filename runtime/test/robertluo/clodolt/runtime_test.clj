@@ -45,6 +45,8 @@
    "src/a/core.cljc"
      "(ns a.core\n  (:require [a.util :as u]))\n\n(defrecord Point [x])\n\n(defn run [x] #?(:clj (u/helper x) :cljs nil))\n\n(defn fails\n  [x]\n  ;; Is thrown through.\n  (inc x)\n  (u/boom x))\n"
    "src/a/view.cljs" "(ns a.view)\n\n(js/alert 1)\n"
+   "web/deps.edn" "{:paths [\"in\"] :deps {org.clojure/clojure {:mvn/version \"1.12.6\"}}}\n"
+   "web/in/w/page.clj" "(ns w.page)\n\n(defn title [] \"web\")\n"
    "scripts/build.clj" "(ns build (:require [no.such.lib]))\n"})
 
 (defn- change-of
@@ -70,6 +72,7 @@
       (is (= "5" (:value (ev db "a.util" "(swap! seen inc)")))))
     (is (= [["a.util/boom" 4] ["a.core/fails" 5]] (map (juxt :name :line) (:at (:thrown (ev db "a.core" "(fails 1)"))))))
     (is (:refused (ev db "a.util" "(let [x 1] (defn other [] x))")))
+    (is (= "[\"web\" [\"in\"]]" (:value (ev db "w.page" "[(title) (:paths (read-string (slurp \"deps.edn\")))]"))) "by the deps.edn of its directory, and in that")
     (testing "an edit is evaluated there, with what ran it"
       (is (= ["[31 20]" ["a.util/helper" "a.util/seen"] nil]
              ((juxt :value :again :restarted) (ev (edit "(defn helper [x] (* 10 x))") "a.util" "[(swap! seen inc) (helper 2)]")))
@@ -129,6 +132,7 @@
     (is (= 1500 (:late (by-name "a.h-test/forever"))))
     (is (= ["a.broken-test/lost" 3] ((juxt :name :line) (:failed (by-name "a.broken-test/lost")))))
     (is (= 1 (:line (failure "w.w-test/here"))) "by the bb.edn of its directory")
+    (is (= "[1]" (:value (runtime/eval db c {:ns "w.w-test" :code "[1]" :platform :bb}))) "as code evaluated there is")
     (is (= [true true] (map :kept? (:tests (runtime/test-results db c {:only ["a.h/half" "a.h/third"]})))))))
 
 (deftest running-in-node

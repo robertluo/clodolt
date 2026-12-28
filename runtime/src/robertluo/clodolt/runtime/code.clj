@@ -94,6 +94,21 @@
         up (fn [dir] (when-let [i (str/last-index-of dir "/")] (subs dir 0 i)))]
     (first (filter there? (take-while some? (iterate up directory))))))
 
+(defn evaluated-in
+  "The directory whose deps.edn (`runs-in`) code in namespace `ns` of graph `g` is
+  evaluated by on `platform`: that of the file it is in, as for its tests. Where
+  files of several have the name, the project's own is before others. Without `ns`,
+  or with none there is, it is nil, the project's own."
+  [platform g ns]
+  (let [files (vals (:files g))
+        paths (map :path files)
+        directory (fn [path] (when-let [i (str/last-index-of path "/")] (subs path 0 i)))]
+    (->> files
+         (filter #(and ns (= ns (get-in g [:namespaces (:ns %) :name])) (read-by? platform (:path %))))
+         (map #(runs-in platform paths (directory (:path %))))
+         (sort-by str)
+         first)))
+
 (defn within "The path of `file` in `directory` of the project, nil its own." {:examples {[nil "a"] "a", ["web" "a"] "web/a"}} [directory file]
   (if directory (str directory "/" file) file))
 

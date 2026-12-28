@@ -38,6 +38,10 @@
   or without that all namespaces, so whether the change compiles. It gives up
   after `:timeout-ms`.
 
+  It runs by the deps.edn nearest to the file of `:ns`, and in the directory of that,
+  as tests do. Without `:ns` that is the project's own: a namespace not on the
+  classpath of that is not loaded.
+
   The process is kept for the next call, and brought to the code of that by
   evaluating `:again` what differs. It answers as a new one would: what an
   evaluation did to vars and the atoms in them is put back, and where nothing
@@ -55,8 +59,9 @@
   A project elsewhere is not run, nor a directory; and a reader may not."
   [db rev opts]
   (may-run! db)
-  (let [{:keys [platform] :as opts} (shape/checked opts (set (keys platforms)))]
-    (assoc ((platforms platform) db rev opts) :platform platform)))
+  (let [{:keys [platform ns] :as opts} (shape/checked opts (set (keys platforms)))
+        at (code/evaluated-in platform (clodolt/graph db rev) ns)]
+    (assoc ((platforms platform) db rev (assoc opts :at at)) :platform platform)))
 
 (defn- facts
   "What there is to know of the change at `rev` before its tests are run."

@@ -187,7 +187,8 @@
   "Loads the code of the change at `rev` of project value `db` and evaluates
   `code` in namespace `ns`. Without `code` it is loaded only: `ns`, or all there
   is. The process that ran the revision last is taken, if it is kept, and
-  brought to what it is now. With `fresh` it is a new one, and not kept. Answers
+  brought to what it is now. With `fresh` it is a new one, and not kept. It runs in
+  the directory `at` of the project, nil for its own. Answers
   {:value :out :loaded :again}, :value printed, `:loaded` the namespaces loaded
   now, `:again` the definitions evaluated again; in place of :value
 
@@ -198,5 +199,5 @@
               definitions it was thrown through
 
   and with `:restarted`, why the process kept could not be used."
-  [db rev {:keys [ns timeout-ms fresh] text :code :or {timeout-ms default-timeout-ms}}]
-  (with-process db rev (clodolt/graph db rev) :evals {:ns ns :text text :timeout-ms timeout-ms :fresh fresh}))
+  [db rev {:keys [ns at timeout-ms fresh] text :code :or {timeout-ms default-timeout-ms}}]
+  (with-process db rev (clodolt/graph db rev) :evals {:ns ns :at at :text text :timeout-ms timeout-ms :fresh fresh}))

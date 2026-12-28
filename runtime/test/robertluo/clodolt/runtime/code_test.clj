@@ -33,3 +33,16 @@
   (is (= ["src" "a/res"] (code/roots "/t/r" ["/t/r/src" "/t/r" "/m2/x.jar" "/t/r2/src" "/t/r/a/res"])))
   (is (= {1 1 :k 2} (code/remember {1 1} :k 2)))
   (is (= {:k 2} (code/remember (zipmap (range 17) (range)) :k 2))))
+
+(deftest where-code-is-evaluated
+  (let [files {"src/a.clj" "(ns a)\n", "web/src/w.clj" "(ns w)\n", "web/src/w.cljs" "(ns w)\n", "lib/src/l.cljc" "(ns l)\n"
+               "both/src/a.clj" "(ns a)\n", "both/deps.edn" "{}", "web/deps.edn" "{}"}
+        in (fn [more platform ns] (code/evaluated-in platform (graphs/graph (merge files more)) ns))
+        own {"deps.edn" "{}"}]
+    (is (= "web" (in own :clj "w") (in own :cljs "w") (in {} :clj "w")) "by the nearest, whether or not the project has its own")
+    (is (= [nil nil] [(in own :clj "l") (in {} :clj "l")]) "in no directory with one: the project's own")
+    (is (nil? (in own :clj "a")) "the project's own before another's of the name")
+    (is (= [nil nil] [(in own :clj nil) (in own :clj "none")]))
+    (is (nil? (in own :bb "l")))
+    (is (= [nil "lib"] (map #(in {"lib/bb.edn" "{}"} % "l") [:clj :bb])) "bb.edn is babashka's only")
+    (is (nil? (in {"s/deps.edn" "{}" "s/x.cljs" "(ns x)\n"} :clj "x")) "a file the platform does not read is not it")))

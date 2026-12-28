@@ -370,8 +370,10 @@ knows nothing of it: a server is given its collections (api.md, section 7).
 - `require` asks `load` for a namespace, and `load` is what the loader replaces,
   with the graph: namespaces load when and in the order Clojure would load
   them, `requiring-resolve` too.
-- The classpath is `clojure -Spath` of the change's own deps.edn, resolved as for
-  its tests. What is no namespace (assets, EDN files, data_readers.clj) is
+- The classpath is `clojure -Spath` of a deps.edn of the change: the one nearest to
+  the file of the namespace asked for, in whose directory it then runs, as its tests
+  do. Without a namespace it is the project's own, and what is not on the classpath
+  of that is not loaded. What is no namespace (assets, EDN files, data_readers.clj) is
   written to a directory for it. A namespace's own source is no resource, so
   `(io/resource "a/util.clj")` is nil.
 - Failures are told by definition, the innermost, once: name, id, and line in its text.
@@ -460,7 +462,7 @@ is the files; `loader.examples` matches.
   compiler, and Node runs that as often as it takes. `cljs.test/async` is waited for. A
   loop cannot be stopped there, so another thread looks at the time and ends the process.
   What does not compile, or load, fails the tests that need it.
-- **Where a platform is for some directories only**, a test runs by the deps.edn, or for
+- **Where a platform is for some directories only**, a test runs, and code is evaluated, by the deps.edn, or for
   babashka the bb.edn, of the one it is in, or of the nearest above that has one.
 - **A result is kept by the key of its test**, the hash of the code it reaches: not
   by commit, change or project. It is known again after a rebase, in another

@@ -23,13 +23,11 @@
   (is (= 20 (count (rules/where code (take 50 (cycle [["a/f" 1] ["a/g" 1]]))))))
   (is (= {:message "M" :type "clojure.lang.ExceptionInfo" :at [] :data "{:x 1}"} (rules/thrown code (RuntimeException. "Outer" (ex-info "M" {:x 1})))))
   (is (= "{:x 1}" (:data (rules/thrown code (ex-info "M" {:x 1 ::rules/failure true})))))
-  (is (= ["abc" "ab…"] [(rules/cut "abc" 3) (rules/cut "abc" 2)]))
   (is (str/ends-with? (rules/printed (range)) " 199 ...)")))
 
 (deftest what-there-is
   (is (= {:code {"/a" 1 "/c" 3} :loaded [] :failed {} :done [] :broken {} :needs {"a" #{}} :vars {1 2}}
          (rules/asked {:code {"/a" 1 "/b" 2} :loaded ["x"] :failed {"/a" 1} :done [1] :broken {"a" 1} :vars {1 2}} {:code {"/b" nil "/c" 3} :needs {"a" #{}}})))
-  (is (= ["/x/y" "/a/my_b/y" "/a/y"] [(rules/absolute 'a.b "/x/y") (rules/absolute 'a.my-b.c "y") (rules/absolute 'a.b "y")]))
   (is (= #{"a" "b" "c"} (rules/needed {"a" #{"b"} "b" #{"c" "a"} "d" #{"a"}} "a")))
   (is (= [:t nil] (map (partial rules/broken-in {:broken {"b" :t} :needs {"a" #{"b"}}}) ["a" "c"])))
   (is (= "a" (:ns (rules/space-of code "a")))))
@@ -83,3 +81,14 @@
       'extend-type '(extend-type String Object)))
   (is (= {:refused "Nothing is defined here (defn): write it to the graph, where eval finds it"} (rules/refused 'defn)))
   (is (= ["b" "a"] (rules/named-namespaces code '[(b/x a/y) [b/z c/d :a/k]]))))
+
+(deftest tests-that-are-run
+  (is (= [{:n 1} {:n 2 :late 5}] (rules/up-to-late #(cond-> {:n %} (= 2 %) (assoc :late 5)) [1 2 3])))
+  (is (= {:passed? true :assertions 2 :failures []} (rules/told code [{:type :begin-test-var} {:type :pass} {:type :pass :message "It"} {:type :end-test-var}])))
+  (is (= {:passed? false :assertions 3
+          :failures [{:message "outer inner It" :expected "(= 1 2)" :actual "(not (= 1 2))" :line 4}
+                     {:expected "x" :thrown {:message "M" :type "java.lang.Exception" :at []}}]}
+         (rules/told code [{:type :pass} {:type :fail :message "It" :about ["inner" "outer"] :expected '(= 1 2) :actual '(not (= 1 2)) :line 4}
+                           {:type :error :expected 'x :actual (doto (Exception. "M") (.setStackTrace (make-array StackTraceElement 0))) :line 9}])))
+  (is (= [7 8 nil] (map (comp :seed (partial rules/told code) list)
+                        [{:type :pass :message {:seed 7}} {:type :fail :expected {:result true} :actual {:seed 8}} {:type :pass :message "seed"}]))))

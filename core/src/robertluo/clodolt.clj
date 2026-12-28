@@ -482,6 +482,11 @@
   (here! db "The settings of a project elsewhere are not read")
   (ops/settings (:conn db)))
 
+(defn data-directory
+  "Where databases are on this machine, for what is to be kept beside them."
+  []
+  (db/data-dir))
+
 (defn remotes
   "The projects elsewhere that project `db` knows: {name {:url :project}}, each to
   be connected to."

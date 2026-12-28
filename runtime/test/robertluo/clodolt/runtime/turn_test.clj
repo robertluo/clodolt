@@ -53,3 +53,9 @@
 (deftest what-is-told-of-a-new-one
   (is (= {:value 1 :restarted "Why"} (turn/restarted {:value 1} {:was :x :key :x} {:restart "Why"})))
   (is (= {:value 1} (turn/restarted {:value 1} {:was :y :key :x} {:restart "Why"}) (turn/restarted {:value 1} nil nil)) "who asked had none"))
+
+(deftest tests-asked-for
+  (let [{:keys [request]} (asks p g {:nses ["a.low"] :tests [{:name "a.low/f" :examples? true :key "k"} {:name "a.low/y"}] :limit 5})]
+    (is (= {:nses [] :tests [{:name "a.low/f" :examples? true} {:name "a.low/y"}] :limit 5 :text nil} (select-keys request [:nses :tests :limit :text]))))
+  (is (= {:restart "a.top is loaded, which what is asked for does not ask for"}
+         (select-keys (asks (second (after p g {:nses ["a.top"] :ns "a.top"} {:loaded ["a.low" "a.top"] :done []})) g {:nses ["a.low"] :tests [{:name "a.low/f"}]}) [:restart]))))

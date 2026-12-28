@@ -408,3 +408,33 @@ each compared with a new process.
 **For agents**: `:evals` where the server offers it, for members and admins, four at a time, and
 the mod's one `eval` tool, in its agent's change by default. Without code it says
 whether the change loads.
+
+
+## 11. Results of tests
+
+`(runtime/test-results db rev opts)` runs the tests `robertluo.clodolt/tests` tells
+of, one by one, in a process kept for that as `eval` keeps one, and answers what
+each came to. Built: `results` decides what is run, known and kept; `kept-results`
+is the files; `loader.examples` matches.
+
+- **A result is kept by the key of its test**, the hash of the code it reaches: not
+  by commit, change or project. It is known again after a rebase, in another
+  change, after a restart. Failures are kept too, and of a property test the
+  `:seed` with it. Files under `.results` beside the databases, of this machine and
+  Java; deleting them only costs a run.
+- **Not kept**: what a test that asks the world came to (it is `:left` out unless
+  `:impure` is true), what did not end by itself or did not load, and anything
+  while deps.edn names a library that may change under it (`:unpinned`: a
+  directory outside the project, a SNAPSHOT, RELEASE or LATEST).
+- **Examples** are `{[argument …] expected}`, matched by lasagna's matcher, loaded
+  under another name so as not to meet the project's own. A function is a
+  predicate, a map matches the keys it has, a sequence each element, a regular
+  expression finds in a string; all else, a set, a record and an empty collection
+  too, is equal. For variables, `match-fn` is a function.
+- **All that a call throws is caught**, and is what came out: a function may look at
+  it, `#(instance? ClassCastException %)`; nothing else matches it. A loose one
+  (`some?`) would pass, so `:threw` tells of each.
+- A test has `:limit-ms`. One that is late is stopped with its process, and the rest
+  go on in another; one that ends the process is found by halves.
+- A test's fixtures are run around it alone. No `:jvm-opts` are used.
+- A namespace's source is no file there, so one that looks for it as it loads does not.

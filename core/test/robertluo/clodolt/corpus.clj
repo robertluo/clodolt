@@ -33,15 +33,17 @@
   "Directories holding what tools made."
   #{"target" ".clj-kondo" ".cpcache" ".git" ".jj" ".devenv" ".direnv" ".shadow-cljs" ".cache" ".lsp" "js"})
 
-(def root
-  "This repository, found from this file: the tests run in any directory."
+(defn root
+  "This repository, found from this file: the tests run in any directory. Not
+  looked for as this loads: where code runs from the graph there is no file."
+  []
   (nth (iterate #(.getParentFile ^java.io.File %) (io/file (io/resource "robertluo/clodolt/corpus.clj"))) 5))
 
 (defn project-sources
   "This repository's Clojure files, EDN too, of every component, as
   [{:path :text}], paths from its root."
   []
-  (let [top root]
+  (let [top (root)]
     (->> (tree-seq #(.isDirectory %) #(remove (comp not-ours (fn [f] (.getName f))) (.listFiles %)) top)
          (filter #(and (.isFile %) (re-matches #".*\.(clj[cs]?|edn)$" (.getName %))))
          (map (fn [f] {:path (str (.relativize (.toPath top) (.toPath f))) :text (slurp f)}))

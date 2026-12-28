@@ -17,13 +17,14 @@
             [robertluo.clodolt.web.graph :as wgraph]
             [robertluo.clodolt.web.layout :as layout]))
 
-(def ^:private root
-  "This repository, found from this file."
+(defn- root
+  "This repository, found from this file: not looked for as this loads."
+  []
   (nth (iterate #(.getParentFile ^java.io.File %) (io/file (io/resource "robertluo/clodolt/web/edit_test.clj"))) 6))
 
 (def ^:private es
   (delay (shape/entities "kchange"
-                         (graph/build (for [f (file-seq (io/file root "core/src/robertluo/clodolt"))
+                         (graph/build (for [f (file-seq (io/file (root) "core/src/robertluo/clodolt"))
                                             :when (re-matches #".*\.clj$" (.getName f))]
                                         {:path (str f) :text (slurp f)})))))
 

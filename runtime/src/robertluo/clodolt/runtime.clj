@@ -5,9 +5,15 @@
   made without `collections` runs no code."
   (:refer-clojure :exclude [eval])
   (:require [robertluo.clodolt :as clodolt]
+            [robertluo.clodolt.runtime.kept-results :as kept-results]
             [robertluo.clodolt.runtime.process :as process]
+            [robertluo.clodolt.runtime.results :as results]
             [robertluo.clodolt.runtime.shape :as shape]
             [robertluo.clodolt.runtime.test-run :as test-run]))
+
+(defn- may-run! [db]
+  (when (or (:directory db) (= :reader (clodolt/role db)))
+    (throw (ex-info "Running code is for members and admins of a project" {:type :forbidden}))))
 
 (defn eval
   "Runs the code of the change at `rev` of project value `db`: evaluates `:code`,
@@ -33,9 +39,44 @@
 
   A project elsewhere is not run, nor a directory; and a reader may not."
   [db rev opts]
-  (when (or (:directory db) (= :reader (clodolt/role db)))
-    (throw (ex-info "Running code is for members and admins of a project" {:type :forbidden})))
+  (may-run! db)
   (process/evaluate db rev opts))
+
+(defn test-results
+  "What the tests of the change at `rev` of project value `db` come to
+  (`robertluo.clodolt/tests`): each `deftest`, and the examples of each definition
+  that gives some. What is known of the code a test reaches is not run again.
+
+    (test-results db change {})
+    => {:passed? false
+        :tests [{:in :name :file :kept? true :passed? true :assertions 3 :failures []}
+                {:in :name :file :examples? true :kept? false :passed? false :assertions 2
+                 :failures [{:arguments \"[3]\" :expected \"2\" :actual \"3/2\"}]}]
+        :left [{:in :name :file :impure}]}
+
+  `:only` is the names of those asked for, where not all. The tests that ask the
+  world are `:left`, `:impure` saying by what, unless `:impure` is true; their
+  results are not kept. With `:fresh` true all are run, in a new process.
+
+  A failure of examples is {:arguments :expected}, with :actual, or :thrown, and
+  :path and :found, where in it what differs is; `:threw` are the calls that threw
+  as expected. One of a `deftest` is {:message :expected :line}, with :actual or
+  :thrown. In place of failures a test may have `:failed`, the definition that does
+  not load; `:late`, the ms it was given (`:limit-ms`, 60,000 unless said); or
+  `:ended`, that the process ended with it. `:seed` is what trials were made up
+  from, `:out` what was printed. `:unpinned` are libraries that may change with
+  nothing in the project saying so: with any, no result is kept.
+
+  A project elsewhere is not run, nor a directory; and a reader may not."
+  [db rev {:keys [limit-ms fresh] :or {limit-ms 60000} :as opts}]
+  (may-run! db)
+  (let [tests (results/asked (clodolt/tests db rev) opts)
+        plan (results/sorted-out tests (kept-results/known (distinct (map :key tests))) opts)
+        unpinned (results/unpinned (clodolt/files db rev results/deps-file?))
+        g (clodolt/graph db rev)
+        ran (results/all-told #(process/run-tests db rev g % {:limit limit-ms :fresh fresh}) (:run plan))]
+    (kept-results/keep! (results/to-keep ran unpinned))
+    (results/answer plan ran unpinned)))
 
 ;; ---------------------------------------------------------------------------
 ;; What a server offers

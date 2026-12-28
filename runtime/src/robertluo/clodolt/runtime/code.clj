@@ -34,6 +34,18 @@
       (throw (ex-info (str "No namespace " ns " on the project's classpath") {:type :not-found})))
     all))
 
+(defn spaces-of
+  "The namespaces of `tests`, by their names."
+  {:examples {[[{:name "a.b/x"} {:name "c/y"} {:name "a.b/z"}]] ["a.b" "c"]}}
+  [tests]
+  (vec (distinct (map (comp namespace symbol :name) tests))))
+
+(defn renamed
+  "`text` with each of `names`, {old new}, put in place."
+  {:examples {["(ns a.x.c (:require [a.y.d]))" {"a.x" "b" "a.y" "b"}] "(ns b.c (:require [b.d]))"}}
+  [text names]
+  (reduce-kv str/replace text names))
+
 ;; ---------------------------------------------------------------------------
 ;; What is no namespace
 

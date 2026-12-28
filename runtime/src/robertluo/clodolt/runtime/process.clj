@@ -58,12 +58,18 @@
 (def ^:private loader-ns "The loader's name in the process: not one a project has." "clodolt-loader.main")
 
 (defn- write-loader!
-  "The loader and its rules, by the name they have there."
+  "The loader and what it goes by, lasagna's matcher among that, by the names they
+  have there."
   [dir]
-  (doseq [[from to] {"loader.clj" "main.clj", "loader/rules.clj" "main/rules.clj"}
+  (doseq [[from to] {"robertluo/clodolt/runtime/loader.clj" "main.clj"
+                     "robertluo/clodolt/runtime/loader/rules.clj" "main/rules.clj"
+                     "robertluo/clodolt/runtime/loader/examples.clj" "main/examples.clj"
+                     "sg/flybot/lasagna/pattern/impl.cljc" "main/lasagna/impl.cljc"
+                     "sg/flybot/lasagna/pattern/schema.cljc" "main/lasagna/schema.cljc"
+                     "sg/flybot/lasagna/pattern/util.cljc" "main/lasagna/util.cljc"}
           :let [f (io/file dir "clodolt_loader" to)]]
     (io/make-parents f)
-    (spit f (str/replace (slurp (io/resource (str "robertluo/clodolt/runtime/" from))) "robertluo.clodolt.runtime.loader" loader-ns))))
+    (spit f (code/renamed (slurp (io/resource from)) {"robertluo.clodolt.runtime.loader" loader-ns, "sg.flybot.lasagna.pattern" (str loader-ns ".lasagna")}))))
 
 (defn- stop! [{:keys [^Process process dir work]}]
   (.destroyForcibly process)
@@ -152,11 +158,11 @@
 
 (defn- turn!
   "Has process `p` do what `q` asks of graph `g`: [answer p'] (`turn/answered`)."
-  [p db rev g {:keys [ns text timeout-ms]}]
+  [p db rev g {:keys [ns text timeout-ms tests limit]}]
   (let [sources (code/by-path (:roots p) (clodolt/sources db rev (partial code/wanted? (:roots p))))
         all (code/all-in sources ns)
         now (redo/facts g sources)
-        {:keys [request restart] again :p} (turn/asked p sources now {:nses (if ns [ns] all) :ns ns :text text})]
+        {:keys [request restart] again :p} (turn/asked p sources now {:nses (cond ns [ns] tests (code/spaces-of tests) :else all) :ns ns :text text :tests tests :limit limit})]
     (if restart
       [{:restart restart} again]
       (turn/answered p sources now request (ask! p request timeout-ms)))))
@@ -167,6 +173,31 @@
   (let [[a used] (try (turn! p db rev g q) (catch Throwable t (stop! p) (throw t)))]
     (if (and used (not fresh)) (keep! used) (stop! p))
     a))
+
+(defn- with-process
+  "The answer to `q` of a process for the change at `rev` of `db`, which is `g`:
+  of one that is kept, unless `:fresh`, or a new one. `purpose` tells apart what
+  processes of a change are kept for."
+  [db rev g purpose {:keys [ns fresh] :as q}]
+  (let [;; :home is where a relative :local/root of its deps.edn may be
+        spec {:home (:directory (clodolt/settings db)) :base (code/base g) :key [(:db db) (str rev) purpose] :ns ns :fresh fresh}
+        attempt (fn [p] (attempt! p db rev g q))]
+    (.acquire ^Semaphore at-once)
+    (try
+      (let [p (when-not fresh (take! spec))
+            a (when p (attempt p))]
+        (if (and a (not (:restart a)))
+          a
+          (turn/restarted (attempt (start! db rev spec)) p a)))
+      (finally (.release ^Semaphore at-once)))))
+
+(defn run-tests
+  "Runs `tests` of the change at `rev` of `db`, each for `limit` ms at most:
+  {:results}, of the first of them, in order, up to one that did not end; or
+  {:thrown}, when the process ended. What was loaded before is used as by
+  `evaluate`."
+  [db rev g tests {:keys [limit fresh]}]
+  (with-process db rev g :tests {:tests tests :limit limit :fresh fresh :timeout-ms (+ default-timeout-ms (* limit (count tests)))}))
 
 (defn evaluate
   "Loads the code of the change at `rev` of project value `db` and evaluates
@@ -185,15 +216,4 @@
   and with `:restarted`, why the process kept could not be used."
   [db rev {:keys [ns timeout-ms fresh] text :code :or {timeout-ms default-timeout-ms}}]
   (when (and text (not ns)) (throw (ex-info "Code is evaluated in a namespace: give :ns" {:type :invalid-mutation})))
-  (let [g (clodolt/graph db rev)
-        ;; :home is where a relative :local/root of its deps.edn may be
-        spec {:home (:directory (clodolt/settings db)) :base (code/base g) :key [(:db db) (str rev)] :ns ns :fresh fresh}
-        attempt (fn [p] (attempt! p db rev g {:ns ns :text text :timeout-ms timeout-ms :fresh fresh}))]
-    (.acquire ^Semaphore at-once)
-    (try
-      (let [p (when-not fresh (take! spec))
-            a (when p (attempt p))]
-        (if (and a (not (:restart a)))
-          a
-          (turn/restarted (attempt (start! db rev spec)) p a)))
-      (finally (.release ^Semaphore at-once)))))
+  (with-process db rev (clodolt/graph db rev) :evals {:ns ns :text text :timeout-ms timeout-ms :fresh fresh}))

@@ -9,6 +9,7 @@
   so namespaces are loaded when and in the order Clojure would."
   (:require [clojure.edn :as edn]
             [clojure.string :as str]
+            [clojure.test :as test]
             [robertluo.clodolt.runtime.loader.rules :as rules])
   (:import (clojure.lang Compiler LineNumberingPushbackReader)
            (java.io ByteArrayInputStream InputStreamReader OutputStreamWriter PrintStream PushbackReader StringReader StringWriter)
@@ -204,6 +205,43 @@
           (rules/refused d)
           {:value (keeping-state #(rules/printed (reduce (fn [_ f] (eval f)) nil forms)))})))))
 
+;; ---------------------------------------------------------------------------
+;; Tests
+
+(defn- reported
+  "What clojure.test reports of the test `v`, its fixtures around it."
+  [v]
+  (let [events (atom [])]
+    (binding [test/report #(swap! events conj (assoc % :about test/*testing-contexts*))
+              test/*report-counters* nil]
+      (test/test-vars [v]))
+    @events))
+
+(defn- run-test
+  "What test `name` comes to: a `deftest`, or the `examples?` of what it names."
+  [{:keys [name examples?]}]
+  (let [code (:code @state), out (StringWriter.), v (find-var (symbol name))
+        run (cond (nil? v) (constantly {:passed? false :absent true})
+                  ;; loaded only here: evaluating does without
+                  examples? #((requiring-resolve 'robertluo.clodolt.runtime.loader.examples/result)
+                              (if (:macro (meta v)) (partial @v nil nil) @v) (partial rules/thrown code) (:examples (meta v)))
+                  :else #(rules/told code (reported v)))
+        r (binding [*out* out, *err* out, test/*test-out* out] (keeping-state run))]
+    (cond-> r (seq (str out)) (assoc :out (rules/cut (str out) 20000)))))
+
+(defn- run-tests
+  "What `tests`, [{:name :examples?}], come to, in order: {:results :failed}. One
+  of a namespace that does not load has `:failed`, one not over after `limit` ms
+  is `:late`, and the last."
+  [tests limit]
+  (let [space (comp namespace symbol :name)
+        failed (into {} (for [n (distinct (map space tests)), f (load-all [n])] [n f]))]
+    {:failed (vec (distinct (vals failed)))
+     :results (rules/up-to-late #(if-let [f (failed (space %))]
+                                   {:passed? false :failed f}
+                                   (deref (future (run-test %)) limit {:passed? false :late limit}))
+                                tests)}))
+
 (defn- threads
   "The threads that keep a process from ending, those of agents and futures aside."
   []
@@ -225,8 +263,8 @@
   any more, evaluates `again` (see there), loads namespaces `nses`, and evaluates
   `text`, when there is one, in namespace `ns`: {:value :out :loaded :done :busy},
   with :failed (definitions that do not load), :refused or :thrown in place of
-  :value; or {:restart why}."
-  [{:keys [nses ns text] :as request}]
+  :value; or {:restart why}. With `tests` it runs those (`run-tests`)."
+  [{:keys [nses ns text tests limit] :as request}]
   (swap! state rules/asked request)
   (let [out (StringWriter.), before (threads)
         r (binding [*out* out *err* out]
@@ -234,6 +272,7 @@
               (again request)
               (let [failed (load-all nses)]
                 (cond (seq failed) {:failed failed}
+                      tests (run-tests tests limit)
                       text (try (evaluate ns text)
                                 (catch Throwable t {:thrown (rules/thrown (:code @state) t)}))
                       :else {}))

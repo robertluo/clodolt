@@ -422,7 +422,7 @@ commit.
   and when there is a new one.
 - **Made-up trials** (test.check) are `:chance?`: such a result is of its seed.
 
-Nothing runs by this yet: no example is checked, and no result is kept.
+Core only tells; `robertluo.clodolt.runtime/test-results` runs them and keeps what they come to (ai.md, section 11).
 
 ## Decisions
 

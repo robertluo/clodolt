@@ -85,6 +85,34 @@
            (map #(try (%) (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))
                 [#(ev db "no.such" "1") #(ev (assoc db :role-of (constantly :reader)) "a.util" "1")])))))
 
+(deftest running-tests
+  (let [files {"deps.edn" "{:paths [\"src\" \"test\"] :deps {org.clojure/clojure {:mvn/version \"1.12.6\"}}}\n"
+               "src/a/half.clj" "(ns a.half)\n\n(defn half\n  {:examples {[4] 2, [3] ratio?, [\"x\"] #(instance? ClassCastException %)}}\n  [n]\n  (/ n 2))\n\n(defn third {:examples {[3] {:n 2}}} [n] {:n (/ n 3)})\n"
+               "test/a/half_test.clj" "(ns a.half-test\n  (:require [a.half :as h]\n            [clojure.test :refer [deftest is testing]]))\n\n(deftest good (println \"hi\") (is (= 1 (h/half 2))))\n\n(deftest bad\n  ;; It is not.\n  (testing \"it\"\n    (is (= 1 (h/half 4)))))\n\n(deftest forever (while (h/half 1)))\n\n(deftest world (is (slurp \"no-such-file\")))\n"}
+        conn (project "clodolt_runtime_test" files)
+        c (change-of conn)
+        db (clodolt/db conn)
+        by-name (fn [r] (into {} (map (juxt :name #(dissoc % :name :in :file))) (:tests r)))
+        r (runtime/test-results db c {:limit-ms 2000 :fresh true})
+        kept (fn [r] (update-vals (by-name r) (juxt :kept? :passed?)))]
+    (is (= {"a.half/half" {:examples? true :kept? false :passed? true :assertions 3 :failures []}
+            "a.half/third" {:examples? true :kept? false :passed? false :assertions 1 :failures [{:arguments "[3]" :expected "{:n 2}" :actual "{:n 1}" :path "[:n]" :found "1"}]}
+            "a.half-test/good" {:kept? false :passed? true :assertions 1 :failures [] :out "hi\n"}
+            "a.half-test/bad" {:kept? false :passed? false :assertions 1 :failures [{:message "it" :expected "(= 1 (h/half 4))" :actual "(not (= 1 2))" :line 3}]}
+            "a.half-test/forever" {:kept? false :passed? false :late 2000}}
+           (update (by-name r) "a.half/half" dissoc :threw)))
+    (is (= [["[\"x\"]" "java.lang.ClassCastException"]] (map (juxt :arguments :type) (:threw (get (by-name r) "a.half/half")))))
+    (is (= ["a.half-test/world"] (map :name (:left r))))
+    (testing "is known the next time, for as long as what it reaches is the same"
+      (let [only {:only ["a.half/half" "a.half/third" "a.half-test/good" "a.half-test/bad"]}
+            unit (some #(when (= "third" (:name %)) (:unit %)) (vals (:vars (clodolt/graph db c))))
+            edited (:db-after (clodolt/with db [[:definitions {:change/id c :definition/id unit} ;; no run before this one knows of it: results outlast the databases
+                                                                                                           {:definition/code (str "(defn third {:examples {[3] {:n 1}}} [n] {:n (/ n 3) :run \"" (random-uuid) "\"})")}]]))]
+        (is (= {"a.half/half" [true true] "a.half/third" [true false] "a.half-test/good" [true true] "a.half-test/bad" [true false]} (kept (runtime/test-results db c only))))
+        (is (= {"a.half/half" [true true] "a.half/third" [false true] "a.half-test/good" [true true] "a.half-test/bad" [true false]} (kept (runtime/test-results edited c only))))))
+    (is (= {"a.half-test/world" "java.io.FileNotFoundException"}
+           (update-vals (by-name (runtime/test-results db c {:only ["a.half-test/world"] :impure true})) (comp :type :thrown first :failures))))))
+
 ;; ---------------------------------------------------------------------------
 ;; Offered by a server
 (def ^:private dbname "clodolt_offered_test")

@@ -47,7 +47,10 @@
                   (str/join " -> " (conj (vec (drop-while (complement #{ns}) loading)) ns)))
              {:name ns :kind :ns})))
 
-(defn cut [s n] (if (> (count s) n) (str (subs s 0 n) "…") s))
+(defn cut
+  {:examples {["abc" 3] "abc", ["abc" 2] "ab…"}}
+  [s n]
+  (if (> (count s) n) (str (subs s 0 n) "…") s))
 
 (defn printed [x]
   (binding [*print-length* 200 *print-level* 20 *print-namespace-maps* false] (cut (pr-str x) 20000)))
@@ -88,6 +91,7 @@
 
 (defn absolute
   "The path `load` is asked for, from namespace `here`."
+  {:examples {['a.b "/x/y"] "/x/y", ['a.my-b.c "y"] "/a/my_b/y", ['a.b "y"] "/a/y"}}
   [here path]
   (if (str/starts-with? path "/")
     path
@@ -217,3 +221,29 @@
   [code forms]
   (let [ours (into #{} (map :ns) (vals code))]
     (distinct (filter ours (keep #(when (symbol? %) (namespace %)) (mapcat #(tree-seq coll? seq %) forms))))))
+
+;; ---------------------------------------------------------------------------
+;; Tests
+
+(defn up-to-late
+  "What `f` answers for each of `tests`, up to the first that is `:late`: that
+  one still runs, so none can beside it."
+  [f tests]
+  (reduce (fn [rs t] (let [r (f t)] (cond-> (conj rs r) (:late r) reduced))) [] tests))
+
+(defn told
+  "What `events`, those clojure.test reports of a test, come to: {:passed?
+  :assertions :failures}, a failure {:message :expected :actual :line}, or with
+  `:thrown`; and `:seed`, what a property test's trials were made up from."
+  [code events]
+  (let [seed (some (fn [{:keys [message actual]}] (some #(when (map? %) (:seed %)) [message actual])) events)
+        asserted (filter (comp #{:pass :fail :error} :type) events)
+        failures (for [{:keys [message expected actual line about type]} asserted :when (not= :pass type)
+                       :let [said (str/join " " (remove str/blank? (concat (reverse about) [(when message (str message))])))]]
+                   (cond-> {:expected (printed expected)}
+                     (seq said) (assoc :message said)
+                     (and line (= :fail type)) (assoc :line line)
+                     (instance? Throwable actual) (assoc :thrown (thrown code actual))
+                     (not (instance? Throwable actual)) (assoc :actual (printed actual))))]
+    (cond-> {:passed? (empty? failures) :assertions (count asserted) :failures (vec failures)}
+      seed (assoc :seed seed))))

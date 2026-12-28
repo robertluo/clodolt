@@ -12,8 +12,14 @@
 (def ^{:private true :impure false} empty-config-dir
   (delay (str (Files/createTempDirectory "clodolt-kondo" (make-array FileAttribute 0)))))
 
+(def known-macros
+  "Macros of libraries of Clojure's own that define what is to be known, by the
+  one each is like."
+  '{clojure.test.check.clojure-test/defspec clojure.test/deftest})
+
 (def ^:private kondo-config
   {:skip-lint true
+   :lint-as known-macros
    :analysis {:locals true :java-class-usages true}})
 
 (defn- ^{:impure false} run

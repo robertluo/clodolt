@@ -130,10 +130,11 @@
     (is (= "timeout" (:type (:thrown late))))))
 
 (deftest running-tests
-  (let [files {"deps.edn" "{:paths [\"src\" \"test\"] :deps {org.clojure/clojure {:mvn/version \"1.12.6\"}}}\n"
+  (let [files {"deps.edn" "{:paths [\"src\" \"test\"] :deps {org.clojure/clojure {:mvn/version \"1.12.6\"} org.clojure/test.check {:mvn/version \"1.1.1\"}}}\n"
                "src/a/half.clj" "(ns a.half)\n\n(defn half\n  {:examples {[4] 2, [3] ratio?, [\"x\"] #(instance? ClassCastException %)}}\n  [n]\n  (/ n 2))\n\n(defn third {:examples {[3] {:n 2}}} [n] {:n (/ n 3)})\n"
                "test/a/half_test.clj" "(ns a.half-test\n  (:require [a.half :as h]\n            [clojure.test :refer [deftest is testing]]))\n\n(deftest good (println \"hi\") (is (= 1 (h/half 2))))\n\n(deftest bad\n  ;; It is not.\n  (testing \"it\"\n    (is (= 1 (h/half 4)))))\n\n(deftest forever (while (h/half 1)))\n\n(deftest world (is (slurp \"no-such-file\")))\n"
-               "test/a/apart_test.cljc" "(ns a.apart-test\n  (:require [clojure.test :refer [deftest is]]))\n\n#?(:clj (deftest jvm (is (= 1 1)))\n   :cljs (deftest js (is (= 1 2))))\n"}
+               "test/a/apart_test.cljc" "(ns a.apart-test\n  (:require [clojure.test :refer [deftest is]]))\n\n#?(:clj (deftest jvm (is (= 1 1)))\n   :cljs (deftest js (is (= 1 2))))\n"
+               "test/a/made_up_test.clj" "(ns a.made-up-test\n  (:require [clojure.test.check.clojure-test :refer [defspec]]\n            [clojure.test.check.generators :as gen]\n            [clojure.test.check.properties :as prop]))\n\n(defspec small 50\n  (prop/for-all [n gen/nat] (< n 5)))\n"}
         conn (project "clodolt_runtime_test" files)
         c (change-of conn)
         db (clodolt/db conn)
@@ -145,8 +146,10 @@
             "a.half-test/good" {:kept? false :passed? true :assertions 1 :failures [] :out "hi\n"}
             "a.half-test/bad" {:kept? false :passed? false :assertions 1 :failures [{:message "it" :expected "(= 1 (h/half 4))" :actual "(not (= 1 2))" :line 3}]}
             "a.half-test/forever" {:kept? false :passed? false :late 2000}
+            "a.made-up-test/small" {:kept? false :passed? false :assertions 1}
             "a.apart-test/jvm" {:kept? false :passed? true :assertions 1 :failures []}}
-           (update (by-name r) "a.half/half" dissoc :threw)))
+           (-> (by-name r) (update "a.half/half" dissoc :threw) (update "a.made-up-test/small" select-keys [:kept? :passed? :assertions]))))
+    (is (int? (parse-long (str (:seed (get (by-name r) "a.made-up-test/small"))))) "what they were made up from is told")
     (is (= [["[\"x\"]" "java.lang.ClassCastException"]] (map (juxt :arguments :type) (:threw (get (by-name r) "a.half/half")))))
     (is (= ["a.half-test/world"] (map :name (:left r))))
     (testing "is known the next time, for as long as what it reaches is the same"

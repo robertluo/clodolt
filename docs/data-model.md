@@ -97,7 +97,8 @@ A symbol becomes a reference edge only when all of these hold:
 - It is not inside the arguments of a call to an **unknown macro**. Known macros
   are those of `clojure.core` and `clojure.test` (and their ClojureScript
   counterparts `cljs.core`, `cljs.test`), whose semantics the analyzer knows
-  natively. Any other macro, or a call head whose macro-ness is unknown,
+  natively, and test.check's `defspec`, which is like `deftest`: a test that nobody
+  hears of is worse than an exception to the rule. Any other macro, or a call head whose macro-ness is unknown,
   leaves every symbol in its arguments literal. Macro-ness of external vars
   comes from analyzing the dependencies on the classpath.
 - Inside syntax-quote, a symbol is a reference when the reader would resolve it

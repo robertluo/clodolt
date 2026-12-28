@@ -200,3 +200,15 @@
     (is (= {} (why "#?(:clj (defn ^{:impure false} g [] (slurp \"x\")))")) "nor does what it asks")
     (is (= {"a.b/f" ["clojure.core/slurp"]} (why "#?(:clj (def ^{:impure false} g (atom 1)))" "(defn f [] (slurp \"x\"))")) "for itself alone")
     (is (= {"a.b/f" ["clojure.core/slurp"]} (why "#?(:clj (defn g [] (slurp \"x\")))" "(defn ^{:impure false} f [] (rand))")))))
+
+(deftest property-tests
+  (doseq [[required head] {"[clojure.test.check.clojure-test :refer [defspec]]" "defspec", "[clojure.test.check.clojure-test :as tc]" "tc/defspec"}
+          path ["test/a/p_test.clj" "test/a/p_test.cljc"]
+          :let [of (fn [body & [n]] (tests {"src/a/util.clj" util
+                                            path (str "(ns a.p-test\n  (:require [a.util :as u]\n            " required "\n            [clojure.test.check.properties :as prop]))\n\n(" head " holds " (or n 10) "\n  " body ")\n")}))
+                {holds "a.p-test/holds" :as all} (of "(prop/for-all [x gen/nat] (= (inc x) (u/helper x)))")]]
+    (testing [head path]
+      (is (= ["a.p-test/holds"] (keys all)))
+      (is (= [true nil] ((juxt :chance? :impure) holds)) "what it tries is made up")
+      (is (contains? (:reaches holds) "a.util/helper"))
+      (is (not= (:key holds) (:key (get (of "(prop/for-all [x gen/nat] (= (inc x) (u/helper x)))" 20) "a.p-test/holds")))))))

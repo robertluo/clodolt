@@ -197,7 +197,7 @@
           ;; false in a namespace whose macros are known, nil when nothing is
           macro? (fn [u]
                    (let [to (str (:to u)), target (str to "/" (:name u))]
-                     (cond (known-nses to) false
+                     (cond (or (known-nses to) (contains? analysis/known-macros (symbol target))) false
                            (contains? (:tentative env) target) (get (:tentative env) target)
                            (contains? (:externals env) target) (get-in (:externals env) [target :macro?])
                            (:macro u) true)))

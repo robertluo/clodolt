@@ -21,10 +21,8 @@
   Assets are here too, their content bytes, carried by `handlers`: a client
   connects with them, `(remote-sync/connect transport {:replica …
   :handlers live/handlers})`."
-  (:require [clojure.string :as str]
-            [malli.core :as m]
-            [malli.error :as me]
-            [robertluo.clodolt :as clodolt]
+  (:require [robertluo.clodolt :as clodolt]
+            [robertluo.clodolt.live.edits :as edits]
             [robertluo.clodolt.wire :as wire]
             [sg.flybot.lasagna.remote.sync :as remote-sync]
             [sg.flybot.lasagna.remote.sync.sse :as sse]
@@ -75,63 +73,6 @@
 ;; ---------------------------------------------------------------------------
 ;; Accepting a client's change
 
-(defn- refuse [type msg] (throw (ex-info msg {:type type})))
-
-(def ^:private order [:namespaces :files :definitions :methods :extensions :vars :assets :decisions :conflicts])
-
-(defn- keys-of [s] (set (map first (m/children s))))
-
-(defn- checked
-  "`v` checked against write schema `s`."
-  [s v]
-  (if (m/validate s v) v (refuse :invalid-mutation (str (me/humanize (m/explain s v))))))
-
-(defn- edit-of
-  "The effect a proposal has on entity [k q]."
-  [change writes removed before after paths [k q :as at]]
-  (let [id-key (id-keys k)
-        id (get q id-key)
-        {:keys [create update]} (get writes k)
-        old (sync/get-path before at nil)
-        new (sync/get-path after at nil)
-        attrs (set (keep #(when (= at (subvec % 0 2)) (get % 2)) paths))]
-    (cond
-      (or (removed at) (nil? new)) [k {:change/id change id-key id} nil]
-
-      (nil? old)
-      (let [allowed (disj (keys-of create) :change/id)
-            extra (remove (conj allowed id-key) (keys new))]
-        (when-not create (refuse :forbidden (str "Nothing is created in " (name k) " here")))
-        (when (seq extra) (refuse :forbidden (str "Read-only: " (str/join ", " (sort extra)))))
-        [k nil (assoc (checked create (assoc (select-keys new allowed) :change/id change)) id-key id)])
-
-      :else
-      (let [extra (remove (keys-of update) attrs)]
-        (when (seq extra) (refuse :forbidden (str "Read-only: " (str/join ", " (sort extra)))))
-        [k {:change/id change id-key id} (checked update (select-keys new attrs))]))))
-
-(defn- edits
-  "The effects of a proposal, creates and updates first (namespaces before
-  what goes in them), then deletes, the other way round."
-  [change writes {:keys [paths removed before after]}]
-  (let [paths (mapv vec paths)
-        removed (set (map vec removed))
-        entities (distinct (map #(subvec % 0 2) (filter #(<= 2 (count %)) paths)))
-        es (for [at entities] (edit-of change writes removed before after paths at))
-        rank (fn [[k _ v]] (let [i (.indexOf ^java.util.List order k)] (if v [0 i] [1 (- i)])))]
-    (when-let [odd (seq (filter #(< (count %) 2) paths))]
-      (refuse :forbidden (str "Not an entity: " (pr-str (first odd)))))
-    (sort-by rank es)))
-
-(defn- error-of [^Exception e]
-  (let [{:keys [type]} (ex-data e)
-        msg (ex-message e)]
-    (cond
-      (and msg (str/starts-with? msg "Another CloDolt operation")) {:type :unavailable :message msg}
-      type {:type type :message msg}
-      (and msg (re-find #"^No (change|branch)" msg)) {:type :not-found :message msg}
-      :else {:type :rejected :message (or msg (str e))})))
-
 (defn- accept
   "The accept function of change `change`'s sync server: a client's edit is
   written on behalf of who the client is."
@@ -139,11 +80,11 @@
   (let [writes (clodolt/schema :member)]
     (fn [{:keys [tree] :as proposal} cb]
       (cb (try
-            (let [conn (or (::writer (meta tree)) (refuse :forbidden "This role reads only"))
-                  es (edits change writes proposal)]
-              (when (seq es) (clodolt/transact conn {:tx-data (vec es) :tx-meta {:description (str "Live edit in change " (subs change 0 12))}})))
+            (let [conn (or (::writer (meta tree)) (throw (ex-info "This role reads only" {:type :forbidden})))
+                  effects (edits/effects change writes proposal)]
+              (when effects (clodolt/transact conn effects)))
             {:result :ok}
-            (catch Exception e {:error (error-of e)}))))))
+            (catch Exception e {:error (edits/error-of e)}))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Serving
@@ -202,7 +143,7 @@
         hubs (atom {})
         watches (atom {})
         notify! (fn [project {:keys [changes]}]
-                  (doseq [c (distinct (keep #(get-in % [3 :change/id]) changes))
+                  (doseq [c (edits/changed changes)
                           :let [{:keys [hub]} (@hubs [project c])]
                           :when hub]
                     (server/notify! hub {:changes (vec (for [k (keys id-keys)] [k]))})))
@@ -219,17 +160,14 @@
                              (let [h (start-hub projects project conn change opts)]
                                (swap! hubs assoc [project change] h)
                                h))))))
-        not-found (fn [what] {:status 404 :headers {"Content-Type" "text/plain"} :body (str "No " what)})
-        prefix (str path "/")]
+        not-found (fn [what] {:status 404 :headers {"Content-Type" "text/plain"} :body (str "No " what)})]
     {:handler (fn [{:keys [uri] :as request}]
-                (when (and uri (str/starts-with? uri prefix))
-                  (let [[project change] (str/split (subs uri (count prefix)) #"/" 2)
-                        conn (held projects project (identity-of request))]
-                    (if-not conn
-                      (not-found (str "project " project))
-                      (if-let [{:keys [handler]} (hub-of conn project change)]
-                        (handler request)
-                        (not-found (str "change " change)))))))
+                (when-let [[project change] (edits/asked path uri)]
+                  (if-let [conn (held projects project (identity-of request))]
+                    (if-let [{:keys [handler]} (hub-of conn project change)]
+                      (handler request)
+                      (not-found (str "change " change)))
+                    (not-found (str "project " project)))))
      :stop (fn []
              (doseq [stop (vals @watches)] (stop))
              (doseq [{:keys [hub]} (vals @hubs), [cid] (remote-sync/clients hub)]

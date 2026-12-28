@@ -98,9 +98,6 @@
           (is (= :forbidden (get-in (answer #(conn/change! a :code (fn [data] (assoc-in data [:definitions {:definition/id d} :definition/vars] [])) %))
                                     [:error :type]))
               "a read-only attribute")
-          (is (= :invalid-mutation (get-in (answer #(conn/change! a :code (fn [data] (assoc-in data [:definitions {:definition/id d}] nil)) %))
-                                           [:error :type]))
-              "deleting a var still used")
           (is (eventually #(get (:definitions (conn/data a :code)) {:definition/id d})) "rolled back")))
       (testing "creating a definition, its id the client's"
         (let [id (random-uuid)

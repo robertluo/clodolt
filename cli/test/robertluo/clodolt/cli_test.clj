@@ -1,6 +1,8 @@
 (ns robertluo.clodolt.cli-test
-  "The command, run in this process on database clodolt_cli_test, which it
-  makes anew, and a served project's (clodolt_cli_test_served)."
+  "That the command is connected: run in this process on database
+  clodolt_cli_test, which it makes anew, and a served project's
+  (clodolt_cli_test_served). What it is asked and says is tested in
+  `cli.command-test` and `cli.text-test`."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
@@ -32,16 +34,6 @@
       text)))
 
 (defn- id-in [text] (second (re-find #"change ([k-z]{12})" text)))
-
-(deftest command-line
-  (is (= 2 (first (cli/run []))))
-  (is (= 2 (first (cli/run ["import"]))))
-  (is (= 2 (first (cli/run ["export" "x" "--branch"]))))
-  (is (= 2 (first (cli/run ["export" "x" "y" "--server" "http://127.0.0.1:1"]))) "--server needs --project")
-  (is (= 2 (first (cli/run ["describe" "x" "-m"]))) "an option without its value")
-  (is (= 2 (first (cli/run ["describe" "x"]))) "describe needs -m")
-  (db/drop! dbname)
-  (is (str/includes? (run "op" "log" "--limit" "1") "\n") "an option with its value"))
 
 (deftest working
   (db/drop! dbname)
@@ -85,52 +77,24 @@
         (is (thrown-with-msg? Exception #"do not say" (run "link" (project-dir) "main")))
         (is (re-find #"is a view of change \w+, \d+ files written" (run "checkout" x view)))))))
 
-(deftest a-merge-says-what-to-check
+(deftest what-there-is-to-look-at
   (db/drop! dbname)
   (run "import" (project-dir))
-  (let [a (id-in (run "new" "main" "-m" "A")) b (id-in (run "new" "main" "-m" "B"))
-        edit (fn [rev f] (let [dir (str (io/file (temp-dir) "view"))]
-                           (run "export" rev dir) (edit! dir "core.clj" f) (run "sync" dir)))]
-    (edit a #(str/replace % "[x] (inc x)" "[x y] (+ x y)"))
-    (edit b #(str % "\n(defn more [x] (helper x))\n"))
-    (let [said (run "new" a b)]
-      (is (str/includes? said (str "Check: core/more (core.clj), added in " b ", uses core/helper, whose arguments changed elsewhere")))
-      (is (str/includes? (run "status" (id-in said)) "No conflicts\nCheck: core/more"))
-      (testing "changes abandoned, a merge first"
-        (run! #(is (str/starts-with? (run "abandon" %) "Abandoned")) [(id-in said) a b])))))
-
-(deftest a-change-rewritten-under-another
-  (db/drop! dbname)
-  (run "import" (project-dir))
+  (clodolt/transact (clodolt/connect {:database dbname})
+                    [[:changes nil {:change/id :c :change/parents ["main"]}]
+                     [:decisions nil {:change/id :c :decision/name "no more" :decision/why "Enough." :decision/where '[(named ?var "more")]}]
+                     [:branches {:branch/name "main"} {:branch/change :c}]])
   (let [a (id-in (run "new" "main" "-m" "A"))
-        b (id-in (run "new" a "-m" "B"))
+        b (id-in (run "new" a "-m" "B" "--user" "ann"))
         edit (fn [rev f] (let [dir (str (io/file (temp-dir) "view"))]
                            (run "export" rev dir) (edit! dir "core.clj" f) (run "sync" dir)))
+        decided "Decided: core/more (core.clj) is against \"no more\": Enough."
         check (str "Check: core/more (core.clj), added in " b ", uses core/helper, whose arguments changed elsewhere")]
-    (is (not (str/includes? (edit b #(str % "\n(defn more [x] (helper x))\n")) "Check")))
+    (is (= "ann" (:author/name (:change/author (clodolt/change (clodolt/db (clodolt/connect {:database dbname})) b)))) "by who is given")
+    (is (str/ends-with? (edit b #(str % "\n(defn more [x] (helper x))\n")) decided))
     (is (str/includes? (edit a #(str/replace % "[x] (inc x)" "[x y] (+ x y)")) (str "In change " b ", rebased: " check)))
-    (is (= (str "No conflicts\n" check) (run "status" b)))
-    (is (= "No conflicts" (run "status" a)))
-    (is (str/includes? (run "rebase" b "main") "Rebased"))
-    (is (= "No conflicts" (run "status" b)) "back on what it was written for")))
-
-(deftest what-is-decided
-  (db/drop! dbname)
-  (run "import" (project-dir))
-  (let [conn (clodolt/connect {:database dbname})
-        c (get-in (clodolt/transact conn [[:changes nil {:change/id :c :change/parents ["main"]}]
-                                          [:decisions nil {:change/id :c :decision/name "no more" :decision/why "Enough.\nReally." :decision/enforced? true
-                                                           :decision/where '[(named ?var "more")]}]
-                                          [:branches {:branch/name "main"} {:branch/change :c}]])
-                  [:tempids :c])
-        b (id-in (run "new" c "-m" "B"))
-        view (str (io/file (temp-dir) "view"))]
-    (run "export" b view)
-    (is (.isFile (io/file view "clodolt/decisions.edn")))
-    (edit! view "core.clj" #(str % "\n(defn more [] 1)\n"))
-    (run "sync" view)
-    (is (= "No conflicts\nDecided: core/more (core.clj) is against \"no more\": Enough." (run "status" b)))
-    (is (thrown-with-msg? Exception #"\"no more\" is against core/more" (run "branch" "main" b)))))
+    (is (= (str "No conflicts\n" check "\n" decided) (run "status" b)))
+    (is (= 2 (first (cli/run ["describe" b] {:email-of #(throw (ex-info "Asked" {}))}))) "nothing is done, nor asked, for what is no command")))
 
 (deftest checked
   (let [root (project-dir)
@@ -138,14 +102,8 @@
         check (fn [] (with-redefs [db/ensure! (fn [& _] (throw (ex-info "No database is to be made" {})))]
                        (cli/run ["check" root])))]
     (is (= [0 "Nothing is against what is decided"] (check)) "nothing is")
-    (decide "[{:name \"none\" :about [core/run] :where [(named ?var \"more\")] :enforced? true}]")
-    (is (= [0 "Nothing is against what is decided"] (check)))
-    (decide "[{:name \"direct\" :why \"No reason.\" :where [(uses ?unit ?var) (named ?var \"helper\")]}]")
-    (is (= [0 "Decided: core/run (core.clj) is against \"direct\", by core/helper: No reason."] (check)) "told only")
     (decide "[{:name \"direct\" :where [(uses ?unit ?var) (named ?var \"helper\")] :enforced? true}]")
     (is (= [1 "Decided: core/run (core.clj) is against \"direct\", by core/helper"] (check)))
-    (decide "[{:name \"x\" :about [core/gone]}]")
-    (is (thrown-with-msg? Exception #"core/gone, which is not there" (check)))
     (is (thrown-with-msg? Exception #"No directory" (cli/run ["check" (str root "/nope")])))))
 
 (deftest elsewhere
@@ -201,45 +159,3 @@
                                  #"No remote nope"
                                  (run "fetch" "--remote" "nope"))))
          (finally (server/stop! srv)))))
-
-(deftest who-it-is-done-by
-  (db/drop! dbname)
-  (let [system (System/getProperty "user.name")
-        asked {:email-of (constantly "git@example.com")}
-        ;; the author of the change the command names, and the operation's user
-        by (fn [given & args]
-             (with-redefs [db/database-name (constantly dbname)
-                           cli/asked-database (constantly nil)]
-               (let [[code text] (cli/run (vec args) given)
-                     db (clodolt/db (clodolt/connect {:database dbname}))
-                     {:author/keys [name email]}
-                       (:change/author (clodolt/change db (id-in text)))]
-                 (is (= 0 code) text)
-                 [name email (:user (first (clodolt/op-log db 1)))])))
-        view (str (io/file (temp-dir) "view"))]
-    (is (= [system "git@example.com" system] (by asked "import" (project-dir)))
-        "the system's user, with the email there is")
-    (is (= ["ann" "ann@example.com" "ann"]
-           (by asked
-               "new" "main"
-               "-m" "A"
-               "--user" "ann"
-               "--email" "ann@example.com"))
-        "who is given")
-    (is (= ["ann" "git@example.com" "ann"]
-           (by asked "new" "main" "-m" "B" "--user" "ann")))
-    (is
-      (= ["ann" "ann@localhost" "ann"]
-         (by {:email-of (constantly nil)} "new" "main" "-m" "C" "--user" "ann"))
-      "no email to be had")
-    (is (= [system (str system "@localhost") system]
-           (by {} "new" "main" "-m" "D"))
-        "nothing to ask")
-    (testing "a view's edits"
-      (run "export" "main" view)
-      (edit! view "core.clj" #(str/replace % "(inc x)" "(+ x 2)"))
-      (is (= [system "git@example.com" system] (by asked "sync" view))))
-    (testing "asked only when something is done as someone"
-      (let [never {:email-of #(throw (ex-info "Asked" {}))}]
-        (is (= 2 (first (cli/run ["describe" "x"] never))))
-        (is (= 0 (first (cli/run ["check" (project-dir)] never))))))))

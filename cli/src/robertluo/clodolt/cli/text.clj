@@ -1,0 +1,154 @@
+(ns robertluo.clodolt.cli.text
+  "What the clodolt command says of what it did: pure, text and lines of it from
+  what the API answered."
+  (:require [clojure.string :as str]))
+
+(defn short-change [id] (subs id 0 (min 12 (count id))))
+
+(defn lines [& parts] (str/join "\n" (flatten (remove nil? parts))))
+
+;; ---------------------------------------------------------------------------
+;; What there is to look at
+
+(defn- conflict-lines [conflicts]
+  (for [{:keys [kind subject tag]} conflicts]
+    (str "Conflict (" (name kind) ") " subject ": " tag)))
+
+(defn- stale-lines [stale]
+  (for [{:keys [name file side uses]} stale, {used :name how :how} uses]
+    (str (if (how :arguments) "Check: " "Note: ") name " (" file "), added in " (short-change side) ", uses " used
+         (if (how :arguments) ", whose arguments changed elsewhere" ", whose body changed elsewhere"))))
+
+(defn- violation-lines [violations]
+  (for [{:keys [name why found error]} violations
+        line (if error
+               [(str "the rule of \"" name "\" does not run: " error)]
+               (for [{:keys [file with] item :name} found]
+                 (str item (when file (str " (" file ")")) " is against \"" name "\"" (when with (str ", by " (str/join ", " with)))
+                      (when-not (str/blank? why) (str ": " (first (str/split-lines why)))))))]
+    (str "Decided: " line)))
+
+(defn open-lines
+  "What there is to look at in a change: its conflicts, its stale uses, what it
+  adds that a decision is against."
+  [{:keys [conflicts stale violations]}]
+  (concat (conflict-lines conflicts) (stale-lines stale) (violation-lines violations)))
+
+(defn status [{:keys [conflicts] :as open}]
+  (lines (when (empty? conflicts) "No conflicts") (open-lines open)))
+
+(defn checked
+  "The exit code and text for what a directory's decisions are against."
+  [violations]
+  [(if (some :enforced? violations) 1 0)
+   (if (seq violations) (lines (violation-lines violations)) "Nothing is against what is decided")])
+
+(defn rebased-lines
+  "The stale uses, of all in a project `before` and `after`, that were made in
+  other changes than `id`: they were rebased."
+  [before after id]
+  (for [[change stale] (group-by :change (remove (set before) after))
+        :when (not= id change)
+        line (stale-lines stale)]
+    (str "In change " (short-change change) ", rebased: " line)))
+
+;; ---------------------------------------------------------------------------
+;; Changes and operations
+
+(defn moved-lines [moves]
+  (for [[br from to] moves]
+    (str "  " br ": " (if from (subs from 0 8) "(none)") " -> " (if to (subs to 0 8) "(none)"))))
+
+(defn done
+  "That `verb` was done to a change, and `more` lines."
+  [verb {:change/keys [id commit]} & more]
+  (lines (str verb " change " (short-change id) (when commit (str ", commit " commit))) more))
+
+(defn rewritten
+  "That `verb` was done to a change, and the stale uses it made: in it, of those
+  there, {:in :all}, `before` and `after`, and in the others."
+  [verb {:change/keys [id] :as change} before after]
+  (done verb change (stale-lines (remove (set (:in before)) (:in after))) (rebased-lines (:all before) (:all after) id)))
+
+(defn log [changes]
+  (str/join "\n" (for [{:keys [change commit description branches immutable?]} changes]
+                   (str (if immutable? "◆ " "○ ") (short-change change) " " (subs commit 0 8)
+                        (when (seq branches) (str " " (str/join " " branches)))
+                        "\n  " (if (str/blank? description) "(no description)" (first (str/split-lines description)))))))
+
+(defn- local-time [^java.time.Instant t]
+  (some-> t (.atZone (java.time.ZoneId/systemDefault)) .toLocalDateTime (.withNano 0) str (str/replace "T" " ")))
+
+(defn op-log [ops]
+  (str/join "\n" (for [{:keys [id description user time changes]} ops]
+                   (str/join "\n" (concat [(str (subs id 0 8) "  " (local-time time) "  " user "\n  " description)]
+                                          (map #(str "  " %) (moved-lines changes)))))))
+
+(defn undone
+  "What the undo or restore that is the first of `ops` did: `verb` says it of the
+  operation it was about."
+  [verb [{:keys [undoes restores changes]} :as ops]]
+  (let [about (some #(when (= (or undoes restores) (:id %)) %) ops)]
+    (lines (str verb " " (subs (:id about) 0 8) ": " (:description about)) (moved-lines changes))))
+
+;; ---------------------------------------------------------------------------
+;; Directories
+
+(defn imported [change {:keys [files assets units nodes expansion-errors]}]
+  (str (format "Imported %d Clojure files (%d units, %d nodes) and %d other files as change %s" files units nodes assets (short-change change))
+       (when (seq expansion-errors)
+         (str "\nNot expanded (left as the static rules have them):\n  " (str/join "\n  " expansion-errors)))))
+
+(defn viewed [dir change] (str dir " is a view of change " (short-change change)))
+
+(defn checked-out [dir change written]
+  (lines (str (viewed dir change) ", " (count written) " files written") (map #(str "  " %) written)))
+
+(defn synced
+  "What bringing a view's edits did: the report of `clodolt/edits`, what became of
+  the change, and `:open`, lines."
+  [{:keys [change commit renamed namespaces-renamed ambiguous units written expansion-errors
+                          conflicts moved? open]}]
+  (str/join "\n" (concat
+                  [(if commit
+                     (format "Synced into change %s: %d units changed, %d added, %d removed. Commit %s"
+                             (short-change change) (:changed units) (:added units) (:removed units) commit)
+                     "Nothing changed")]
+                  (for [[a b] (concat namespaces-renamed renamed)] (str "Renamed " a " -> " b))
+                  (for [[a b] ambiguous] (str "Not taken as a rename (ambiguous): " a " -> " b))
+                  (when (pos? (:re-resolved units 0)) [(str (:re-resolved units) " units re-resolved (a macro they use changed)")])
+                  (when (pos? (:resolved conflicts 0)) [(str (:resolved conflicts) " conflicts resolved")])
+                  (when moved? ["The change was rewritten since export: merged into it"])
+                  open
+                  (for [p written] (str "Rewritten in the view: " p))
+                  (for [e expansion-errors] (str "Not expanded: " e)))))
+
+;; ---------------------------------------------------------------------------
+;; Projects elsewhere
+
+(defn fetched [remote {:keys [commits branches]}]
+  (str/join "\n" (cons (str "Got " commits " commits")
+                       (for [{:keys [branch commit local]} branches]
+                         (str "  " branch "@" remote " " (subs commit 0 8) ": "
+                              (case local
+                                :same (str branch " is the same")
+                                :moved (str branch " moved along")
+                                :ahead (str branch " is ahead: push it")
+                                :diverged (str branch " went on here too: merge " branch "@" remote " into it")
+                                :untracked (str "no branch " branch " here")))))))
+
+(defn sent [{:keys [commits branches]}]
+  (lines (str "Sent " commits " commits") (moved-lines (map (juxt :branch :from :to) branches))))
+
+(defn remotes [remotes]
+  (lines (for [[name {:keys [url project]}] (sort remotes)] (str name " " url " " project))))
+
+(defn serving [port {:user/keys [name email]} project]
+  (str "Serving the API at http://127.0.0.1:" port "/api as " name " <" email ">"
+       (when project (str ", project " project " among them"))
+       "; Ctrl-C stops"))
+
+(defn failed
+  "An error's message, with where what it is about is used."
+  [message uses]
+  (str "Error: " message (str/join (for [{:keys [path text var]} uses] (str "\n  " path ": " text " (" var ")")))))

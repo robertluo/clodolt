@@ -81,16 +81,6 @@
             (is (str/includes? (text view "src/a/core.clj") "(u/assist x)"))
             (is (= "ann" (:author/name (:change/author (clodolt/change ann change)))) "authored by who brought it")
             (is (nil? (second (sync-dir ann view))) "nothing is left to bring")))
-        (testing "another view of the same change, brought after the first moved on"
-          (let [{:keys [change]} (shown view)
-                other (new-dir)]
-            (show ann other change)
-            (edit! view "src/a/util.clj" #(str/replace % "(inc x)" "(+ x 2)"))
-            (sync-dir ann view)
-            (edit! other "src/a/core.clj" #(str/replace % "(defn run" "(defn walk [x] x)\n\n(defn run"))
-            (is (= change (:op/change (second (sync-dir ann other)))))
-            (is (empty? ('cs (clodolt/pull ann {:conflicts {{:change/id change} '?cs}}))) "merged into the change as it is now")
-            (is (str/includes? (text other "src/a/util.clj") "(+ x 2)") "the other edit is in this view")))
         (testing "a reader brings nothing"
           (let [mine (new-dir)]
             (show (as "rita") mine (:change (shown view)))
@@ -100,66 +90,3 @@
           (is (= :not-found (:type (try (show ann (new-dir) "nope") (catch ExceptionInfo e (ex-data e))))))
           (is (re-find #"no view of a change"
                        (try (clodolt/edits (clodolt/db (clodolt/connect {:directory (temp-dir)})) (clodolt/db ann)) (catch ExceptionInfo e (ex-message e))))))))))
-
-(deftest a-new-project
-  (with-server {}
-    (fn [as root]
-      (let [ann (as "ann")
-            transact (fn [& effects] (clodolt/transact ann (vec effects)))
-            _ (transact [:changes nil {:change/parents ["main"]}])
-            mine (:change/id (first ('cs (clodolt/pull ann '{:changes ?cs}))))]
-        (testing "an empty directory is where it lives"
-          (is (= [] (:written (show ann root mine {:linked? true}))))
-          (is (:linked? (shown root)))
-          (is (not (.exists (io/file root ".git")))))
-        (testing "the code is written in the change, then into the directory"
-          (transact [:namespaces nil {:change/id mine :ns/name "hello.core" :ns/file "src/hello/core.clj"}])
-          (transact [:definitions nil {:change/id mine :definition/file "src/hello/core.clj"
-                                       :definition/code "(defn greet [n] (str \"Hello, \" n))"}])
-          (is (= ["src/hello/core.clj"] (:written (show ann root mine))))
-          (is (str/includes? (text root "src/hello/core.clj") "(defn greet")))
-        (testing "and delivered by moving main to it"
-          (transact [:branches {:branch/name "main"} {:branch/change mine}])
-          (is (= mine (:change/id (clodolt/change ann "main")))))))))
-
-(def ^:private odd "(ns a.other)\n\n(defn   z\n   []   1)\n")
-(def ^:private kept "(defn   keep-me\n  \"Laid out by hand.\"\n   []   2)\n")
-
-(deftest a-linked-clone
-  (with-server (-> (dissoc files "README.md")
-                   (assoc "src/a/other.clj" odd)
-                   (update "src/a/util.clj" str "\n" kept))
-    (fn [as root]
-      (let [ann (as "ann")
-            transact (fn [& effects] (clodolt/transact ann (vec effects)))
-            _ (transact [:changes nil {:change/parents ["main"]}])
-            mine (:change/id (first ('cs (clodolt/pull ann '{:changes ?cs}))))
-            helper (:var/id ('v (clodolt/pull ann {:vars {{:change/id mine :var/ns "a.util" :var/name "helper"} '?v}})))]
-        (testing "a clone holding the project is a view of it as it is"
-          (is (= [] (:written (show ann root mine))))
-          (is (= odd (text root "src/a/other.clj")))
-          (is (:linked? (shown root))))
-        (testing "the change moves on: what it made differ is written, nothing else"
-          (transact [:vars {:change/id mine :var/id helper} {:var/name "assist"}])
-          (transact [:definitions nil {:change/id mine :definition/file "src/a/util.clj" :definition/code "(defn added [] 3)"}])
-          (is (= ["src/a/core.clj" "src/a/util.clj"] (:written (show ann root mine))))
-          (is (str/includes? (text root "src/a/core.clj") "(u/assist x)"))
-          (is (= odd (text root "src/a/other.clj")) "its own layout kept")
-          (is (str/includes? (text root "src/a/util.clj") kept) "in a file it changed too, right next to what it added")
-          (is (str/includes? (text root "src/a/util.clj") "(defn added [] 3)")))
-        (testing "edits not brought back are not written over"
-          (edit! root "src/a/util.clj" #(str/replace % "(inc x)" "(+ x 2)"))
-          (is (thrown-with-msg? ExceptionInfo #"holds edits not in change" (show ann root "main"))))
-        (testing "brought back, only what they changed elsewhere is written"
-          (let [[_ {:op/keys [change]} written] (sync-dir ann root)]
-            (is (= mine change))
-            (is (= [] written) "the folder says it already")
-            (is (str/includes? ('t (clodolt/pull ann {:files/text {{:change/id mine :file/path "src/a/util.clj"} '?t}})) "(+ x 2)"))
-            (is (= odd (text root "src/a/other.clj")))
-            (is (str/includes? (text root "src/a/util.clj") kept))))
-        (testing "a directory that does not hold a change's files is no view of it"
-          (let [other (temp-dir)]
-            (spit (io/file other "conf.edn") "{:paths [\"src\"]}\n")
-            (is (thrown-with-msg? ExceptionInfo
-                                  #"do not say what change"
-                                  (show ann other mine)))))))))

@@ -56,9 +56,9 @@
      :items items
      :platforms (branches/platforms dialect)
      ;; what is another on one of them
-     :by (into {} (for [p [:clj :cljs] :let [its (requires/on items p)]]
+     :by (into {} (for [p [:clj :cljs :bb :cljr] :let [its (requires/on items p)]]
                     [p {:edges (map :edge its) :aliases (requires/aliases-on items p) :several #{}
-                        :cores (case p :clj ["clojure.core" "cljs.core"] :cljs ["cljs.core" "clojure.core"])}]))
+                        :cores (if (= :cljs p) ["cljs.core" "clojure.core"] ["clojure.core" "cljs.core"])}]))
      :ns-ids ns-ids
      :vars vars
      :edges (keep :edge items)
@@ -311,7 +311,7 @@
   A bare symbol is what Clojure resolves it to in the namespace, unless it
   is bound around it (`(:bound ctx)`): a local. Where the platforms that read it,
   (:on ctx), have it be another var, `:targets` has those of all but the first; in
-  a branch of a platform that is not analysed it is literal, as in the graph."
+  a branch for another platform it is what Clojure has it be, as in the graph."
   [cx ctx n]
   (let [on (or (:on ctx) (:platforms cx))
         decided (for [p on :let [as (get-in cx [:by p])] :when as] [p (decide-one (merge cx as) ctx n)])

@@ -530,6 +530,20 @@
          (let [on? (= c (:testing ui))]
            [:div.row (button (if on? "Running…" (str "Run " unknown (if (= 1 unknown) " test" " tests"))) [:tests/run c] {:disabled? (boolean (:testing ui))})]))])))
 
+(def ^:private most-untested "How many are named: of a first import it is all there is." 30)
+
+(defn- untested-section
+  "What the change adds with no pure test: what asks the world is left out, a test
+  of that is no test of its logic."
+  [{:keys [data] :as s} p c]
+  (let [names (map :untested/name (remove :untested/impure? (get data [:untested p c]))), more (- (count names) most-untested)]
+    (when (seq names)
+      [:section.untested
+       [:h2 "Not tested " [:span.badge.changed (count names)]]
+       [:p.muted "No pure test reaches these, which the change adds or makes do something else."]
+       (into [:ul] (map (fn [nm] [:li (test-link s nm)])) (take most-untested names))
+       (when (pos? more) [:p.muted (str "and " more " more")])])))
+
 (defn- with-change
   "The page of a change, once the change and its code are here: `(f c ix)`."
   [{:keys [route] :as s} f]
@@ -555,6 +569,7 @@
          (change-header s c)
          (conflicts-section s ix c cs)
          (tests-section s p id)
+         (untested-section s p id)
          (if d (diff-section s ix d) (waiting s [:diff p id]))]))))
 
 ;; ---------------------------------------------------------------------------

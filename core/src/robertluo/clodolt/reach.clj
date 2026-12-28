@@ -13,7 +13,8 @@
   Code is pure unless it is known not to be: it calls what is listed here, or
   its name is marked `^:impure`. `^{:impure false}` says that what is under it
   does not count: it asks the world, but always answers the same."
-  (:require [clojure.walk :as walk]
+  (:require [clojure.string :as str]
+            [clojure.walk :as walk]
             [robertluo.clodolt.affected :as affected]
             [robertluo.clodolt.definition :as definition]
             [robertluo.clodolt.syntax :as syntax])
@@ -207,6 +208,22 @@
 
 (defn- by-chance? [g vars] (boolean (some #(chance (space g (get-in g [:vars % :ns]))) vars)))
 
+(defn- of-tests
+  "The tests among the units known: [{:id :own :from}], `:own` the facts of a
+  definition's examples, which are run beside unit `:id`, and `:from` the units it
+  begins with."
+  [g {:keys [units of]}]
+  (for [[id {:keys [unit examples]}] units
+        :when (= :def (:kind unit))
+        own (cond-> [] (definition/defined-with? g unit #{"deftest" "defspec"}) (conj nil) examples (conj examples))]
+    {:id id :own own :from (into [id] (mapcat of) (:uses own))}))
+
+(defn- overruled? "Whether what unit `id` asks does not count." [{:keys [units]} id] (false? (get-in units [id :mark])))
+
+(defn- asks-itself? [{:keys [units] :as known} id]
+  (let [{:keys [mark asks]} (units id)]
+    (boolean (and (not (overruled? known id)) (or mark (seq asks))))))
+
 (defn tests
   "The tests of graph `g` by name: [{:in :name :file :key :reaches :impure}], with
   `:examples? true` for the examples of a definition, and `:chance? true` for one
@@ -215,20 +232,17 @@
   kept: [{:in :name :file :asks [name]}], what it reaches that asks the world
   itself, `:asks` empty where only a mark says so."
   [g]
-  (let [{:keys [units of] :as known} (facts g)
+  (let [{:keys [units] :as known} (facts g)
         hashes (update-vals units (comp (partial code-hash g) :unit))
         base (settings g)
         names (reduce (fn [m [v {:keys [unit]}]] (update m unit (fnil conj []) v)) {} (filter (comp :unit val) (:vars g)))
-        overruled? (fn [id] (false? (get-in units [id :mark])))
-        ;; `own`, facts of what is no unit of the graph, is run beside unit `id`
-        test-of (fn [id own]
-                  (let [from (into [id] (mapcat of) (:uses own))
-                        all (closure known (constantly false) from)
+        test-of (fn [{:keys [id own from]}]
+                  (let [all (closure known (constantly false) from)
                         named (affected/entry g (get-in units [id :unit]))
                         why (concat (when (seq (:asks own)) [(assoc named :asks (vec (:asks own)))])
-                                    (for [x (closure known overruled? from)
-                                          :let [{:keys [mark asks unit]} (units x)]
-                                          :when (and (not (overruled? x)) (or mark (seq asks)))]
+                                    (for [x (closure known (partial overruled? known) from)
+                                          :let [{:keys [asks unit]} (units x)]
+                                          :when (asks-itself? known x)]
                                       (assoc (affected/entry g unit) :asks (vec asks))))]
                     (cond-> (assoc named
                                    :key (digest [base (sort (map hashes all)) (some->> (:unit own) (code-hash g))])
@@ -236,11 +250,71 @@
                       own (assoc :examples? true)
                       (seq why) (assoc :impure (vec (sort-by (juxt :name (comp str :in)) why)))
                       (some #(by-chance? g %) (cons (:uses own) (map (comp :uses units) all))) (assoc :chance? true))))]
-    (vec (sort-by (juxt :name :file)
-                  (for [[id {:keys [unit examples]}] units
-                        :when (= :def (:kind unit))
-                        own (cond-> [] (definition/defined-with? g unit #{"deftest" "defspec"}) (conj nil) examples (conj examples))]
-                    (test-of id own))))))
+    (vec (sort-by (juxt :name :file) (map test-of (of-tests g known))))))
+
+;; ---------------------------------------------------------------------------
+;; What no test reaches
+
+(defn- asking
+  "The units that ask the world, themselves or by what they use."
+  [{:keys [units of loading] :as known}]
+  (let [users (reduce (fn [m [id used]] (update m used (fnil conj #{}) id)) {}
+                      (for [[id {:keys [uses ns]}] units :when (not (overruled? known id))
+                            used (concat (mapcat of uses) (loading ns))]
+                        [id used]))]
+    (loop [seen (into #{} (filter (partial asks-itself? known)) (keys units)), todo (vec seen)]
+      (if-let [x (peek todo)]
+        (let [more (into #{} (remove seen) (users x))]
+          (recur (into seen more) (into (pop todo) more)))
+        seen))))
+
+(defn- root-of
+  "The directory that a file of namespace `nm` at `path` is found from."
+  {:examples {["core/src/a/my_b.clj" "a.my-b"] "core/src/", ["a.clj" "a"] "", ["scripts/x.clj" "build"] nil}}
+  [path nm]
+  (when-let [i (str/last-index-of path (str (str/replace (str/replace nm "-" "_") "." "/") "."))]
+    (subs path 0 i)))
+
+(defn- beside-tests
+  "The namespaces of graph `g` that are there for tests: those that hold some, `ids`,
+  and, where the code has directories without tests, all beside them."
+  [g ids]
+  (let [holding (into #{} (map #(get-in g [:files (get-in g [:units % :file]) :ns])) ids)
+        roots (into {} (for [{:keys [path ns]} (vals (:files g)) :when ns] [ns (root-of path (get-in g [:namespaces ns :name]))]))
+        theirs (into #{} (keep roots) holding)]
+    (if (every? theirs (vals roots))
+      holding
+      (into holding (keep (fn [[ns root]] (when (theirs root) ns))) roots))))
+
+(defn untested
+  "The definitions of graph `g` that no pure test reaches, by file: [{:in :name
+  :file}], `:impure? true` on those that ask the world, or use what does, and
+  `:connected? true` on those that a test which asks the world reaches. Not those
+  that are there for tests, nor ClojureScript. A test reaches what it may use, so
+  these are surely not tested, and others may not be either.
+
+  With `before`, a graph, those that are new in `g`: not so there, or doing
+  something else now."
+  ([g]
+   (let [{:keys [units] :as known} (facts g)
+         ts (of-tests g known)
+         world (asking known)
+         [asks pure] ((juxt filter remove) (fn [{:keys [own from]}] (or (seq (:asks own)) (some world from))) ts)
+         reached (fn [ts] (closure known (constantly false) (mapcat :from ts)))
+         tested (reached pure), connected (reached asks)
+         theirs (beside-tests g (map :id (remove :own ts)))]
+     (vec (sort-by (juxt :file :name)
+                   (for [[id {:keys [unit ns]}] units
+                         :when (and (= :def (:kind unit)) (not (tested id)) (not (theirs ns)))
+                         :let [{:keys [file] :as named} (affected/entry g unit)]
+                         :when (not (str/ends-with? file ".cljs"))]
+                     (cond-> named
+                       (world id) (assoc :impure? true)
+                       (connected id) (assoc :connected? true)))))))
+  ([before g]
+   (let [so (into #{} (map :in) (untested before))
+         does-other (into #{} (comp (filter #(some #{:arguments :body} (:how %))) (map :in)) (:changed (affected/affected before g)))]
+     (filterv #(or (not (so (:in %))) (does-other (:in %))) (untested g)))))
 
 (defn libraries
   "The libraries that code of graph `g` calls with no mark on it: whether any of

@@ -424,6 +424,13 @@ commit.
 
 Core only tells; `robertluo.clodolt.runtime/test-results` runs them and keeps what they come to (ai.md, section 11).
 
+`untested` says what no pure test reaches: that logic nothing checks, for a test that
+asks the world only shows that things are connected. What asks the world itself is
+told apart (`:impure? true`): it should hold no logic. Reaching is not calling, so
+what is listed is surely not tested, and what is not listed may not be either.
+Left out are the namespaces of tests, with all in directories that are there for
+them, and ClojureScript.
+
 ## Decisions
 
 A decision (`robertluo.clodolt.decisions`; `:decisions` in the API) is why the

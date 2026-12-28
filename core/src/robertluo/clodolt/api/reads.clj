@@ -20,6 +20,7 @@
             [robertluo.clodolt.changes :as changes]
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.exchange :as exchange]
+            [robertluo.clodolt.reach :as reach]
             [robertluo.clodolt.view :as view]
             [robertluo.clodolt.writes :as writes]))
 
@@ -373,6 +374,20 @@
                                  :affected/decisions (vec (for [{:keys [in name why about]} decisions]
                                                             {:affected/in in :affected/name name :affected/why why :affected/about about}))}))))))
 
+(defn- find-untested
+  "What no pure test reaches, new since what the change sits on or `:diff/base`;
+  with that nil, all."
+  [{:keys [graph-at remembered] :as r} {b :diff/base :as q}]
+  (since-base r q
+              (fn [c base]
+                (let [base (when-not (and (contains? q :diff/base) (nil? b)) base)]
+                  (remembered :untested [c base]
+                              (fn []
+                                (vec (for [{:keys [in name file impure? connected?]} (if base (reach/untested (graph-at base) (graph-at c)) (reach/untested (graph-at c)))]
+                                       (cond-> {:untested/in in :untested/name name :untested/file file}
+                                         impure? (assoc :untested/impure? true)
+                                         connected? (assoc :untested/connected? true))))))))))
+
 (defn- find-stale-uses
   "Those in change `:change/id`, or of merging it with change `:change/with`."
   [{:keys [state stale-uses stale-uses-in] :as r} {w :change/with :as q}]
@@ -423,6 +438,7 @@
           :diffs {:one (fn [r q] (at-change r q #(:diff (diff-at r %))))}
           :history {:one find-history}
           :affected {:one find-affected}
+          :untested {:one find-untested}
           :stale-uses {:one find-stale-uses}
           :violations {:one find-violations}
           :assets/index {:one (of-graph (fn [g _] (vec (for [{:keys [path content executable?]} (sort-by :path (vals (:assets g)))]

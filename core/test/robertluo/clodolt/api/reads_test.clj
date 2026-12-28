@@ -226,3 +226,13 @@
                 {:file/path "src/a/other.clj" :diff/status :removed :text/old "(ns a.other)\n\n(defn alone [] 1)\n"}]
                (reads/text-diffs g b)))))
     (is (= [] (reads/text-diffs g g)) "nothing changed")))
+
+(deftest what-is-untested
+  (let [[s x] (graphs/change s0 ["main"])
+        s (does s (graphs/code x (graphs/unit-id (graphs/at s x) "a.util" "helper") "(defn helper [x] (dec x))"))
+        r (one s :untested {:change/id x}), all-there (one s :untested {:change/id x :diff/base nil})]
+    (is (= ["a.util/helper"] (map :untested/name r)))
+    (is (= [{:definition/id (graphs/unit-id (graphs/at s x) "a.util" "helper")} "src/a/util.clj"] ((juxt :untested/in :untested/file) (first r))))
+    (is (= r (one s :untested {:change/id x :diff/base main})))
+    (is (< 1 (count all-there)))
+    (is (nil? (one s :untested {:change/id x :diff/base "kzkz"})))))

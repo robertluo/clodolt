@@ -41,6 +41,16 @@
     (is (= [] (buttons (with {:result/passed? true :result/counts {:passed 3 :failed 0 :kept 3 :unknown 0 :left 0} :result/failed-tests []}))) "all is known")
     (is (= [] (buttons (state/arrived (server :reader :test-results) k {'t some-failed}))) "a reader runs nothing")))
 
+(deftest what-is-not-tested
+  (let [page (fn [xs] (shown (state/arrived (server :reader) [:untested "t" "c1"] {'u xs})))
+        many (for [i (range 32)] {:untested/name (str "a.b/f" i)})]
+    (is (= [:sub {:projects {:t {:untested {{:change/id "c1"} '?u}}}}] (state/request [:untested "t" "c1"])))
+    (is (contains? (state/needs (server :reader)) [:untested "t" "c1"]) "whatever the server runs")
+    (is (not (str/includes? (page []) "Not tested")))
+    (is (not (str/includes? (page [{:untested/name "a.b/w" :untested/impure? true}]) "Not tested")))
+    (is (= [true false] (map (partial str/includes? (page [{:untested/name "a.b/f"} {:untested/name "a.b/w" :untested/impure? true}])) ["/p/t/c/main/v/a.b/f" "a.b/w"])))
+    (is (= [true true false] (map (partial str/includes? (page many)) ["a.b/f29" "and 2 more" "a.b/f30"])))))
+
 (deftest running
   (let [s (state/arrived (server :admin :test-results) k {'t some-failed})
         [on [[kind {:keys [pattern then else]}]]] (actions/act s [:tests/run "c1"])]

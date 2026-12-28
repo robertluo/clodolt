@@ -431,6 +431,9 @@
                                    (opt :file/binary? :boolean))]]]
    [:affected [:map-of (closed [:change/id change-id] (opt :diff/base change-id)) [:ref ::affected]]]
    [:stale-uses [:map-of (closed [:change/id change-id] (opt :change/with change-id)) [:vector [:ref ::stale-use]]]]
+   [:untested [:map-of (closed [:change/id change-id] (opt :diff/base [:maybe change-id]))
+               [:vector (closed [:untested/in (closed [:definition/id :uuid])] [:untested/name :string] [:untested/file :string]
+                                (opt :untested/impure? :boolean) (opt :untested/connected? :boolean))]]]
    [:violations [:map-of (closed [:change/id change-id] (opt :diff/base [:maybe change-id])) [:vector [:ref ::violation]]]]
    [:history [:map-of [:or (closed [:change/id change-id] [:var/id :uuid])
                                            (closed [:change/id change-id] [:ns/id :uuid])

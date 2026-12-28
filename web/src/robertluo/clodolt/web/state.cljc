@@ -105,6 +105,7 @@
     :asset [:sub (in-project p {:assets {{:change/id c :asset/path x} '?a}})]
     :diff [:sub (in-project p {:diffs {{:change/id c} '?d}})]
     :conflicts [:sub (in-project p {:conflicts {{:change/id c} '?cs}})]
+    :untested [:sub (in-project p {:untested {{:change/id c} '?u}})]
     :tests [:sub (in-project p {:test-results {{:change/id c} '?t}})]))
 
 ;; ---------------------------------------------------------------------------
@@ -171,7 +172,7 @@
       (and seen? c (route/change-route? route)) (conj [:code p c] [:assets p c])
       (and seen? c (= :asset page)) (conj [:asset p c (:path route)])
       (and seen? c (= :history page) (history-of s)) (conj [:history p c (history-of s)])
-      (and seen? c (= :change page)) (conj [:diff p c] [:conflicts p c])
+      (and seen? c (= :change page)) (conj [:diff p c] [:conflicts p c] [:untested p c])
       (and seen? c (= :change page) (runs-tests? s)) (conj [:tests p c])
       (and seen? c (= :file page)) (conj [:text p c (:path route)])
       (and seen? c (= :ns page) (ns-of-route s) (not (:editor s)))
@@ -233,6 +234,7 @@
     :diff (get body 'd)
     :conflicts (or (get body 'cs) [])
     :tests (get body 't)
+    :untested (or (get body 'u) [])
     body))
 
 (defn arrived

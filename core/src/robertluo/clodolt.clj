@@ -343,6 +343,25 @@
   [db rev]
   (reach/tests (graph db rev)))
 
+(defn- untested-since [db base c]
+  (if base (reach/untested (history/graph-at db base) (history/graph-at db c)) (reach/untested (history/graph-at db c))))
+
+(defn untested
+  "What the change at `rev` adds that no pure test reaches, so whose logic nothing
+  checks: [{:in :name :file}], definitions that are new, or do something else, or
+  were reached before. `:impure? true` are those that ask the world: they should have
+  no logic to check. `:connected? true` are those that a test which asks the world
+  reaches.
+
+  With `base`, a revision, what was not so in that; with nil, all there is. A test
+  reaches what it may use, called or not: what is not here may not be tested either."
+  ([db rev]
+   (let [d (dag db), c (history/resolve-rev db d rev)]
+     (untested-since db (first (:parents (d c))) c)))
+  ([db base rev]
+   (let [d (dag db)]
+     (untested-since db (some->> base (history/resolve-rev db d)) (history/resolve-rev db d rev)))))
+
 (defn libraries
   "The libraries called in the change at `rev` by code that has no `:impure` mark,
   and what calls them: [{:name :by [{:in :name :file}]}]. Whether they ask the

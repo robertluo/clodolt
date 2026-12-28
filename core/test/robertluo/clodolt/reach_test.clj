@@ -4,7 +4,8 @@
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [robertluo.clodolt.graphs :as graphs]
-            [robertluo.clodolt.reach :as reach]))
+            [robertluo.clodolt.reach :as reach]
+            [robertluo.clodolt.sync :as sync]))
 
 (def ^:private util "(ns a.util)\n\n(defn helper\n  \"Helps.\"\n  [x]\n  (inc x))\n\n(defn other [x] (dec x))\n")
 (def ^:private util-test "(ns a.util-test\n  (:require [a.util :as u]\n            [clojure.test :refer [deftest is]]))\n\n(deftest helps (is (= 2 (u/helper 1))))\n\n(deftest others (is (= 0 (u/other 1))))\n")
@@ -130,3 +131,29 @@
     (is (= (key-of "(defn ^:dynamic f [x] x)") (key-of "(defn ^:dynamic ^{:examples {[1] 1}} f [x] x)") (key-of "(defn ^{:examples {[1] 1}} ^:dynamic f [x] x)")))
     (is (not= (key-of "(defn f [x] x)") (key-of "(defn ^:dynamic ^{:examples {[1] 1}} f [x] x)")))
     (is (= (key-of "(defn f {:tag String} [x] x)") (key-of "(defn f {:tag String :examples {[1] 1}} [x] x)")))))
+
+(deftest what-no-test-reaches
+  (let [src "(ns a.b)\n\n(defn- low [x] (inc x))\n\n(defn tested [x] (low x))\n\n(defn shown {:examples {[1] 1}} [x] x)\n\n(defn forgotten [x] (low x))\n\n(defn half [x] (dec x))\n\n(defn world [x] (spit \"f\" (half x)))\n\n(defn alone [] (slurp \"f\"))\n\n(defn ^{:impure false} said [] (slurp \"g\"))\n"
+        test-text "(ns a.b-test\n  (:require [a.b :as b]\n            [a.help :as h]\n            [clojure.test :refer [deftest is]]))\n\n(deftest pure (is (= 2 (b/tested 1))))\n\n(deftest connected (is (b/world (h/used))))\n"
+        files {"src/a/b.clj" src "src/a/page.cljs" "(ns a.page)\n\n(defn draw [] 1)\n" "test/a/b_test.clj" test-text "test/a/help.clj" "(ns a.help)\n\n(defn used [] 1)\n\n(defn not-used [] 1)\n"}
+        told (fn [xs] (into {} (map (juxt :name #(select-keys % [:impure? :connected?]))) xs))
+        g (graphs/graph files)]
+    (is (= {"a.b/forgotten" {} "a.b/half" {:connected? true} "a.b/world" {:impure? true :connected? true} "a.b/alone" {:impure? true} "a.b/said" {}} (told (reach/untested g))))
+    (is (= [{:definition/id (graphs/unit-id g "a.b" "forgotten")} "src/a/b.clj"] ((juxt :in :file) (first (filter #(= "a.b/forgotten" (:name %)) (reach/untested g))))))
+    (testing "where tests stand beside the code, only what holds them is theirs"
+      (is (= #{"a.b/f" "a.help/used"} (set (keys (told (reach/untested (graphs/graph {"src/a/b.clj" "(ns a.b)\n\n(defn f [] 1)\n" "src/a/help.clj" "(ns a.help)\n\n(defn used [] 1)\n" "src/a/b_test.clj" "(ns a.b-test\n  (:require [clojure.test :refer [deftest is]]))\n\n(deftest t (is true))\n\n(defn mine [] 1)\n"}))))))))
+    (testing "since another graph: what is new, does something else, or was tested"
+      (let [since (fn [path from to] (assert (str/includes? (files path) from)) (set (keys (told (reach/untested g (:graph (sync/reconcile g (graphs/graph (update files path str/replace from to)))))))))]
+        (is (= #{} (since "src/a/b.clj" "(defn half [x]" ";; Half.\n(defn half [x]")))
+        (is (= #{"a.b/half"} (since "src/a/b.clj" "(dec x)" "(/ x 2)")))
+        (is (= #{"a.b/more"} (since "src/a/b.clj" "(defn half" "(defn more [] 1)\n\n(defn half")))
+        (is (= #{} (since "src/a/b.clj" "(inc x)" "(+ x 1)")) "it is tested")
+        (is (= #{"a.b/tested" "a.b/low"} (since "test/a/b_test.clj" "(= 2 (b/tested 1))" "true")))))
+    (is (= [] (reach/untested (graphs/graph {}))))))
+
+(deftest what-counts-as-tested
+  (let [of (fn [src test] (into {} (map (juxt :name #(select-keys % [:impure? :connected?])))
+                                (reach/untested (graphs/graph {"src/a/b.clj" (str "(ns a.b)\n\n" src "\n") "test/a/b_test.clj" (str "(ns a.b-test\n  (:require [a.b :as b]\n            [clojure.test :refer [deftest is]]))\n\n" test "\n")}))))]
+    (is (= {} (of "(defn low [] (slurp \"f\"))\n\n(defn ^{:impure false} f [] (low))\n\n(defn g [] (f))" "(deftest t (is (b/g)))")) "what is said not to ask the world does not, whatever it uses")
+    (is (= {"a.b/f" {:connected? true}} (of "(defn f {:examples {[(slurp \"x\")] 1}} [x] x)" "(deftest t (is true))")) "examples that ask the world are no pure test")
+    (is (= {"a.b/f" {:impure? true :connected? true} "a.b/g" {:impure? true :connected? true}} (of "(defn f [] 1)\n\n(defn g [] 2)\n\n(slurp \"x\")" "(deftest t (is (b/f)))")) "nor is one of what does as it is loaded")))

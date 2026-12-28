@@ -78,9 +78,7 @@
       'defmethod '(defmethod kind :b [_] 1)
       'declare '(when true (defrecord R []))
       'intern '{:a [(intern 'a 'b)]}
-      'extend-type '(extend-type String Object)))
-  (is (= {:refused "Nothing is defined here (defn): write it to the graph, where eval finds it"} (rules/refused 'defn)))
-  (is (= ["b" "a"] (rules/named-namespaces code '[(b/x a/y) [b/z c/d :a/k]]))))
+      'extend-type '(extend-type String Object))))
 
 (deftest tests-that-are-run
   (is (= [{:n 1} {:n 2 :late 5}] (rules/up-to-late #(cond-> {:n %} (= 2 %) (assoc :late 5)) [1 2 3])))
@@ -92,3 +90,13 @@
                            {:type :error :expected 'x :actual (doto (Exception. "M") (.setStackTrace (make-array StackTraceElement 0))) :line 9}])))
   (is (= [7 8 nil] (map (comp :seed (partial rules/told code) list)
                         [{:type :pass :message {:seed 7}} {:type :fail :expected {:result true} :actual {:seed 8}} {:type :pass :message "seed"}]))))
+
+(deftest what-defines-by-what-names-stand-for
+  (let [expansions '{(defn f [x] x) (def f (fn [x] x)), (mine 1) (let [a 1] (def b a)), (twice (+ 1 2)) (do (+ 1 2) (+ 1 2))}
+        in (partial rules/definition-in #(when ('#{defn alter-var-root defmethod map} %) (symbol "clojure.core" (name %))) #(get expansions % %))]
+    (is (= '[def defn mine alter-var-root defmethod deftype* def]
+           (map in '[(def x 1) (defn f [x] x) (mine 1) (alter-var-root v f) [1 {:a (defmethod m :b [] 1)}] (deftype* T) (do (+ 1 2) (def y 1))]))
+        "by the name it was written with")
+    (is (= [nil nil nil nil nil nil] (map in '[(+ 1 2) (twice (+ 1 2)) '(def x 1) x (map f xs) {:def def}]))))
+  (is (= {:refused "Nothing is defined here (defn): write it to the graph, where eval finds it"} (rules/refused 'defn)))
+  (is (= ["b" "a"] (rules/named-namespaces code '[(b/x a/y) [b/z c/d :a/k]]))))

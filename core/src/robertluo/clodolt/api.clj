@@ -58,7 +58,7 @@
 
 (def ^:private kept-of
   "How many answers of a kind are remembered."
-  {:entities 32 :texts 8192 :diffs 128 :text-diffs 64 :affected 64})
+  {:entities 32 :texts 8192 :diffs 128 :text-diffs 64 :affected 64 :untested 64})
 
 (defonce ^:private memory (atom {}))
 

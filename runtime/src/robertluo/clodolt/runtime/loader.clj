@@ -214,7 +214,8 @@
   (let [events (atom [])]
     (binding [test/report #(swap! events conj (assoc % :about test/*testing-contexts*))
               test/*report-counters* nil]
-      (test/test-vars [v]))
+      ;; what the test itself throws, clojure.test reports
+      (try (test/test-vars [v]) (catch Throwable t (swap! events conj (rules/by-fixture t)))))
     @events))
 
 (defn- run-test
@@ -225,7 +226,7 @@
                   ;; loaded only here: evaluating does without
                   examples? #((requiring-resolve 'robertluo.clodolt.runtime.loader.examples/result)
                               (if (:macro (meta v)) (partial @v nil nil) @v) (partial rules/thrown code) (:examples (meta v)))
-                  :else #(rules/told code (reported v)))
+                  :else #(rules/told (partial rules/thrown code) :line (reported v)))
         r (binding [*out* out, *err* out, test/*test-out* out] (keeping-state run))]
     (cond-> r (seq (str out)) (assoc :out (rules/cut (str out) 20000)))))
 

@@ -4,10 +4,11 @@
 
 (defn fit
   "The process of `ps`, those `alive?`, that can become what is asked for: one
-  for the same `key` first, and namespace, else the last used. It goes on for
+  for the same `key` first, and namespace, else the last used. All are of the
+  directory `at` of the project. It goes on for
   `key`; `:was` is what it was for."
-  [ps alive? {:keys [home base key ns]}]
-  (let [fits? #(and (= (first key) (first (:key %))) (= home (:home %)) (= base (:base %)) (alive? %))
+  [ps alive? {:keys [home base at key ns]}]
+  (let [fits? #(and (= (first key) (first (:key %))) (= home (:home %)) (= at (:at %)) (= base (:base %)) (alive? %))
         near #(cond (not= key (:key %)) 0 (not= ns (:ns %)) 1 :else 2)]
     (some-> (last (sort-by near (filter fits? ps)))
             (as-> p (assoc p :was (:key p) :key key)))))

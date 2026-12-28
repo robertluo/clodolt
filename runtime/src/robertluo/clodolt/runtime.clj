@@ -61,7 +61,15 @@
 (defn- facts
   "What there is to know of the change at `rev` before its tests are run."
   [db rev]
-  {:tests (clodolt/tests db rev) :unpinned (results/unpinned (clodolt/files db rev results/deps-file?))})
+  (let [files (clodolt/files db rev results/deps-file?)]
+    {:tests (clodolt/tests db rev)
+     :unpinned (into {} (map (juxt identity #(results/unpinned % files))) [:clj :bb :cljs])}))
+
+(def ^:private runners
+  "What runs tests, by platform, and what version of it there is, which is part of its
+  name where results are kept; nil for none."
+  {:clj {:version #(System/getProperty "java.version") :run process/run-tests}
+   :bb {:version babashka/version :run (fn [& more] (process/in-turn #(apply babashka/run-tests more)))}})
 
 (def ^:private known-facts "Those of the last few commits." (atom {}))
 
@@ -75,10 +83,17 @@
 (defn- results-of [db rev {:keys [tests unpinned]} {:keys [limit-ms fresh run?] :or {limit-ms 60000 run? true} :as opts}]
   (when run? (may-run! db))
   (let [tests (results/asked tests opts)
-        plan (results/sorted-out tests (kept-results/known (distinct (keep :key tests))) opts)
         g (clodolt/graph db rev)
-        ran (results/all-told #(process/run-tests db rev g % {:limit limit-ms :fresh fresh}) (:run plan))]
-    (kept-results/keep! (results/to-keep ran unpinned))
+        paths (map :path (vals (:files g)))
+        by-platform (select-keys (group-by :platform tests) (keys runners))
+        versions (into {} (map (fn [p] [p ((:version (runners p)))])) (keys by-platform))
+        known (into {} (mapcat (fn [[p ts]] (kept-results/known (versions p) (distinct (map :key ts))))) by-platform)
+        plan (results/sorted-out tests known opts)
+        run (fn [[[platform directory] ts]]
+              (let [opts {:limit limit-ms :fresh fresh :at (code/runs-in platform paths directory)}]
+                (results/all-told (if (versions platform) #((:run (runners platform)) db rev g % opts) #(results/no-runner platform %)) ts)))
+        ran (into [] (mapcat run) (results/batches (:run plan)))]
+    (run! (fn [[p rs]] (kept-results/keep! (versions p) rs)) (results/to-keep ran unpinned))
     (results/answer plan ran unpinned)))
 
 (defn test-results
@@ -99,9 +114,10 @@
   `:fresh` true all are run, in a new process; with `:run?` false none is, and those
   not known are `:unknown`: that a reader may ask, too.
 
-  Only the JVM runs them for now: those of another platform the project is for are
-  `:unknown`. `:nowhere` are those of no platform it is for: of a .cljs file, say,
-  where it does not say that it is for ClojureScript.
+  Each runs on every platform the project says it is for (`:platforms`), or only on
+  `:platform`: on the JVM, and in babashka, `bb` of the PATH. ClojureScript's do not run
+  yet: they are `:unknown`. `:nowhere` are those of no platform it is for: of a .cljs
+  file, say, where it does not say that it is for ClojureScript.
 
   A failure of examples is {:arguments :expected}, with :actual, or :thrown, and
   :path and :found, where in it what differs is; `:threw` are the calls that threw
@@ -114,7 +130,7 @@
 
   A project elsewhere is not run, nor a directory; and a reader may not."
   [db rev opts]
-  (results-of db rev (facts db rev) opts))
+  (results-of db rev (facts db rev) (shape/results-checked opts)))
 
 ;; ---------------------------------------------------------------------------
 ;; What a server offers

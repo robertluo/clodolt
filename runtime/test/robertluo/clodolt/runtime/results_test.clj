@@ -4,7 +4,9 @@
             [robertluo.clodolt.runtime.results :as results]))
 
 (deftest what-is-not-fixed
-  (let [of (fn [& files] (results/unpinned (into {} (map (fn [[p t]] [p {:text t}])) (partition 2 files))))]
+  (let [on (fn [p & files] (results/unpinned p (into {} (map (fn [[p t]] [p {:text t}])) (partition 2 files))))
+        of (partial on :clj)]
+    (is (= [["a/b"] []] (map #(on % "web/bb.edn" "{:deps {a/b {:local/root \"../../o\"}}}") [:bb :clj])) "babashka's own")
     (is (= [] (of "deps.edn" "{:deps {a/b {:mvn/version \"1.0\"} c/d {:git/sha \"ab\"} e/f {:local/root \"core\"}}}" "x.edn" "{a {:local/root \"/x\"}}")))
     (is (= [] (of "cli/deps.edn" "{:deps {a/b {:local/root \"../core\"}}}")) "a component beside it")
     (is (= ["a/b"] (of "deps.edn" "{:deps {a/b {:local/root \"../core\"}}}")))
@@ -20,12 +22,13 @@
   (is (= [pure world lost] (results/asked [pure world lost] {})))
   (is (= [pure script] (results/asked [pure script world lost] {:only ["a/pure" "a/none"]})))
   (is (= [] (results/asked [pure world] {:only []})))
+  (is (= [script] (results/asked [pure script lost] {:platform :cljs})))
   (let [of (fn [opts] (update-vals (results/sorted-out [pure other world lost] {"k1" {:passed? true} "k3" {:passed? true}} opts) (partial map :name)))]
     (is (= {:run ["a/other"] :known ["a/pure"] :left ["a/world"] :unknown [] :nowhere ["a/lost"]} (of {})))
     (is (= {:run ["a/other" "a/world"] :known ["a/pure"] :left [] :unknown [] :nowhere ["a/lost"]} (of {:impure true})) "never known, were there a result")
     (is (= {:run ["a/pure" "a/other"] :known [] :left ["a/world"] :unknown [] :nowhere ["a/lost"]} (of {:fresh true})))
     (is (= {:run [] :known ["a/pure"] :left ["a/world"] :unknown ["a/other"] :nowhere ["a/lost"]} (of {:run? false}))))
-  (is (= {:run [pure] :known [] :left [] :unknown [script] :nowhere []} (results/sorted-out [pure script] {} {})) "only the JVM runs them yet")
+  (is (= {:run [pure (assoc pure :platform :bb)] :known [] :left [] :unknown [script] :nowhere []} (results/sorted-out [pure (assoc pure :platform :bb) script] {} {})) "ClojureScript's do not run yet")
   (is (= [(assoc script :impure [1])] (:left (results/sorted-out [(assoc script :impure [1])] {} {}))))
   (is (= [{:passed? true} true] ((juxt :result :kept?) (first (:known (results/sorted-out [pure] {"k1" {:passed? true}} {})))))))
 
@@ -46,13 +49,22 @@
     (is (= ["abcd" "ab" "a" "b" "cd"] @asks))
     (is (= [] (told "")))
     (is (= [] @asks))
-    (is (= {:passed? false :ended {:message "No answer"}} (:result (first (results/all-told (constantly {}) [{:name "a"}])))))))
+    (is (= {:passed? false :ended {:message "No answer" :type "ended" :at []}} (:result (first (results/all-told (constantly {}) [{:name "a"}])))))))
+
+(deftest where-they-run
+  (let [bb (assoc pure :platform :bb), web (assoc bb :directory "web")]
+    (is (= [[[:clj nil] [pure other]] [[:bb "web"] [web]] [[:bb nil] [bb]]] (results/batches [pure web bb other]))))
+  (is (= [[pure other] [["not-found" "Is `bb` on the server's PATH?"] ["not-found" "Is `bb` on the server's PATH?"]]]
+         (let [told (results/all-told (partial results/no-runner :bb) [pure other])]
+           [(mapv #(dissoc % :result) told) (mapv (comp (juxt :type :message) :ended :result) told)]))))
 
 (deftest what-is-kept
   (let [ran [(assoc pure :result {:passed? false :failures [1]}) (assoc other :result {:passed? false :late 5}) (assoc world :result {:passed? true})]]
-    (is (= {"k1" {:passed? false :failures [1]}} (results/to-keep ran [])) "a failure is one, until the code is other")
-    (is (= {} (results/to-keep ran ["a/b"]))))
-  (is (= {} (results/to-keep (for [k [:late :ended :failed :absent]] (assoc pure :result {:passed? false k {}})) []))))
+    (is (= {:clj {"k1" {:passed? false :failures [1]}}} (results/to-keep ran {})) "a failure is one, until the code is other")
+    (is (= {:clj {"k1" {:passed? true} "k2" {:passed? true}} :bb {"k5" {:passed? false}}}
+           (results/to-keep [(assoc pure :result {:passed? true}) (assoc other :result {:passed? true}) (assoc pure :platform :bb :key "k5" :result {:passed? false})] {})))
+    (is (= {:bb {"k1" {:passed? true}}} (results/to-keep [(assoc pure :platform :bb :result {:passed? true}) (assoc pure :result {:passed? true})] {:clj ["a/b"]})) "by what each platform's name"))
+  (is (= {} (results/to-keep (for [k [:late :ended :failed :absent]] (assoc pure :result {:passed? false k {}})) {}))))
 
 (deftest what-is-told
   (let [known (assoc pure :kept? true :result {:passed? true :assertions 1})
@@ -60,7 +72,7 @@
     (is (= {:passed? true
             :tests [{:name "a/other" :file "a.clj" :platform :clj :examples? true :kept? false :passed? true} {:name "a/pure" :file "a.clj" :platform :clj :kept? true :passed? true :assertions 1}]
             :left [{:name "a/world" :file "a.clj" :platform :clj :impure [{:name "a/x"}]}]}
-           (results/answer {:known [known] :left [world]} ran [])))
-    (is (= [{:name "a/other" :file "a.clj" :platform :clj}] (:unknown (results/answer {:unknown [other]} [] []))))
-    (is (= [{:name "a/lost" :file "a.cljs"}] (:nowhere (results/answer {:nowhere [lost]} [] []))))
-    (is (= [false ["a/b"]] ((juxt :passed? :unpinned) (results/answer {:known [known]} [(assoc other :result {:passed? false})] ["a/b"]))))))
+           (results/answer {:known [known] :left [world]} ran {:bb ["c/d"]})))
+    (is (= [{:name "a/other" :file "a.clj" :platform :clj}] (:unknown (results/answer {:unknown [other]} [] {}))))
+    (is (= [{:name "a/lost" :file "a.cljs"}] (:nowhere (results/answer {:nowhere [lost]} [] {}))))
+    (is (= [false ["a/b"]] ((juxt :passed? :unpinned) (results/answer {:known [known]} [(assoc other :result {:passed? false})] {:clj ["a/b"]}))))))

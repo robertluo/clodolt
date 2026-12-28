@@ -131,9 +131,9 @@ Measured on a project of two tests, with nothing kept from before but libraries:
 2. **The entity**: stored, merged, printed and read back, in the API.
    *Done 2026-12-28 (data-model.md, Platforms).* Nothing goes by it yet.
 3. **`tests` tells platforms**: section 2, the keys, what asks the world in
-   ClojureScript. *Done 2026-12-28.* Until 4 and 5, `test-results` answers those of
-   babashka and ClojureScript as `:unknown`.
-4. **Running on babashka**, then
+   ClojureScript. *Done 2026-12-28.* Until 5, `test-results` answers those of
+   ClojureScript as `:unknown`.
+4. **Running on babashka**, *done 2026-12-28 (ai.md, section 11)*, then
 5. **on ClojureScript.**
 6. **Showing it**: mod, web, `untested`, and CloDolt declaring its own platforms.
 

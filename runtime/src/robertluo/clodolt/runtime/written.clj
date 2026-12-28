@@ -67,15 +67,25 @@
         at (some #(when (= id (:id %)) %) places)]
     (cond-> (merge {:name ns} at {:message message}) type (assoc :type type))))
 
+(defn- result-told
+  "Result `r` of a test, its places told by definition: `:line`, [file line], too."
+  [place {:keys [failed failures] :as r}]
+  (let [thrown-at (fn [t] (-> (dissoc t :frames) (assoc :at (where place (:frames t)))))
+        line-in (fn [{:keys [line] :as f}] (if-let [at (:line (place line))] (assoc f :line at) (dissoc f :line)))]
+    (cond-> r
+      failed (assoc :failed (dissoc (not-loaded place failed) :ns))
+      failures (assoc :failures (mapv #(cond-> % (:line %) line-in (:thrown %) (update :thrown thrown-at)) failures)))))
+
 (defn told
   "Answer `a` of a process that read `places` in one of `dirs`, as
   `robertluo.clodolt.runtime/eval` tells it. A namespace is loaded when none of its
   definitions failed: the process may count it before it is."
-  [places dirs {:keys [failed thrown] :as a}]
+  [places dirs {:keys [failed thrown results] :as a}]
   (let [place (partial place-of places dirs)
         failed (into [] (comp (map (partial not-loaded place)) (distinct)) failed)
         broken (into #{} (map #(:ns % (:name %))) failed)]
     (cond-> (assoc (dissoc a :ended) :loaded (into [] (remove broken) (:loaded a)) :again [])
+      results (assoc :results (mapv (partial result-told place) results))
       (seq failed) (assoc :failed (mapv #(dissoc % :ns) failed))
       thrown (assoc :thrown (-> (dissoc thrown :frames) (assoc :at (where place (:frames thrown))))))))
 

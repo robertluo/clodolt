@@ -16,7 +16,7 @@
   "Whether `x` is what a `match-fn` answers when it does not match: of any
   lasagna, the project's is not this one."
   [x]
-  (and (record? x) (str/ends-with? (.getName (class x)) ".MatchFailure")))
+  (and (record? x) (str/ends-with? (str (type x)) ".MatchFailure")))
 
 (defn- predicate
   "The pattern of what `f` holds of; it does not of what it throws at."
@@ -50,8 +50,15 @@
          (when (lasagna/failure? r) {:path (:path r) :found (:value r)}))
        (catch Throwable _ {:path [] :found value})))
 
+(defn- named
+  "The var that holds `f`, by name; `fn` for none."
+  [f]
+  (or (some (fn [v] (when (and (bound? v) (identical? f @v)) (symbol v))) (mapcat (comp vals ns-interns) (all-ns))) 'fn))
+
 (defn- function-name [f]
-  (symbol (str/replace (Compiler/demunge (.getName (class f))) #"(?:--\d+|@.*)+$" "")))
+  (let [nm (.getName (class f))]
+    ;; in babashka a function's class says nothing of it
+    (if (str/starts-with? nm "sci.") (named f) (symbol (str/replace (Compiler/demunge nm) #"(?:--\d+|@.*)+$" "")))))
 
 (defn shown "`x` printed, a function as its name." [x]
   (try (rules/printed (walk/postwalk #(if (fn? %) (function-name %) %) x))

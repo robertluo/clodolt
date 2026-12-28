@@ -48,4 +48,7 @@
     (is (= [false nil true false] (map (comp :result/passed? (partial shape/resulted change))
                                        [answer {:tests [] :unknown [1]} {:tests [{:passed? true}]} {:tests [{:passed? false}] :unknown []}]))))
   (is (= {:run? false :fresh false} (shape/results-options {:change/id "c" :result/fresh? true})) "to look runs nothing")
-  (is (= {:run? true :fresh true :only ["a/f"] :limit-ms 5} (shape/results-options {:result/run? true :result/fresh? true :result/only ["a/f"] :result/limit-ms 5}))))
+  (is (= {:run? true :fresh true :only ["a/f"] :limit-ms 5} (shape/results-options {:result/run? true :result/fresh? true :result/only ["a/f"] :result/limit-ms 5})))
+  (is (= {:run? true :fresh false :platform :bb} (shape/results-options {:result/run? true :result/platform :bb})))
+  (is (= [{} {:platform :bb}] (map shape/results-checked [{} {:platform :bb}])))
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"No platform :jolt: there are :bb, :clj, :cljs" (shape/results-checked {:platform :jolt}))))

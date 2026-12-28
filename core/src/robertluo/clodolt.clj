@@ -324,9 +324,10 @@
    (affected/affected (graph db base) (graph db rev))))
 
 (defn tests
-  "The tests of the change at `rev`, by name, and what each result follows from:
+  "The tests of the change at `rev`, by name, and what each result follows from,
+  once for each platform it runs on (`:platforms`; the JVM where none is declared):
 
-    [{:in :name :file :key :reaches [var-name] :examples? true
+    [{:in :name :file :platform :clj :key :reaches [var-name] :examples? true
       :impure [{:in :name :file :asks [name]}] :chance? true}]
 
   A test is a `deftest`, or, `:examples?`, a definition with examples of itself in
@@ -340,7 +341,11 @@
   world: files, threads, the clock, chance, or what is marked `^:impure`.
   `^{:impure false}` on a name says that what is under it does not count, its
   answer being always the same. `:chance?` when it makes up what it tries. A
-  library is taken to be pure where nothing marks its caller: see `libraries`."
+  library is taken to be pure where nothing marks its caller: see `libraries`.
+
+  `:directory` is there when the project is for that platform in some directories
+  only: the one it is in, by whose deps.edn or bb.edn it runs. One that no platform
+  of the project's takes is {:in :name :file :nowhere? true}."
   [db rev]
   (reach/tests (graph db rev)))
 

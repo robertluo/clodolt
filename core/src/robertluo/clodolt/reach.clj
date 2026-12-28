@@ -325,6 +325,8 @@
   something, is why its result is not to be kept: [{:in :name :file :asks [name]}],
   what it reaches that asks the world itself, `:asks` empty where only a mark says so.
 
+  `:directory` is where it is to run, when the project is for the platform only there.
+
   One that runs on no platform the project is for has `:nowhere? true`, and none of
   what is about running it."
   [g]
@@ -344,12 +346,13 @@
                                (when beside? (code-hash g (dissoc as :on)))]
                          reaches (into (sorted-set) (comp (mapcat names) (map #(var-name g %))) all)
                          chance? (some #(by-chance? g %) (cons (:uses own) (map (comp :uses units) all)))]
-                     (for [p on
+                     (for [{p :name :keys [directory]} on
                            :let [asked (asked-on p (:asks own))
                                  why (concat (when (seq asked) [(assoc (affected/entry g as) :asks asked)])
                                              (for [x counts :when (asks-itself? known p x) :let [{:keys [asks unit]} (units x)]]
                                                (assoc (affected/entry g unit) :asks (asked-on p asks))))]]
-                       (cond-> (assoc named :platform p :key (digest [p @(base p) code]) :reaches reaches)
+                       (cond-> (assoc named :platform p :key (digest (cond-> [p @(base p) code] directory (conj directory))) :reaches reaches)
+                         directory (assoc :directory directory)
                          (seq why) (assoc :impure (vec (sort-by (juxt :name (comp str :in)) why)))
                          chance? (assoc :chance? true)))))))]
     ;; the platforms stay in their order

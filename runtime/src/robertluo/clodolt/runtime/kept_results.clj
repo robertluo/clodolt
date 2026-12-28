@@ -10,18 +10,18 @@
 (def ^:private runner "Raised when a test may come to something else for how it is run." 1)
 
 (defn- file-of
-  "Not a name a database has, beside those."
-  ^File [key]
-  (io/file (clodolt/data-directory) ".results" (str runner "-" (System/getProperty "java.version")) (subs key 0 2) (str key ".edn")))
+  "Not a name a database has, beside those: of what `ran-by`, a platform's version."
+  ^File [ran-by key]
+  (io/file (clodolt/data-directory) ".results" (str runner "-" ran-by) (subs key 0 2) (str key ".edn")))
 
-(defn- look [key]
-  (let [f (file-of key)] (when (.exists f) [key (edn/read-string {:default tagged-literal} (slurp f))])))
+(defn- look [ran-by key]
+  (let [f (file-of ran-by key)] (when (.exists f) [key (edn/read-string {:default tagged-literal} (slurp f))])))
 
-(defn known "Those kept for `keys`: {key result}." [keys] (into {} (keep look) keys))
+(defn known "Those kept for `keys` of what `ran-by`: {key result}." [ran-by keys] (into {} (keep (partial look ran-by)) keys))
 
-(defn- write! [[key result]]
-  (let [f (file-of key), _ (io/make-parents f), part (File/createTempFile "part" nil (.getParentFile f))]
+(defn- write! [ran-by [key result]]
+  (let [f (file-of ran-by key), _ (io/make-parents f), part (File/createTempFile "part" nil (.getParentFile f))]
     (spit part (pr-str result))
     (Files/move (.toPath part) (.toPath f) (into-array CopyOption [StandardCopyOption/ATOMIC_MOVE]))))
 
-(defn keep! [results] (run! write! results))
+(defn keep! [ran-by results] (run! (partial write! ran-by) results))

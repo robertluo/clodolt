@@ -12,6 +12,7 @@
   (is (= 3 (fit [(p 1 :key ["db" "z"]) (p 3 :key ["db" "y"])])) "the last used")
   (is (= 1 (fit [(p 1) (p 2)] (comp #{1} :process))) "that is alive")
   (is (nil? (fit [(p 1 :home "/i") (p 2 :base :c) (p 3 :key ["other" "x"])])) "of the same project and what is no namespace of it")
+  (is (= [nil 2] [(fit [(p 1 :at "web")]) (:process (kept/fit [(p 1) (p 2 :at "web")] any? (assoc spec :at "web")))]) "and directory in it")
   (is (= [["db" "x"] ["db" "y"]] ((juxt :key :was) (kept/fit [(p 3 :key ["db" "y"])] any? spec))) "it goes on for what is asked"))
 
 (deftest those-let-go

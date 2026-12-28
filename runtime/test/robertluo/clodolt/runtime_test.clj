@@ -103,6 +103,33 @@
     (is (= ["timeout" "ended"] (map (comp :type :thrown) [(ev "a.c" "(Thread/sleep 60000)" {:timeout-ms 1500}) (ev "a.c" "(System/exit 0)")])))
     (is (= :not-found (try (ev "no.such" "1") (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))))
 
+(deftest testing-in-babashka
+  (let [conn (project "clodolt_babashka_tests"
+                      {"bb.edn" "{:paths [\"src\"]}\n" "web/bb.edn" "{:paths [\"in\"]}\n"
+                       "src/a/h.cljc" "(ns a.h)\n\n(defn half {:examples {[4] 2, [3] ratio?, [\"x\"] #(instance? ClassCastException %)}} [n] (/ n 2))\n\n(defn third {:examples {[3] {:n odd?}, [6] {:n odd?}}} [n] {:n (/ n 3)})\n\n(defn boom\n  [x]\n  ;; Throws.\n  (throw (ex-info \"Boom\" {:x x})))\n"
+                       "src/a/h_test.clj" "(ns a.h-test\n  (:require [a.h :as h]\n            [clojure.test :refer [deftest is testing use-fixtures]]))\n\n(use-fixtures :each (fn [t] (println \"around\") (t)))\n\n(def seen (atom 0))\n\n(deftest first-one (is (= 1 (swap! seen inc))))\n\n(deftest second-one (is (= [1 :bb] [(swap! seen inc) #?(:bb :bb :clj :clj)])))\n\n(deftest bad\n  ;; It is not.\n  (testing \"it\"\n    (is (= 1 (h/half 4)))))\n\n(deftest through (is (= 1 (h/boom 1))))\n\n(deftest forever (while true))\n"
+                       "src/a/broken_test.clj" "(ns a.broken-test\n  (:require [clojure.test :refer [deftest is]]))\n\n(deftest lost\n  ;; Is not.\n  (is (nope 1)))\n"
+                       "web/in/w/w_test.clj" "(ns w.w-test\n  (:require [clojure.test :refer [deftest is]]))\n\n(deftest here\n  (is (= 1 2)))\n"
+                       "src/a/fixed_test.clj" "(ns a.fixed-test\n  (:require [clojure.test :refer [deftest is use-fixtures]]))\n\n(use-fixtures :each (fn [_] (throw (ex-info \"No\" {}))))\n\n(deftest fixed (is true))\n"})
+        c (change-of conn)
+        db (:db-after (clodolt/with (clodolt/db conn) [[:platforms nil {:change/id c :platform/name :bb :platform/in ["src" "web"]}]]))
+        r (runtime/test-results db c {:limit-ms 1500 :fresh true :impure true})
+        by-name (into {} (map (juxt :name identity)) (:tests r))
+        failure (comp first :failures by-name)]
+    (is (= [#{:bb} []] [(set (map :platform (:tests r))) (:unknown r [])]))
+    (is (= {"a.h/half" true "a.h/third" false "a.h-test/first-one" true "a.h-test/second-one" true "a.h-test/bad" false "a.h-test/through" false
+            "a.h-test/forever" false "a.broken-test/lost" false "w.w-test/here" false "a.fixed-test/fixed" false}
+           (update-vals by-name :passed?)))
+    (is (= {:arguments "[6]" :expected "{:n clojure.core/odd?}" :actual "{:n 2}" :path "[:n]" :found "2"} (failure "a.h/third")))
+    (is (= {:message "it" :expected "(= 1 (h/half 4))" :actual "(not (= 1 2))" :line 3} (failure "a.h-test/bad")))
+    (is (= "around\n" (:out (by-name "a.h-test/bad"))))
+    (is (= [["a.h/boom" 4] ["a.h-test/through" 1]] (map (juxt :name :line) (:at (:thrown (failure "a.h-test/through"))))))
+    (is (= ["Thrown by a fixture" "No"] ((juxt :message (comp :message :thrown)) (failure "a.fixed-test/fixed"))))
+    (is (= 1500 (:late (by-name "a.h-test/forever"))))
+    (is (= ["a.broken-test/lost" 3] ((juxt :name :line) (:failed (by-name "a.broken-test/lost")))))
+    (is (= 1 (:line (failure "w.w-test/here"))) "by the bb.edn of its directory")
+    (is (= [true true] (map :kept? (:tests (runtime/test-results db c {:only ["a.h/half" "a.h/third"]})))))))
+
 (deftest running-in-node
   (let [conn (project "clodolt_node_test"
                       {"deps.edn" "{:paths [\"src\"] :aliases {:cljs {:extra-deps {org.clojure/clojurescript {:mvn/version \"1.12.145\"}}}}}\n"
@@ -134,7 +161,8 @@
                "src/a/half.clj" "(ns a.half)\n\n(defn half\n  {:examples {[4] 2, [3] ratio?, [\"x\"] #(instance? ClassCastException %)}}\n  [n]\n  (/ n 2))\n\n(defn third {:examples {[3] {:n 2}}} [n] {:n (/ n 3)})\n"
                "test/a/half_test.clj" "(ns a.half-test\n  (:require [a.half :as h]\n            [clojure.test :refer [deftest is testing]]))\n\n(deftest good (println \"hi\") (is (= 1 (h/half 2))))\n\n(deftest bad\n  ;; It is not.\n  (testing \"it\"\n    (is (= 1 (h/half 4)))))\n\n(deftest forever (while (h/half 1)))\n\n(deftest world (is (slurp \"no-such-file\")))\n"
                "test/a/apart_test.cljc" "(ns a.apart-test\n  (:require [clojure.test :refer [deftest is]]))\n\n#?(:clj (deftest jvm (is (= 1 1)))\n   :cljs (deftest js (is (= 1 2))))\n"
-               "test/a/made_up_test.clj" "(ns a.made-up-test\n  (:require [clojure.test.check.clojure-test :refer [defspec]]\n            [clojure.test.check.generators :as gen]\n            [clojure.test.check.properties :as prop]))\n\n(defspec small 50\n  (prop/for-all [n gen/nat] (< n 5)))\n"}
+               "test/a/made_up_test.clj" "(ns a.made-up-test\n  (:require [clojure.test.check.clojure-test :refer [defspec]]\n            [clojure.test.check.generators :as gen]\n            [clojure.test.check.properties :as prop]))\n\n(defspec small 50\n  (prop/for-all [n gen/nat] (< n 5)))\n"
+               "test/a/fixed_test.clj" "(ns a.fixed-test\n  (:require [clojure.test :refer [deftest is use-fixtures]]))\n\n(use-fixtures :each (fn [_] (throw (ex-info \"No\" {}))))\n\n(deftest fixed (is true))\n"}
         conn (project "clodolt_runtime_test" files)
         c (change-of conn)
         db (clodolt/db conn)
@@ -147,8 +175,9 @@
             "a.half-test/bad" {:kept? false :passed? false :assertions 1 :failures [{:message "it" :expected "(= 1 (h/half 4))" :actual "(not (= 1 2))" :line 3}]}
             "a.half-test/forever" {:kept? false :passed? false :late 2000}
             "a.made-up-test/small" {:kept? false :passed? false :assertions 1}
-            "a.apart-test/jvm" {:kept? false :passed? true :assertions 1 :failures []}}
-           (-> (by-name r) (update "a.half/half" dissoc :threw) (update "a.made-up-test/small" select-keys [:kept? :passed? :assertions]))))
+            "a.apart-test/jvm" {:kept? false :passed? true :assertions 1 :failures []}
+            "a.fixed-test/fixed" {:kept? false :passed? false :assertions 1 :failures "Thrown by a fixture"}}
+           (-> (by-name r) (update "a.half/half" dissoc :threw) (update-in ["a.fixed-test/fixed" :failures] (comp :message first)) (update "a.made-up-test/small" select-keys [:kept? :passed? :assertions]))))
     (is (int? (parse-long (str (:seed (get (by-name r) "a.made-up-test/small"))))) "what they were made up from is told")
     (is (= [["[\"x\"]" "java.lang.ClassCastException"]] (map (juxt :arguments :type) (:threw (get (by-name r) "a.half/half")))))
     (is (= ["a.half-test/world"] (map :name (:left r))))

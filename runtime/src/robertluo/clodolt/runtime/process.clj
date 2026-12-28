@@ -46,10 +46,8 @@
                      "robertluo/clodolt/runtime/loader/examples.clj" "main/examples.clj"
                      "sg/flybot/lasagna/pattern/impl.cljc" "main/lasagna/impl.cljc"
                      "sg/flybot/lasagna/pattern/schema.cljc" "main/lasagna/schema.cljc"
-                     "sg/flybot/lasagna/pattern/util.cljc" "main/lasagna/util.cljc"}
-          :let [f (io/file dir "clodolt_loader" to)]]
-    (io/make-parents f)
-    (spit f (code/renamed (slurp (io/resource from)) {"robertluo.clodolt.runtime.loader" loader-ns, "sg.flybot.lasagna.pattern" (str loader-ns ".lasagna")}))))
+                     "sg/flybot/lasagna/pattern/util.cljc" "main/lasagna/util.cljc"}]
+    (directory/write-loader! dir {"robertluo.clodolt.runtime.loader" loader-ns, "sg.flybot.lasagna.pattern" (str loader-ns ".lasagna")} from to)))
 
 (defn- stop! [{:keys [^Process process dir work]}]
   (.destroyForcibly process)
@@ -59,23 +57,23 @@
 (defn- start!
   "A new process for the change at `rev` of `db`, nothing loaded: `:key` says what it is for
   (see `turn`)."
-  [db rev {:keys [home base key fresh]}]
+  [db rev {:keys [home base at key fresh]}]
   (let [dir (directory/write! (clodolt/files db rev (code/beside base)) home)
         work (directory/temp "clodolt-loader-")]
     (try
-      (let [cp (classpath/of :clj dir {:home home :base base :fresh fresh} clodolt/classpath)
+      (let [cp (classpath/of :clj dir {:home home :base base :at at :fresh fresh} clodolt/classpath)
             log (io/file work "log")
             _ (write-loader! work)
             process (-> (ProcessBuilder. ^java.util.List
                                          [(str (io/file (System/getProperty "java.home") "bin" "java"))
                                           "-cp" (str/join File/pathSeparator (cons (str work) cp))
                                           "clojure.main" "-m" loader-ns])
-                        (.directory dir)
+                        (.directory (directory/in dir at))
                         (.redirectError ^File log)
                         (.start))]
         (assoc turn/start
-               :process process :dir dir :work work :log log :home home :base base :key key
-               :roots (classpath/roots dir cp)
+               :process process :dir dir :work work :log log :home home :base base :at at :key key
+               :roots (classpath/roots dir at cp)
                :to (OutputStreamWriter. (.getOutputStream process) "UTF-8")
                :from (PushbackReader. (InputStreamReader. (.getInputStream process) "UTF-8"))))
       (catch Throwable t
@@ -164,9 +162,9 @@
   "The answer to `q` of a process for the change at `rev` of `db`, which is `g`:
   of one that is kept, unless `:fresh`, or a new one. `purpose` tells apart what
   processes of a change are kept for."
-  [db rev g purpose {:keys [ns fresh] :as q}]
+  [db rev g purpose {:keys [ns at fresh] :as q}]
   (let [;; :home is where a relative :local/root of its deps.edn may be
-        spec {:home (:directory (clodolt/settings db)) :base (code/base g) :key [(:db db) (str rev) purpose] :ns ns :fresh fresh}
+        spec {:home (:directory (clodolt/settings db)) :base (code/base g) :at at :key [(:db db) (str rev) purpose] :ns ns :fresh fresh}
         attempt (fn [p] (attempt! p db rev g q))]
     (in-turn #(let [p (when-not fresh (take! spec))
                     a (when p (attempt p))]
@@ -178,9 +176,9 @@
   "Runs `tests` of the change at `rev` of `db`, each for `limit` ms at most:
   {:results}, of the first of them, in order, up to one that did not end; or
   {:thrown}, when the process ended. What was loaded before is used as by
-  `evaluate`."
-  [db rev g tests {:keys [limit fresh]}]
-  (with-process db rev g :tests {:tests tests :limit limit :fresh fresh :timeout-ms (+ default-timeout-ms (* limit (count tests)))}))
+  `evaluate`. They run in the directory `at` of the project, nil for its own."
+  [db rev g tests {:keys [limit fresh at]}]
+  (with-process db rev g :tests {:tests tests :at at :limit limit :fresh fresh :timeout-ms (+ default-timeout-ms (* limit (count tests)))}))
 
 (defn evaluate
   "Loads the code of the change at `rev` of project value `db` and evaluates

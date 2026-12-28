@@ -29,13 +29,19 @@
           (.exists to) (edn/read-string {:default tagged-literal} (slurp to))
           :else (turn/ended (slurp log)))))
 
+(def ^:private names
+  "What the loaders are called in a process: not what a project has."
+  {"robertluo.clodolt.runtime.loader" "clodolt-loader", "sg.flybot.lasagna.pattern" "clodolt-loader.lasagna"})
+
 (defn evaluate
   "Has the code of the change at `rev` of `db` run for `platform`, with options as
-  `robertluo.clodolt.runtime.process/evaluate`. `loader` are the files of its loader,
+  `robertluo.clodolt.runtime.process/evaluate`; or, given `tests`, those, each for
+  `limit` ms at most, in the directory `at` of the project: {:results}, as
+  `robertluo.clodolt.runtime.process/run-tests`. `loader` are the files of its loader,
   {resource name}; `ask-classpath` answers what asks for the classpath, given the
-  files that are not code; and `ask` is called with what there is, {:dir :work :cp
+  text of the bb.edn there is; and `ask` is called with what there is, {:dir :work :cp
   :ms :request}, for the answer, told by file and line (`written/told`)."
-  [platform {:keys [loader ask-classpath ask]} db rev {:keys [ns fresh timeout-ms] text :code :or {timeout-ms process/default-timeout-ms}}]
+  [platform {:keys [loader ask-classpath ask]} db rev {:keys [ns fresh timeout-ms tests limit at] text :code :or {timeout-ms process/default-timeout-ms}}]
   (let [home (:directory (clodolt/settings db))
         base (code/base (clodolt/graph db rev))
         sources (clodolt/sources db rev)
@@ -44,12 +50,13 @@
         dir (directory/write! (merge files beside) home)
         work (directory/temp "clodolt-loader-")]
     (try
-      (run! (fn [[from to]] (directory/write-loader! work "robertluo.clodolt.runtime.loader" "clodolt-loader" from to)) loader)
-      (let [cp (classpath/of platform dir {:home home :base base :fresh fresh} (ask-classpath beside))
-            roots (classpath/roots dir cp)
+      (run! (fn [[from to]] (directory/write-loader! work names from to)) loader)
+      (let [cp (classpath/of platform dir {:home home :base base :at at :fresh fresh} (ask-classpath (get-in beside [(code/within at "bb.edn") :text])))
+            roots (classpath/roots dir at cp)
             all (code/all-in (code/by-path roots (filter #(code/wanted? platform roots (:path %)) sources)) ns)
             places (written/under roots places)]
         (written/told places (written/tops [(.getCanonicalPath dir) (str dir)] roots [(.getCanonicalPath work) (str work)])
-                      (ask {:dir dir :work work :cp (str/join File/pathSeparator (cons (str work) cp)) :ms timeout-ms
-                            :request {:nses (if ns [ns] all) :ns ns :text text :ours all}})))
+                      (ask {:dir (directory/in dir at) :work work :cp (str/join File/pathSeparator (cons (str work) cp)) :ms timeout-ms
+                            :request {:nses (cond ns [ns] tests [] :else all) :ns ns :text text :ours all :limit limit
+                                      :tests (some->> tests (mapv #(select-keys % [:name :examples?])))}})))
       (finally (run! directory/delete! [dir work])))))

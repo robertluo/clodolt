@@ -68,12 +68,23 @@
   [{:eval/keys [ns code fresh? timeout-ms platform]}]
   (cond-> {:ns ns :code code :fresh fresh?} timeout-ms (assoc :timeout-ms timeout-ms) platform (assoc :platform platform)))
 
+(defn- unknown-platform
+  "What is wrong with `platform`, when it is none of `platforms`."
+  [platform platforms]
+  (when-not (contains? platforms platform) (str "No platform " (pr-str platform) ": there are " (apply str (interpose ", " (sort platforms))))))
+
+(defn results-checked
+  "The options `opts` of `test-results`; or what is wrong with them is thrown."
+  [{:keys [platform] :as opts}]
+  (when-let [wrong (when platform (unknown-platform platform #{:clj :bb :cljs}))] (throw (ex-info wrong {:type :invalid-mutation})))
+  opts)
+
 (defn checked
   "The options `opts` of `eval`, `:platform` said, one of `platforms`; or what is
   wrong with them is thrown."
   [{:keys [ns code platform] :or {platform :clj} :as opts} platforms]
   (let [wrong (cond (and code (not ns)) "Code is evaluated in a namespace: give :ns"
-                    (not (platforms platform)) (str "No platform " (pr-str platform) ": there are " (apply str (interpose ", " (sort platforms)))))]
+                    :else (unknown-platform platform platforms))]
     (when wrong (throw (ex-info wrong {:type :invalid-mutation})))
     (assoc opts :platform platform)))
 
@@ -125,6 +136,7 @@
 (def results-asked
   (closed [:change/id :string]
           (opt :result/only [:vector [:string {:min 1}]])
+          (opt :result/platform platform)
           (opt :result/run? :boolean)
           (opt :result/fresh? :boolean)
           (opt :result/limit-ms [:int {:min 1 :max 600000}])))
@@ -132,8 +144,8 @@
 (defn results-options
   "The options of `robertluo.clodolt.runtime/test-results` that query `q` gives: to
   look runs nothing."
-  [{:result/keys [only run? fresh? limit-ms]}]
-  (cond-> {:run? (boolean run?) :fresh (boolean (and run? fresh?))} only (assoc :only only) limit-ms (assoc :limit-ms limit-ms)))
+  [{:result/keys [only platform run? fresh? limit-ms]}]
+  (cond-> {:run? (boolean run?) :fresh (boolean (and run? fresh?))} only (assoc :only only) platform (assoc :platform platform) limit-ms (assoc :limit-ms limit-ms)))
 
 (defn- as-result
   "`x` with the plain keys of its maps in the namespace of what is answered."

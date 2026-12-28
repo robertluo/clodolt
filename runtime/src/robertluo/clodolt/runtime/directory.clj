@@ -21,12 +21,14 @@
     (when executable? (.setExecutable f true))))
 
 (defn write-loader!
-  "Resource `from`, of a loader, at `to` in `dir`/clodolt_loader, namespaces `named`
-  (what each begins with) as `renamed`."
-  [dir named renamed from to]
+  "Resource `from`, of a loader, at `to` in `dir`/clodolt_loader, namespaces, by what
+  each begins with, renamed as in `names`, {old new}."
+  [dir names from to]
   (let [f (io/file dir "clodolt_loader" to)]
     (io/make-parents f)
-    (spit f (code/renamed (slurp (io/resource from)) {named renamed}))))
+    (spit f (code/renamed (slurp (io/resource from)) names))))
+
+(defn in "Directory `at` of the project in `dir`; nil is its own." ^File [^File dir at] (if at (io/file dir at) dir))
 
 (defn write!
   "A new run directory holding `files` (`robertluo.clodolt/files`), its deps.edn

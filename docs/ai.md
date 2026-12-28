@@ -452,16 +452,19 @@ of, one by one, in a process kept for that as `eval` keeps one, and answers what
 each came to. Built: `results` decides what is run, known and kept; `kept-results`
 is the files; `loader.examples` matches.
 
-- **On the JVM alone, for now.** Tests on the other platforms a project is for are
-  `:unknown`; those of none it is for are `:nowhere` (platform-tests.md).
+- **On each platform the project is for**, or on `:platform` alone: the JVM, and
+  babashka, a new process each time, as it starts at once. Those of ClojureScript are
+  `:unknown` for now; those of no platform it is for are `:nowhere` (platform-tests.md).
+- **Where a platform is for some directories only**, a test runs by the deps.edn, or for
+  babashka the bb.edn, of the one it is in, or of the nearest above that has one.
 - **A result is kept by the key of its test**, the hash of the code it reaches: not
   by commit, change or project. It is known again after a rebase, in another
   change, after a restart. Failures are kept too, and of a property test the
   `:seed` with it. Files under `.results` beside the databases, of this machine and
-  Java; deleting them only costs a run.
+  its Java or `bb`; deleting them only costs a run.
 - **Not kept**: what a test that asks the world came to (it is `:left` out unless
   `:impure` is true), what did not end by itself or did not load, and anything
-  while deps.edn names a library that may change under it (`:unpinned`: a
+  while deps.edn, or for babashka bb.edn, names a library that may change under it (`:unpinned`: a
   directory outside the project, a SNAPSHOT, RELEASE or LATEST).
 - **Examples** are `{[argument …] expected}`, matched by lasagna's matcher, loaded
   under another name so as not to meet the project's own. A function is a

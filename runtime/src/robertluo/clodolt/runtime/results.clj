@@ -12,7 +12,12 @@
 ;; ---------------------------------------------------------------------------
 ;; What the project runs by
 
-(defn deps-file? [path] (= "deps.edn" (.getName (io/file path))))
+(def ^:private deps-files "What says which libraries there are, by platform." {:clj #{"deps.edn"} :bb #{"deps.edn" "bb.edn"} :cljs #{"deps.edn"}})
+
+(defn deps-file?
+  "Whether the file at `path` says which libraries there are, on `platform`, or any."
+  ([path] (deps-file? :bb path))
+  ([platform path] (contains? (deps-files platform) (.getName (io/file path)))))
 
 (defn- inside?
   "Whether path `p`, from directory `dir` of the project, is in it too."
@@ -22,11 +27,11 @@
        (not (str/starts-with? (str (.normalize (.toPath (if dir (io/file dir p) (io/file p))))) ".."))))
 
 (defn unpinned
-  "The libraries that the deps.edn files of `files`, {path {:text}}, name but do
-  not fix: a directory outside the project, a version that moves."
-  [files]
+  "The libraries that the deps.edn files of `files`, {path {:text}}, and for babashka the
+  bb.edn, name but do not fix: a directory outside the project, a version that moves."
+  [platform files]
   (vec (sort (distinct
-              (for [[path {:keys [text]}] files :when (and text (deps-file? path))
+              (for [[path {:keys [text]}] files :when (and text (deps-file? platform path))
                     m (tree-seq coll? seq (edn/read-string {:default tagged-literal} text))
                     :when (and (map-entry? m) (map? (val m)))
                     :let [{local :local/root version :mvn/version} (val m)]
@@ -38,22 +43,23 @@
 ;; Which are run
 
 (defn asked
-  "Of `tests`, those that are asked for: of the names `only`, or all."
-  [tests {:keys [only]}]
+  "Of `tests`, those that are asked for: of the names `only`, or all, and on `platform`,
+  or each."
+  [tests {:keys [only platform]}]
   (let [only (some-> only set)]
-    (filterv #(or (nil? only) (only (:name %))) tests)))
+    (filterv #(and (or (nil? only) (only (:name %))) (or (nil? platform) (= platform (:platform %)))) tests)))
 
 (defn sorted-out
   "What is to be done of `tests`, `known` being the results kept, by key: {:run
   :known :left :unknown :nowhere}, vectors of tests, those known with their results.
   `:left` are the impure, unless `impure`; `fresh`, none is known. Where `run?` is
-  false none is run: what would be is `:unknown`, and so are those of a platform that
-  tests do not run on yet, any but the JVM. `:nowhere` are those of none."
+  false none is run: what would be is `:unknown`, and so are those of ClojureScript,
+  where tests do not run yet. `:nowhere` are those of none."
   [tests known {:keys [impure fresh run?] :or {run? true}}]
   (let [group (group-by #(cond (:nowhere? %) :nowhere
                                (and (:impure %) (not impure)) :left
                                (and (not fresh) (not (:impure %)) (known (:key %))) :known
-                               (and run? (= :clj (:platform %))) :run
+                               (and run? (#{:clj :bb} (:platform %))) :run
                                :else :unknown)
                         tests)]
     {:run (vec (:run group))
@@ -61,6 +67,17 @@
      :unknown (vec (:unknown group))
      :nowhere (vec (:nowhere group))
      :known (mapv #(assoc % :result (known (:key %)) :kept? true) (:known group))}))
+
+(defn batches
+  "`tests` by where they run: [[[platform directory] tests]]."
+  [tests]
+  (let [where (juxt :platform :directory), of (group-by where tests)]
+    (mapv (juxt identity of) (distinct (map where tests)))))
+
+(defn no-runner
+  "What `platform` answers for `tests` where the server has nothing to run it by."
+  [platform tests]
+  {:results (mapv (constantly {:passed? false :ended {:type "not-found" :at [] :message (str "Is `" (name platform) "` on the server's PATH?")}}) tests)})
 
 (defn all-told
   "`tests` with the `:result` of each, `ask` answering for some: {:results}, of the
@@ -74,24 +91,27 @@
         (empty? now) (recur done more)
         :else (let [{:keys [results thrown]} (ask now), n (count results)]
                 (cond (pos? n) (recur (into done (map #(assoc %1 :result %2) now results)) (conj more (subvec now n)))
-                      (= 1 (count now)) (recur (conj done (assoc (first now) :result {:passed? false :ended (or thrown {:message "No answer"})})) more)
+                      (= 1 (count now)) (recur (conj done (assoc (first now) :result {:passed? false :ended (or thrown {:message "No answer" :type "ended" :at []})})) more)
                       :else (let [half (quot (count now) 2)]
                               (recur done (conj more (subvec now half) (subvec now 0 half))))))))))
 
 (defn to-keep
-  "Of `ran`, tests with results, what is kept: {key result}."
+  "Of `ran`, tests with results, what is kept: {platform {key result}}. `unpinned` are
+  the libraries that are not fixed, by platform."
   [ran unpinned]
-  (into {} (for [{:keys [key impure result]} ran
-                 :when (and (empty? unpinned) (not impure) (not-any? result [:late :ended :failed :absent]))]
-             [key result])))
+  (reduce (fn [m [platform key result]] (assoc-in m [platform key] result)) {}
+          (for [{:keys [platform key impure result]} ran
+                 :when (and (empty? (unpinned platform)) (not impure) (not-any? result [:late :ended :failed :absent]))]
+             [platform key result])))
 
 ;; ---------------------------------------------------------------------------
 ;; What is told
 
 (defn answer
-  "What is told of the tests `ran`, with those of the plan."
+  "What is told of the tests `ran`, with those of the plan; `unpinned` by platform."
   [{:keys [known left unknown nowhere]} ran unpinned]
   (let [said #(select-keys % [:in :name :file :platform :impure])
+        unpinned (vec (sort (distinct (mapcat unpinned (distinct (map :platform (concat known left unknown ran)))))))
         told (->> (concat known (map #(assoc % :kept? false) ran))
                   (sort-by (juxt :name :file))
                   (mapv #(merge (select-keys % [:in :name :file :platform :examples? :impure :kept?]) (:result %))))]

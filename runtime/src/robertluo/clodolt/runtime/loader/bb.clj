@@ -5,6 +5,7 @@
   has built in, and runs under another name. What it goes by is `loader.rules`'."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
+            [clojure.test :as test]
             [robertluo.clodolt.runtime.loader.rules :as rules])
   (:import (java.io PushbackReader StringReader StringWriter)))
 
@@ -47,14 +48,68 @@
           (rules/refused d)
           {:value (rules/printed (reduce (fn [_ f] (eval f)) nil forms))})))))
 
+;; ---------------------------------------------------------------------------
+;; Tests
+
+(defn- contents [x]
+  (cond (instance? clojure.lang.IAtom x) [@x #(reset! x %)]
+        (instance? clojure.lang.Volatile x) [@x #(vreset! x %)]))
+
+(defn- keeping-state
+  "Calls `f`, then puts back what the vars of namespaces `ours` hold, and the atoms they
+  hold: the next test is to find what loading left."
+  [ours f]
+  (let [saved (doall (for [n ours, :let [n (find-ns (symbol n))] :when n, v (vals (ns-interns n)) :when (bound? v)
+                           :let [root @v, [held put] (contents root)]]
+                       [v root held put]))]
+    (try (f)
+         (finally
+           (doseq [[v root held put] saved]
+             (when-not (identical? root @v) (alter-var-root v (constantly root)))
+             (when (and put (not (identical? held (first (contents root))))) (put held)))))))
+
+(defn- reported
+  "What clojure.test reports of the test `v`, its fixtures around it."
+  [v]
+  (let [events (atom [])]
+    (binding [test/report #(swap! events conj (assoc % :about test/*testing-contexts*))
+              test/*report-counters* nil]
+      ;; what the test itself throws, clojure.test reports
+      (try (test/test-vars [v]) (catch Throwable t (swap! events conj (rules/by-fixture t)))))
+    @events))
+
+(defn- run-test
+  "What test `name` comes to: a `deftest`, or the `examples?` of what it names. A
+  `:line` is [file line], for who asks to tell."
+  [ours {:keys [name examples?]}]
+  (let [out (StringWriter.), v (find-var (symbol name))
+        run (cond (nil? v) (constantly {:passed? false :absent true})
+                  examples? #((requiring-resolve 'robertluo.clodolt.runtime.loader.examples/result)
+                              (if (:macro (meta v)) (partial @v nil nil) @v) told (:examples (meta v)))
+                  :else #(rules/told told (juxt :file :line) (reported v)))
+        r (binding [*out* out, *err* out, test/*test-out* out] (keeping-state ours run))]
+    (cond-> r (seq (str out)) (assoc :out (rules/cut (str out) 20000)))))
+
+(defn- run-tests
+  "What `tests`, [{:name :examples?}], come to, in order: one of a namespace that does
+  not load has `:failed`, one not over after `limit` ms is `:late`, and the last."
+  [there ours tests limit]
+  (let [space (comp namespace symbol :name)
+        failed (into {} (map (juxt :ns identity)) (load-all there (distinct (map space tests))))]
+    (rules/up-to-late #(if-let [f (failed (space %))]
+                         {:passed? false :failed f}
+                         (deref (future (run-test ours %)) limit {:passed? false :late limit}))
+                      tests)))
+
 (defn- answer
-  "Loads namespaces `nses`, and evaluates `text`, when there is one, in `ns`;
-  `ours` are the namespaces of the project."
-  [{:keys [nses ns text ours]}]
+  "Loads namespaces `nses`, and evaluates `text`, when there is one, in `ns`, or runs
+  `tests`; `ours` are the namespaces of the project."
+  [{:keys [nses ns text ours tests limit]}]
   (let [out (StringWriter.), there (into #{} (map str) (loaded-libs))
         r (binding [*out* out *err* out]
             (let [failed (load-all there nses)]
               (cond (seq failed) {:failed failed}
+                    tests {:results (run-tests there ours tests limit)}
                     text (tried #(evaluate there ns text (into {} (map (fn [n] [n {:ns n}])) ours)))
                     :else {})))]
     (assoc r :out (rules/cut (str out) 20000)

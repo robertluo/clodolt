@@ -28,6 +28,17 @@
     (is (= [] (at [["/d/src/a/u.cljc" 6 false] ["/other/src/a/u.cljc" 5 false] ["/d/src/a/u.cljc" nil true] [nil 1 true]])) "between two, elsewhere, or nowhere")
     (is (= 20 (count (at (take 50 (cycle [["/d/src/a/u.cljc" 5 false] ["/d/src/a/u.cljc" 7 false]]))))))))
 
+(deftest what-tests-come-to
+  (let [frames [["/d/src/a/u.cljc" 5 false] ["/d/src/a/c.clj" 3 false]]
+        [good bad thrown failed] (:results (told {:results [{:passed? true :assertions 1 :failures []}
+                                                            {:passed? false :failures [{:expected "1" :line ["/d/src/a/u.cljc" 4]} {:expected "2" :line ["Native.java" 118]}]}
+                                                            {:passed? false :failures [{:thrown {:message "M" :type "T" :frames frames}}]}
+                                                            {:passed? false :failed {:ns "a.u" :message "M" :type "T" :frames frames}}]}))]
+    (is (= {:passed? true :assertions 1 :failures []} good))
+    (is (= [{:expected "1" :line 2} {:expected "2"}] (:failures bad)) "the line in its own text, none elsewhere")
+    (is (= [{:thrown {:message "M" :type "T" :at [{:name "a.u/f" :id 2 :line 3} {:name "a.c/h" :id 5 :line 1}]}}] (:failures thrown)))
+    (is (= {:passed? false :failed {:name "a.u/f" :id 2 :kind :def :line 3 :message "M" :type "T"}} failed))))
+
 (deftest what-does-not-load
   (let [boom {:message "M" :type "T" :frames [["/d/src/a/u.cljc" 5 false] ["/d/src/a/u.cljc" 7 true]]}
         r (told {:failed [(assoc boom :ns "a.u") (assoc boom :ns "a.c")] :loaded ["a.c" "a.u"]})]

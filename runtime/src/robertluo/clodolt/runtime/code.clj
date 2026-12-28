@@ -83,6 +83,20 @@
   [home base]
   [home (into {} (filter #(re-find #"(?:^|/)(?:deps|bb)\.edn$" (key %))) (first base))])
 
+(defn runs-in
+  "The directory whose deps.edn, or for babashka bb.edn, what is in `directory` runs
+  by, `paths` being those there are: that one, or the nearest it is in; nil is the
+  project's own."
+  {:examples {[:clj ["deps.edn" "web/deps.edn"] "web"] "web", [:clj ["deps.edn"] "web/src"] nil, [:clj ["web/deps.edn"] "web/src/a"] "web"
+              [:clj ["web/bb.edn"] "web"] nil, [:bb ["web/bb.edn"] "web"] "web", [:clj ["web/deps.edn"] nil] nil}}
+  [platform paths directory]
+  (let [there? (fn [dir] (some #(contains? (set paths) (str dir "/" %)) (cond-> ["deps.edn"] (= :bb platform) (conj "bb.edn"))))
+        up (fn [dir] (when-let [i (str/last-index-of dir "/")] (subs dir 0 i)))]
+    (first (filter there? (take-while some? (iterate up directory))))))
+
+(defn within "The path of `file` in `directory` of the project, nil its own." {:examples {[nil "a"] "a", ["web" "a"] "web/a"}} [directory file]
+  (if directory (str directory "/" file) file))
+
 (defn no-deps
   "Why a project has no classpath on `platform`."
   {:examples {[:clj] "The project has no deps.edn to run its code by", [:bb] "The project has no deps.edn or bb.edn to run its code by"}}

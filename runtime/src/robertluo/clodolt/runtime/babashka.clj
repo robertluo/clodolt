@@ -10,7 +10,8 @@
             [clojure.string :as str]
             [robertluo.clodolt :as clodolt]
             [robertluo.clodolt.runtime.code :as code]
-            [robertluo.clodolt.runtime.one-shot :as one-shot]))
+            [robertluo.clodolt.runtime.one-shot :as one-shot]
+            [robertluo.clodolt.runtime.process :as process]))
 
 (defn- own-classpath
   "What `bb` makes of the bb.edn in `dir`."
@@ -29,8 +30,10 @@
     (one-shot/answer ["bb" "--config" config "--classpath" cp "-m" "clodolt-loader.bb" from to] {:dir dir :to to :ms ms})))
 
 (def ^:private babashka
-  {:loader {"robertluo/clodolt/runtime/loader/bb.clj" "bb.clj", "robertluo/clodolt/runtime/loader/rules.clj" "rules.clj"}
-   :ask-classpath (fn [beside] (if (code/own-classpath? (get-in beside ["bb.edn" :text])) own-classpath clodolt/classpath))
+  {:loader {"robertluo/clodolt/runtime/loader/bb.clj" "bb.clj", "robertluo/clodolt/runtime/loader/rules.clj" "rules.clj"
+            "robertluo/clodolt/runtime/loader/examples.clj" "examples.clj", "sg/flybot/lasagna/pattern/impl.cljc" "lasagna/impl.cljc"
+            "sg/flybot/lasagna/pattern/schema.cljc" "lasagna/schema.cljc", "sg/flybot/lasagna/pattern/util.cljc" "lasagna/util.cljc"}
+   :ask-classpath #(if (code/own-classpath? %) own-classpath clodolt/classpath)
    :ask ask})
 
 (defn evaluate
@@ -38,3 +41,14 @@
   empty, and nothing is `:restarted`; `fresh` has the classpath worked out again."
   [db rev opts]
   (one-shot/evaluate :bb babashka db rev opts))
+
+(defn run-tests
+  "As `robertluo.clodolt.runtime.process/run-tests`, in babashka: a process each time."
+  [db rev _ tests {:keys [limit fresh at]}]
+  (one-shot/evaluate :bb babashka db rev {:tests tests :limit limit :fresh fresh :at at
+                                          :timeout-ms (+ process/default-timeout-ms (* limit (count tests)))}))
+
+(defn version
+  "The version of the `bb` there is, nil for none."
+  []
+  (try (str/trim (:out (shell/sh "bb" "--version"))) (catch java.io.IOException _ nil)))

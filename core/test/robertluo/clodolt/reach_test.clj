@@ -234,7 +234,11 @@
         (is (= [:nowhere] (on nil "b.cljc" "#?(:cljs (deftest t (is true)))")))))
     (testing "in the directories a platform is for"
       (let [web {:clj {:name :clj} :cljs {:name :cljs :in #{"web"}}}]
-        (is (= [[:clj :cljs] [:clj] [:nowhere]] (map (partial on web) ["web/b.cljc" "src/b.cljc" "src/b.cljs"])))))
+        (is (= [[:clj :cljs] [:clj] [:nowhere]] (map (partial on web) ["web/b.cljc" "src/b.cljc" "src/b.cljs"])))
+        (let [ts (fn [in] (into {} (map (juxt :platform (juxt :directory :key))) (reach/tests (assoc (graphs/graph (test-in "web/b.cljc")) :platforms (assoc-in web [:cljs :in] in)))))
+              [here there] (map ts [#{"web"} nil])]
+          (is (= [["web" nil] [nil nil]] (map (fn [t] (map first (map t [:cljs :clj]))) [here there])) "which is told")
+          (is (= [false true] (map #(= (second (here %)) (second (there %))) [:cljs :clj])) "and in the key: it says by which deps.edn it runs"))))
     (testing "and examples likewise"
       (is (= [["a.b/g" :clj] ["a.b/g" :cljs] ["a.b/g" :bb]] (told everywhere (test-in "b.cljc" "(defn g {:examples {[1] 1}} [x] x)")))))
     (is (= [{:name "a.b/t" :file "b.cljs" :nowhere? true}] (map #(dissoc % :in) (reach/tests (graphs/graph (test-in "b.cljs"))))) "of one that runs nowhere no more is said")))

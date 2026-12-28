@@ -27,23 +27,28 @@
   [g]
   (keep #(get-in g [:platforms %]) names))
 
-(defn- for-file?
-  "Whether a platform is for the code in the file at `path`."
-  {:examples '{[{:name :clj} "a.clj"] true
-               [{:name :clj :in #{"web" "b"}} "web/a.clj"] true
-               [{:name :clj :in #{"web"}} "website/a.clj"] false
-               [{:name :clj :in #{"web"}} "a/web/a.clj"] false}}
+(defn- place-in
+  "Which of its directories the file at `path` is in, the innermost, as {:directory},
+  or {} where the platform is for all code; nil when it is not for that."
+  {:examples '{[{:name :clj} "a.clj"] {}
+               [{:name :clj :in #{"web" "b"}} "web/a.clj"] {:directory "web"}
+               [{:name :clj :in #{"web" "web/in"}} "web/in/a.clj"] {:directory "web/in"}
+               [{:name :clj :in #{"web"}} "website/a.clj"] nil
+               [{:name :clj :in #{"web"}} "a/web/a.clj"] nil}}
   [{:keys [in]} path]
-  (or (empty? in) (boolean (some #(str/starts-with? path (str % "/")) in))))
+  (if (empty? in)
+    {}
+    (when-let [dirs (seq (filter #(str/starts-with? path (str % "/")) in))] {:directory (last (sort-by count dirs))})))
 
 (defn running
   "Where what is in the file at `path` of graph `g` runs, `on` being the platforms
-  that read it: those of them that the project is for. It is for the JVM when it says
-  nothing."
+  that read it: those of them that the project is for, [{:name :directory}], with the
+  directory it says so of. It is for the JVM when it says nothing."
   [g path on]
   (for [{:keys [name] :as p} (or (seq (listed g)) [{:name :clj}])
-        :when (and (some #{name} on) (for-file? p path))]
-    name))
+        :let [place (place-in p path)]
+        :when (and (some #{name} on) place)]
+    (assoc place :name name)))
 
 (defn made
   "Platform `name` for the code in directories `in`, checked. That they are in a

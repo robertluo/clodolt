@@ -463,7 +463,7 @@
 
 (defn move
   "The effects that move a definition of the change at `rev` to namespace `to`,
-  by name. `what` is the definition's id, its var's, or the var's name:
+  by name, or by its id where several have the name. `what` is the definition's id, its var's, or the var's name:
 
     (transact conn (move db change \"a.util/helper\" \"a.text\"))
 
@@ -477,7 +477,10 @@
   (let [c (change db rev)
         g (graph db rev)
         none (fn [x] (throw (ex-info (str "No " x " in change " (:change/id c)) {:type :not-found})))
-        ns-named (fn [nm] (some #(when (= nm (:name %)) (:id %)) (vals (:namespaces g))))
+        ns-named (fn [nm]
+                   (let [ids (keep #(when (or (= nm (:name %)) (= nm (:id %))) (:id %)) (vals (:namespaces g)))]
+                     (when (next ids) (throw (ex-info (str "Several namespaces are named " nm ": say which by its id") {:type :invalid-mutation})))
+                     (first ids)))
         var-id (if (string? what)
                  (let [[n v] (str/split what #"/" 2)
                        n (ns-named n)]

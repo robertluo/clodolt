@@ -221,10 +221,12 @@
     (if sns
       (let [target (or (code/aliased ns sns)
                        (get-in ix [:ns-by-name sns :ns/id]))
-            target-ns (get-in ix [:ns-by-id target])]
+            target-ns (get-in ix [:ns-by-id target])
+            ;; or of another namespace of that name, as macros are of a/b.clj beside a/b.cljs
+            found (when target (some named (cons target (keep #(when (= (:ns/name target-ns) (:ns/name %)) (:ns/id %)) (:namespaces ix)))))]
         (cond
           (nil? target) []
-          (named target) [(ref (named target) (str "var of " (:ns/name target-ns)))]
+          found [(ref found (str "var of " (:ns/name target-ns)))]
           (:ns/external? target-ns) [{:node {:node/kind :ref :ref/name (str (:ns/name target-ns) "/" sname)}
                                       :label t :hint (str "var of " (:ns/name target-ns) ", added")}]
           :else []))

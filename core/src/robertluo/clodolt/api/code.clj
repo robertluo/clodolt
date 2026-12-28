@@ -25,6 +25,7 @@
             [robertluo.clodolt.branches :as branches]
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.requires :as requires]
+            [robertluo.clodolt.twins :as twins]
             [robertluo.clodolt.syntax :as syntax]
             [robertluo.clodolt.view :as view]))
 
@@ -43,8 +44,7 @@
 (defn context
   "What reading and printing in namespace `ns-id` of graph `g` look up."
   [g ns-id]
-  (let [ns-ids (into {} (for [n (vals (:namespaces g))] [(:name n) (:id n)]))
-        vars (into {} (for [v (vals (:vars g))] [[(:ns v) (:name v)] v]))
+  (let [vars (into {} (for [v (vals (:vars g))] [[(:ns v) (:name v)] v]))
         items (get-in g [:requires ns-id])
         dialect (some #(when (= ns-id (:ns %)) (:dialect %)) (vals (:files g)))
         cores (if (= :cljs dialect) ["cljs.core" "clojure.core"] ["clojure.core" "cljs.core"])]
@@ -57,9 +57,11 @@
      :platforms (branches/platforms dialect)
      ;; what is another on one of them
      :by (into {} (for [p [:clj :cljs :bb :cljr] :let [its (requires/on items p)]]
-                    [p {:edges (map :edge its) :aliases (requires/aliases-on items p) :several #{}
+                    [p {:platform p :edges (map :edge its) :aliases (requires/aliases-on items p) :several #{}
                         :cores (if (= :cljs p) ["cljs.core" "clojure.core"] ["clojure.core" "cljs.core"])}]))
-     :ns-ids ns-ids
+     ;; the namespaces of each name, and where this one is
+     :spaces (twins/by-name g)
+     :path (get (twins/homes g) ns-id)
      :vars vars
      :edges (keep :edge items)
      :aliases (requires/aliases items)
@@ -71,6 +73,14 @@
 
 (defn- var-at [cx ns-id nm] (get (:vars cx) [ns-id nm]))
 
+(defn- ids-of
+  "The namespaces that `ns-name` may be here, the likeliest first."
+  [cx ns-name]
+  (map :id (twins/ordered (:platform cx) (:path cx) (get (:spaces cx) ns-name))))
+
+(defn- var-in "Var `nm` of the namespace that `ns-name` is here." [cx ns-name nm]
+  (some #(var-at cx % nm) (ids-of cx ns-name)))
+
 (defn- full-name
   "The qualified name of a var: {:var id} or {:name \"ns/name\"}."
   [cx {:keys [var name]}]
@@ -78,11 +88,17 @@
     (let [v (get-in cx [:g :vars var])] (str (ns-name-of cx (:ns v)) "/" (:name v)))
     name))
 
+(defn- same-var?
+  "Whether targets `a` and `b` are one var: a name alone tells no two apart that are
+  of namespaces of one name."
+  [cx a b]
+  (if (and (:var a) (:var b)) (= (:var a) (:var b)) (= (full-name cx a) (full-name cx b))))
+
 (defn- known
   "Var `nm` of the namespace named `ns-name`: {:var id} when the graph has it,
   {:name \"ns/nm\"} for one of clojure.core and clojure.test it lacks yet."
   [cx ns-name nm]
-  (if-let [v (some->> (get (:ns-ids cx) ns-name) (#(var-at cx % nm)))]
+  (if-let [v (var-in cx ns-name nm)]
     {:var (:id v)}
     (let [k (str ns-name "/" nm)]
       (when (contains? @graph/default-externals k) {:name k}))))
@@ -100,7 +116,7 @@
                                                      {:name (str (ns-name-of cx target) "/" nm)})]))
                         refers)
                   (when refer-all?
-                    (when-let [v (var-at cx target nm)] [:refer {:var (:id v)}]))))
+                    (when-let [v (var-in cx (ns-name-of cx target) nm)] [:refer {:var (:id v)}]))))
             (:edges cx))
       ;; the language's public vars: a private one is not seen bare
       (some #(when (or (not= "clojure.core" %) (contains? @graph/default-externals (str % "/" nm)))
@@ -122,7 +138,7 @@
   (cond
     (contains? (:several cx) [:alias q]) nil
     (contains? (:aliases cx) q) [:alias (get (:aliases cx) q)]
-    (contains? (:ns-ids cx) q) [:qualified (get (:ns-ids cx) q)]
+    (contains? (:spaces cx) q) [:qualified (first (ids-of cx q))]
     ;; an alias only elsewhere is none here
     (some #(= q (:alias (:edge %))) (:items cx)) nil
     (library-like? q) [:library q]))
@@ -136,7 +152,7 @@
   [cx [kind x] nm]
   (case kind
     :library {:target {:name (str x "/" nm)} :spelling :qualified}
-    (let [v (var-at cx x nm)]
+    (let [v (or (var-in cx (ns-name-of cx x) nm) (var-at cx x nm))]
       (if (and (nil? v) (project-ns? cx x))
         {:missing (str (ns-name-of cx x) "/" nm)}
         {:target (if v {:var (:id v)} {:name (str (ns-name-of cx x) "/" nm)})
@@ -287,8 +303,9 @@
   "Whether decision `d` is a reference to `var`, and to `targets` elsewhere."
   [cx d var targets]
   (and (= :ref (:kind d))
-       (= (full-name cx (:target d)) (full-name cx {:var var}))
-       (= (update-vals (:targets d) (partial full-name cx)) (update-vals targets #(full-name cx {:var %})))))
+       (same-var? cx (:target d) {:var var})
+       (= (set (keys (:targets d))) (set (keys targets)))
+       (every? (fn [[p t]] (same-var? cx t {:var (get targets p)})) (:targets d))))
 
 (defn- decide-one
   "`decide-symbol`, as one platform has it: that of `cx`."
@@ -317,7 +334,7 @@
         decided (for [p on :let [as (get-in cx [:by p])] :when as] [p (decide-one (merge cx as) ctx n)])
         core? #(= :core (:spelling (second %)))
         [[_ d :as one] & others] (or (seq (filter (comp #{:ref} :kind second) decided)) decided)
-        others (remove #(or (= (full-name cx (:target d)) (full-name cx (:target (second %)))) (and (core? one) (core? %))) others)]
+        others (remove #(or (let [t (:target (second %))] (if (and t (:target d)) (same-var? cx (:target d) t) (= t (:target d)))) (and (core? one) (core? %))) others)]
     (cond (empty? decided) {:kind :literal}
           (not= :ref (:kind d)) d
           ;; here it is a var, and there one that is missing
@@ -411,7 +428,7 @@
         (found :qualified (known cx q nm)))
       (or (when-let [[sp t] (plain cx nm)]
             (when (or (:var t) (contains? @graph/default-externals (:name t))) (found sp t)))
-          (when-let [id (get (:ns-ids cx) text)]
+          (when-let [id (first (ids-of cx text))]
             {:tag :link :role :reference :target-ns id :spelling :qualified})))))
 
 (defn- segments [cx text]
@@ -528,7 +545,7 @@
 
 (defn- var-text [cx {:keys [target-var spelling]}]
   (let [v (get-in cx [:g :vars target-var])
-        a (when (= :alias spelling) (requires/alias-of (:items cx) (:ns v)))]
+        a (when (= :alias spelling) (twins/alias-of (:g cx) (:items cx) (:ns v)))]
     (str (or a (ns-name-of cx (:ns v))) "/" (:name v))))
 
 (defn- link-text
@@ -564,7 +581,7 @@
             (cond-> (assoc (sym (text v)) ::was :ref ::var v) (:targets n) (assoc ::targets (:targets n)))
             (in-branches text v (:targets n))))
         (tagged "clj/ns" (sym (ns-name-of cx (:target-ns n)))))
-      (= :reference role) (let [a (requires/sure-alias-of (:items cx) (:target-ns n))
+      (= :reference role) (let [a (twins/alias-of requires/sure-alias-of (:g cx) (:items cx) (:target-ns n))
                                 prefix (if a (str "::" a) (str ":" (ns-name-of cx (:target-ns n))))]
                             (if (= :keyword tag)
                               (cond-> {:tag :keyword :value (str prefix "/" (:name n)) :name (:name n)

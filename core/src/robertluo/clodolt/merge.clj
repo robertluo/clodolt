@@ -22,6 +22,7 @@
             [robertluo.clodolt.platforms :as platforms]
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.requires :as requires]
+            [robertluo.clodolt.twins :as twins]
             [robertluo.clodolt.view :as view])
   (:import (java.nio ByteBuffer)
            (java.nio.charset CharacterCodingException CodingErrorAction StandardCharsets)))
@@ -133,9 +134,11 @@
   added on both sides under one name are a clash, not unified.)"
   [base ours theirs]
   (let [added (fn [g k] (remove #(get-in base [k (key %)]) (get g k)))
-        ours-ns (into {} (map (fn [[id n]] [(:name n) id])) (added ours :namespaces))
-        ns-remap (into {} (keep (fn [[id n]] (when-let [o (ours-ns (:name n))] (when (not= o id) [id o]))))
-                       (added theirs :namespaces))
+        added-in (fn [g] (assoc g :namespaces (into {} (added g :namespaces))))
+        [our-homes their-homes] (map twins/homes [ours theirs])
+        ;; those of one name in two files are two
+        same? (fn [[id o]] (let [[a b] [(our-homes o) (their-homes id)]] (or (nil? a) (nil? b) (= a b))))
+        ns-remap (into {} (filter (fn [[id o :as pair]] (and (not= o id) (same? pair)))) (twins/matching (added-in ours) (added-in theirs)))
         ns-of #(get ns-remap % %)
         ours-ext (into {} (for [[id v] (added ours :vars) :when (:external? v)] [[(:ns v) (:name v)] id]))
         var-remap (into {} (for [[id v] (added theirs :vars) :when (:external? v)

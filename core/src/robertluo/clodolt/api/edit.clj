@@ -15,7 +15,8 @@
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.platforms :as platforms]
             [robertluo.clodolt.graph :as graph]
-            [robertluo.clodolt.requires :as requires]))
+            [robertluo.clodolt.requires :as requires]
+            [robertluo.clodolt.twins :as twins]))
 
 (defn refuse
   ([msg] (refuse msg {}))
@@ -27,6 +28,11 @@
 ;; Looking things up
 
 (defn- ns-named [g nm] (some #(when (= nm (:name %)) %) (vals (:namespaces g))))
+
+(defn- named-from
+  "The namespaces that `nm` may be in the code of namespace `ns-id`, the likeliest first."
+  [g ns-id nm]
+  (map #(get-in g [:namespaces (:id %)]) (twins/ordered nil (get (twins/homes g) ns-id) (get (twins/by-name g) nm))))
 
 (defn- var-named [g ns-id nm]
   (some #(when (and (= ns-id (:ns %)) (= nm (:name %))) %) (vals (:vars g))))
@@ -58,12 +64,12 @@
   (cond-> {:tag :symbol :value (leaf-text ns nm) :name nm} ns (assoc :ns ns)))
 
 (defn- ensure-external-var
-  "The id of var `ns-name`/`nm`, made as a library var when the change does
+  "The id of var `ns-name`/`nm`, as namespace `from` means it, made as a library var when the change does
   not hold it. A project namespace's var must exist."
-  [g* ns-name nm]
+  [g* from ns-name nm]
   (let [g @g*
-        n (ns-named g ns-name)]
-    (if-let [v (and n (var-named g (:id n) nm))]
+        [n :as spaces] (named-from g from ns-name)]
+    (if-let [v (some #(var-named g (:id %) nm) spaces)]
       (:id v)
       (do (when (and n (project-ns? g (:id n)))
             (refuse (str "No var " ns-name "/" nm)))
@@ -75,8 +81,8 @@
                            (nil? n) (assoc-in [:namespaces ns-id] {:id ns-id :name ns-name :external? true}))))
             id)))))
 
-(defn- ensure-ns [g* ns-name]
-  (or (:id (ns-named @g* ns-name))
+(defn- ensure-ns [g* from ns-name]
+  (or (:id (first (named-from @g* from ns-name)))
       (let [id (random-uuid)]
         (vswap! g* assoc-in [:namespaces id] {:id id :name ns-name :external? true})
         id)))
@@ -105,6 +111,10 @@
         target (or target-ns (get-in g [:vars var-id :ns]))
         target-name (get-in g [:namespaces target :name])
         items (requires-of g ns-id)
+        ;; code only says its name: another's of that name, once required, will do
+        target (or (when-not (or (= target ns-id) (requires/edge-to items target))
+                     (some #(when (= target-name (get-in g [:namespaces % :name])) %) (keep (comp :target :edge) items)))
+                   target)
         at (edge-over items target on)
         ;; by one edge, or by one for each platform
         there? (every? #(requires/edge-to (requires/on items %) target) on)
@@ -168,14 +178,14 @@
     var (if (get-in @g* [:vars var]) var (refuse (str "No var " var)))
     name (let [[a b] (str/split name #"/" 2)]
            (if b
-             (ensure-external-var g* a b)
+             (ensure-external-var g* ns-id a b)
              (or (:id (var-named @g* ns-id a)) (refuse (str "No var " name)))))
     :else (refuse "A :ref names its var: :ref/var or :ref/name")))
 
-(defn- ns-target [g* {:ref/keys [ns ns-name]}]
+(defn- ns-target [g* ns-id {:ref/keys [ns ns-name]}]
   (cond
     ns (if (get-in @g* [:namespaces ns]) ns (refuse (str "No namespace " ns)))
-    ns-name (ensure-ns g* ns-name)
+    ns-name (ensure-ns g* ns-id ns-name)
     :else (refuse "An :ns-ref names its namespace: :ref/ns or :ref/ns-name")))
 
 (declare internal)
@@ -229,7 +239,7 @@
                  targets (update-vals (:ref/targets n) #(ref-target g ns (if (uuid? %) {:ref/var %} {:ref/name %})))
                  node (cond-> {:tag :symbol :role :reference :target-var v} (seq targets) (assoc :targets targets))]
              (if as-is? (assoc node :spelling (:ref/spelling n)) (spell-node! g ns on node (:ref/spelling n))))
-      :ns-ref (let [t (ns-target g n)]
+      :ns-ref (let [t (ns-target g ns n)]
                 {:tag :symbol :role :reference :target-ns t :spelling (spell {:target-ns t} (:ref/spelling n))})
       :name (cond
               (:name/var n) (if (get-in @g [:vars (:name/var n)])
@@ -341,7 +351,7 @@
                            (some (fn [e] (and (some other? (referred e)) (some (partial branches/meet? e) mine))) edges))]
              ns-id))))
 
-(defn rename-var [g id nm]
+(defn- rename-one [g id nm]
   (let [v (or (get-in g [:vars id]) (not-found (str "No var " id)))]
     (when (:external? v) (refuse "A library's var cannot be renamed here"))
     (when (and (not= nm (:name v)) (var-named g (:ns v) nm))
@@ -349,6 +359,13 @@
     (when-let [n (when (not= nm (:name v)) (meets g id nm))]
       (refuse (str (get-in g [:namespaces n :name]) " would have two named " nm ": " (:name v) " and one that is there")))
     (assoc-in g [:vars id :name] nm)))
+
+(defn rename-var
+  "Var `id` named `nm`, with what it is on another platform (`twins/paired`)."
+  [g id nm]
+  (let [{:keys [ns name]} (get-in g [:vars id])
+        others (when (and ns (not= nm name)) (keep #(:id (var-named g % name)) (twins/paired g ns)))]
+    (reduce #(rename-one %1 %2 nm) (rename-one g id nm) others)))
 
 ;; ---------------------------------------------------------------------------
 ;; Units: definitions, methods, extensions
@@ -483,7 +500,7 @@
   (if-let [form (:require/form r)]
     {:literal (internal {:g g* :ns ns-id :defined (volatile! {})} form)}
     (let [target (cond (:require/ns r) (:require/ns r)
-                       (:require/name r) (ensure-ns g* (:require/name r))
+                       (:require/name r) (ensure-ns g* ns-id (:require/name r))
                        :else (refuse "A require names its namespace: :require/ns or :require/name"))
           _ (when (or (and (:require/unless r) (not (:require/on r))) (some #{(:require/on r)} (:require/unless r)))
               (refuse ":require/unless names the branches before the one of :require/on"))
@@ -528,14 +545,13 @@
         [_ root ext] (re-matches (re-pattern (str "(|.*/)" (java.util.regex.Pattern/quote (file old)) "(\\.[^./]+)")) path)]
     (if ext (str root (file new) ext) path)))
 
-(defn put-namespace
+(defn- put-one
   "Creates (id nil; `v` names its :ns/file) or updates namespace `id`."
   [g id v]
   (let [old (when id (or (get-in g [:namespaces id]) (not-found (str "No namespace " id))))
         _ (when (:external? old) (refuse "A library's namespace cannot be written here"))
         id (or id (::id v) (random-uuid))
         nm (or (:ns/name v) (:name old))
-        _ (when-let [other (ns-named g nm)] (when (not= id (:id other)) (refuse (str "Namespace " nm " exists"))))
         current (when old (shape/namespace-entity nil g old))
         part #(get v % (get current %))
         u (when old (ns-unit g id))
@@ -566,6 +582,15 @@
                                         :items (vec (concat before [form] after))})
                 (assoc-in [:files (:id file)] (cond-> file (nil? old) (assoc :units [uid]))))
             (if written {id (set (keep #(get-in % [:edge :target]) written))} {}))))
+
+(defn put-namespace
+  "`put-one`; one renamed takes along what it is on another platform."
+  [g id v]
+  (let [nm (:ns/name v)
+        named? (or (nil? id) (and nm (not= nm (get-in g [:namespaces id :name]))))
+        others (when (and id named?) (twins/paired g id))]
+    (when (and named? (ns-named g nm)) (refuse (str "Namespace " nm " exists")))
+    (reduce (fn [g other] (put-one g other {:ns/name nm})) (put-one g id v) others)))
 
 (defn delete-namespace [g id]
   (let [n (or (get-in g [:namespaces id]) (not-found (str "No namespace " id)))

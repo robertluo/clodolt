@@ -9,6 +9,7 @@
   (:require [clojure.set :as set]
             [clojure.string :as str]
             [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.twins :as twins]
             [robertluo.clodolt.view :as view]))
 
 ;; ---------------------------------------------------------------------------
@@ -32,20 +33,16 @@
 ;; Namespaces and files
 
 (defn- match-namespaces
-  "{new-ns-id old-ns-id}: by name, and a namespace renamed in a file that kept
-  its path."
+  "{new-ns-id old-ns-id}: by name (`twins/matching`), and a namespace renamed in a
+  file that kept its path."
   [old new]
-  (let [old-by-name (into {} (map (juxt :name :id)) (vals (:namespaces old)))
-        new-names (set (map :name (vals (:namespaces new))))
-        by-name (into {} (keep (fn [{:keys [id name]}] (when-let [o (old-by-name name)] [id o])))
-                      (vals (:namespaces new)))
+  (let [by-name (twins/matching old new)
+        kept (set (vals by-name))
         old-files (into {} (map (juxt :path identity)) (vals (:files old)))
         renames (for [f (vals (:files new))
                       :let [of (old-files (:path f))]
                       :when (and of (:ns f) (:ns of))
-                      :let [nn (get-in new [:namespaces (:ns f) :name])
-                            on (get-in old [:namespaces (:ns of) :name])]
-                      :when (and (not= nn on) (not (old-by-name nn)) (not (new-names on)))]
+                      :when (and (not (by-name (:ns f))) (not (kept (:ns of))))]
                   [(:ns f) (:ns of)])]
     (merge by-name (one-to-one renames))))
 
@@ -190,7 +187,6 @@
   [g units ns-id ns-name nm]
   (for [u units
         :let [file (get-in g [:files (:file u)])
-              file-ns (get-in g [:namespaces (:ns file) :name])
               reqs (keep :edge (get-in g [:requires (:ns file)]))
               aliases (set (keep #(when (= ns-id (:target %)) (:alias %)) reqs))
               referred? (some #(and (= ns-id (:target %)) (some #{nm} (:refers %))) reqs)]
@@ -198,7 +194,7 @@
         :when (and (= :symbol (:tag n)) (nil? (:role n)) (= nm (:name n))
                    (if-let [q (:ns n)]
                      (or (= q ns-name) (aliases q))
-                     (or (= file-ns ns-name) referred?)))]
+                     (or (= ns-id (:ns file)) referred?)))]
     {:path (:path file) :text (:value n)}))
 
 (defn- place-after
@@ -259,7 +255,12 @@
                                 :when (= :definition (:role n))
                                 :when (:target-var n)]
                             (ids :var (:target-var n))))
-        stale (set (filter #(some changed-vars (get-in old [:units (unit-map %) :macros])) kept0))
+        ;; a var gone whose name is another's now: another namespace of its name's
+        still-named (delay (into #{} (map #(qualified new %)) (keys (:vars new))))
+        gone (into #{} (filter #(@still-named (qualified old %))) (remove (set (vals var-map)) (filter (partial project-var? old) (keys (:vars old)))))
+        stale (set (filter #(let [u (get-in old [:units (unit-map %)])]
+                              (or (some changed-vars (:macros u)) (and (seq gone) (some gone (mapcat graph/named (nodes-of u))))))
+                           kept0))
         kept (set (remove #(or again? (re-resolve (unit-map %))) (set/difference kept0 stale)))
         units (into {}
                     (for [[nu u] (:units new)
@@ -316,8 +317,9 @@
                         (for [u (vals units), n (nodes-of u)
                               :when (some #{d} (graph/named n))]
                           {:path (get-in files [(:file u) :path]) :text (:name v)})
-                        (literal-uses new (vals (apply dissoc (:units new) kept))
-                                      (get (set/map-invert ns-map) (:ns v) (:ns v)) ns-name (:name v)))]
+                        (when-not (gone d)
+                          (literal-uses new (vals (apply dissoc (:units new) kept))
+                                        (get (set/map-invert ns-map) (:ns v) (:ns v)) ns-name (:name v))))]
                (assoc use :var (str ns-name "/" (:name v))))]
     (when (seq uses)
       (throw (ex-info (str "Deleting vars that are still used: "

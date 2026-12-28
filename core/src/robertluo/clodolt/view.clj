@@ -4,6 +4,7 @@
   (:require [clojure.string :as str]
             [robertluo.clodolt.requires :as requires]
             [robertluo.clodolt.syntax :as syntax]
+            [robertluo.clodolt.twins :as twins]
             [zprint.core :as zp]))
 
 (def default-options
@@ -56,7 +57,7 @@
                (let [{vname :name vns :ns} (var-of g v)
                      qualified (str (ns-name-of g vns) "/" vname)]
                  (case spelling
-                   :alias (if-let [a (requires/alias-of (get-in g [:requires ns-id]) vns)] (str a "/" vname) qualified)
+                   :alias (if-let [a (twins/alias-of g (get-in g [:requires ns-id]) vns)] (str a "/" vname) qualified)
                    :qualified qualified
                    vname)))
         one (text target-var), others (update-vals targets text)]
@@ -75,7 +76,7 @@
 (defn- alias-ref-str
   "::alias/k or #::alias{}; fully qualified when the alias is gone."
   [g ns-id {:keys [tag target-ns name]}]
-  (let [a (requires/sure-alias-of (get-in g [:requires ns-id]) target-ns)
+  (let [a (twins/alias-of requires/sure-alias-of g (get-in g [:requires ns-id]) target-ns)
         prefix (if a (str "::" a) (str ":" (ns-name-of g target-ns)))]
     (if (= :keyword tag) (str prefix "/" name) prefix)))
 

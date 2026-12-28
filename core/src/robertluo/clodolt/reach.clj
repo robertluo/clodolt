@@ -18,7 +18,8 @@
             [robertluo.clodolt.affected :as affected]
             [robertluo.clodolt.definition :as definition]
             [robertluo.clodolt.platforms :as platforms]
-            [robertluo.clodolt.syntax :as syntax])
+            [robertluo.clodolt.syntax :as syntax]
+            [robertluo.clodolt.twins :as twins])
   (:import (java.security MessageDigest)
            (java.util HexFormat)))
 
@@ -131,13 +132,13 @@
   though it may be a local; one with an alias is none."
   [g]
   (let [vars (into {} (for [[id v] (:vars g)] [[(:ns v) (:name v)] id]))
-        spaces (into {} (for [[id n] (:namespaces g)] [(:name n) id]))
+        spaces (twins/by-name g), homes (twins/homes g)
         aliases (update-vals (:requires g) (fn [items] (reduce (fn [m {:keys [edge]}] (cond-> m (:alias edge) (update (:alias edge) (fnil conj []) (:target edge)))) {} items)))]
     (fn [ns bare? text]
       (let [[_ alias nm] (re-matches #"(?:([^/]+)/)?(.+)" text)
             ;; a record's constructors, and its class
             record (second (or (re-matches #"(?:map)?->(.+)" nm) (re-matches #"([A-Z][^.]*)\.?" nm)))
-            in (if-not alias [ns] (or (get-in aliases [ns alias]) (some-> (spaces alias) list)))]
+            in (if-not alias [ns] (or (get-in aliases [ns alias]) (some->> (seq (spaces alias)) (twins/ordered nil (homes ns)) (map :id))))]
         (keep (fn [in] (or (when (or alias bare?) (vars [in nm]))
                            (when record (vars [in record]))))
               in)))))

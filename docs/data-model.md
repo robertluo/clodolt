@@ -81,6 +81,23 @@ is something there (platforms.md). Both are uses of the unit. While both print t
 it is one symbol; once one is renamed it prints as `#?(:clj s/go :cljs s/run)`. Where
 what it is on one of the two is not known, it is literal: a rename could break it.
 
+## Namespaces of one name
+
+A name is one namespace's on a classpath, not in a project: each program of a
+monorepo may have its own `build` or `user`, and a/b.clj may hold the macros of
+a/b.cljs. Each file with an `ns` form is a namespace of its own, with its vars and
+requires; a file that is only in one, by `in-ns`, is of the nearest of that name.
+
+- **What a name means** follows from where it is: of the namespaces of that name,
+  those the platform loads first (macros are Clojure's), then the file's own, then
+  the nearest by directory (`twins.clj`). In a .cljc file a reference may so be to
+  one var in Clojure and to another in ClojureScript.
+- **Printing** needs only the name: an alias of one is an alias of the others.
+- **Renaming** one leaves the others alone, but for what is the same thing on
+  another platform, the file beside it that differs only in how it ends: that is
+  renamed along, and so is its var of the same name.
+- **On a merge** two that were added are one when they are in one file.
+
 ## Resolution
 
 Source enters the graph through an analyzer, clj-kondo used as a library under
@@ -229,8 +246,8 @@ holds no graph yet, as one new change, its code sent as entities. An export is
 - **Which go into the graph**: every Clojure file (`.clj .cljc .cljs .edn`),
   where ever it is: in the source paths or not (`.clj-kondo/` hooks and
   configs, scripts). A fact has one record, and a Clojure file's is its code:
-  no Clojure file is stored as text. A namespace declared by more than one
-  file is one namespace. A Clojure file that cannot be read stops the import
+  no Clojure file is stored as text. Files that declare one name are each a
+  namespace (Namespaces of one name). A Clojure file that cannot be read stops the import
   (or a view's sync), naming the file and where: it is never stored as an
   asset instead, which would drop its code silently.
 - **The project's own code** is every directory on its classpath under its
@@ -274,7 +291,7 @@ to a change, and sync amends it** (see Changes and rewriting).
   with fresh ids and reconciles it with the base graph, so that what is the
   same keeps its id. Layout is never a change: a unit is unchanged when it
   prints the same as in the base view.
-- **Matching**: namespaces by name, files by path; a file whose path stays but
+- **Matching**: namespaces by name, those of one name by file; files by path; a file whose path stays but
   whose `ns` name changes is a namespace rename; a file at a new path with the
   same namespace was moved. Vars by namespace and name; the rest are rename
   candidates.

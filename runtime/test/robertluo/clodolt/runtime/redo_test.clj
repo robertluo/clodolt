@@ -36,6 +36,11 @@
   (testing "what was removed is dropped"
     (is (= [["b.low" "spare"]] (:dropped (plan (edit "spare" nil)))))))
 
+(deftest another-of-its-name
+  (let [user (fn [required] (str "(ns user\n  (:require [" required "]))\n\n(defn go [] 1)\n"))
+        g (graphs/graph {"src/b/low.clj" "(ns b.low)\n", "src/b/top.clj" "(ns b.top)\n", "src/user.clj" (user "b.low"), "web/dev/user.clj" (user "b.top")})]
+    (is (= #{"b.low"} (get-in (graphs/facts g) [:spaces "user" :needs])) "what the one on the classpath needs")))
+
 (deftest where-a-new-process-is-needed
   (are [nm text why] (= why (:restart (plan (edit nm text))))
     "Box" "(defrecord Box [w h])" "b.top/Box is not to be evaluated twice"

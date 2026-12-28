@@ -51,6 +51,7 @@
    robertluo.clodolt.sync {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.syntax {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.things {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.twins {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.unit {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.value {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.view {:message "A detail of core: use robertluo.clodolt"}

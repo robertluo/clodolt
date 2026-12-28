@@ -132,7 +132,8 @@
   (let [has (provided g (map (comp #(get-in g [:units %]) :id) (mapcat :units (vals code))))
         declared (partial declared-in g)
         named (into #{} (map :ns) (vals code))
-        by-name (into {} (for [[id n] (:namespaces g)] [(:name n) id]))
+        ;; by a unit of it: another namespace, on no classpath of its, may have its name
+        space-of (into {} (for [{:keys [ns units]} (vals code)] [ns (get-in g [:files (some #(get-in g [:units (:id %) :file]) units) :ns])]))
         spaces (for [{:keys [ns file units]} (vals code)]
                  [ns (mapv #(unit-facts g has declared % file) units)])]
     {:units (into {} (for [[ns us] spaces, u us] [(:id u) (assoc u :ns ns)]))
@@ -141,7 +142,7 @@
                              :ahead (ahead us #(declared (get-in g [:units %])))
                              :needs (into #{} (comp (keep :edge) (remove #(= :as-alias (:alias-kind %))) (remove :macros?) (filter #(clodolt/holds? % :clj))
                                                     (map #(get-in g [:namespaces (:target %) :name])) (filter named))
-                                          (get-in g [:requires (by-name ns)]))}]))}))
+                                          (get-in g [:requires (space-of ns)]))}]))}))
 
 ;; ---------------------------------------------------------------------------
 ;; From one graph to another

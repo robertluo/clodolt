@@ -220,3 +220,12 @@
                  (some #(re-find #"\(defn f .*" %) (map #(code/flat-text (code/index es) x (:definition/form %)) (:definitions es)))))]
     (is (= "(defn f [x] (s/go x))" (text "go")))
     (is (= "(defn f [x] (#?(:clj s/go :cljs s/run) x))" (text "run")))))
+
+(deftest namespaces-of-one-name
+  (let [[macros page library] (repeatedly random-uuid), twice (random-uuid)
+        user {:ns/id (random-uuid) :ns/name "a.use" :ns/requires [{:require/ns page :require/as "m"}]}
+        ix (code/index {:namespaces [user {:ns/id macros :ns/name "a.m"} {:ns/id page :ns/name "a.m"} {:ns/id library :ns/name "a.lib"}]
+                        :vars [{:var/id twice :var/ns macros :var/name "twice"}]})]
+    (is (= ["m" "m" nil] (map #(code/alias-of ix user %) [page macros library])) "the alias of one is the other's")
+    (is (= "(m/twice 1)" (code/flat-text ix user {:node/kind :list :node/items [{:node/kind :ref :ref/var twice :ref/spelling :alias}
+                                                                                {:node/kind :number :literal/text "1"}]})))))

@@ -11,7 +11,8 @@
             [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.order :as order]
             [robertluo.clodolt.platforms :as platforms]
-            [robertluo.clodolt.requires :as requires])
+            [robertluo.clodolt.requires :as requires]
+            [robertluo.clodolt.twins :as twins])
   (:import (java.math BigInteger)
            (java.security MessageDigest)
            (java.util HexFormat)))
@@ -142,7 +143,9 @@
       (when (layout/outside? path) (fail (str "Not a path in a project: " (pr-str path)) {:path path})))
     (doseq [{:keys [name in]} (vals platforms), dir (:in (platforms/made name in))]
       (when (layout/outside? dir) (fail (str "Not a directory in a project: " (pr-str dir)) {:path dir})))
-    (distinct! "namespaces" (map :name (vals namespaces)))
+    ;; several of one name are told apart by their files
+    (let [homes (twins/homes g)]
+      (distinct! "namespaces" (for [[nm ns] (group-by :name (vals namespaces)) :when (some (comp nil? homes :id) ns), _ ns] nm)))
     (distinct! "vars of a namespace" (map (juxt :ns :name) (vals vars)))
     (distinct! "files" (map :path (vals files)))
     (doseq [v (vals vars), :let [from (str "var " (:name v))]]

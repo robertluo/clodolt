@@ -53,9 +53,12 @@
 
 (defn alias-of
   "How namespace `ns` (the one code is in) names namespace `target-id`:
-  its alias, or nil. On another platform it may be another's."
-  [ns target-id]
-  (let [its (filter #(= target-id (:require/ns %)) (:ns/requires ns))]
+  its alias, or nil. On another platform it may be another's. The alias of another
+  namespace of its name, as a/b.cljs beside its macros in a/b.clj, is its too."
+  [ix ns target-id]
+  (let [nm #(get-in ix [:ns-by-id % :ns/name])
+        its (or (seq (filter #(= target-id (:require/ns %)) (:ns/requires ns)))
+                (filter #(and (nm target-id) (= (nm target-id) (nm (:require/ns %)))) (:ns/requires ns)))]
     (some (fn [{:require/keys [as as-alias]}] (or as as-alias))
           ;; one that holds everywhere first
           (concat (remove :require/on its) (filter :require/on its)))))
@@ -79,7 +82,7 @@
   (let [text (fn [var]
                (if-let [v (get-in ix [:var-by-id var])]
                  (case spelling
-                   :alias (if-let [a (alias-of ns (:var/ns v))] (str a "/" (:var/name v)) (qualified-name ix v))
+                   :alias (if-let [a (alias-of ix ns (:var/ns v))] (str a "/" (:var/name v)) (qualified-name ix v))
                    :qualified (qualified-name ix v)
                    (:var/name v))
                  (or (some-> name (str/replace #"^clojure\.core/" "")) "?")))
@@ -90,7 +93,7 @@
 
 (defn- ns-ref-text [ix ns {:ref/keys [spelling] :as n}]
   (let [target (:ref/ns n)]
-    (or (when (= :alias spelling) (alias-of ns target))
+    (or (when (= :alias spelling) (alias-of ix ns target))
         (get-in ix [:ns-by-id target :ns/name])
         (:ref/ns-name n)
         "?")))
@@ -98,7 +101,7 @@
 (defn- keyword-text [ix ns {:keyword/keys [name auto? ns-ref] :as k}]
   (let [kns (:keyword/ns k)]
     (cond
-      ns-ref (str "::" (or (when-let [a (alias-of ns ns-ref)] (when (aliased ns a) a)) (get-in ix [:ns-by-id ns-ref :ns/name]) kns) "/" name)
+      ns-ref (str "::" (or (when-let [a (alias-of ix ns ns-ref)] (when (aliased ns a) a)) (get-in ix [:ns-by-id ns-ref :ns/name]) kns) "/" name)
       auto? (str "::" (when kns (str kns "/")) name)
       :else (str ":" (when kns (str kns "/")) name))))
 

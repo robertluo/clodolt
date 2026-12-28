@@ -219,9 +219,11 @@
     :open        ids of the conflicts of `old` still marked in the view (their
                  regions were left out of `new`): kept as they are; the others
                  are resolved
-    :re-resolve  ids of units of `old` to take from `new` even if unchanged"
+    :re-resolve  ids of units of `old` to take from `new` even if unchanged
+    :again?      whether what is unchanged is taken from `new` too, but for the
+                 edges only `old` has"
   ([old new] (reconcile old new {}))
-  ([old new {:keys [open re-resolve] :or {open #{} re-resolve #{}}}]
+  ([old new {:keys [open re-resolve again?] :or {open #{} re-resolve #{}}}]
   (let [open-conflicts (select-keys (:conflicts old) open)
         forced (set (for [c (vals open-conflicts) :when (= :unit (:kind c))
                           id (cons (:unit c) (vals (:sides c)))
@@ -258,7 +260,7 @@
                                 :when (:target-var n)]
                             (ids :var (:target-var n))))
         stale (set (filter #(some changed-vars (get-in old [:units (unit-map %) :macros])) kept0))
-        kept (set (remove #(re-resolve (unit-map %)) (set/difference kept0 stale)))
+        kept (set (remove #(or again? (re-resolve (unit-map %))) (set/difference kept0 stale)))
         units (into {}
                     (for [[nu u] (:units new)
                           :let [id (ids :unit nu)

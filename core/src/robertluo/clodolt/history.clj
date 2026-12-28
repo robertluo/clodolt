@@ -72,6 +72,7 @@
              (let [[s id] (store/hold (value/->Value db s) (snapshot-of (at s) c) g)]
                [s {:snapshot id :code (store/code-id (value/->Value db s) id)}]))
      :merge (partial layout/merged project/known-of)
+     :reread (partial layout/reread project/known-of)
      :units-at (fn [s c ids] (store/units-of (value/->Value db s) (snapshot-of (at s) c) ids))
      :found (fn [s c where] (rules/found (store/asking (store/snapshot-db (value/->Value db s) (snapshot-of (at s) c))) (graph-at (at s) c) where))
      :no-code things/no-code

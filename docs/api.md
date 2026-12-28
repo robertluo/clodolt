@@ -84,7 +84,7 @@ collection takes those and no others:
 | Role | Its tree |
 |---|---|
 | reader | every collection, taking no writes |
-| member | the same, its changes, branches and code taking writes; sending commits; `:operations` takes squash, push and sync |
+| member | the same, its changes, branches and code taking writes; sending commits; `:operations` takes squash, reread, push and sync |
 | admin | what a member's holds, protected branches writable, `:operations` taking undo and restore too (jj-exact: they move every branch); `:project` taking writes; and `:grants` |
 
 A reader's write is outside its schema (`:schema-violation`);
@@ -226,12 +226,12 @@ branch until an operation of kind `:push` moves one to it.
 | Attribute | Type | |
 |---|---|---|
 | `:op/id` | operation id | key |
-| `:op/kind` | `:init :import :new :change :amend :describe :abandon :squash :rebase :branch :sync :merge :undo :restore …` | `:change`: an update of `:changes` (describe and rebase, as one) |
+| `:op/kind` | `:init :import :new :change :amend :describe :abandon :squash :reread :rebase :branch :sync :merge :undo :restore …` | `:change`: an update of `:changes` (describe and rebase, as one) |
 | `:op/description` | string | read-only |
 | `:op/user` | string | read-only |
 | `:op/time` | instant | read-only |
 | `:op/branches` | `{branch-name change-id}` | read-only: where every branch is after it |
-| `:op/change` | change id | squash: the change folded into its parent |
+| `:op/change` | change id | squash: the change folded into its parent; reread: the change read again |
 | `:op/undoes` | operation id | read-only for undo: the operation undone |
 | `:op/restores` | operation id | restore: the operation whose state is restored |
 | `:op/tempids` | `{keyword id}` | answered by a `:transact` alone: what its temporary ids became |
@@ -242,6 +242,7 @@ here, as records of what they do:
 | Write | Role | Means |
 |---|---|---|
 | `[nil {:op/kind :squash :op/change c}]` | member | fold `c` into its parent |
+| `[nil {:op/kind :reread :op/change c}]` | member | read the code of `c` again, from what its files say, as this CloDolt reads it: the same code, with what an older one did not understand (platforms.md). Ids stay, and what only the graph knows. To have it apart, make a change first and read that again |
 | `[nil {:op/kind :sync :op/change c :op/base commit :op/entities {...} :op/removed {...}}]` | member | write a directory view into `c` (below) |
 | `[nil {:op/kind :push :op/moves {branch {:from commit-or-nil :to commit}}}]` | member | move branches forward to commits sent before, all or none; refused when one is no longer at `:from`. A protected branch is an admin's to push |
 | `[nil {:op/kind :fetch :op/remote r :op/seen {branch commit} :op/moves {branch {:from commit :to commit}}}]` | admin | note where all branches of remote `r` are (`branch@r`), their commits sent before, and move local ones along: forward only, but for an unprotected one rewritten there with nothing added here |
@@ -251,7 +252,7 @@ here, as records of what they do:
 
 A write answers the operation recorded. Operations are only created: updating
 or deleting one is outside the schema (section 2), which is checked before
-anything runs: a member's `:operations` takes squash, push, sync and transact only.
+anything runs: a member's `:operations` takes squash, reread, push, sync and transact only.
 
 **A view written back.** A directory view of a change is files, but what it
 sends is entities: `:op/entities` holds, by collection, the entities it
@@ -276,7 +277,7 @@ operation, rebasing its descendants; an immutable change is
 `:invalid-mutation`. A write answers the entity as it now is (`true` for a
 delete, and for resolving a conflict). Writes keep the graph consistent or are
 refused: a var still used cannot go (the message names the uses), a name
-cannot be taken twice in a namespace, a var is defined by one definition.
+cannot be taken twice in a namespace, nor by a rename where one it refers has it, a var is defined by one definition.
 Requires follow references: a reference to another namespace adds the require
 it needs (aliased by the namespace's last segment, unless that alias is
 taken), on the platforms that read it, and a derived require no reference needs any

@@ -64,6 +64,11 @@
   [verb {:change/keys [id commit]} & more]
   (lines (str verb " change " (short-change id) (when commit (str ", commit " commit))) more))
 
+(defn reread
+  "That code was read again in `change`, and whether something is `new?` in it."
+  [change new?]
+  (done "Read again:" change (when-not new? "Nothing new was found: it can be abandoned")))
+
 (defn squashed
   "That `n` changes were folded, before into which."
   [n]

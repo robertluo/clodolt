@@ -3,6 +3,7 @@
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [robertluo.clodolt.layout :as layout]
+            [robertluo.clodolt.syntax :as syntax]
             [robertluo.clodolt.view :as view]))
 
 (def ^:private util "(ns a.util)
@@ -113,6 +114,51 @@
     (is (str/includes? (text after "m.clj") "(defn g [] 2)")))
   (testing "where nothing needs it, nothing is asked"
     (is (= (:units g) (:units (:graph (layout/merged (fn [_] (throw (ex-info "asked" {}))) g g g {})))))))
+
+(def ^:private halves
+  {"j/s.clj" {:text "(ns j.s)\n\n(defn go [x] x)\n"} "c/s.cljs" {:text "(ns c.s)\n\n(defn go [x] x)\n"}
+   "NOTES" {:content (.getBytes "x")}
+   "x.cljc" {:text "(ns x\n  (:require #?(:clj [j.s :as s] :cljs [c.s :as s])))\n\n(defn f [x] (s/go (h x)))\n\n(defn h [x] x)\n"}})
+(defn- one [text] (first (syntax/parse text)))
+(defn- aged
+  "Graph `g` as it was read before platforms were understood."
+  [g]
+  (let [plain (fn plain [n] (cond-> (if (:targets n) (one "s/go") n) (:children n) (update :children (partial mapv plain))))]
+    (-> g
+        (update :units update-vals (fn [u] (update u :items (partial mapv plain))))
+        (update :requires update-vals (fn [items] (if (some (comp :on :edge) items)
+                                                    [{:literal (one "#?(:clj [j.s :as s] :cljs [c.s :as s])")}]
+                                                    items))))))
+
+(deftest what-is-read-again
+  (let [now (build halves), old (aged now), again (partial layout/reread (constantly known))
+        texts (fn [g] (update-vals (dissoc (disk-of g) "NOTES") :text))
+        two? (fn [g] (boolean (some :targets (nodes (unit g "f")))))]
+    (is (= [false true] (map two? [old (again old)])) "what was not understood is")
+    (is (= now (again old)) "ids and all, as if it had been read so")
+    (is (= (texts old) (texts (again old))))
+    (testing "what is understood already stays"
+      (is (= now (again now)))
+      (is (= g (again g))))
+    (testing "what only the graph knows is kept"
+      (let [f (:id (unit g "run"))
+            hidden (assoc-in g [:units f :items 0 :children 3] (assoc (one "(weird a.util/other)") :children
+                                                                     [(one "weird") {:tag :symbol :role :reference :target-var (var-id g "other") :spelling :alias}]))]
+        (is (uses? hidden "run" "other"))
+        (is (= (nodes (unit hidden "run")) (nodes (unit (again hidden) "run"))))))
+    (testing "open conflicts are"
+      (let [side #(:graph (edited g "src/a/util.clj" (replacing "(inc x)" %)))
+            m (:graph (layout/merged (constantly known) g (side "(+ x 1)") (side "(+ x 2)") {}))]
+        (is (= m (again m)))))
+    (testing "work begun before is merged with it"
+      (let [work (:graph (edited old "x.cljc" (replacing "(s/go (h x))" "(s/go [(h x)])")))
+            named (assoc-in old [:vars (var-id old "h") :name] "hh")]
+        (doseq [[a b] [[work (again old)] [(again old) work] [work (again named)]]
+                :let [{m :graph :keys [report]} (layout/merged (constantly known) old a b {})]]
+          (is (empty? (:conflicts report)))
+          (is (re-find #"\(s/go \[\(hh? x\)\]\)" (text m "x.cljc")))
+          (is (two? (again m))))
+        (is (two? (:graph (layout/merged (constantly known) old named (again old) {}))))))))
 
 (deftest conflicts-in-a-view
   (let [side #(:graph (edited g "src/a/util.clj" (replacing "(inc x)" %)))

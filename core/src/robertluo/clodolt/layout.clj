@@ -231,14 +231,24 @@
 (defn rebuilt
   "Reconciles graph `old` with `disk`, the files of a view of it, edited:
   `sync/reconcile`'s answer, with :expansion-errors."
-  [known disk old {:keys [expand? re-resolve]}]
+  [known disk old {:keys [expand? re-resolve again?]}]
   (let [{:keys [sources assets open]} (marked (sources-and-assets disk) old)
         [sources decided] (decisions/taken sources)
         {:keys [expansion] :as k} (known sources (boolean (or expand? (expanded? old))))
         new (assoc (graph/build sources k) :assets assets)
-        r (sync/reconcile old new {:open open :re-resolve (or re-resolve #{})})]
+        r (sync/reconcile old new {:open open :re-resolve (or re-resolve #{}) :again? again?})]
     (assoc (update r :graph #(decisions/with-decisions % (decisions/read-back decided old %)))
            :expansion-errors (expansion-errors expansion))))
+
+(defn reread
+  "Graph `g` with what its files say as they are read now: the same code, ids and
+  all, with what was not understood when it was written. `known-of` as `merged`
+  has it."
+  [known-of g]
+  (let [disk (files-of g any? view/default-options)]
+    (merge (dissoc (:graph (rebuilt (known-of disk) disk g {:again? true})) :assets :decisions)
+           ;; what is not read from code stays as it is
+           (select-keys g [:assets :decisions]))))
 
 (defn merged
   "Three-way merge of graphs, with units resolved again from their own view where

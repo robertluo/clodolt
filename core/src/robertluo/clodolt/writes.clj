@@ -8,6 +8,7 @@
     :unpack  (fn [state commit pack code]) [state snapshot], the state with what
              `pack` makes of a commit's code in it
     :synced  (fn [env state value]) the operation writing a view back
+    :reread  (fn [code]) the code with what its files say as they are read now
     :new-id  (fn []) an id of something in the code
     :project the project's name, :server-admin? whether who asks is one"
   (:require [clojure.string :as str]
@@ -111,6 +112,7 @@
 (defn- operate [env s role {:op/keys [kind change moves remote seen restores] :as v}]
   (case kind
     :squash (changes/squash env s change)
+    :reread (assoc-in (changes/amend env s change (:reread env) "Read again") [:entry :kind] :reread)
     :push (changes/push env s moves (= :admin role))
     :fetch (do (check-remote-name remote) (changes/fetch env s remote seen moves))
     :sync ((:synced env) env s {:change change :base (:op/base v) :branch (:op/branch v)

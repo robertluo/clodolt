@@ -33,6 +33,7 @@
                      :graph-at graph-at
                      :hold (fn [s _ g] [s {:snapshot g :code (str (hash g))}])
                      :merge (partial layout/merged (constantly known))
+                     :reread (partial layout/reread (constantly known))
                      :units-at (fn [s c ids] (let [g (graph-at s c)] (select-keys (:units g) (filter (set (mapcat :units (vals (:files g)))) ids))))
                      :found (constantly #{})
                      :edit edits/edited :synced views/synced :new-id random-uuid

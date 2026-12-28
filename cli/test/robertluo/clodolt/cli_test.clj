@@ -67,6 +67,10 @@
           (run "undo")
           (is (str/includes? (run "log") y) "undone as one")
           (run "squash" (str x ".." z))))
+      (testing "code read again"
+        (let [said (run "reread" x)]
+          (is (str/includes? said "Nothing new was found") "it was read by this one")
+          (run "abandon" (id-in said))))
       (testing "branches, and a merge"
         (is (str/starts-with? (run "branch" "topic" x) (str "Branch topic points at change " x)))
         (is (str/starts-with? (run "branch" "topic" x) "Branch topic points at"))

@@ -25,6 +25,7 @@
            :edit edit
            :unpack (fn [s parent pack code] [s [parent pack code]])
            :synced (fn [env s v] (changes/amend env s (:change v) #(assoc % :synced (pr-str (:entities v))) nil))
+           :reread #(assoc % :again true)
            :new-id #(uuid (swap! n inc))
            :project "t" :server-admin? true)))
 
@@ -84,6 +85,9 @@
     (is (= [:invalid-mutation 0] (refusal :admin s (op {:op/kind :fetch :op/remote "a/b" :op/seen {} :op/moves {}}))) "not a remote's name")
     (is (= "{:files []}" (:synced (code (:state (does s (op {:op/kind :sync :op/change k :op/entities {:files []}}))) k))))
     (is (= [:invalid-mutation 0] (refusal :admin s (op {:op/kind :transact :op/description "x" :op/effects [new-k]}))))
+    (let [s' (does s (op {:op/kind :reread :op/change k}))]
+      (is (:again (code (:state s') k)))
+      (is (= [:reread k] ((juxt :kind :change) (last (:entries (:state s')))))))
     (testing "undo and restore stand alone"
       (refused #"of their own" (does s new-k (op {:op/kind :undo}))))))
 

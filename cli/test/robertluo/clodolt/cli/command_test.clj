@@ -53,6 +53,8 @@
   (is (= [[:changes {:change/id "x"} nil]] (command/abandon "x")))
   (is (= [[:changes {:change/id "x"} {:change/parents ["y"]}]] (command/rebase "x" "y")))
   (is (= [[:operations nil {:op/kind :squash :op/change "x"}]] (command/squash "x")))
+  (is (= [[:changes nil {:change/id :new :change/parents ["x"] :change/description "Read the code again"}]
+          [:operations nil {:op/kind :reread :op/change :new}]] (command/reread "x")))
   (is (= [[:operations nil {:op/kind :undo}]] (command/undo)))
   (is (= [[:operations nil {:op/kind :restore :op/restores "o"}]] (command/restore "o")))
   (is (= [[:branches {:branch/name "b"} {:branch/change "x"}]] (command/branch "b" true "x")))

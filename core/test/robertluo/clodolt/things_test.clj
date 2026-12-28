@@ -2,6 +2,7 @@
   "What a database is told of a graph, and another machine; what is told is read
   back here by a database that is a map."
   (:require [clojure.string :as str]
+            [clojure.walk :as walk]
             [clojure.test :refer [deftest is testing]]
             [datahike.blob :as blob]
             [robertluo.clodolt.graphs :as graphs]
@@ -138,4 +139,6 @@
     (is (= (set (for [n ["j.s" "c.s"]] [:var/id (graphs/var-id g n "go")]))
            (set (filter #{[:var/id (graphs/var-id g "j.s" "go")] [:var/id (graphs/var-id g "c.s" "go")]} (get-in db [[:unit/id (graphs/unit-id g "x" "f")] :unit/uses]))))
         "both are asked for as uses")
-    (is (= (:items (get-in g [:units (graphs/unit-id g "x" "f")])) (:items (get-in there [:graph :units (graphs/unit-id g "x" "f")]))) "and it is read back")))
+    (is (= (:items (get-in g [:units (graphs/unit-id g "x" "f")])) (:items (get-in there [:graph :units (graphs/unit-id g "x" "f")]))) "and it is read back")
+    (is (some? (things/made there (update-in g [:units (graphs/unit-id g "x" "f") :items] (partial walk/postwalk #(if (map? %) (dissoc % :targets) %)))))
+        "with one of them alone it is other code")))

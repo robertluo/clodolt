@@ -72,5 +72,10 @@
   (is (= (lines "Error: Used" "  a.clj: (f) (g)") (text/failed "Used" [{:path "a.clj" :text "(f)" :var "g"}])))
   (is (= "Error: Bad" (text/failed "Bad" nil))))
 
+(deftest read-again
+  (let [change {:change/id (apply str (repeat 32 "k")) :commit/id "c1"}]
+    (is (str/starts-with? (text/reread change true) "Read again: change kkkkkkkkkkkk"))
+    (is (= [false true] (map #(str/includes? (text/reread change %) "Nothing new was found") [true false])))))
+
 (deftest changes-folded
   (is (= ["Squashed 1 change into" "Squashed 2 changes into"] (map text/squashed [1 2]))))

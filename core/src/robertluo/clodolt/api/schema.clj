@@ -265,6 +265,8 @@
 
 (def ^:private squash (closed [:op/kind [:= :squash]] [:op/change change-id]))
 
+(def ^:private reread (closed [:op/kind [:= :reread]] [:op/change change-id]))
+
 (def ^:private push
   "Branches moved to commits sent before, from where the sender saw them."
   (closed [:op/kind [:= :push]]
@@ -386,6 +388,7 @@
                       :branches branch-writes
                       :operations {:create [:multi {:dispatch :op/kind}
                                             [:squash squash]
+                                            [:reread reread]
                                             [:push push]
                                             [:sync view-sync]
                                             [:transact transact]]}})
@@ -395,6 +398,7 @@
                      :branches branch-writes
                      :operations {:create [:multi {:dispatch :op/kind}
                                            [:squash squash]
+                                           [:reread reread]
                                            [:push push]
                                            [:sync view-sync]
                                            [:fetch fetch]

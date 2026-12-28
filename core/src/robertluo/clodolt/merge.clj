@@ -20,7 +20,8 @@
             [clojure.walk :as walk]
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.graph :as graph]
-            [robertluo.clodolt.requires :as requires])
+            [robertluo.clodolt.requires :as requires]
+            [robertluo.clodolt.view :as view])
   (:import (java.nio ByteBuffer)
            (java.nio.charset CharacterCodingException CodingErrorAction StandardCharsets)))
 
@@ -88,13 +89,25 @@
 ;; ---------------------------------------------------------------------------
 ;; Units
 
+(defn- reread?
+  "Whether unit `u` of graph `g` says what `b`, that of `base`, does: it was only
+  read again. Names are those of `base`: another is no edit of a unit."
+  [base g b u]
+  (and b u
+       (= (view/unit-text base b)
+          (view/unit-text (-> g (update :vars merge (:vars base)) (update :namespaces merge (:namespaces base))) u))))
+
 (defn- decide-units
   "Each unit decided: {:id :how :unit}, :how one of :same :ours :theirs
-  :conflict."
+  :conflict. An edit goes over the same read again."
   [base ours theirs unit-ids]
   (for [uid unit-ids
         :let [b (get-in base [:units uid]) o (get-in ours [:units uid]) t (get-in theirs [:units uid])
-              [how v] (pick b o t)]]
+              [how v] (pick b o t)
+              [how v] (cond (not= :conflict how) [how v]
+                            (reread? base ours b o) [:theirs t]
+                            (reread? base theirs b t) [:ours o]
+                            :else [how v])]]
     {:id uid :how how :unit v :b b :o o :t t}))
 
 (defn- unit-conflict

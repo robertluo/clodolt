@@ -16,6 +16,7 @@
             [robertluo.clodolt.gen :as gen]
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.graphs :as graphs]
+            [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.merge :as merge]
             [robertluo.clodolt.sync :as sync]
             [robertluo.clodolt.view :as view]))
@@ -200,8 +201,8 @@
                   (second (merged (rewrite g (:id f) n)
                                   (rewrite g (:id f) (inc n)))))
                (= [:rename]
-                  (second (merged (rename g (:id f) "a")
-                                  (rename g (:id f) "b")))))))))
+                  (second (merged (rename g (:id f) "one-name")
+                                  (rename g (:id f) "another-name")))))))))
 
 (deftest what-is-affected-is-who-calls
   (holds 100
@@ -304,6 +305,15 @@
   (try (graphs/operation s (if effect [effect] []))
        (catch clojure.lang.ExceptionInfo e
          (if (or (:type (ex-data e)) (= "Nothing to undo" (ex-message e))) s (throw e)))))
+
+(deftest read-again-code-is-the-same
+  (holds 12 [gen/spec generators/nat]
+         (fn [spec n]
+           (let [g (build (:files (gen/project spec)))
+                 again (partial layout/reread (constantly graphs/known))
+                 v (nth (sort-by :id (remove :external? (vals (:vars g)))) (mod n (count (remove :external? (vals (:vars g))))) nil)
+                 renamed (cond-> g v (assoc-in [:vars (:id v) :name] "another"))]
+             (and (= g (again g)) (= renamed (again renamed)))))))
 
 (deftest whatever-is-done-history-is-sound
   (holds

@@ -128,6 +128,13 @@
     (squash-line with from to)
     (squash-one with rev)))
 
+(defn- code-at [db id] (:commit/code ('c (clodolt/pull db {:commits {{:commit/id (:change/commit (clodolt/change db id))} '?c}}))))
+
+(defn- reread [{:keys [conn db]} _ rev]
+  (let [id (change-at @db rev)
+        {:keys [db-after] {made :new} :tempids} (clodolt/transact @conn (command/reread id))]
+    (text/reread (clodolt/change db-after made) (not= (code-at db-after id) (code-at db-after made)))))
+
 (defn- branch [{:keys [db] :as with} _ name rev]
   (let [there? (some? ('b (clodolt/pull @db {:branches {{:branch/name name} '?b}})))]
     (on-change with (str "Branch " name " points at") rev #(command/branch name there? %))))
@@ -199,6 +206,7 @@
    "describe" (fn [with {:keys [message]} rev] (on-change with "Described" rev #(command/describe % message)))
    "abandon" abandon
    "squash" squash
+   "reread" reread
    "rebase" (fn [{:keys [db] :as with} _ rev onto] (on-change with "Rebased" rev #(command/rebase % (change-at @db onto))))
    "branch" branch
    "merge" (fn [with {:keys [branch] :or {branch "main"}} from] (made with "Merged as" (command/merge-into branch from)))

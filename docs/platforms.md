@@ -102,13 +102,20 @@ Nothing breaks by that; the gap stays. `reread` is an effect that reads the file
 change again and makes what is new a change like any other, to be looked at and
 undone. The text of the files stays the same but for how `ns` forms are printed.
 
+- `clodolt reread main` makes a change on top of `main` with it; the effect is
+  `[:operations nil {:op/kind :reread :op/change c}]`.
+- Ids stay, and so does a use that only the graph knows, which the text alone does
+  not tell.
+- Work begun before merges with it: an edit of a definition goes over the same
+  definition read again. What it wrote is read by the next `reread`.
+
 ## 5. Order of work
 
 1. Requires: reading, printing, storing, merging, the API. Round trips over the corpus
    tell whether anything is lost. *Done 2026-12-28.*
 2. References with several targets, and renaming. *Done 2026-12-28.*
 3. What asks for them (section 3). *Done with 2.*
-4. `reread`.
+4. `reread`. *Done 2026-12-28.*
 
 Each is of use alone and committed apart. The first two change how code is kept, so
 they come with property tests: what is read and printed is the same on each platform,

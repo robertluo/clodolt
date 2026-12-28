@@ -47,6 +47,12 @@
     (is (= [{:result/name "a/f" :result/arguments "[0]" :result/type "T" :result/message "M"}] (:result/threw r)))
     (is (= [false nil true false] (map (comp :result/passed? (partial shape/resulted change))
                                        [answer {:tests [] :unknown [1]} {:tests [{:passed? true}]} {:tests [{:passed? false}] :unknown []}]))))
+  (let [change {:change/id "c" :change/commit "k"}, t (fn [p more] (merge {:in {} :name "a/f" :file "a.cljc" :platform p :kept? false :passed? true} more))
+        r (shape/resulted change {:tests [(t :clj {:kept? true}) (t :cljs {:passed? false :absent true})] :unknown [(t :bb {})] :left [(t :cljs {})] :ignored [:cljr]})]
+    (is (nil? (m/explain shape/results r)))
+    (is (= {:clj {:passed 1 :failed 0 :kept 1 :unknown 0 :left 0} :cljs {:passed 0 :failed 1 :kept 0 :unknown 0 :left 1} :bb {:passed 0 :failed 0 :kept 0 :unknown 1 :left 0}} (:result/by-platform r)))
+    (is (= [:cljr] (:result/ignored r)))
+    (is (not (contains? (shape/resulted change {:tests [(t :clj {})] :unknown [(t :clj {})]}) :result/by-platform)) "nothing more is said of one"))
   (is (= {:run? false :fresh false} (shape/results-options {:change/id "c" :result/fresh? true})) "to look runs nothing")
   (is (= {:run? true :fresh true :only ["a/f"] :limit-ms 5} (shape/results-options {:result/run? true :result/fresh? true :result/only ["a/f"] :result/limit-ms 5})))
   (is (= {:run? true :fresh false :platform :bb} (shape/results-options {:result/run? true :result/platform :bb})))

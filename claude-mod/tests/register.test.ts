@@ -275,6 +275,9 @@ test('test asks by default for results by test, running those not known', async 
   await $.tool.call({ tool: 'mcp__clodolt__test', change: 'abc', only: ['a.u/f'] } as never)
   expect(asked()).toBe('{:pattern {:projects {:t {:test-results {{:change/id "abc" :result/run? true :result/only ["a.u/f"]} ?r}}}}}')
 
+  await $.tool.call({ tool: 'mcp__clodolt__test', platform: 'cljs' } as never)
+  expect(asked()).toBe('{:pattern {:projects {:t {:test-results {{:change/id "sess1111sess1111" :result/run? true :result/platform :cljs} ?r}}}}}')
+
   await $.tool.call({ tool: 'mcp__clodolt__test', command: true } as never)
   expect(sent.filter(b => b.includes(':test/run? true'))).toHaveLength(1)
 })

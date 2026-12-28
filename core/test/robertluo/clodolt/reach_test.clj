@@ -245,6 +245,19 @@
       (is (= [["a.b/g" :clj] ["a.b/g" :cljs] ["a.b/g" :bb]] (told everywhere (test-in "b.cljc" "(defn g {:examples {[1] 1}} [x] x)")))))
     (is (= [{:name "a.b/t" :file "b.cljs" :nowhere? true}] (map #(dissoc % :in) (reach/tests (graphs/graph (test-in "b.cljs"))))) "of one that runs nowhere no more is said")))
 
+(deftest untested-on-each-platform
+  (let [told (fn [platforms files] (into {} (map (juxt :name #(select-keys % [:impure? :connected?]))) (reach/untested (assoc (graphs/graph files) :platforms platforms))))
+        files (fn [test] {"src/a/b.cljc" "(ns a.b)\n(defn f [] 1)\n(defn now [] #?(:clj (System/currentTimeMillis) :cljs 2))\n" "src/a/c.cljs" "(ns a.c)\n(defn page [] js/document)\n(defn g [] 1)\n"
+                          "test/a/b_test.cljs" (str "(ns a.b-test (:require [a.b :as b] [a.c :as c] [cljs.test :refer [deftest is]]))\n(deftest t (is " test "))\n")})
+        cljs {:cljs {:name :cljs}} both (assoc cljs :clj {:name :clj})]
+    (is (= {"a.b/f" {} "a.b/now" {:impure? true}} (told nil (files "(b/f)"))) "for the JVM alone: a test of ClojureScript is none, nor is its code told of")
+    (is (= {"a.b/now" {} "a.c/g" {} "a.c/page" {:impure? true}} (told cljs (files "(b/f)")) (told both (files "(b/f)")))
+        "it is where that is declared; what asks the world on the JVM only has logic elsewhere")
+    (is (= {"a.b/f" {} "a.c/g" {}}
+           (dissoc (told cljs (files "(b/now)")) "a.c/page") (dissoc (told both (files "(b/now)")) "a.c/page")) "it is pure there")
+    (is (= {"a.b/f" {:connected? true} "a.c/page" {:impure? true :connected? true}} (select-keys (told both (files "(+ (b/f) (c/page))")) ["a.b/f" "a.c/page"])))
+    (is (= {} (told {:cljr {:name :cljr}} (files "(b/f)"))) "of code that runs nowhere nothing is said")))
+
 (deftest a-key-for-each-platform
   (let [files {"src/a/b.cljc" "(ns a.b)\n(defn f [] #?(:clj 1 :cljs 2))\n" "deps.edn" "{}\n" "bb.edn" "{}\n" "web/package.json" "{}"
                "test/a/b_test.cljc" "(ns a.b-test (:require [a.b :as b] [clojure.test :refer [deftest is]]))\n(deftest t (is (b/f)))\n"}

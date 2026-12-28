@@ -1,0 +1,4 @@
+;; The platforms this project is for, kept by CloDolt with its code
+;; (docs/platform-tests.md).
+{:clj {}
+ :cljs {:in ["web"]}}

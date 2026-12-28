@@ -45,14 +45,19 @@ export type PaneConflict = {
 }
 
 /** The run of a change's tests kept for its commit. */
-export type PaneTests = {
-  isRunning: boolean
-  /** Absent while none failed and some are not run yet for this code. */
-  isPassed?: boolean
+export type PaneCounts = {
   passed: number
   failed: number
   /** Those not run yet for this code. */
   unknown: number
+}
+
+export type PaneTests = PaneCounts & {
+  isRunning: boolean
+  /** Absent while none failed and some are not run yet for this code. */
+  isPassed?: boolean
+  /** Counted on each, when they run on several platforms; else empty. */
+  platforms: (PaneCounts & { name: string })[]
   /** The names of those that failed. */
   failures: string[]
 }

@@ -516,10 +516,15 @@
           (when seed [(str "seed     " seed)])
           (when (seq out) ["printed:" out])))
 
+(defn- counts-text [{:keys [passed failed unknown]}]
+  (str passed " passed, " failed " failed" (when (pos? unknown) (str ", " unknown " not run yet for this code"))))
+
+(def ^:private platform-names {:clj "JVM" :bb "babashka" :cljs "ClojureScript"})
+
 (defn- tests-section [{:keys [data ui] :as s} p c]
   (when (state/runs-tests? s)
-    (let [{:result/keys [counts failed-tests unpinned passed?] :as r} (get data [:tests p c])
-          {:keys [passed failed unknown left]} counts]
+    (let [{:result/keys [counts by-platform failed-tests nowhere ignored unpinned passed?] :as r} (get data [:tests p c])
+          {:keys [unknown left]} counts]
       [:section.tests
        [:h2 "Tests "
         (when r [:span {:class ["badge" (case passed? true "added" false "removed" "changed")]}
@@ -527,12 +532,17 @@
        (if-not r
          (waiting s [:tests p c])
          (list
-          [:p (str passed " passed, " failed " failed" (when (pos? unknown) (str ", " unknown " not run yet for this code")))
+          [:p (counts-text counts)
            (when (pos? left) [:span.muted (str " · " left " that ask the world are for the project's test command")])]
+          (when by-platform
+            (into [:ul.platforms] (for [k [:clj :bb :cljs] :let [n (by-platform k)] :when n] [:li (platform-names k) ": " (counts-text n)])))
+          (when (seq nowhere) [:p.muted "Not run, as the project is for no platform that takes them: " (str/join ", " (distinct (map :result/name nowhere)))])
+          (when (seq ignored) [:p.muted "Nothing runs here on " (str/join ", " ignored) ", which the project says it is for."])
           (when (seq unpinned) [:p.muted "No result is kept: these libraries may change unnoticed: " (str/join ", " unpinned)])
-          (for [{:result/keys [name] :as t} failed-tests]
-            [:div.failed-test {:replicant/key name}
-             [:h3 (test-link s name) (when (:result/examples? t) [:span.muted " examples"])]
+          (for [{:result/keys [name platform] :as t} failed-tests]
+            [:div.failed-test {:replicant/key [name platform]}
+             [:h3 (test-link s name) (when (:result/examples? t) [:span.muted " examples"])
+              (when by-platform [:span.muted " " (platform-names platform)])]
              [:pre.code (str/join "\n" (failed-test-text t))]])))
        (when (and r (state/writer? s) (pos? unknown))
          (let [on? (= c (:testing ui))]

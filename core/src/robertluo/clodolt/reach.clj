@@ -362,13 +362,13 @@
 ;; What no test reaches
 
 (defn- asking
-  "The units that ask the world on the JVM, themselves or by what they use."
-  [{:keys [units of loading] :as known}]
+  "The units that ask the world on `platform`, themselves or by what they use."
+  [{:keys [units of loading] :as known} platform]
   (let [users (reduce (fn [m [id used]] (update m used (fnil conj #{}) id)) {}
                       (for [[id {:keys [uses ns]}] units :when (not (overruled? known id))
                             used (concat (mapcat of uses) (loading ns))]
                         [id used]))]
-    (loop [seen (into #{} (filter (partial asks-itself? known :clj)) (keys units)), todo (vec seen)]
+    (loop [seen (into #{} (filter (partial asks-itself? known platform)) (keys units)), todo (vec seen)]
       (if-let [x (peek todo)]
         (let [more (into #{} (remove seen) (users x))]
           (recur (into seen more) (into (pop todo) more)))
@@ -396,26 +396,32 @@
   "The definitions of graph `g` that no pure test reaches, by file: [{:in :name
   :file}], `:impure? true` on those that ask the world, or use what does, and
   `:connected? true` on those that a test which asks the world reaches. Not those
-  that are there for tests, nor ClojureScript. A test reaches what it may use, so
-  these are surely not tested, and others may not be either.
+  that are there for tests, nor those of no platform the project is for. A test reaches
+  what it may use, so these are surely not tested, and others may not be either.
+
+  One test is enough, on any of the platforms: it is to run on one, and to be pure
+  there. What asks the world on some only has logic to check on the others.
 
   With `before`, a graph, those that are new in `g`: not so there, or doing
   something else now."
   ([g]
    (let [{:keys [units] :as known} (facts g)
-         ts (filter (comp (partial definition/runs? g) :as) (of-tests g known))
-         world (asking known)
-         [asks pure] ((juxt filter remove) (fn [{:keys [own from]}] (or (seq (asked-on :clj (:asks own))) (some world from))) ts)
+         all (of-tests g known)
+         on (fn [{:keys [file] :as unit}] (map :name (platforms/running g (get-in g [:files file :path]) (definition/read-on g unit))))
+         worlds (into {} (for [p platforms/names] [p (delay (asking known p))]))
+         asks? (fn [p id] (contains? @(worlds p) id))
+         pure? (fn [{:keys [as own from]}] (some (fn [p] (not (or (seq (asked-on p (:asks own))) (some (partial asks? p) from)))) (on as)))
+         [pure asking] ((juxt filter remove) pure? (filter (comp seq on :as) all))
          reached (fn [ts] (closure known (constantly false) (mapcat :from ts)))
-         tested (reached pure), connected (reached asks)
-         theirs (beside-tests g (map :id (remove :own ts)))]
+         tested (reached pure), connected (reached asking)
+         theirs (beside-tests g (map :id (remove :own all)))]
      (vec (sort-by (juxt :file :name)
                    (for [[id {:keys [unit ns]}] units
                          :when (and (= :def (:kind unit)) (not (tested id)) (not (theirs ns)))
-                         :let [{:keys [file] :as named} (affected/entry g unit)]
-                         :when (not (str/ends-with? file ".cljs"))]
-                     (cond-> named
-                       (world id) (assoc :impure? true)
+                         :let [ps (on unit)]
+                         :when (seq ps)]
+                     (cond-> (affected/entry g unit)
+                       (every? #(asks? % id) ps) (assoc :impure? true)
                        (connected id) (assoc :connected? true)))))))
   ([before g]
    (let [so (into #{} (map :in) (untested before))

@@ -265,7 +265,8 @@ export const register: Register = (on, options) => {
       description:
         "Runs those of a change's tests whose code differs from when they last ran, and answers for all, EDN: " +
         ':result/passed?, :result/counts (:passed :failed :kept :unknown :left) and :result/failed-tests, each with what failed, ' +
-        'in the lines of its definition. A test is a deftest, or a definition with examples in its metadata. Seconds after an ' +
+        'in the lines of its definition. Each runs on every platform the project declares (:platforms: clj, bb, cljs), counted apart in ' +
+        ':result/by-platform when there are several. A test is a deftest, or a definition with examples in its metadata. Seconds after an ' +
         "edit: run it after each. Tests that ask the world (files, processes) are :left: `command` runs the project's own test " +
         'command, all tests or `namespaces`, slowly, and answers :test/passed?, :test/failures and :test/output.',
       inputSchema: {
@@ -273,6 +274,7 @@ export const register: Register = (on, options) => {
         properties: {
           change: { type: 'string', description: 'The change, by id or a unique prefix; yours by default' },
           only: { type: 'array', items: { type: 'string' }, description: 'The tests to run, by full name ("a.b-test/adds"); all by default' },
+          platform: { type: 'string', enum: PLATFORMS, description: 'Only on this one: clj, the JVM; bb, babashka; or cljs, ClojureScript in Node; on all the project is for by default' },
           command: { type: 'boolean', description: "Run the project's test command instead: for what tests with files, databases or processes" },
           namespaces: { type: 'array', items: { type: 'string' }, description: 'With the command, the test namespaces to run; all by default' },
           project: { type: 'string', description: "Another project than the session's" },
@@ -383,7 +385,7 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'The clodolt guard failed' }))
 
   on('tool.run', { tool: 'mcp__clodolt__test' }, async ($, e) => {
-    const input = e as unknown as { change?: unknown; only?: unknown; command?: unknown; namespaces?: unknown; project?: unknown }
+    const input = e as unknown as { change?: unknown; only?: unknown; platform?: unknown; command?: unknown; namespaces?: unknown; project?: unknown }
     const p = projectFor(input.project)
     if (typeof p !== 'string') return p
     const change =
@@ -394,9 +396,12 @@ export const register: Register = (on, options) => {
     const names = (x: unknown) => (Array.isArray(x) ? x.filter(n => typeof n === 'string') : [])
     const nses = names(input.namespaces)
     if (input.command !== true && !nses.length) {
+      const platform = PLATFORMS.find(x => x === input.platform)
+      if (input.platform !== undefined && !platform) return { deny: `platform is one of ${PLATFORMS.join(', ')}` }
       const only = names(input.only)
       const asked =
-        `{:change/id ${ednString(change)} :result/run? true` + (only.length ? ` :result/only [${only.map(ednString).join(' ')}]` : '') + '}'
+        `{:change/id ${ednString(change)} :result/run? true` + (only.length ? ` :result/only [${only.map(ednString).join(' ')}]` : '') +
+        (platform ? ` :result/platform :${platform}` : '') + '}'
       const answer = await send($, p, `{:test-results {${asked} ?r}}`, TEST_WAIT)
       void refresh($).catch(() => undefined)
       return cut(answer)

@@ -107,12 +107,15 @@
 
 (def ^:private about-test [[:result/in [:map-of :keyword :any]] [:result/name :string] [:result/file :string] (opt :result/platform platform)])
 
+(def ^:private counts (closed [:passed :int] [:failed :int] [:kept :int] [:unknown :int] [:left :int]))
+
 (def results
   "What `:test-results` answers."
   (closed [:result/change :string]
           [:result/commit :string]
           (opt :result/passed? :boolean)
-          [:result/counts (closed [:passed :int] [:failed :int] [:kept :int] [:unknown :int] [:left :int])]
+          [:result/counts counts]
+          (opt :result/by-platform [:map-of platform counts])
           [:result/failed-tests
            [:vector (into (apply closed about-test)
                           [(opt :result/examples? :boolean)
@@ -161,17 +164,29 @@
   (as-result (cond-> (dissoc t :passed? :impure :threw)
                (:failed t) (update :failed select-keys [:name :id :line :message :type]))))
 
+(defn- counted [{:keys [tests unknown left]}]
+  {:passed (count (filter :passed? tests)) :failed (count (remove :passed? tests)) :kept (count (filter :kept? tests))
+   :unknown (count unknown) :left (count left)})
+
+(defn- by-platform
+  "What answer `r` counts on each platform, nil where there is one at most."
+  [r]
+  (let [of (update-vals (select-keys r [:tests :unknown :left]) (partial group-by :platform))
+        all (distinct (filter some? (mapcat keys (vals of))))]
+    (when (next all) (into {} (map (fn [p] [p (counted (update-vals of #(get % p)))])) all))))
+
 (defn resulted
   "Answer `r` of `test-results` on `change` as `:test-results` answers it: those
-  that passed are counted. Whether all did is not said while some are not known."
-  [{:change/keys [id commit]} {:keys [tests left unknown nowhere ignored unpinned]}]
+  that passed are counted, on each platform too where there are several. Whether all did is not said while some are not known."
+  [{:change/keys [id commit]} {:keys [tests unknown nowhere ignored unpinned] :as r}]
   (let [{passed true failed false} (group-by (comp boolean :passed?) tests)
         threw (for [t passed, call (:threw t)] (as-result (assoc call :name (:name t))))]
     (cond-> {:result/change id :result/commit commit
-             :result/counts {:passed (count passed) :failed (count failed) :kept (count (filter :kept? tests)) :unknown (count unknown) :left (count left)}
+             :result/counts (counted r)
              :result/failed-tests (mapv told-test failed)}
       (or (seq failed) (empty? unknown)) (assoc :result/passed? (empty? failed))
       (seq threw) (assoc :result/threw (vec threw))
       (seq nowhere) (assoc :result/nowhere (mapv as-result nowhere))
+      (by-platform r) (assoc :result/by-platform (by-platform r))
       (seq ignored) (assoc :result/ignored ignored)
       (seq unpinned) (assoc :result/unpinned unpinned))))

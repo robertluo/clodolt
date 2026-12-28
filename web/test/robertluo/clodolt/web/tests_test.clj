@@ -37,6 +37,13 @@
     (is (str/includes? (shown s) "Loading"))
     (doseq [text ["3 passed, 1 failed" ", 2 not run yet" "l/l" "/p/t/c/main/v/a.b/f" "called with [1]" "expected 2" "at [:a]: x" "It (line 4)" "T: M (a.b/g, line 2)" "seed     7"]]
       (is (str/includes? page text) text))
+    (is (not (str/includes? page "JVM")) "of one platform nothing more is said")
+    (let [page (shown (with (-> some-failed
+                                (assoc :result/by-platform {:clj {:passed 3 :failed 0 :unknown 0} :cljs {:passed 0 :failed 1 :unknown 2}}
+                                       :result/ignored [:cljr] :result/nowhere [{:result/name "a.b/n"} {:result/name "a.b/n"}])
+                                (assoc-in [:result/failed-tests 0 :result/platform] :cljs))))]
+      (doseq [text ["\"JVM\" \": \" \"3 passed, 0 failed\"" "\"ClojureScript\" \": \" \"0 passed, 1 failed, 2 not run yet" "\" \" \"ClojureScript\"" "Nothing runs here on \" \":cljr\"" "no platform that takes them: \" \"a.b/n\"]"]]
+        (is (str/includes? page text) text)))
     (is (= [["Run 2 tests" nil [:tests/run "c1"]]] (buttons (with some-failed))))
     (is (= [] (buttons (with {:result/passed? true :result/counts {:passed 3 :failed 0 :kept 3 :unknown 0 :left 0} :result/failed-tests []}))) "all is known")
     (is (= [] (buttons (state/arrived (server :reader :test-results) k {'t some-failed}))) "a reader runs nothing")))

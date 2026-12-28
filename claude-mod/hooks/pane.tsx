@@ -7,7 +7,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { AgentChange, PaneChange, PaneConflict, PaneFile, PaneOp, PaneSelection, PaneTests, PaneView } from '../types'
+import type { AgentChange, PaneChange, PaneConflict, PaneCounts, PaneFile, PaneOp, PaneSelection, PaneTests, PaneView } from '../types'
 import { ask, current, fileOf, found, noProject, send, short, showStatus } from './client'
 import type { $, EdnMap } from './client'
 import { asList, asMap, asString, ednString, readEdn } from './edn'
@@ -18,7 +18,7 @@ export const PANE = 'clodolt'
 // Change a tag when its value's fields change; those of client.ts too.
 const sessionChange = atom({ plugin: 'clodolt', key: 'change' } as const, null, { shape: 'change-1' })
 const agentChanges = atom({ plugin: 'clodolt', key: 'agents' } as const, {}, { shape: 'agents-1' })
-const paneView = atom({ plugin: 'clodolt', key: 'view' } as const, null, { shape: 'view-3' })
+const paneView = atom({ plugin: 'clodolt', key: 'view' } as const, null, { shape: 'view-4' })
 const paneSelection = atom({ plugin: 'clodolt', key: 'selection' } as const, {}, { shape: 'selection-1' })
 const paneShown = atom({ plugin: 'clodolt', key: 'paneShown' } as const, true, { shape: 'shown-1' })
 
@@ -88,18 +88,27 @@ async function paneChange($: $, id: string, name: string): Promise<PaneChange> {
 /** The changes whose tests this pane had run and that are not over. */
 const running = new Set<string>()
 
+const PLATFORMS = ['clj', 'bb', 'cljs']
+
+function numbers(counts: EdnMap): PaneCounts {
+  const n = (k: string) => (typeof counts[k] === 'number' ? (counts[k] as number) : 0)
+  return { passed: n(':passed'), failed: n(':failed'), unknown: n(':unknown') }
+}
+
 function testsOf(t: Edn | undefined, isRunning: boolean): PaneTests | undefined {
   if (t === null || t === undefined) return undefined
   const m = asMap(t)
-  const counts = asMap(m[':result/counts'])
-  const n = (k: string) => (typeof counts[k] === 'number' ? (counts[k] as number) : 0)
+  // only there when the tests run on several
+  const by = asMap(m[':result/by-platform'] ?? {})
+  const several = Object.keys(by).length > 0
   return {
     isRunning,
     ...(m[':result/passed?'] === undefined ? {} : { isPassed: m[':result/passed?'] === true }),
-    passed: n(':passed'),
-    failed: n(':failed'),
-    unknown: n(':unknown'),
-    failures: asList(m[':result/failed-tests']).map(asMap).map(f => asString(f[':result/name']) ?? ''),
+    ...numbers(asMap(m[':result/counts'])),
+    platforms: PLATFORMS.filter(p => by[`:${p}`]).map(p => ({ name: p, ...numbers(asMap(by[`:${p}`])) })),
+    failures: asList(m[':result/failed-tests'])
+      .map(asMap)
+      .map(f => (asString(f[':result/name']) ?? '') + (several ? ` (${String(f[':result/platform']).replace(/^:/, '')})` : '')),
   }
 }
 
@@ -123,6 +132,10 @@ async function runTests($: $, c: PaneChange) {
 function testsLine(t: PaneTests | undefined): string {
   if (!t) return 'not run here'
   if (t.isRunning) return 'running…'
+  return t.platforms.length ? t.platforms.map(p => `${p.name}: ${countsLine(p)}`).join(' · ') : countsLine(t)
+}
+
+function countsLine(t: PaneCounts): string {
   const parts = [t.failed ? `${t.failed} failed` : '', `${t.passed} passed`, t.unknown ? `${t.unknown} to run` : '']
   return parts.filter(Boolean).join(', ')
 }

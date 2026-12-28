@@ -29,7 +29,8 @@
 (def code-key
   "The id key of each collection of a change's code."
   {:vars :var/id :namespaces :ns/id :definitions :definition/id :methods :method/id
-   :extensions :extension/id :files :file/path :assets :asset/path :decisions :decision/id :conflicts :conflict/id})
+   :extensions :extension/id :files :file/path :assets :asset/path :decisions :decision/id
+   :platforms :platform/name :conflicts :conflict/id})
 
 (def ^:private made-key
   "What a created entity is known by, where its id is made for it."

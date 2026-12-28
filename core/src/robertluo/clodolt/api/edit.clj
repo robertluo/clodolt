@@ -13,6 +13,7 @@
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.branches :as branches]
             [robertluo.clodolt.decisions :as decisions]
+            [robertluo.clodolt.platforms :as platforms]
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.requires :as requires]))
 
@@ -574,8 +575,9 @@
 ;; ---------------------------------------------------------------------------
 ;; Files
 
-(defn- not-decisions! [path]
-  (when (= decisions/path path) (refuse (str path " is where a directory has the decisions: write :decisions"))))
+(defn- not-beside! [path]
+  (when-let [k ({decisions/path :decisions platforms/path :platforms} path)]
+    (refuse (str path " is where a directory has the " (name k) ": write " k))))
 
 (defn put-file
   "Creates (path nil) a file without a namespace, or updates file `path`:
@@ -586,14 +588,14 @@
             (the-file g path)
             (let [p (:file/path v)]
               (when (file-at g p) (refuse (str "File " p " exists")))
-              (not-decisions! p)
+              (not-beside! p)
               {:id (random-uuid) :path p :dialect (or (:file/dialect v) (dialect-of p)) :units []}))
         head (some #(when (= :head (get-in g [:units % :kind])) %) (:units f))
         hid (or head (random-uuid))
         head-items (when (or (nil? path) (contains? v :file/head))
                      (internal-items {:g g* :ns (:ns f) :defined (volatile! {})} (:file/head v [])))
         moved (when (and path (:file/path v) (not= path (:file/path v)))
-                (not-decisions! (:file/path v))
+                (not-beside! (:file/path v))
                 (when (file-at g (:file/path v)) (refuse (str "File " (:file/path v) " exists")))
                 (:file/path v))
         order (when-let [ids (:file/order v)]
@@ -627,7 +629,7 @@
 (defn create-asset [g path v]
   (when (get-in g [:assets path]) (refuse (str "Asset " path " exists")))
   (when (file-at g path) (refuse (str path " is a Clojure file")))
-  (not-decisions! path)
+  (not-beside! path)
   (put-asset g path v))
 
 (defn put-asset [g path v]

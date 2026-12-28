@@ -1,6 +1,6 @@
 # CloDolt API: the schema
 
-**Status:** schema version 16, built: projects and grants (`registry`),
+**Status:** schema version 17, built: projects and grants (`registry`),
 reads, writes on history and on code, diffs, serving over HTTP, and change
 paths for sync (`robertluo.clodolt.api`; shapes in `api.shape`, writes on
 code in `api.edit`, code as text in `api.code`, the Malli schemas, read and write, in `api.schema`,
@@ -58,7 +58,7 @@ data shapes, not operations.
 ```clojure
 {:projects {:alpha {:project … :changes … :branches … :operations …
                     :namespaces … :vars … :definitions … :methods … :extensions …
-                    :files … :assets … :decisions … :conflicts … :references … :files/text … :diffs …
+                    :files … :assets … :decisions … :platforms … :conflicts … :references … :files/text … :diffs …
                     :assets/index … :history …
                     :grants …}         ; an admin's tree only
             :beta  {…}}
@@ -425,6 +425,18 @@ Writes: create (`:decision/name` at least), update, delete.
 pattern takes no variable, as a `?unit` in it would be, in a key; an effect, in
 process, may hold the clauses themselves.
 
+### `:platforms`
+
+Which platforms the project is for (platform-tests.md). None is the JVM alone; any
+is the whole list.
+
+| Attribute | Type | |
+|---|---|---|
+| `:platform/name` | `:clj`, `:cljs` or `:bb` | key, with `:change/id` |
+| `:platform/in` | `[string]`, absent for all code | the directories whose code it is for |
+
+Writes: create, update, delete. `{:platform/in nil}` makes it for all code.
+
 ### `:conflicts`
 
 | Attribute | Type | |
@@ -554,7 +566,7 @@ not having them.
   who holds no role in the project finds nothing there (404). The source
   is the change's code, its collections keyed by their own id
   (`live/layout`: `:namespaces :vars :definitions :methods :extensions
-  :files :assets :decisions :conflicts`, without `:change/id`). A client connects
+  :files :assets :decisions :platforms :conflicts`, without `:change/id`). A client connects
   with `live/handlers` (an asset's bytes travel as `#clodolt/bytes`, base64),
   subscribes with `{:mode :replica}` and edits its replica; the accept
   function writes the whole change as one amend, under the API's write

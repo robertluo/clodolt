@@ -17,6 +17,7 @@
   that, and so on."
   (:require [clojure.set :as set]
             [robertluo.clodolt.decisions :as decisions]
+            [robertluo.clodolt.platforms :as platforms]
             [robertluo.clodolt.definition :as definition]
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.syntax :as syntax]))
@@ -180,6 +181,13 @@
                 (= (dissoc a :name) (dissoc b :name)) #{:renamed}
                 :else #{:body})}))
 
+(defn- platforms-changed [before after]
+  (for [n platforms/names
+        :let [[a b] (map #(get-in % [:platforms n]) [before after])]
+        :when (not= a b)]
+    {:in {:platform/name n} :name (str n) :file platforms/path
+     :how (cond (nil? a) #{:added} (nil? b) #{:removed} :else #{:body})}))
+
 (defn- to-reread
   "The decisions of `after` that are about something whose doing changed, by
   `does`, [[unit how]], or that is gone."
@@ -249,7 +257,7 @@
         ns-of (fn [uid] (get-in after [:files (:file (is uid)) :ns]))
         runs (into (set (keep (comp ns-of :id first) does)) (keep ns-of) reached)]
     {:changed (into (vec (for [[u h] changed] (assoc (entry (if (h :removed) before after) u) :how h)))
-                    (concat (assets-changed before after) (decisions-changed before after)))
+                    (concat (assets-changed before after) (decisions-changed before after) (platforms-changed before after)))
      :decisions (vec (to-reread before after does))
      :direct (vec (for [u units :let [of (direct (:id u))] :when of]
                     (assoc (entry after u) :uses (vec (sort (set (map name-of of)))))))

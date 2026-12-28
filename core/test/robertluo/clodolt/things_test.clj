@@ -60,6 +60,7 @@
     (-> (:graph (layout/merged (constantly graphs/known) g (side "(f 1)") (side "(f 2)") {}))
         (assoc-in [:assets "bin/run" :executable?] true)
         (assoc-in [:units (graphs/unit-id g "a.b" "g") :macros] #{(graphs/var-id g "x.y" "stuff")})
+        (assoc :platforms {:clj {:name :clj} :cljs {:name :cljs :in #{"web" "site"}}})
         (assoc :decisions (let [id (random-uuid)]
                             {id {:id id :name "d" :why "Why." :about #{[:var (graphs/var-id g "a.b" "f")] [:ns (graphs/ns-id g "x.y")]} :enforced? true
                                  :where '[(uses ?unit ?v) (not [(contains? #{"x" "a"} ?v)])]}})))))
@@ -92,7 +93,8 @@
 
 (deftest what-code-adds-up-to
   (is (= (id (said (renamed "f3"))) (id (said (dissoc g :assets) (renamed "f2") {} (renamed "f3")))) "however it was made")
-  (is (distinct? (id (said g)) (id (said (renamed "f2"))) (id (said (assoc-in g [:assets "bin/run" :executable?] false)))))
+  (is (distinct? (id (said g)) (id (said (renamed "f2"))) (id (said (assoc-in g [:assets "bin/run" :executable?] false)))
+                 (id (said (assoc-in g [:platforms :cljs :in] #{"web" "cite"}))) (id (said (update g :platforms dissoc :clj)))))
   (is (= things/no-code (id nothing) (id (said g {})))))
 
 (deftest edges-guard-the-graph
@@ -105,6 +107,9 @@
     (refused #"Dangling reference: decision d" (made (update-in g [:decisions (key (first (:decisions g))) :about] conj [:var (random-uuid)])))
     (refused #"Two vars of a namespace are named" (made (assoc-in g [:vars (graphs/var-id g "a.b" "g") :name] "f")))
     (is (some? (made {:assets {".github/a..b" {:path ".github/a..b" :content (byte-array 0)}}})))
+    (doseq [dir ["../x" "/etc" "." "a//b" ""]]
+      (refused #"Not a directory in a project" (made (assoc-in g [:platforms :cljs :in] #{dir}))))
+    (refused #"No platform :jolt" (made (assoc-in g [:platforms :jolt] {:name :jolt})))
     (doseq [path ["../x" "/etc/x" "a/../../x" ".git/hooks/pre-commit" "a/.GIT/config" ".clodolt/x" "a//b" "C:\\x" "a\\..\\b"]]
       (refused #"Not a path in a project" (made {:assets {path {:path path :content (byte-array 0)}}})))))
 
@@ -123,7 +128,8 @@
             u (random-uuid)]
         (refused #"of format 2" (things/unpacked nothing (zipped {:format 2}) "x"))
         (doseq [thing [{[:ns/id u] {:id (random-uuid) :name "a"}} {[:ns/id u] {:id u}} {[:db/ident :x] {}} {[:asset/path "x"] {:path "y" :content ""}}
-                       {[:decision/id u] {:id u :name "x" :why "" :about #{[:file "x"]}}}]]
+                       {[:decision/id u] {:id u :name "x" :why "" :about #{[:file "x"]}}}
+                       {[:platform/name :clj] {:name :cljs}} {[:platform/name :clj] {:name :clj :in ["a"]}} {[:platform/name :clj] {:name :clj :x 1}}]]
           (refused #"Not a pack" (things/unpacked nothing (zipped {:format 1 :put thing :drop []}) "x")))))))
 
 (deftest a-unit-by-itself

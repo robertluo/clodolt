@@ -5,7 +5,7 @@
             [sg.flybot.lasagna.sync :as sync]))
 
 (def ^:private writes
-  (into {} (for [k [:namespaces :vars :definitions :files :assets :decisions :conflicts] :let [w (schema/writes :member k)] :when w] [k w])))
+  (into {} (for [k [:namespaces :vars :definitions :files :assets :decisions :platforms :conflicts] :let [w (schema/writes :member k)] :when w] [k w])))
 (def ^:private change (apply str (repeat 32 "x")))
 (def ^:private v (random-uuid))
 (def ^:private d (random-uuid))
@@ -36,6 +36,10 @@
            (map (fn [e] (update-in e [2 :asset/content] #(when (bytes? %) "bytes")))
                 (proposed (assoc before :assets [{:asset/path "N" :asset/content (byte-array 2) :asset/executable? true}])
                           [:assets {:asset/path "N"} :asset/content] [:assets {:asset/path "N"} :asset/executable?])))))
+  (testing "a platform is known by its name"
+    (is (= [[:platforms nil {:change/id change :platform/name :cljs :platform/in ["web"]}]]
+           (proposed (assoc before :platforms [{:platform/name :cljs :platform/in ["web"]}]) [:platforms {:platform/name :cljs}])))
+    (is (= [[:platforms {:change/id change :platform/name :bb} nil]] (proposed before [:platforms {:platform/name :bb}]))))
   (testing "namespaces before what goes in them, deletes last, the other way round"
     (let [id (random-uuid)
           after (-> before

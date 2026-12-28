@@ -18,9 +18,9 @@
             [robertluo.clodolt.api.code :as code]
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.changes :as changes]
-            [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.exchange :as exchange]
             [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.reach :as reach]
             [robertluo.clodolt.view :as view]
             [robertluo.clodolt.writes :as writes]))
@@ -127,6 +127,7 @@
    :files [:file/path]
    :assets [:asset/path]
    :decisions [:decision/id :decision/name]
+   :platforms [:platform/name]
    :conflicts [:conflict/id]})
 
 (defn- entities-at [{:keys [state graph-at remembered]} c k]
@@ -190,7 +191,7 @@
 
 (def ^:private diffed
   "The collections a diff compares, in the order it lists them."
-  [:namespaces :files :vars :definitions :methods :extensions :assets :decisions])
+  [:namespaces :files :vars :definitions :methods :extensions :assets :decisions :platforms])
 
 (defn- same-entity?
   "Whether entities `a` and `b` (of two changes) are the same, their change
@@ -331,12 +332,14 @@
                    (and (or tx (nil? x)) (or ty (nil? y)))
                    (cond-> tx (assoc :text/old tx) ty (assoc :text/new ty))
                    (not (and (or tx (nil? x)) (or ty (nil? y)))) (assoc :file/binary? true)))
-        [da db] (map #(decisions/text % view/conflict-tag) [a b])
-        decided (when (not= da db)
-                  [(cond-> {:file/path decisions/path :diff/status (cond (nil? da) :added (nil? db) :removed :else :changed)}
-                     da (assoc :text/old da)
-                     db (assoc :text/new db))])]
-    (vec (sort-by :file/path (concat files assets decided)))))
+        [ta tb] (map layout/texts-beside [a b])
+        beside (for [path (distinct (mapcat keys [ta tb]))
+                     :let [x (ta path) y (tb path)]
+                     :when (not= x y)]
+                 (cond-> {:file/path path :diff/status (cond (nil? x) :added (nil? y) :removed :else :changed)}
+                   x (assoc :text/old x)
+                   y (assoc :text/new y)))]
+    (vec (sort-by :file/path (concat files assets beside)))))
 
 (defn- since-base
   "Calls `(f commit base)` for the change `q` names and what it is compared with:

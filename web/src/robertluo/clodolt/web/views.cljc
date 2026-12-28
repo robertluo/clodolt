@@ -387,9 +387,10 @@
                       {:diff/status :export :diff/new n :notes ns-notes})
         namespaces (concat namespaces export-only)
         assets (of :assets)
-        decisions (of :decisions)]
+        decisions (of :decisions)
+        platforms (of :platforms)]
     (list
-     (when (every? empty? [units renames namespaces data assets decisions])
+     (when (every? empty? [units renames namespaces data assets decisions platforms])
        [:p.note "Nothing."])
      (when (seq decisions)
        [:div
@@ -400,6 +401,13 @@
                       (when (and old new (not= (:decision/name old) name)) [:span.muted " (was " (:decision/name old) ")"])
                       (when enforced? [:span.muted " · enforced"])
                       (when (seq why) [:div.muted why])])]])
+     (when (seq platforms)
+       [:div
+        [:h3 "Platforms"]
+        [:ul.plain (for [{:diff/keys [status old new]} platforms
+                         :let [{:platform/keys [name in]} (or new old)]]
+                     [:li (status-badge status) " " [:code (str name)]
+                      [:span.muted (if (seq in) (str " in " (str/join ", " in)) " for all code")]])]])
      (when (seq namespaces)
        [:div
         [:h3 "Namespaces"]

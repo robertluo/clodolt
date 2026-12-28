@@ -2,7 +2,8 @@
   "What a write on a collection of a change's code does to its graph."
   (:require [robertluo.clodolt.api.edit :as edit]
             [robertluo.clodolt.api.move :as move]
-            [robertluo.clodolt.decisions :as decisions]))
+            [robertluo.clodolt.decisions :as decisions]
+            [robertluo.clodolt.platforms :as platforms]))
 
 (def ^:private unit-prefix {:definitions "definition" :methods "method" :extensions "extension"})
 
@@ -37,4 +38,7 @@
                     delete? (edit/delete-asset g id)
                     :else (edit/put-asset g id v))
       :decisions (if delete? (decisions/delete g id) (decisions/put g id v))
+      :platforms (cond create? (platforms/create g id v)
+                       delete? (platforms/delete g id)
+                       :else (platforms/change g id v))
       :conflicts (if delete? (edit/resolve-as-is g id) (edit/take-side g id (:conflict/take v))))))

@@ -9,7 +9,7 @@
 
 (defn- refuse [type msg] (throw (ex-info msg {:type type})))
 
-(def ^:private order [:namespaces :files :definitions :methods :extensions :vars :assets :decisions :conflicts])
+(def ^:private order [:namespaces :files :definitions :methods :extensions :vars :assets :decisions :platforms :conflicts])
 
 (defn- keys-of [s] (if s (set (map first (m/children s))) #{}))
 

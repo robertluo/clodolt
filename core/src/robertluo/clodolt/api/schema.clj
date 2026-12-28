@@ -8,9 +8,10 @@
   (:refer-clojure :exclude [identity])
   (:require [malli.core :as m]
             [malli.util :as mu]
+            [robertluo.clodolt.platforms :as platforms]
             [sg.flybot.lasagna.collection.malli :as coll-malli]))
 
-(def version "16")
+(def version "17")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -54,6 +55,8 @@
 (def ^:private nodes [:vector [:ref ::node]])
 
 (def ^:private change-id :string)
+
+(def ^:private platform "A platform there is." (into [:enum] platforms/names))
 
 (def ^:private about "What a decision is about." [:vector [:or (closed [:var/id :uuid]) (closed [:ns/id :uuid])]])
 (def ^:private rule
@@ -182,6 +185,7 @@
                          [:decision/about about]
                          (opt :decision/where :string)
                          (opt :decision/enforced? :boolean))
+   ::platform (in-change [:platform/name platform] (opt :platform/in [:vector :string]))
    ::violation (closed [:violation/decision (closed [:decision/id :uuid])]
                        [:violation/name :string]
                        [:violation/why :string]
@@ -205,12 +209,12 @@
    ::diff (closed [:diff/change change-id]
                   [:diff/base [:maybe change-id]]
                   [:diff/entries [:vector [:ref ::diff-entry]]])
-   ::diff-entry (closed [:diff/collection [:enum :namespaces :vars :definitions :methods :extensions :files :assets :decisions]]
+   ::diff-entry (closed [:diff/collection [:enum :namespaces :vars :definitions :methods :extensions :files :assets :decisions :platforms]]
                         [:diff/status [:enum :added :removed :changed]]
                         (opt :diff/old [:or [:ref ::namespace] [:ref ::var] [:ref ::definition] [:ref ::method]
-                                        [:ref ::extension] [:ref ::file] [:ref ::asset] [:ref ::decision]])
+                                        [:ref ::extension] [:ref ::file] [:ref ::asset] [:ref ::decision] [:ref ::platform]])
                         (opt :diff/new [:or [:ref ::namespace] [:ref ::var] [:ref ::definition] [:ref ::method]
-                                        [:ref ::extension] [:ref ::file] [:ref ::asset] [:ref ::decision]]))
+                                        [:ref ::extension] [:ref ::file] [:ref ::asset] [:ref ::decision] [:ref ::platform]]))
    ::reference (closed [:reference/in [:or (closed [:definition/id :uuid]) (closed [:method/id :uuid])
                                        (closed [:extension/id :uuid]) (closed [:ns/id :uuid])
                                        (closed [:file/path :string])]]
@@ -222,7 +226,8 @@
                                                        [:affected/how [:vector [:enum :arguments :body]]])]]))
    ::affected (let [in [:or (closed [:definition/id :uuid]) (closed [:method/id :uuid])
                         (closed [:extension/id :uuid]) (closed [:ns/id :uuid])
-                        (closed [:file/path :string]) (closed [:asset/path :string]) (closed [:decision/id :uuid])]
+                        (closed [:file/path :string]) (closed [:asset/path :string]) (closed [:decision/id :uuid])
+                        (closed [:platform/name platform])]
                     entry (fn [& more] [:vector (apply closed [:affected/in in] [:affected/name :string]
                                                        [:affected/file :string] more)])]
                 (closed [:affected/changed (entry [:affected/how [:vector [:enum :added :removed :renamed :arguments
@@ -295,7 +300,8 @@
                                     (opt :extensions [:vector [:ref ::extension]])
                                     (opt :files [:vector [:ref ::file]])
                                     (opt :assets [:vector [:ref ::asset]])
-                                    (opt :decisions [:vector [:ref ::decision]])))
+                                    (opt :decisions [:vector [:ref ::decision]])
+                                    (opt :platforms [:vector [:ref ::platform]])))
           (opt :op/removed (closed (opt :namespaces [:vector :uuid])
                                    (opt :vars [:vector :uuid])
                                    (opt :definitions [:vector :uuid])
@@ -304,6 +310,7 @@
                                    (opt :files [:vector :string])
                                    (opt :assets [:vector :string])
                                    (opt :decisions [:vector :uuid])
+                                   (opt :platforms [:vector platform])
                                    (opt :conflicts [:vector :uuid])))))
 
 (def ^:private transact
@@ -352,6 +359,9 @@
                  :update (closed (opt :decision/name [:string {:min 1}]) (opt :decision/why :string)
                                  (opt :decision/about about) (opt :decision/where [:maybe rule])
                                  (opt :decision/enforced? :boolean))}
+     :platforms {:query (q [:platform/name platform])
+                 :create (closed [:change/id change-id] [:platform/name platform] (opt :platform/in [:vector [:string {:min 1}]]))
+                 :update (closed [:platform/in [:maybe [:vector [:string {:min 1}]]]])}
      :conflicts {:query (q [:conflict/id :uuid])
                  :update (closed [:conflict/take [:enum :base :ours :theirs]])}}))
 
@@ -428,6 +438,7 @@
    [:files (code ::file [[:file/path :string]])]
    [:assets (code ::asset [[:asset/path :string]])]
    [:decisions (code ::decision [[:decision/id :uuid] [:decision/name :string]])]
+   [:platforms (code ::platform [[:platform/name platform]])]
    [:conflicts (code ::conflict [[:conflict/id :uuid]])]
    [:references [:map-of (closed [:change/id change-id] [:var/id :uuid]) [:vector [:ref ::reference]]]]
    [:files/text [:map-of (closed [:change/id change-id] [:file/path :string]) :string]]

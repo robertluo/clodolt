@@ -230,8 +230,3 @@
                                    :else (refuse :invalid-mutation path ": decision " (:name d) " is about " s ", which is not there"))))
                         id (or (:id old-one) (random-uuid))]]
               [id (made (assoc d :id id :about (keep link (:about d))))])))))
-
-(defn taken
-  "`sources` ({:path :text}) without the file of the decisions, and its text."
-  [sources]
-  [(vec (remove #(= path (:path %)) sources)) (some #(when (= path (:path %)) (:text %)) sources)])

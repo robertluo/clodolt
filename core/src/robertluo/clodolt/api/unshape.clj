@@ -7,7 +7,8 @@
   are not entity ids (a file, its head, a namespace's form), and how macros
   were expanded. Printing does not need them."
   (:require [robertluo.clodolt.api.edit :as edit]
-            [robertluo.clodolt.decisions :as decisions]))
+            [robertluo.clodolt.decisions :as decisions]
+            [robertluo.clodolt.platforms :as platforms]))
 
 (defn- by [k es] (into {} (map (juxt k identity)) es))
 
@@ -84,7 +85,7 @@
 (defn graph
   "The graph of a change whose entities are `es`, by collection, as
   `api.shape/entities` gives them (with or without :change/id)."
-  [{:keys [namespaces vars definitions methods extensions files assets decisions conflicts]}]
+  [{:keys [namespaces vars definitions methods extensions files assets decisions platforms conflicts]}]
   (let [g* (volatile! {:namespaces (into {} (for [{:ns/keys [id name external?]} namespaces]
                                               [id {:id id :name name :external? (boolean external?)}]))
                        :vars (into {} (for [{:var/keys [id ns name macro? external? definition]} vars]
@@ -126,4 +127,6 @@
           (assoc :requires requires)
           (decisions/with-decisions
            (into {} (map (juxt :decision/id decision)) decisions))
+          (platforms/with-platforms
+           (into {} (for [{:platform/keys [name in]} platforms] [name (platforms/made name in)])))
           (cond-> (seq cs) (assoc :conflicts (into {} (for [c cs] [(:id c) (update c :sides #(some-> % (update-vals :id)))]))))))))

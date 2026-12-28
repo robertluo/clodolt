@@ -78,6 +78,7 @@
     :diff [true {'d {:diff/change main :diff/base nil
                      :diff/entries [{:diff/collection :definitions :diff/status :added :diff/new definition}]}}]
     :conflicts [true {'cs []}]
+    :untested [true {'u []}]
     :text [true {'t "(ns a.core)\n"}]
     :assets [true {'ai [{:asset/path "devenv.nix" :asset/size 5 :asset/executable? false}]}]
     :history [true {'h (if (= {:var/id var-id} (nth k 3))
@@ -134,7 +135,7 @@
     (let [s (page-at "/p/alpha/c/main")
           page (texts (views/page s))]
       (is (= #{[:schema] [:log "alpha"] [:change "alpha" "main"] [:code "alpha" main] [:assets "alpha" main]
-               [:diff "alpha" main] [:conflicts "alpha" main]}
+               [:diff "alpha" main] [:conflicts "alpha" main] [:untested "alpha" main]}
              (set (keys (:data s))))
           "the change graph of the left pane too")
       (is (every? #(str/includes? page %) ["Import" "added" "run" "a.core"]))

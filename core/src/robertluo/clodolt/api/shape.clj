@@ -1,7 +1,8 @@
 (ns robertluo.clodolt.api.shape
   "The graph of a change in the shapes of the API's schema (docs/api.md):
   pure functions from the internal graph to entities and nodes."
-  (:require [robertluo.clodolt.decisions :as decisions]))
+  (:require [robertluo.clodolt.decisions :as decisions]
+            [robertluo.clodolt.platforms :as platforms]))
 
 ;; ---------------------------------------------------------------------------
 ;; Nodes
@@ -235,6 +236,10 @@
     where (assoc :decision/where (decisions/rule-text where))
     enforced? (assoc :decision/enforced? true)))
 
+(defn platform-entity [change {:keys [name in]}]
+  (cond-> {:change/id change :platform/name name}
+    in (assoc :platform/in (vec (sort in)))))
+
 (defn- unit-entity [change g u]
   (case (:kind u)
     :method (method change g u)
@@ -275,10 +280,11 @@
       :files (mapv #(file-entity change g %) (vals (:files g)))
       :assets (mapv #(asset-entity change %) (vals (:assets g)))
       :decisions (mapv #(decision-entity change %) (vals (:decisions g)))
+      :platforms (mapv #(platform-entity change %) (platforms/listed g))
       :conflicts (mapv #(conflict-entity change g %) (vals (:conflicts g))))))
 
 (defn entities
   "Every entity of graph `g`, the content of `change`, by collection."
   [change g]
-  (into {} (for [k [:namespaces :vars :definitions :methods :extensions :files :assets :decisions :conflicts]]
+  (into {} (for [k [:namespaces :vars :definitions :methods :extensions :files :assets :decisions :platforms :conflicts]]
              [k (collection k change g)])))

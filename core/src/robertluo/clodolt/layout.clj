@@ -12,6 +12,7 @@
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.merge :as merge]
+            [robertluo.clodolt.platforms :as platforms]
             [robertluo.clodolt.sync :as sync]
             [robertluo.clodolt.syntax :as syntax]
             [robertluo.clodolt.view :as view])
@@ -86,6 +87,36 @@
    :assets (into (sorted-map) (for [[path {:keys [content] :as f}] files :when content] [path (assoc f :path path)]))})
 
 ;; ---------------------------------------------------------------------------
+;; What is kept beside the code
+
+(def ^:private beside
+  "What a graph has of a project that is no code of its, each a file of its own:
+  its key, the file, its text, whether two texts say the same, and what a text
+  says, given the graph the view was of and the one its code makes."
+  [{:key :decisions :path decisions/path :text #(decisions/text % view/conflict-tag)
+    :same? decisions/same-text? :read decisions/read-back}
+   {:key :platforms :path platforms/path :text platforms/text
+    :same? platforms/same-text? :read (fn [text _ _] (platforms/read-back text))}])
+
+(defn texts-beside
+  "The files of what graph `g` has beside its code: {path text}."
+  [g]
+  (into {} (for [{:keys [path text]} beside :let [t (text g)] :when t] [path t])))
+
+(defn- apart
+  "`sources` ({:path :text}) without those files, and their {path text}."
+  [sources]
+  (let [ours? (comp (set (map :path beside)) :path)]
+    [(vec (remove ours? sources)) (into {} (map (juxt :path :text)) (filter ours? sources))]))
+
+(defn- with-beside
+  "Graph `g` with what `texts`, {path text}, of a view of graph `old` say."
+  [g old texts]
+  (reduce (fn [g {:keys [key path read]}]
+            (let [x (read (texts path) old g)] (if (seq x) (assoc g key x) (dissoc g key))))
+          g beside))
+
+;; ---------------------------------------------------------------------------
 ;; Code to files
 
 (defn files-of
@@ -95,15 +126,14 @@
   (into {}
         (concat
          (for [[id {:keys [path]}] (:files g) :when (wanted? path)] [path {:text (view/render g id options)}])
-         (when-let [text (when (wanted? decisions/path) (decisions/text g view/conflict-tag))]
-           [[decisions/path {:text text}]])
+         (for [[path text] (texts-beside g) :when (wanted? path)] [path {:text text}])
          (for [[path a] (:assets g) :when (wanted? path)] [path (select-keys a [:content :executable?])]))))
 
 (defn paths-of
   "The paths of the files and assets of graph `g`."
   [g]
-  (cond-> (into (set (keys (:assets g))) (map :path (vals (:files g))))
-    (seq (:decisions g)) (conj decisions/path)))
+  (-> (into (set (keys (:assets g))) (map :path (vals (:files g))))
+      (into (for [{:keys [key path]} beside :when (seq (key g))] path))))
 
 (defn- keep-layout
   "Text `theirs` with each top-level form that text `ours` holds too, the
@@ -152,12 +182,15 @@
                                      (java.util.Arrays/equals ^bytes (:content here) ^bytes content)
                                      (= (boolean executable?) (boolean (:executable? here)))))]
                  [path {:content content :executable? (boolean executable?)}])
-        decided (decisions/text g view/conflict-tag)
-        here (:text (disk decisions/path))
+        said (texts-beside g)
+        kept (for [{:keys [path same?]} beside
+                   :let [text (said path), here (:text (disk path))]
+                   :when (and text (not (and here (same? here text))))]
+               [path {:text text}])
         now (paths-of g)]
     (-> (into {} (for [path (paths-of previous) :when (and (not (now path)) (disk path))] [path nil]))
         (into files)
-        (into (when (and decided (not (and here (decisions/same-text? here decided)))) {decisions/path {:text decided}}))
+        (into kept)
         (into assets))))
 
 ;; ---------------------------------------------------------------------------
@@ -199,7 +232,7 @@
   "What was read of a view of graph `old`, with what conflicts are still marked:
   {:sources :assets :open}."
   [{:keys [sources assets]} old]
-  (let [[_ decided] (decisions/taken sources)
+  (let [decided (get (second (apart sources)) decisions/path)
         stripped (mapv #(strip-conflicts (:text %) (:conflicts old)) sources)
         open-assets (for [c (vals (:conflicts old)) :when (= :asset (:kind c))
                           :let [a (get assets (:path c))]
@@ -223,21 +256,21 @@
   "What `disk` says, as a project of its own: {:graph :sources :assets :expansion}."
   [known disk {:keys [expand?]}]
   (let [{:keys [sources assets]} (sources-and-assets disk)
-        [code decided] (decisions/taken sources)
+        [code texts] (apart sources)
         {:keys [expansion] :as k} (known code expand?)
         g (assoc (graph/build code k) :assets assets)]
-    {:graph (decisions/with-decisions g (decisions/read-back decided {} g)) :sources sources :assets assets :expansion expansion}))
+    {:graph (with-beside g {} texts) :sources sources :assets assets :expansion expansion}))
 
 (defn rebuilt
   "Reconciles graph `old` with `disk`, the files of a view of it, edited:
   `sync/reconcile`'s answer, with :expansion-errors."
   [known disk old {:keys [expand? re-resolve again?]}]
   (let [{:keys [sources assets open]} (marked (sources-and-assets disk) old)
-        [sources decided] (decisions/taken sources)
+        [sources texts] (apart sources)
         {:keys [expansion] :as k} (known sources (boolean (or expand? (expanded? old))))
         new (assoc (graph/build sources k) :assets assets)
         r (sync/reconcile old new {:open open :re-resolve (or re-resolve #{}) :again? again?})]
-    (assoc (update r :graph #(decisions/with-decisions % (decisions/read-back decided old %)))
+    (assoc (update r :graph with-beside old texts)
            :expansion-errors (expansion-errors expansion))))
 
 (defn reread
@@ -245,10 +278,11 @@
   all, with what was not understood when it was written. `known-of` as `merged`
   has it."
   [known-of g]
-  (let [disk (files-of g any? view/default-options)]
-    (merge (dissoc (:graph (rebuilt (known-of disk) disk g {:again? true})) :assets :decisions)
-           ;; what is not read from code stays as it is
-           (select-keys g [:assets :decisions]))))
+  (let [disk (files-of g any? view/default-options)
+        ;; what is not read from code stays as it is
+        stays (cons :assets (map :key beside))]
+    (merge (apply dissoc (:graph (rebuilt (known-of disk) disk g {:again? true})) stays)
+           (select-keys g stays))))
 
 (defn merged
   "Three-way merge of graphs, with units resolved again from their own view where

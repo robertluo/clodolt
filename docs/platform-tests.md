@@ -122,6 +122,7 @@ Measured on a project of two tests, with nothing kept from before but libraries:
 1. **Tests in conditionals are told of**, and run on the JVM. A gap today, of use alone.
    *Done 2026-12-28.*
 2. **The entity**: stored, merged, printed and read back, in the API.
+   *Done 2026-12-28 (data-model.md, Platforms).* Nothing goes by it yet.
 3. **`tests` tells platforms**: section 2, the keys, what asks the world in
    ClojureScript.
 4. **Running on babashka**, then

@@ -19,6 +19,7 @@
             [clojure.string :as str]
             [clojure.walk :as walk]
             [robertluo.clodolt.decisions :as decisions]
+            [robertluo.clodolt.platforms :as platforms]
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.requires :as requires]
             [robertluo.clodolt.view :as view])
@@ -311,6 +312,7 @@
                            :when v]
                        [path v]))
         {:keys [decisions] decision-conflicts :conflicts} (decisions/merged base ours theirs labels id-fn)
+        declared (platforms/merged base ours theirs)
         conflicts (merge carried
                          (into {} (for [m (vals made)] [(:id (:conflict m)) (:conflict m)]))
                          (into {} (map (juxt :id identity)) (concat renames clashes @asset-conflicts decision-conflicts)))
@@ -319,6 +321,7 @@
                  (cond-> {:namespaces namespaces :vars vars :requires requires :files files :units units
                           :assets assets}
                    (seq decisions) (assoc :decisions decisions)
+                   (seq declared) (assoc :platforms declared)
                    (seq conflicts) (assoc :conflicts conflicts))))
         ;; units resolved against what the other side changed
         from (into {} (for [d decided :when (#{:same :ours :theirs} (:how d)) :when (:unit d)]

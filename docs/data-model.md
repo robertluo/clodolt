@@ -239,7 +239,8 @@ holds no graph yet, as one new change, its code sent as entities. An export is
 - **Every other file is an asset**, stored whole (`assets`: path, bytes,
   executable bit) and exported byte for byte, so an export is the whole
   project. Assets have no structure and no edges.
-- **`clodolt/decisions.edn` is the decisions** (Decisions, below), and neither.
+- **`clodolt/decisions.edn` is the decisions** (Decisions, below), and
+  **`clodolt/platforms.edn` the platforms** the project is for (Platforms), and neither.
 - **Dependencies are analyzed, not stored.** Which library vars are macros
   comes from the project's classpath (`clojure -Spath` with the aliases that only add to it),
   analyzed by clj-kondo at import. Without it every library call would be an
@@ -494,6 +495,23 @@ is about, and, when it can be checked, a rule.
   so no rule sees it; clj-kondo does. Read back, one is known
   by its name, or when only that was edited by what it says.
 
+## Platforms
+
+Which platforms a project is for (`robertluo.clodolt.platforms`; `:platforms` in the
+API) is kept with its code too, one entity for each, known by its name: `:clj`, `:cljs`
+or `:bb`, and the directories it is for when it is not for all. In a directory they are
+`clodolt/platforms.edn`:
+
+    {:clj {}
+     :cljs {:in ["web"]}}
+
+- **None declared is the JVM alone**, and any declared is the whole list.
+- **Merging has no conflict.** What either side added is there; one deleted on one side
+  and changed on the other stays; where one side says all code and the other some, it
+  is all. When what the two sides took out leaves no directory, what either has left
+  stays, since none would be all code.
+- What it decides is which tests run where: platform-tests.md, being built.
+
 ## Changes and rewriting
 
 CloDolt's history follows jj: work happens in **changes**, which are
@@ -609,6 +627,7 @@ The attributes of code (`things/schema`), each entity known by its first:
 :asset/path   :asset/content :asset/executable?
 :decision/id  :decision/name :decision/why :decision/about :decision/where
               :decision/enforced?
+:platform/name  :platform/in
 :conflict/id  :conflict/kind :conflict/unit> :conflict/var> :conflict/item :conflict/units>>
                                               > a reference, >> many
 ```

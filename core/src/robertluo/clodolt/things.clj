@@ -10,6 +10,7 @@
             [datahike.blob :as blob]
             [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.order :as order]
+            [robertluo.clodolt.platforms :as platforms]
             [robertluo.clodolt.requires :as requires])
   (:import (java.math BigInteger)
            (java.security MessageDigest)
@@ -53,6 +54,8 @@
          [:decision/about :ref :many]    ; vars and namespaces
          [:decision/where :string]       ; its rule, as EDN
          [:decision/enforced? :boolean]
+
+         [:platform/name :keyword :id] [:platform/in :string :many] ; directories
 
          ;; one entity: what all of it adds up to (see `id-of-sum`)
          [:code/key :keyword :id] [:code/sum :string]]
@@ -125,7 +128,7 @@
   name is one thing's. Datahike checks neither. `base` is a graph known to
   be consistent: units it has too are read only when something is gone."
   [g base]
-  (let [{:keys [namespaces vars files units requires conflicts decisions]} g
+  (let [{:keys [namespaces vars files units requires conflicts decisions platforms]} g
         fail (fn [msg data] (throw (ex-info msg (assoc data :type :invalid-mutation))))
         need (fn [m id what from]
                (when (and id (not (contains? m id)))
@@ -137,6 +140,8 @@
         gone? (some (fn [k] (some #(not (contains? (k g) %)) (keys (k base)))) [:namespaces :vars])]
     (doseq [path (concat (map :path (vals files)) (keys (:assets g)))]
       (when (layout/outside? path) (fail (str "Not a path in a project: " (pr-str path)) {:path path})))
+    (doseq [{:keys [name in]} (vals platforms), dir (:in (platforms/made name in))]
+      (when (layout/outside? dir) (fail (str "Not a directory in a project: " (pr-str dir)) {:path dir})))
     (distinct! "namespaces" (map :name (vals namespaces)))
     (distinct! "vars of a namespace" (map (juxt :ns :name) (vals vars)))
     (distinct! "files" (map :path (vals files)))
@@ -195,7 +200,7 @@
   {[attr id] thing}, enough to tell what differs between two graphs.
   `existing` holds the order keys stored, {:units {id pos} :requires {id
   pos}}: they are kept where the order allows."
-  [{:keys [namespaces vars files units requires assets conflicts decisions]} existing]
+  [{:keys [namespaces vars files units requires assets conflicts decisions platforms]} existing]
   (let [pos (into {} (mapcat (fn [f] (map vector (:units f) (order/keep-or-fill (map (:units existing) (:units f))))))
                   (vals files))]
     (-> {}
@@ -211,6 +216,7 @@
               requires)
         (into (map (fn [[path x]] [[:asset/path path] x])) assets)
         (into (map (fn [[id x]] [[:decision/id id] x])) decisions)
+        (into (map (fn [[name x]] [[:platform/name name] x])) platforms)
         (into (map (fn [[id x]] [[:conflict/id id] x])) conflicts))))
 
 (defn- same? [a b]
@@ -250,6 +256,7 @@
       :decision/id {:decision/name (:name thing) :decision/why (:why thing)
                     :decision/about (into #{} (map (fn [[kind id]] (->Ref (case kind :var :var/id :ns :ns/id) id))) (:about thing))
                     :decision/where (some-> (:where thing) write-edn) :decision/enforced? (when (:enforced? thing) true)}
+      :platform/name {:platform/in (:in thing)}
       :conflict/id {:conflict/kind (:kind thing) :conflict/unit (ref-to :unit/id (:unit thing))
                     :conflict/var (ref-to :var/id (:var thing)) :conflict/item (write-edn thing)})
     attr id)))
@@ -283,7 +290,7 @@
   "A number of 2048 bits standing for `thing`: hashes of what it says."
   ^BigInteger [k thing]
   (let [plain (update-vals (stated k thing)
-                           (fn [v] (cond (instance? Ref v) (:id v) (set? v) (into #{} (map :id) v) :else v)))
+                           (fn [v] (cond (instance? Ref v) (:id v) (set? v) (into #{} (map #(if (instance? Ref %) (:id %) %)) v) :else v)))
         text (.getBytes ^String (write-edn plain) "UTF-8")
         out (byte-array 256)]
     (dotimes [i 4]
@@ -366,7 +373,9 @@
                              [id (cond-> {:id id :name name :why why
                                           :about (into #{} (map #(if-let [v (var-id %)] [:var v] [:ns (ns-id %)])) about)}
                                    where (assoc :where (edn/read-string where))
-                                   enforced? (assoc :enforced? true))]))]
+                                   enforced? (assoc :enforced? true))]))
+        platforms (into {} (for [{:platform/keys [name in]} (having :platform/name)]
+                             [name (cond-> {:name name} in (assoc :in in))]))]
     {:sum (sum-in (:code/sum (first (having :code/key))))
      :units (into {} (map (juxt :unit/id :unit/pos)) (filter :unit/pos (having :unit/id)))
      :requires (into {} (map (juxt :require/id :require/pos)) (having :require/id))
@@ -390,6 +399,7 @@
                                ns (assoc :ns (ns-id ns))
                                macros (assoc :macros (into #{} (map var-id) macros)))]))}
        (seq decisions) (assoc :decisions decisions)
+       (seq platforms) (assoc :platforms platforms)
        (seq conflicts) (assoc :conflicts conflicts))}))
 
 (defn unit-in
@@ -437,6 +447,7 @@
              :requires (update-vals requires #(mapv second %))
              :assets (into {} (of :asset/path))}
       (seq (of :decision/id)) (assoc :decisions (into {} (of :decision/id)))
+      (seq (of :platform/name)) (assoc :platforms (into {} (of :platform/name)))
       (seq conflicts) (assoc :conflicts conflicts))))
 
 (defn- new-blobs
@@ -510,6 +521,8 @@
                      (:ns/id :var/id :file/id :conflict/id :decision/id) (and (uuid? id) (map? x) (= id (:id x)))
                      :unit/id (and (uuid? id) (vector? x) (= id (:id (first x))) (or (nil? (second x)) (string? (second x))))
                      :require/id (and (string? id) (vector? x) (= 3 (count x)) (uuid? (first x)) (string? (peek x)))
+                     :platform/name (and (keyword? id) (map? x) (= id (:name x)) (every? #{:name :in} (keys x))
+                                         (or (nil? (:in x)) (and (set? (:in x)) (seq (:in x)) (every? string? (:in x)))))
                      :asset/path (and (string? id) (map? x) (= id (:path x)) (bytes? (:content x)))
                      false)
                    (case attr

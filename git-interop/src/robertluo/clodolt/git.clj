@@ -16,24 +16,29 @@
          (when (zero? exit) out))
        (catch java.io.IOException _ nil)))
 
+(defn paths "The paths that `git ls-files -z` printed, `out`." [out] (remove str/blank? (str/split out #"\x00")))
+
+(defn excluding
+  "Text of an exclude file, `text` or nil, with .clodolt/ in it; nil when it is."
+  [text]
+  (when-not (some #{".clodolt/"} (some-> text str/split-lines))
+    (str text (when (and (seq text) (not (str/ends-with? text "\n"))) "\n") ".clodolt/\n")))
+
 (defn files
   "Paths under `root` that git tracks or would track (.gitignore respected),
   or nil outside git."
   [root]
-  (some->> (git root "ls-files" "-z" "--cached" "--others" "--exclude-standard")
-           (#(str/split % #"\x00"))
-           (remove str/blank?)))
+  (some-> (git root "ls-files" "-z" "--cached" "--others" "--exclude-standard") paths))
 
 (defn exclude-view!
   "Keeps a view's records, .clodolt/, out of the Git repository `dir` is the
   root of, if any: in its .git/info/exclude, which is not committed."
   [dir]
   (when (.isDirectory (io/file dir ".git"))
-    (let [f (io/file dir ".git" "info" "exclude")
-          text (if (.isFile f) (slurp f) "")]
-      (when-not (some #{".clodolt/"} (str/split-lines text))
+    (let [f (io/file dir ".git" "info" "exclude")]
+      (when-let [text (excluding (when (.isFile f) (slurp f)))]
         (io/make-parents f)
-        (spit f (str text (when (and (seq text) (not (str/ends-with? text "\n"))) "\n") ".clodolt/\n"))))))
+        (spit f text)))))
 
 (defn email
   "git's user.email, or nil."

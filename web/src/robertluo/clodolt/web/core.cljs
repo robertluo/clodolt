@@ -3,12 +3,13 @@
   browser's history, and running effects: subscriptions to what the pages
   need (/sync, `:view` mode), writes (POST /api), and the live replica of
   the change being edited (/live). Everything that decides is pure and
-  elsewhere (`web.state`, `web.actions`, `web.editor`); this namespace only
+  elsewhere (`web.state`, `web.actions`, `web.editor`, `web.events`); this namespace only
   does what they answer."
   (:require [cljs.reader :as reader]
             [cognitect.transit :as t]
             [replicant.dom :as r]
             [robertluo.clodolt.web.actions :as actions]
+            [robertluo.clodolt.web.events :as events]
             [robertluo.clodolt.web.route :as route]
             [robertluo.clodolt.web.state :as state]
             [robertluo.clodolt.web.views :as views]
@@ -31,35 +32,28 @@
 (def ^:private transit "application/transit+json")
 
 (defn- post!
-  "POSTs `body` to /api: `(ok bindings)` or `(fail error)`."
-  [url opts ok fail]
+  "Asks the API; `done` gets what it came to (`events/answer`)."
+  [url opts done]
   (-> (js/fetch url opts)
       (.then (fn [resp]
                (.then (.text resp)
                       (fn [text]
-                        (let [body (when (seq text) (t/read (t/reader :json) text))]
-                          (if (.-ok resp)
-                            (ok body)
-                            (fail (assoc (or (first (:errors body)) {:code :unknown})
-                                         :status (.-status resp)))))))))
-      (.catch (fn [e] (fail {:code :network :reason (str e) :status 0})))))
+                        (done (events/answer (.-ok resp) (.-status resp)
+                                             (when (seq text) (t/read (t/reader :json) text))))))))
+      (.catch (fn [e] (done {:fail {:code :network :reason (str e) :status 0}})))))
 
 (defn- fetch-schema! []
   (post! "/api/_schema" #js {:headers #js {"Accept" transit}}
-         #(swap! app state/arrived [:schema] %)
-         #(swap! app state/failed [:schema] %)))
+         (fn [{:keys [ok fail]}]
+           (if fail (swap! app state/failed [:schema] fail) (swap! app state/arrived [:schema] ok)))))
 
 (defn- write!
   "One write on the API."
-  [{:keys [pattern what then]}]
+  [{:keys [pattern] :as write}]
   (post! "/api" #js {:method "POST"
                      :headers #js {"Content-Type" transit "Accept" transit}
                      :body (t/write (t/writer :json) {:pattern pattern})}
-         (fn [body]
-           (if-let [e (first (:errors body))]
-             (dispatch! [:write-failed what e])
-             (dispatch! [:wrote what body then])))
-         #(dispatch! [:write-failed what %])))
+         #(dispatch! (events/wrote write %))))
 
 ;; ---------------------------------------------------------------------------
 ;; Subscriptions
@@ -100,57 +94,33 @@
 ;; ---------------------------------------------------------------------------
 ;; The live replica
 
-(def ^:private live-pattern
-  '{:namespaces ?ns :vars ?vs :definitions ?ds :methods ?ms :extensions ?es :files ?fs :conflicts ?cs})
-
-(defn- live-data [c]
-  (let [d (conn/data c :code)]
-    (into {} (for [k [:namespaces :vars :definitions :methods :extensions :files :conflicts]]
-               [k (vec (seq (get d k)))]))))
-
 (defn- live-connect! [p change]
   (when-let [{old :conn} @live] (remote-sync/close! old))
   (let [c (remote-sync/connect (sse/transport (str "/live/" p "/" change))
                                {:client-id client-id
                                 :replica (lww/replica (assoc wire/layout :actor client-id))
                                 :handlers wire/handlers
-                                :on-status #(dispatch! [:live/status (if (= :open %) :open :closed)])})
+                                :on-status #(dispatch! (events/live-status %))})
         on-data (fn [{:keys [error]}]
                   (if error
                     (dispatch! [:live/failed "Editing" error])
-                    (dispatch! [:live/data (live-data c)])))]
+                    (dispatch! [:live/data (events/live-data (conn/data c :code))])))]
     (reset! live {:conn c :project p :change change})
-    (conn/subscribe! c :code live-pattern {:mode :replica} on-data on-data)))
+    (conn/subscribe! c :code events/live-pattern {:mode :replica} on-data on-data)))
 
 (defn- live-disconnect! []
   (when-let [{c :conn} @live]
     (remote-sync/close! c)
     (reset! live nil)))
 
-(defn- id-of [coll] (keyword (case coll :definitions "definition" :methods "method" :extensions "extension") "id"))
-
-(defn- live-change!
-  "Edits the replica with `f`; `done` gets the server's answer."
-  [f done]
-  (if-let [{c :conn} @live]
-    (conn/change! c :code f done)
-    (done {:error {:type :closed :message "Not connected"}})))
-
-(defn- run-live! [[kind & args]]
-  (let [failed #(fn [{:keys [error]}] (when error (dispatch! [:live/failed % error])))]
-    (case kind
-      :live/change (let [[[coll id :as k] attrs] args]
-                     (live-change! (fn [d] (reduce-kv (fn [d a v] (assoc-in d [coll {(id-of coll) id} a] v)) d attrs))
-                                   (fn [{:keys [error]}]
-                                     (dispatch! (if error [:live/refused k error] [:live/saved k])))))
-      :live/create (let [[coll e] args]
-                     (live-change! #(update % coll conj e) (failed "New definition")))
-      :live/delete (let [[[coll id]] args]
-                     (live-change! #(assoc-in % [coll {(id-of coll) id}] nil) (failed "Delete")))
-      :live/rename (let [[v nm] args]
-                     (live-change! #(assoc-in % [:vars {:var/id v} :var/name] nm) (failed "Rename")))
-      :live/order (let [[path order] args]
-                    (live-change! #(assoc-in % [:files {:file/path path} :file/order] order) (failed "Move"))))))
+(defn- run-live!
+  "Edits the replica; what the server answers is an action, or nothing."
+  [fx]
+  (let [{:keys [edit done]} (events/live-edit fx)
+        answered (fn [{:keys [error]}] (some-> (done error) dispatch!))]
+    (if-let [{c :conn} @live]
+      (conn/change! c :code edit answered)
+      (answered {:error {:type :closed :message "Not connected"}}))))
 
 ;; ---------------------------------------------------------------------------
 ;; Rendering and routing
@@ -208,7 +178,7 @@
   (doseq [[kind & args :as fx] effects]
     (case kind
       :write (write! (first args))
-      :navigate (go! (route/path (merge (select-keys (:route @app) [:project :rev]) (first args))))
+      :navigate (go! (route/path (events/target (:route @app) (first args))))
       :download (let [[file-name content] args
                       url (js/URL.createObjectURL (js/Blob. #js [content]))
                       a (js/document.createElement "a")]
@@ -227,16 +197,6 @@
 (defn- key-of [e]
   {:key (.-key e) :ctrl? (.-ctrlKey e) :meta? (.-metaKey e) :shift? (.-shiftKey e) :alt? (.-altKey e)})
 
-(defn- fill
-  "Action `a` with the placeholders the views use filled from event `e`."
-  [a e]
-  (mapv (fn [x]
-          (case x
-            :event.target/value (some-> e .-target .-value)
-            :event/key (key-of e)
-            x))
-        a))
-
 (defn dispatch!
   "Does `action`: the new state, then its effects."
   [action]
@@ -244,40 +204,26 @@
     (reset! app s)
     (run-effects! fx)))
 
-(def ^:private input-keys #{"Enter" "Tab" "ArrowUp" "ArrowDown" "Escape"})
-
 (defn- on-dom-action [{:replicant/keys [dom-event]} actions]
   (doseq [a actions]
-    (let [a (fill a dom-event)]
-      (when (and (= :edit/input-key (first a)) (input-keys (:key (second a))))
-        (.preventDefault dom-event))
-      (when (= :edit/choose (first a)) (.preventDefault dom-event))
+    (let [a (events/fill a (some-> dom-event .-target .-value) (some-> dom-event key-of))]
+      (when (events/ours? a) (.preventDefault dom-event))
       (dispatch! a))))
 
-(defn- own-link
-  "The path of the link clicked, when the client routes it: a plain click
-  on a link of this origin, not to the API."
-  [e]
+(defn- link-of [e]
   (when-let [a (some-> (.-target e) (.closest "a[href]"))]
-    (when (and (zero? (.-button e))
-               (not (or (.-metaKey e) (.-ctrlKey e) (.-shiftKey e) (.-altKey e)))
-               (not (.hasAttribute a "target"))
-               (not (.hasAttribute a "download"))
-               (= (.-origin a) js/location.origin))
-      (let [p (.-pathname a)]
-        (when-not (re-find #"^/(api|live|sync)(/|$)" p) p)))))
+    {:path (.-pathname a) :origin (.-origin a) :button (.-button e)
+     :modified? (or (.-metaKey e) (.-ctrlKey e) (.-shiftKey e) (.-altKey e))
+     :target? (.hasAttribute a "target") :download? (.hasAttribute a "download")}))
 
 (defn- on-click [e]
-  (if-let [p (own-link e)]
+  (if-let [p (events/own-path (link-of e) js/location.origin)]
     (do (.preventDefault e) (go! p))
     (when (:editor @app)
       (when-let [node (some-> (.-target e) (.closest "[data-path]"))]
         (when-let [u (some-> node (.closest "[data-unit]"))]
           (dispatch! [:edit/select (reader/read-string (.getAttribute u "data-unit"))
                       (reader/read-string (.getAttribute node "data-path"))]))))))
-
-(def ^:private editor-keys
-  #{"ArrowLeft" "ArrowRight" "ArrowUp" "ArrowDown" "Backspace" "Delete" "Enter" "Escape"})
 
 (defn- typing? [e]
   (let [t (.-target e)]
@@ -286,18 +232,15 @@
 (defn- on-key [e]
   (when (and (get-in @app [:editor :sel]) (not (typing? e)))
     (let [k (key-of e)]
-      (when (or (editor-keys (:key k)) (= 1 (count (:key k))))
-        (when (or (editor-keys (:key k)) (not (or (:ctrl? k) (:meta? k))) (#{"s" "z" "Z" "y"} (:key k)))
-          (.preventDefault e)))
+      (when (events/editor-key? k) (.preventDefault e))
       (dispatch! [:edit/key k]))))
 
 (defn- on-change [_ _ old new]
   (when-not (identical? old new)
     (schedule-render!)
     (sync-subscriptions!)
-    (let [seen (set (map :id (:toasts old)))]
-      (doseq [{:keys [id]} (:toasts new) :when (not (seen id))]
-        (js/setTimeout #(swap! app state/untoast id) 5000)))))
+    (doseq [id (events/new-toasts (:toasts old) (:toasts new))]
+      (js/setTimeout #(swap! app state/untoast id) 5000))))
 
 (defn init! []
   (r/set-dispatch! on-dom-action)

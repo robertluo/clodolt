@@ -173,6 +173,36 @@
 ;; ---------------------------------------------------------------------------
 ;; A graph
 
+(defn- own-facts
+  "What unit `u` in namespace `ns` uses and asks, its examples apart."
+  [g named ns u]
+  (let [does (definition/itself g u), vars (uses g named ns does), examples (definition/examples g u)]
+    (cond-> {:unit does :ns ns :uses vars :mark (definition/impure g u) :asks (asks g vars does)}
+      ;; a unit of its own, of the same names
+      examples (assoc :examples (let [u {:kind :examples :items [examples]}, vars (uses g named ns u)]
+                                  {:unit u :uses vars :asks (asks g vars u)})))))
+
+(defn- marked
+  "What `marks` of the parts of a unit say of it: that it asks the world when one
+  does, and that nothing in it counts only when all do."
+  {:examples {[[nil]] nil, [[true]] true, [[false]] false, [[false nil]] nil, [[false true]] true, [[false false]] false}}
+  [marks]
+  (cond (some true? marks) true, (every? false? marks) false))
+
+(defn- unit-facts
+  "`own-facts`, of what is defined in conditionals beside it too: `:beside`."
+  [g named ns u]
+  (let [others (definition/beside g u)
+        {:keys [unit] :as own} (own-facts g named ns u)]
+    (if (empty? others)
+      own
+      (let [beside (mapv #(merge (own-facts g named ns %) {:as %}) others)
+            alone (definition/without unit others)
+            parts (cons (assoc own :asks (asks g (uses g named ns alone) alone)) beside)]
+        (assoc own :beside beside
+                   :mark (marked (map :mark parts))
+                   :asks (into (sorted-set) (mapcat :asks) (remove (comp false? :mark) parts)))))))
+
 (defn- facts
   "Of graph `g`: `:units` {id facts}, `:users-of` a var, the units that say what it
   does, and `:loading` {ns ids}, those that do something by being loaded: a method or
@@ -180,11 +210,7 @@
   [g]
   (let [named (names-of g)
         units (into {} (for [f (vals (:files g)), id (:units f), :let [u (get-in g [:units id])] :when u]
-                         (let [does (definition/itself g u), vars (uses g named (:ns f) does), examples (definition/examples g u)]
-                           [id (cond-> {:unit does :ns (:ns f) :uses vars :mark (definition/impure g u) :asks (asks g vars does)}
-                                 ;; a unit of its own, of the same names
-                                 examples (assoc :examples (let [u {:kind :examples :items [examples]}, vars (uses g named (:ns f) u)]
-                                                             {:unit u :uses vars :asks (asks g vars u)})))])))
+                         [id (unit-facts g named (:ns f) u)]))
         provided (affected/provided g)
         external? (fn [v] (get-in g [:vars v :external?]))
         beside? (fn [u] (next (remove #(or (= :comment (:tag %)) (= "clojure.core/declare" (some->> (called %) :target-var (var-name g)))) (:items u))))]
@@ -212,14 +238,15 @@
 (defn- by-chance? [g vars] (boolean (some #(chance (space g (get-in g [:vars % :ns]))) vars)))
 
 (defn- of-tests
-  "The tests among the units known: [{:id :own :from}], `:own` the facts of a
-  definition's examples, which are run beside unit `:id`, and `:from` the units it
-  begins with."
+  "The tests among the units known: [{:id :as :own :from}], `:as` the definition
+  that is one, in unit `:id`, `:own` the facts of its examples, when it is those,
+  and `:from` the units it begins with."
   [g {:keys [units of]}]
-  (for [[id {:keys [unit examples]}] units
+  (for [[id {:keys [beside] :as facts}] units
+        {:keys [unit examples as]} (cons facts (filter (comp (partial definition/runs? g) :as) beside))
         :when (= :def (:kind unit))
-        own (cond-> [] (definition/defined-with? g unit #{"deftest" "defspec"}) (conj nil) examples (conj examples))]
-    {:id id :own own :from (into [id] (mapcat of) (:uses own))}))
+        own (cond-> [] (definition/test? g unit) (conj nil) examples (conj examples))]
+    {:id id :as (or as unit) :beside? (some? as) :own own :from (into [id] (mapcat of) (:uses own))}))
 
 (defn- overruled? "Whether what unit `id` asks does not count." [{:keys [units]} id] (false? (get-in units [id :mark])))
 
@@ -239,16 +266,18 @@
         hashes (update-vals units (comp (partial code-hash g) :unit))
         base (settings g)
         names (reduce (fn [m [v {:keys [unit]}]] (update m unit (fnil conj []) v)) {} (filter (comp :unit val) (:vars g)))
-        test-of (fn [{:keys [id own from]}]
+        test-of (fn [{:keys [as beside? own from]}]
                   (let [all (closure known (constantly false) from)
-                        named (affected/entry g (get-in units [id :unit]))
+                        named (affected/entry g as)
                         why (concat (when (seq (:asks own)) [(assoc named :asks (vec (:asks own)))])
                                     (for [x (closure known (partial overruled? known) from)
                                           :let [{:keys [asks unit]} (units x)]
                                           :when (asks-itself? known x)]
                                       (assoc (affected/entry g unit) :asks (vec asks))))]
                     (cond-> (assoc named
-                                   :key (digest [base (sort (map hashes all)) (some->> (:unit own) (code-hash g))])
+                                   :key (digest (cond-> [base (sort (map hashes all)) (some->> (:unit own) (code-hash g))]
+                                                   ;; others are in its unit too
+                                                   beside? (conj (code-hash g (dissoc as :on)))))
                                    :reaches (into (sorted-set) (comp (mapcat names) (map #(var-name g %))) all))
                       own (assoc :examples? true)
                       (seq why) (assoc :impure (vec (sort-by (juxt :name (comp str :in)) why)))

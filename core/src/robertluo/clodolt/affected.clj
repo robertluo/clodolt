@@ -255,7 +255,7 @@
                     (assoc (entry after u) :uses (vec (sort (set (map name-of of)))))))
      :reached (vec (for [u units :when (and (reached (:id u)) (not (direct (:id u))))] (entry after u)))
      :tests (vec (sort (set (for [u units :let [ns (ns-of (:id u))]
-                                  :when (and (runs ns) (definition/defined-with? after u #{"deftest" "defspec"}))]
+                                  :when (and (runs ns) (some (partial definition/test? after) (cons u (filter (partial definition/runs? after) (definition/beside after u)))))]
                               (get-in after [:namespaces ns :name])))))}))
 
 ;; ---------------------------------------------------------------------------

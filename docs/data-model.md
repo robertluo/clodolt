@@ -413,6 +413,10 @@ commit.
   is pure; `:impure` on such a test says it is not. A `deftest` is for what takes
   several steps, for made-up trials, and for whether things are connected.
 
+- **In a conditional** at the top of a file, `#?(:clj (deftest …))`, a test, or a
+  definition with examples, is part of the unit above it (Units), and is told of
+  under its own name where the JVM reads it. What the unit asks of the world is what
+  all that is in it does, each definition by its own mark.
 - **The key** is the hash of all the code a test reaches, by names, and of the
   deps.edn and data_readers files. How code reads is not in it. The same key is
   the same result: in another change, after a rebase or a merge, elsewhere.

@@ -1,7 +1,8 @@
 (ns robertluo.clodolt.definition
   "What a unit that defines something says of it: the form it is about, and the
   metadata CloDolt goes by, `:impure` and `:examples` (docs/data-model.md, Tests)."
-  (:require [robertluo.clodolt.syntax :as syntax]))
+  (:require [robertluo.clodolt.branches :as branches]
+            [robertluo.clodolt.syntax :as syntax]))
 
 (defn name-of-head
   "The bare name of what `form`, a unit's anchor, is a call to."
@@ -83,3 +84,50 @@
                 (assoc form :children (into [head (unmarked ":examples" named)]
                                             (keep #(if (identical? attributes %) (without-key ":examples" %) %))
                                             more))))))
+
+;; ---------------------------------------------------------------------------
+;; Definitions that are no unit of their own: a conditional at the top of a file
+;; goes with the unit above it, whatever it defines
+
+(defn- defined "The id of the var that `form` defines, when that is all it is for." [form]
+  (when (= :list (:tag form))
+    (let [[_ named] (syntax/code-children form), named (some-> named syntax/strip-meta)]
+      (when (= :definition (:role named)) (:target-var named)))))
+
+(defn- standing-in
+  "The definitions in `node`, read on `platforms`: [[form platforms]]."
+  [platforms {:keys [tag children] :as node}]
+  (let [head (:value (first children))]
+    (cond
+      (defined node) [[node platforms]]
+      (and (= :reader-macro tag) (#{"?" "?@"} head))
+      (let [kids (:children (second children))]
+        (mapcat (fn [on kid] (mapcat (partial standing-in on) (if (= "?@" head) (:children kid) [kid])))
+                (branches/standing platforms kids) kids))
+      (and (= :list tag) (= "do" head)) (mapcat (partial standing-in platforms) (rest children)))))
+
+(defn beside
+  "What is defined in conditionals of `unit` of `g` beside what it is about, each
+  as a unit of its own would be, `:on` the platforms that read it."
+  [g {:keys [items file] at :anchor :as unit}]
+  (let [platforms (branches/platforms (get-in g [:files file :dialect]))]
+    (vec (for [[i item] (map-indexed vector items) :when (not= i at)
+               [form on] (standing-in platforms item)]
+           (assoc (select-keys unit [:id :file]) :kind :def :anchor 0 :items [form] :var (defined form) :on on)))))
+
+(defn without
+  "`unit` with none of `others`, what is defined beside it, in it."
+  [unit others]
+  (let [forms (mapcat :items others)
+        left (fn left [n] (cond (some #(identical? n %) forms) {:tag :comment :value ""}
+                                (:children n) (update n :children (partial mapv left))
+                                :else n))]
+    (cond-> unit (seq forms) (update :items (partial mapv left)))))
+
+(defn test? "Whether what `unit` defines is a test." [g unit] (defined-with? g unit #{"deftest" "defspec"}))
+
+(defn runs?
+  "Whether this can be run where the tests are, a JVM: in a file of ClojureScript
+  a test is told all the same."
+  [g {:keys [on file]}]
+  (or (nil? on) (= :cljs (get-in g [:files file :dialect])) (boolean (some #{:clj} on))))

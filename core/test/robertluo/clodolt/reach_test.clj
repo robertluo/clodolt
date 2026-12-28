@@ -164,3 +164,39 @@
         r ((tests files) "a.b-test/t")]
     (is (= (keys-of files) (keys-of files)) "whatever ids things have")
     (is (= #{"a.b/f" "a.c/f" "a.b-test/t"} (set (:reaches r))) "any of them is what it may use")))
+
+(deftest tests-in-conditionals
+  (let [of (fn [& forms] (tests {"a/b.cljc" (str "(ns a.b (:require [clojure.test :refer [deftest is]]))\n" (str/join "\n" forms) "\n")}))
+        names (fn [& forms] (set (keys (apply of forms))))]
+    (testing "are told where the JVM reads them, wherever they stand"
+      (is (= #{"a.b/t"} (names "#?(:clj (deftest t (is true)))")) "with the ns form")
+      (is (= #{"a.b/u" "a.b/t"} (names "(deftest u (is true))" "#?(:clj (deftest t (is true)))")))
+      (is (= #{"a.b/t"} (names "#?(:cljs (deftest u (is true)) :default (deftest t (is true)))")))
+      (is (= #{"a.b/t" "a.b/u"} (names "#?@(:clj [(deftest t (is true)) (deftest u (is true))])")))
+      (is (= #{"a.b/t" "a.b/u"} (names "#?(:clj (do (deftest t (is true)) #?(:clj (deftest u (is true)) :cljs 1)))")))
+      (is (= #{"a.b/t"} (names "#?(:clj ;; why\n (deftest t (is true)))")) "a comment in it")
+      (is (= #{} (names "#?(:cljs (deftest t (is true)))" "#?(:bb (deftest u (is true)))" "#?(:clj (comment (deftest v (is true))))")) "not where it does not"))
+    (testing "each once"
+      (is (= ["a.b/t" "a.b/u"]
+             (map :name (reach/tests (graphs/graph {"a/b.cljc" "(ns a.b (:require [clojure.test :refer [deftest is]]))\n(deftest t (is true))\n#?(:clj (deftest u (is true)))\n"}))))))
+    (testing "in a file of ClojureScript too, which is none a JVM runs"
+      (is (= #{"a.b/t"} (set (keys (tests {"a/b.cljs" "(ns a.b (:require [cljs.test :refer [deftest is]]))\n(do (deftest t (is true)))\n"}))))))
+    (testing "and so are examples"
+      (is (= [["a.b/f" true]] (map (juxt :name :examples?) (vals (of "#?(:clj (defn f {:examples {[1] 1}} [x] x))"))))))
+    (testing "each of its own key, though of one unit"
+      (let [key (fn [t & more] (:key ((apply of (concat more ["#?(:clj (deftest t (is 1)))" "#?(:clj (deftest u (is 1)))"])) t)))]
+        (is (distinct? (key "a.b/t") (key "a.b/u")))
+        (is (= (key "a.b/t") (key "a.b/t")))
+        (is (not= (key "a.b/t" "(defn f [] 1)") (key "a.b/t" "(defn f [] 2)")) "what it stands with counts")))))
+
+(deftest what-is-in-a-conditional-asks
+  (let [why (fn [beside & [f]] (into {} (map (juxt :name :asks))
+                                     (:impure ((tests {"a/b.cljc" (str "(ns a.b (:require [clojure.test :refer [deftest is]]))\n(deftest t (is (f)))\n" (or f "(defn f [] 1)") "\n" beside "\n")}) "a.b/t"))))]
+    (is (= {} (why "#?(:clj (defn g [] 1))")))
+    (is (= {"a.b/f" ["clojure.core/slurp"]} (why "#?(:clj (defn g [] (slurp \"x\")))")) "it goes with the unit above it")
+    (is (= {"a.b/f" []} (why "#?(:clj (defn ^:impure g [] 1))")) "its mark counts")
+    (is (= {"a.b/f" ["state"]} (why "#?(:clj (def g (atom 1)))")))
+    (is (= {} (why "#?(:clj (def ^{:impure false} g (atom 1)))")))
+    (is (= {} (why "#?(:clj (defn ^{:impure false} g [] (slurp \"x\")))")) "nor does what it asks")
+    (is (= {"a.b/f" ["clojure.core/slurp"]} (why "#?(:clj (def ^{:impure false} g (atom 1)))" "(defn f [] (slurp \"x\"))")) "for itself alone")
+    (is (= {"a.b/f" ["clojure.core/slurp"]} (why "#?(:clj (defn g [] (slurp \"x\")))" "(defn ^{:impure false} f [] (rand))")))))

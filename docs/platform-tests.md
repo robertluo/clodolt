@@ -12,7 +12,8 @@ Code with reader conditionals is several programs, and only the JVM's is tested:
   "Passed" says nothing of the `:cljs` branch.
 - Nothing says that a project is meant for ClojureScript at all.
 - A test that stands in a conditional, `#?(:clj (deftest …))`, is not told of, on the
-  JVM either: it is never run, and nobody hears of it.
+  JVM either: it is never run, and nobody hears of it. (Step 1 of section 6 mended
+  this for the JVM.)
 - What asks the world in ClojureScript is not known: a test there that goes by
   `js/Date.now` or `rand-int` counts as pure, so its result would be kept.
 
@@ -119,6 +120,7 @@ Measured on a project of two tests, with nothing kept from before but libraries:
 ## 6. Order of work
 
 1. **Tests in conditionals are told of**, and run on the JVM. A gap today, of use alone.
+   *Done 2026-12-28.*
 2. **The entity**: stored, merged, printed and read back, in the API.
 3. **`tests` tells platforms**: section 2, the keys, what asks the world in
    ClojureScript.

@@ -1,6 +1,7 @@
 (ns robertluo.clodolt.affected-test
   "What a change affects."
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
             [robertluo.clodolt.affected :as affected]
             [robertluo.clodolt.graphs :as graphs]
             [robertluo.clodolt.sync :as sync]))
@@ -96,3 +97,10 @@
           "they depend on what they use, and who uses what they are of does not"))
     (let [g (code "{:examples {[(made 1)] 1}}" "x")]
       (is (= {:changed #{"a.b/helper"} :direct #{"a.b/made"} :reached #{"a.b/f"}} (by-name (affected/affected g (after g (code "{:examples {[(made 1)] 1}}" "(inc x)")))))))))
+
+(deftest tests-in-conditionals
+  (let [files {"a/b.cljc" "(ns a.b (:require [clojure.test :refer [deftest is]]))\n#?(:clj (deftest t (is true)))\n"
+               "a/c.cljc" "(ns a.c (:require [clojure.test :refer [deftest is]]))\n#?(:cljs (deftest t (is true)))\n"}
+        g (graphs/graph files)
+        after (:graph (sync/reconcile g (graphs/graph (update-vals files #(str/replace % "true" "1")))))]
+    (is (= ["a.b"] (:tests (affected/affected g after))))))

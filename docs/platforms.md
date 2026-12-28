@@ -1,6 +1,6 @@
 # Platforms in the graph
 
-Status: a proposal, nothing of it is built. It is the third of four steps to support
+Status: agreed 2026-12-28; being built in the order of section 5. It is the third of four steps to support
 code for several platforms; `eval` in babashka and in ClojureScript (ai.md, section
 10) are the first two, tests per platform the last, which needs this one.
 
@@ -111,15 +111,12 @@ Each is of use alone and committed apart. The first two change how code is kept,
 they come with property tests: what is read and printed is the same on each platform,
 branch by branch.
 
-## 6. To decide
+## 6. Decided
 
-1. **Renaming one of two targets**: print a conditional (proposed), or refuse the
-   rename and say why. Refusing is simpler, and leaves the user to split the code.
-2. **Normalizing**: may a conditional around a whole `:require` be printed around its
-   entries (proposed)? To keep it as written, it would stay text, and 45 of those 335
-   files with it.
-3. **`reread`**: by hand, project by project (proposed), or by itself the first time a
-   project is opened, which makes a change nobody asked for.
+1. **Renaming one of two targets** prints a conditional, `#?(:clj s/go :cljs s/run)`.
+2. **A conditional around a whole `:require`** is printed around its entries.
+3. **`reread`** is done by hand, project by project: nobody gets a change they did not
+   ask for.
 
 ## Not in this
 

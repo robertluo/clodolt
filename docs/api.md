@@ -639,13 +639,6 @@ definition's text, as laid out in its file), `files` (all of them, by path) and
 `settings` (the project's directory, test command and remotes) of a value;
 `classpath` of a directory.
 
-**Where parts meet** is asked with a function from a namespace's name to its part:
-
-```clojure
-(clodolt/boundary db "main" #(second (re-find #"^my\.app\.([^.]+)" %)))
-;; {"web" {:namespaces [...] :uses [...] :beyond [...] :used-by [...]}, ...}
-```
-
 **A refactoring is a function from a value to effects**, to be tried, looked at, and
 done like others. `move` takes a definition to another namespace (section 5,
 `:definitions`):

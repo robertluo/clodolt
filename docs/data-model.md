@@ -418,21 +418,6 @@ them.
 - **It says which decisions to read again**: those about a var, or a
   namespace, whose doing changed or that is gone.
 
-## Where parts meet
-
-`boundary` (`robertluo.clodolt.boundary`) tells, for each part of a project, what its
-code uses of the others', what those use in turn, and who uses its: what someone who
-knows one part needs of the rest. A part is what the caller says, a function from a
-namespace's name: CloDolt has no notion of its own of parts, or of who answers for one.
-
-- **It is about code**: a link in a doc, an example or a `(comment …)` is no use.
-- **A protocol is carried out by its implementations**, a multimethod by its methods:
-  using one has these `:beyond` it. An object `reify` makes is in the function that
-  makes it, which is no implementation of its own, so it is not among them.
-- **It goes by references**, as `affected` does, and is at least what meets: not what
-  goes through data, a var looked up by name, or a macro not understood.
-- The text is not in the answer: `sources` has it, by the same ids.
-
 ## Tests
 
 A test is a `deftest`, a definition like others, or the examples a definition

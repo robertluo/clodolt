@@ -15,7 +15,6 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [robertluo.clodolt.affected :as affected]
-            [robertluo.clodolt.boundary :as boundary]
             [robertluo.clodolt.branches :as branches]
             [robertluo.clodolt.api :as api]
             [robertluo.clodolt.api.schema :as schema]
@@ -324,24 +323,6 @@
      (affected/affected (if-let [p (first (:parents (d c)))] (history/graph-at db p) {}) (history/graph-at db c))))
   ([db base rev]
    (affected/affected (graph db base) (graph db rev))))
-
-(defn boundary
-  "Where the parts of the change at `rev` meet, `(part-of namespace-name)` being the
-  part a namespace is in, of whatever kind, nil for one to be left out:
-
-    {part {:namespaces [name]
-           :uses    [{:in :name :file :unit :part :by}]
-           :beyond  [{:in :name :file :unit :part}]
-           :used-by [{:in :name :file :unit :part :uses}]}}
-
-  `:uses` is what its code uses of other parts, `:by` naming what does; `:beyond` what
-  those use in turn, or are carried out by (a protocol's implementations, a
-  multimethod's methods), outside the part; `:used-by` what uses the part's, `:uses`
-  naming what of it. `:part` is the one each is in, `:in` as `affected` has it, and
-  `:unit` the `:id` its text has in `sources`. Links in docs, examples and
-  `(comment …)` are no uses. As `affected`, it goes by the references in the graph."
-  [db rev part-of]
-  (boundary/boundary (graph db rev) part-of))
 
 (defn tests
   "The tests of the change at `rev`, by name, and what each result follows from,

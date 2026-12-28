@@ -171,8 +171,25 @@
                           [uid (some #(get-in % [:units uid]) [ours theirs base])])))
         side-of (merge (into {} (for [m (vals made), [_ uid] (:sides (:conflict m)) :when uid] [uid (:unit (:conflict m))]))
                        (into {} (for [c (vals carried), [_ uid] (:sides c) :when uid] [uid (:unit c)])))
+        ;; files
+        file-ids (set (mapcat (comp keys :files) [ours theirs]))
+        unit-file (fn [fid] (set (for [[uid u] units :when (and (= fid (:file u)) (not (side-of uid)))] uid)))
+        files (into {} (for [fid file-ids
+                             :let [present (remove nil? [(get-in ours [:files fid]) (get-in theirs [:files fid])])
+                                   attr (fn [k] (if (= 2 (count present))
+                                                  (apply chosen (map #(get-in % [:files fid k]) gs))
+                                                  (get (first present) k)))
+                                   mine (unit-file fid)
+                                   present? (apply chosen (map #(some? (get-in % [:files fid])) gs))]
+                             :when (or (seq mine) present?)]
+                         [fid {:id fid :path (attr :path) :dialect (attr :dialect) :ns (attr :ns)
+                               :units (merge-order (get-in base [:files fid :units]) (get-in ours [:files fid :units])
+                                                   (get-in theirs [:files fid :units]) mine)}]))
+        ;; what each namespace requires counts while it has a file
+        with-file (into #{} (keep :ns) (vals files))
+        requiring (filter with-file (set (mapcat (comp keys :requires) [ours theirs])))
         needed-vars (into (apply set/union (map referenced-by (vals units)))
-                          (for [g [ours theirs], items (vals (:requires g)), {:keys [edge]} items
+                          (for [g [ours theirs], ns-id requiring, {:keys [edge]} (get-in g [:requires ns-id])
                                 r (:refers edge) :when (not (string? r))]
                             r))
         ;; vars: attributes three-way; kept while something needs them
@@ -207,20 +224,6 @@
         vars (reduce (fn [vs {:keys [var detail]}]
                        (assoc-in vs [var :name] (str (:name detail) "__" (sanitize (:theirs labels)))))
                      vars clashes)
-        ;; files
-        file-ids (set (mapcat (comp keys :files) [ours theirs]))
-        unit-file (fn [fid] (set (for [[uid u] units :when (and (= fid (:file u)) (not (side-of uid)))] uid)))
-        files (into {} (for [fid file-ids
-                             :let [present (remove nil? [(get-in ours [:files fid]) (get-in theirs [:files fid])])
-                                   attr (fn [k] (if (= 2 (count present))
-                                                  (apply chosen (map #(get-in % [:files fid k]) gs))
-                                                  (get (first present) k)))
-                                   mine (unit-file fid)
-                                   present? (apply chosen (map #(some? (get-in % [:files fid])) gs))]
-                             :when (or (seq mine) present?)]
-                         [fid {:id fid :path (attr :path) :dialect (attr :dialect) :ns (attr :ns)
-                               :units (merge-order (get-in base [:files fid :units]) (get-in ours [:files fid :units])
-                                                   (get-in theirs [:files fid :units]) mine)}]))
         ;; requires: per entry three-way; one dropped while its alias is used comes back
         repairs (atom [])
         uses-through (fn [ns-id]
@@ -231,7 +234,7 @@
                               (if-let [v (:target-var n)] (:ns (vars v)) (:target-ns n)))))
         req-key (fn [{:keys [edge literal]}] (if edge (:target edge) (pr-str literal)))
         requires (into {}
-                       (for [ns-id (set (mapcat (comp keys :requires) [ours theirs]))
+                       (for [ns-id requiring
                              :let [plain (fn [item] (if (:edge item) (update item :edge dissoc :origin) item))
                                    by-key (fn [g] (into {} (map (juxt req-key plain)) (get-in g [:requires ns-id])))
                                    [bk ok tk] (map by-key gs)

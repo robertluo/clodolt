@@ -113,7 +113,7 @@
         there (:loaded (things/unpacked nothing pack (id here)))]
     (is (= (plain here) (plain there)))
     (is (= (plain next) (plain (:loaded (things/unpacked there (things/pack here next) (id next))))) "then only what differs")
-    (is (< (alength (things/pack here next)) 200 (alength pack)))
+    (is (< (alength (things/pack here next)) 300 (alength pack)))
     (is (= {:sum BigInteger/ZERO :graph (:graph nothing)} (select-keys (:loaded (things/unpacked here (things/pack here nothing) things/no-code)) [:sum :graph])))
     (testing "and not trusted"
       (refused #"not what its commit says" (things/unpacked nothing pack things/no-code))

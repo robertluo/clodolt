@@ -87,8 +87,12 @@
 
 (defn view
   "The effects on directory `d` that make it show the change at `rev` in `db`."
-  [d db rev opts]
-  (checkout/view (project/known (:directory d)) d (shown-at db rev) opts))
+  [{:keys [directory] :as d} db rev opts]
+  (let [shown (shown-at db rev)
+        hidden (checkout/unlisted d shown)
+        ;; where git tells what is the project's, it told these are not
+        found (when (seq hidden) (filter hidden (project/project-files directory hidden)))]
+    (checkout/view (project/known directory) (update d :files merge (project/read-files directory found)) shown opts)))
 
 (defn with [d effects] (checkout/applied d effects))
 

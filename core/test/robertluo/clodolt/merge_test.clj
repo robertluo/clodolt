@@ -71,3 +71,18 @@
       (is (= [:name-clash] (kinds report)))
       (is (str/includes? (text "src/a/util.clj") "(defn same [] 1)"))
       (is (str/includes? (text "src/a/util.clj") "(defn same__feature [] 2)")))))
+
+(deftest namespaces-that-go
+  (let [files {"src/a/u.clj" "(ns a.u)\n\n(defn helper [x] x)\n" "src/a/c.clj" "(ns a.c\n  (:require [a.u :refer [helper]]))\n"}
+        base (build files)
+        without (fn [& paths] (edit base #(apply dissoc % paths)))
+        merged (fn [ours theirs] (:graph (merge/merge3 base ours theirs {:labels labels})))
+        left (fn [g] [(set (map :name (vals (:namespaces g)))) (set (map :name (vals (:vars g)))) (set (map :path (vals (:files g))))])
+        all-gone [#{} #{} #{}]]
+    (is (= all-gone (left (merged base (without "src/a/u.clj" "src/a/c.clj"))) (left (merged (without "src/a/u.clj" "src/a/c.clj") base)))
+        "what only they referred to goes with them")
+    (testing "also where the other side required more in one"
+      (let [more (edit base (change "src/a/c.clj" "[a.u :refer [helper]]" "[a.u :refer [helper]] [clojure.set :as s]"))]
+        (is (= all-gone (left (merged more (without "src/a/u.clj" "src/a/c.clj")))))))
+    (is (= [#{"a.u" "clojure.core"} #{"helper" "defn"} #{"src/a/u.clj"}] (left (merged base (without "src/a/c.clj")))))
+    (is (contains? (second (left (merged base base))) "helper"))))

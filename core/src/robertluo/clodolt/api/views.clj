@@ -107,6 +107,21 @@
 
 (defn- strip [es] (update-vals es (fn [xs] (mapv #(apply dissoc % :change/id derived) xs))))
 
+(defn- left-over
+  "The ids of `before`, both keyed, that `after` lacks and that are not removed
+  for that: the libraries' namespaces and vars. Code that uses one no longer
+  does not say it is there, and a change keeps it, as what is undone may name it
+  by its id. Not where `after` has another by that name, nor a var whose
+  namespace is gone."
+  [before after]
+  (let [names (fn [k f] (into #{} (map f) (vals (k after))))
+        ns-names (names :namespaces :ns/name)
+        var-names (names :vars (juxt :var/ns :var/name))
+        spaces (into #{} (for [[id e] (:namespaces before) :when (and (:ns/external? e) (not (ns-names (:ns/name e))))] id))
+        there? #(or (spaces %) (contains? (:namespaces after) %))]
+    (into spaces
+          (for [[id {:var/keys [external? ns name]}] (:vars before) :when (and external? (there? ns) (not (var-names [ns name])))] id))))
+
 (defn delta
   "What entities `after` (by collection) hold that `before` do not:
   {:entities {collection [entity]} :removed {collection [id]}}, either
@@ -114,6 +129,7 @@
   [before after]
   (let [b (keyed (strip before))
         a (keyed (strip after))
+        left (left-over b a)
         same? (fn [x y] (or (= x y)
                             (and (bytes? (:asset/content x)) (bytes? (:asset/content y))
                                  (java.util.Arrays/equals ^bytes (:asset/content x) ^bytes (:asset/content y))
@@ -123,6 +139,6 @@
                               :when (seq es)]
                           [k es]))
      :removed (into {} (for [k (keys id-keys)
-                             :let [ids (vec (remove #(contains? (get a k) %) (keys (get b k))))]
+                             :let [ids (vec (remove #(or (contains? (get a k) %) (left %)) (keys (get b k))))]
                              :when (seq ids)]
                          [k ids]))}))

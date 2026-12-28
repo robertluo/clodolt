@@ -83,6 +83,16 @@
 ;; ---------------------------------------------------------------------------
 ;; From a project to a directory
 
+(defn unlisted
+  "The hidden files of the change `shown`, as `view` takes it, that directory
+  value `d` does not hold and may well have: those of a directory that is no view
+  are not listed, for nothing said they are the project's."
+  [{:keys [view files bare?]} {g :graph}]
+  (let [hidden? (fn [path] (some #(str/starts-with? % ".") (str/split path #"/")))]
+    (if (or view bare?)
+      #{}
+      (into #{} (comp (filter hidden?) (remove files)) (concat (map :path (vals (:files g))) (keys (:assets g)))))))
+
 (defn- file-effect
   "The effect making the file at `path`, `here` now, be `file`."
   [path here file]

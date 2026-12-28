@@ -3,9 +3,12 @@
   directories: nothing here is on a disk."
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [robertluo.clodolt.api.edits :as edits]
             [robertluo.clodolt.api.shape :as shape]
+            [robertluo.clodolt.api.views :as views]
             [robertluo.clodolt.checkout :as checkout]
             [robertluo.clodolt.layout :as layout]
+            [robertluo.clodolt.things :as things]
             [robertluo.clodolt.toy :refer [refused]]))
 
 (defn- known [_ _] {})
@@ -128,3 +131,31 @@
     (is (= [:no-view] (kinds viewed [[:view {} nil]])))
     (is (= [[:file "NOTES" nil]] (checkout/steps (checkout/applied viewed [[:assets {:asset/path "NOTES"} nil]]))))
     (is (= [] (checkout/steps (checkout/applied viewed []))))))
+
+(deftest library-names-no-longer-used
+  (let [lib "(ns a.core\n  (:require [clojure.set :as set]))\n\n(defn f [x] (set/union x))\n"
+        g (:graph (layout/read-in known {"src/a/core.clj" {:text lib}} {}))
+        f (some #(when (= "f" (:name %)) (:unit %)) (vals (:vars g)))
+        without (-> (edits/edited :definitions g {:definition/id f} {:definition/code "(defn f [x] x)"} f)
+                    (update :requires update-vals (constantly [])))
+        d (shows (directory {}) (target "k" without))
+        written (fn [d] (:op/entities (last (first (:tx-data (checkout/synced known d {}))))))]
+    (is (some #(= "union" (:name %)) (vals (:vars without))) "the graph still has it")
+    (is (= [] (:tx-data (checkout/synced known d {}))) "that no file says so is no edit")
+    (is (= "j" (:change (:view (shows d (target "j" g))))) "so another change can be shown")
+    (testing "a namespace of the project by its name takes its place"
+      (let [d (assoc-in d [:files "src/clojure/set.clj"] {:text "(ns clojure.set)\n\n(defn union [x] x)\n"})
+            {:keys [namespaces vars]} (written d)
+            [_ _ {:op/keys [entities removed]}] (first (:tx-data (checkout/synced known d {})))
+            now (views/patched without "k" entities removed)]
+        (is (= [["clojure.set"] ["union"]] [(map :ns/name namespaces) (map :var/name vars)]))
+        (is (nil? (things/check now nil)) "one thing by each name, and all there")))))
+
+(deftest a-folder-with-hidden-files
+  (let [shown (target "k" (:graph (layout/read-in known (assoc files ".gitignore" {:content (.getBytes "/out\n") :executable? false}
+                                                                     ".conf/a.edn" {:text "{:a 1}\n"}) {})))
+        d (directory files)]
+    (is (= #{".gitignore" ".conf/a.edn"} (checkout/unlisted d shown)) "to be looked for")
+    (is (= #{".gitignore"} (checkout/unlisted (assoc-in d [:files ".conf/a.edn"] {:text ""}) shown)) "but for those that are held")
+    (is (= #{} (checkout/unlisted (directory {}) shown) (checkout/unlisted viewed shown)) "where nothing is there, or a view says")
+    (is (= #{} (checkout/unlisted (update d :files dissoc "NOTES") (target "k" g))) "what is not hidden is not there")))

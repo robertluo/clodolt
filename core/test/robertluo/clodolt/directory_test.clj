@@ -96,4 +96,9 @@
         (is (= was (on-disk path)))))
     (testing "a view no more"
       (clodolt/transact dir [[:view {} nil]])
-      (is (nil? (:view (clodolt/db dir)))))))
+      (is (nil? (:view (clodolt/db dir)))))
+    (testing "a plain folder becomes one with the hidden files the change has"
+      (clodolt/transact conn [[:changes nil {:change/id :x :change/parents ["main"]}]
+                              [:branches nil {:branch/name "hidden" :branch/change :x}]
+                              [:assets nil {:change/id :x :asset/path ".secret" :asset/content (.getBytes "mine")}]])
+      (is (= [] (:written (show! dir "hidden")))))))

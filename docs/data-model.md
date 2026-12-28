@@ -289,6 +289,10 @@ to a change, and sync amends it** (see Changes and rewriting).
 - **A view's files**: without git, hidden files are left out of a view as of a
   project, except those the branch already has (`.gitignore`, `.clj-kondo/`),
   so tool caches made in the view (`.cpcache/`) are not taken.
+  A folder that becomes a view as it is has no list yet: the hidden files the
+  change holds are looked for in it.
+- **Library names no longer used** stay in a change's graph, as what is undone
+  may name one by its id; that a view's files do not say them is no edit.
 
 Renames through the API are exact. Renames through the file view are inferred.
 

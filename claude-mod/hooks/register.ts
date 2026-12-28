@@ -298,16 +298,20 @@ export const register: Register = (on, options) => {
       name: 'write',
       title: 'CloDolt write',
       description:
-        'Writes the project: {collection {[query value] ?x}}, EDN, inside the project, ?x the entity written. query nil creates, ' +
-        'value nil deletes: {:definitions {[{:change/id c :definition/id id} {:definition/code "(defn f [x] x)"}] ?definitions}}. ' +
-        "Each write is one operation of the project's log. Answers the entity written, or the refusal and what to fix.",
+        "Writes the project, as one operation of its log. A step of work is `effects`, all it takes, in order, with `why`: " +
+        '[[:definitions {:change/id c :definition/id id} {:definition/code "(defn f [x] x)"}] ' +
+        '[:definitions nil {:change/id c :definition/file "src/a/b.clj" :definition/code "(defn g [] 1)"}]], ' +
+        'each [collection query value]: query nil creates, value nil deletes. All are done or none. Answers the operation, or the ' +
+        'refusal, which effect it is about and what to fix. A single write whose answer you need is `write` instead: ' +
+        '{collection {[query value] ?x}}, ?x the entity written.',
       inputSchema: {
         type: 'object',
         properties: {
-          write: { type: 'string', description: 'The write, EDN, inside the project' },
+          effects: { type: 'string', description: 'The effects of one step of work, an EDN vector of [collection query value]' },
+          why: { type: 'string', description: "With effects: what the step is for, a line of the project's log" },
+          write: { type: 'string', description: 'In place of effects: one write, EDN, inside the project' },
           project: { type: 'string', description: "Another project than the session's" },
         },
-        required: ['write'],
       },
       isDeferred: false,
     })
@@ -414,16 +418,25 @@ export const register: Register = (on, options) => {
   }).catch(() => ({ deny: 'The clodolt mod failed answering this call' }))
 
   on('tool.run', { tool: 'mcp__clodolt__write' }, async ($, e) => {
-    const input = e as unknown as { write?: unknown; project?: unknown }
+    const input = e as unknown as { effects?: unknown; why?: unknown; write?: unknown; project?: unknown }
     const p = projectFor(input.project)
     if (typeof p !== 'string') return p
-    if (typeof input.write !== 'string' || !input.write.trim()) return { deny: 'A write is needed' }
+    const text = (x: unknown) => (typeof x === 'string' && x.trim() ? x.trim() : undefined)
+    const [effects, why, single] = [text(input.effects), text(input.why), text(input.write)]
+    if (effects && single) return { deny: 'Give effects or write, not both' }
+    if (effects && !why) return { deny: "Say why: it is the step's line in the project's log" }
+    if (effects && !(effects.startsWith('[') && effects.endsWith(']')))
+      return { deny: 'Effects are an EDN vector of [collection query value]' }
+    const write = effects
+      ? `{:operations {[nil {:op/kind :transact :op/description ${ednString(why!)} :op/effects ${effects}}] ?operation}}`
+      : single
+    if (!write) return { deny: 'Effects, or a write, are needed' }
     // an isolated subagent writes in its own change, not in the session's
     const own = await agentChange($, e.agentId)
     const session = own && (await read($, sessionChange))
-    if (own && session && input.write.includes(session.id.slice(0, 8)))
+    if (own && session && write.includes(session.id.slice(0, 8)))
       return { deny: `Write in your own change, ${own[1].id}, not in the session's (${session.id})` }
-    const r = cut(await send($, p, input.write))
+    const r = cut(await send($, p, write))
     if (!('deny' in r)) void refresh($).catch(() => undefined)
     return r
   }).catch(() => ({ deny: 'The clodolt mod failed answering this call' }))
@@ -576,7 +589,8 @@ The API is one data tree, read with lasagna patterns, EDN, written inside the pr
 - Code, per change (\`:change/id\`, or a unique prefix of it): \`{:namespaces {{:change/id c} ?nss}}\`; \`{:vars {{:change/id c :var/ns "a.util" :var/name "helper"} ?v}}\` (its \`:var/definition\` is the definition's id); \`{:definitions {{:change/id c :definition/id d} {:definition/code ?code}}}\`; \`{:files/text {{:change/id c :file/path "src/a/util.clj"} ?text}}\`; \`{:references {{:change/id c :var/id v} ?refs}}\`, where a var is used; \`{:diffs {{:change/id c} ?diff}}\`, what a change did to entities; \`{:files/diffs {{:change/id c} ?fs}}\`, the files whose text it changed, before and after.
 - Code is Clojure text: \`:definition/code\` is a definition with the comments before it and the forms after it, as its namespace writes it, and is written back the same way. Symbols mean what Clojure resolves them to in the namespace (aliases, refers, clojure.core, its own vars); a symbol bound by a let or a parameter is a local. \`#clj/sym x\` keeps a symbol that would otherwise name a var.
 - Writes are \`{collection {[query value] ?x}}\`, the key a vector: query nil creates, value nil deletes. \`?x\` is the entity as it now is, all of it; \`{:definition/id ?id}\` in its place answers just that. Without the vector it is a read. \`{:definitions {[nil {:change/id c :definition/file "src/a/util.clj" :definition/code "(defn twice [x] (* 2 x))"}] ?definitions}}\`; \`{:definitions {[{:change/id c :definition/id d} {:definition/code "…"}] ?definitions}}\`; a rename is \`{:vars {[{:change/id c :var/id v} {:var/name "new-name"}] ?vars}}\`, which every use follows; a definition is moved to another namespace by its file, \`{:definitions {[{:change/id c :definition/id d} {:definition/file "src/a/text.clj"}] ?definitions}}\`, uses and requires following (refused, saying why, when it cannot be: do not copy and delete instead); \`{:namespaces {[nil {:change/id c :ns/name "a.b" :ns/file "src/a/b.clj"}] ?namespaces}}\`.
-- Each write amends the change as one operation; \`{:operations {[nil {:op/kind :undo}] ?operations}}\` undoes the project's last. A change on a protected branch (main) is immutable.
+- **A step of work is one operation.** Give \`write\` all it takes as \`effects\`, an EDN vector of \`[collection query value]\`, and \`why\`, its line in the log: \`[[:definitions {:change/id c :definition/id d} {:definition/code "…"}] [:definitions nil {:change/id c :definition/file "src/a/util.clj" :definition/code "…"}] [:changes {:change/id c} {:change/description "…"}]]\`. They are done in order, each seeing those before it, all or none: a function, its callers and its tests go together. A keyword as the id of what is created (\`:definition/id :f\`) names it to the effects after it; \`:op/tempids\` answers what it became. Do not write definitions one by one: every operation is a line someone reads, a step of undo, and space on disk. Write singly what is a step by itself.
+- \`{:operations {[nil {:op/kind :undo}] ?operations}}\` undoes the project's last. A change on a protected branch (main) is immutable.
 - CloDolt is the version control: a change is the unit of work, described as a commit message is. Work is delivered by moving main to it, \`{:branches {[{:branch/name "main"} {:branch/change c}] ?branches}}\` (main moves only forward, to a change after it), once the person agrees; a new change on top (\`{:changes {[nil {:change/parents [c]}] ?changes}}\`) starts the next piece of work.
 - \`{:affected {{:change/id c} ?a}}\` is what a change changed and what depends on it, with the test namespaces among them. After a merge, or a rebase (as when a change under yours was rewritten), \`{:stale-uses {{:change/id c} ?s}}\` are the uses written for what the used was before it changed elsewhere: no conflict, but check each, most of all where \`:arguments\` changed.
 - \`{:decisions {{:change/id c} ?ds}}\` is why the project is as it is: read it before you change its shape. A decision is \`{:decision/name :decision/why :decision/about [{:var/id v} {:ns/id n}] :decision/where rule :decision/enforced? boolean}\`, written like code; record one the person makes, in the change that carries it out. \`:decision/where\` is Datalog, as text, for what must not be, finding \`?unit\`, \`?var\` or \`?ns\`: \`"[(uses-ns ?unit ?ns) (under ?unit \\"src/web/\\") (under ?ns \\"src/db/\\")]"\`. \`{:violations {{:change/id c} ?vs}}\` is what your change adds that a decision is against: look before you call it done; main does not move to one that is enforced. \`:affected/decisions\` are those about what you changed: see if they still hold, and never change one without the person.

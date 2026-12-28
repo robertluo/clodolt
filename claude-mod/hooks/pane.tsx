@@ -154,6 +154,23 @@ function opOf(o: EdnMap): PaneOp {
   }
 }
 
+/** The log, newest first, with edits of one change by one user that follow
+ * each other as one line: the newest, and how many came before it. */
+function folded(ops: EdnMap[]): PaneOp[] {
+  const out: { op: PaneOp; key: string; more: number }[] = []
+  for (const o of ops) {
+    const op = opOf(o)
+    const change = asString(o[':op/change'])
+    const key = op.kind === 'amend' && change ? `${change} ${asString(o[':op/user']) ?? ''}` : ''
+    const last = out.at(-1)
+    if (key && last?.key === key) last.more++
+    else out.push({ op, key, more: 0 })
+  }
+  return out.map(({ op, more }) =>
+    more ? { ...op, description: `${op.description} (+${more} edit${more > 1 ? 's' : ''} before)` } : op,
+  )
+}
+
 /** Reads what the pane shows. */
 async function read1($: $): Promise<PaneView> {
   if (found.kind !== 'project') return { project: '', at: Date.now(), changes: [], ops: [], error: noProject() }
@@ -173,7 +190,7 @@ async function read1($: $): Promise<PaneView> {
     project,
     at: Date.now(),
     changes,
-    ops: 'deny' in ops ? [] : asList(ops.value['ops']).slice(0, OPS).map(asMap).map(opOf),
+    ops: 'deny' in ops ? [] : folded(asList(ops.value['ops']).map(asMap)).slice(0, OPS),
     ...('deny' in ops ? { error: ops.deny } : {}),
   }
 }

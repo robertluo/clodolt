@@ -119,6 +119,22 @@ test('a refused write says why', async ($, on) => {
   expect(r.text).toContain('No var a.util/nope')
 })
 
+test('a step of work is one operation, which says why', async ($, on) => {
+  const sent: string[] = []
+  serve(on, sent)
+  await start($)
+  const effects = '[[:vars {:change/id "x" :var/id 1} {:var/name "b"}] [:definitions nil {:change/id "x"}]]'
+
+  await $.tool.call({ tool: 'mcp__clodolt__write', effects, why: 'Say "b"' })
+
+  expect(sent.filter(b => b.includes(':op/kind'))).toEqual([
+    `{:pattern {:projects {:t {:operations {[nil {:op/kind :transact :op/description "Say \\"b\\"" :op/effects ${effects}}] ?operation}}}}}`,
+  ])
+  const untold = await $.tool.call({ tool: 'mcp__clodolt__write', effects })
+  expect(untold.isError).toBe(true)
+  expect(untold.text).toContain('Say why')
+})
+
 test("/diff shows the change's files, from its parent", async ($, on) => {
   serve(on, [])
   await start($)

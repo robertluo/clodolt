@@ -56,7 +56,7 @@ through `$.http.fetch` (4 MiB a response). It needs `clodolt serve` running;
 |---|---|---|
 | `schema` | | the caller's schema, as EDN (`GET /api/_schema`) |
 | `pull` | an EDN pattern inside the project, `{:changes ?cs}` | the bindings, as EDN |
-| `write` | an EDN write inside the project, `{coll {[query value] ?x}}` | the entity written, or the refusal and what to fix |
+| `write` | `effects`, an EDN vector of `[coll query value]`, and `why`; or one write, `{coll {[query value] ?x}}` | the operation, or the entity written; or the refusal and what to fix |
 | `eval` | code and a namespace, or neither | what it answers in the change, run from the graph (section 10) |
 | `test` | a change, optionally namespaces | the change's test results (section 6) |
 
@@ -65,7 +65,9 @@ written inside the session's project (userConfig `project`, or the server's
 only one); `project` names another. Registered not deferred, so the model
 has them from the start. Answers are
 EDN text: the API's own shapes, `#uuid`, `#inst`, `#clodolt/bytes` as written.
-Each call is one request; each write is one operation, undone like any other.
+Each call is one request; each write is one operation, undone like any other. A step
+of work is one write, of all its effects: written one definition at a time, a
+change took 153 operations, each a line of the log and 0.3 MB.
 
 A section of the system prompt (`prompt.compose`) says what the model needs to
 start: the project and the change it works in, the tree's collections, how a

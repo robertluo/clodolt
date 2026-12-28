@@ -57,7 +57,7 @@ function serve(on: On, sent: string[], told: string[]) {
     }
     if (body.includes(':op/kind :undo')) return ok('{operations {:op/description "amend change sess1111"}}')
     if (body.includes(':operations ?ops'))
-      return ok('{ops [{:op/id "o2", :op/kind :amend, :op/description "amend change sess1111", :op/time #inst "2026-12-10T10:05:00.000-00:00"}]}')
+      return ok('{ops [{:op/id "o2", :op/kind :amend, :op/description "amend change sess1111", :op/change "sess1111", :op/time #inst "2026-12-10T10:05:00.000-00:00"} {:op/id "o1", :op/kind :amend, :op/description "an edit before", :op/change "sess1111", :op/time #inst "2026-12-10T10:04:00.000-00:00"} {:op/id "o0", :op/kind :transact, :op/description "a step that says why", :op/change "sess1111", :op/time #inst "2026-12-10T10:03:00.000-00:00"}]}')
     const id = /:change\/id "([a-z0-9]+)"/.exec(body)?.[1]
     if (body.includes(':stale-uses'))
       return ok(id !== MERGE ? '{st []}' : '{st [{:stale/name "a.u/g", :stale/file "src/a/u.clj", :stale/side "x", :stale/uses [{:affected/name "a.u/f", :affected/how [:arguments]}]}]}')
@@ -86,6 +86,10 @@ test("the pane shows the session's change, its files and a file's patch, on ever
 
   expect((await ui.find({ key: `c:${SESSION}` }))?.text).toContain('session sess1111sess Claude Code session 1 file')
   expect((await ui.find({ type: 'Text', text: /amend change/ }))?.text).toContain('amend amend change sess1111')
+  // edits that follow each other are one line; a step that says why is its own
+  expect((await ui.find({ type: 'Text', text: /amend change/ }))?.text).toContain('(+1 edit before)')
+  expect(await ui.find({ type: 'Text', text: /an edit before/ })).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /a step that says why/ }))?.text).not.toContain('(+')
   expect((await ui.find({ type: 'Text', text: /^tests/ }))?.text).toBe('tests 1 failed (2 tests)')
 
   await ui.press({ key: `f:${SESSION}:src/a/u.clj` })

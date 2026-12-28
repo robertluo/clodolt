@@ -1,6 +1,12 @@
 ;; Why this project is as it is, and what it keeps to: its decisions,
 ;; kept by CloDolt with its code (docs/data-model.md, Decisions).
-[{:name "core-internals"
+[{:name "api-first"
+  :why "The product is an API for programs; the command is a thin layer over it.
+A feature is designed as data in and data out of the gateway first. The command, the web
+client and the mod add nothing the API lacks."
+  :about [robertluo.clodolt robertluo.clodolt.cli]}
+
+ {:name "core-internals"
   :why "Outside core, CloDolt is robertluo.clodolt (and .wire, which the browser shares).
 What is under it may change without asking anyone. Tests look inside: they drop
 databases and build graphs."
@@ -14,6 +20,21 @@ databases and build graphs."
           (not (in-ns ?unit ?n) (test ?n))]
   :enforced? true}
 
+ {:name "datahike"
+  :why "Datahike is the database (2026-12-26; it was Dolt): Datalog asks the
+questions, a database is a value, and it is Clojure's own. A unit's tree is one value and
+its edges are datoms: an entity per node took 131 to 191 s to import what this takes 5 s
+for. Datahike takes a reference to what is not there, and drops those to what is
+retracted without a word, so CloDolt checks its graph itself before a commit."
+  :about [robertluo.clodolt.store]}
+
+ {:name "decisions-are-code"
+  :why "One entity, a decision, for the reason and the rule, in the code graph:
+it branches, merges and is compared with the code. A write is never refused for one, only
+a protected branch moving to what adds a violation of an enforced one. Rules have a small
+vocabulary of their own: Datalog calls any function, and a rule may come from anyone."
+  :about [robertluo.clodolt.decisions]}
+
  {:name "effects-as-data"
   :why "The gateway describes effects, and transact alone does them.
 An API is for programs, not a script of side effects; so it is in Datomic and Datahike.
@@ -24,6 +45,29 @@ Nothing public in it ends in !."
           (named ?var ?name)
           [(ends-with? ?name "!")]
           (not (private ?var))]
+  :enforced? true}
+
+ {:name "eval-is-no-repl"
+  :why "The graph is the truth. eval is of a graph value: it loads its code and
+evaluates, and nothing is defined by it. What is to be defined is written to the graph. An
+image that is only a view of a value cannot drift from the source."
+  :about [robertluo.clodolt.runtime robertluo.clodolt.runtime/eval]}
+
+ {:name "logic-is-tested-pure"
+  :why "Logical soundness should be guarded by pure unit tests, not integration
+tests, property based where that can be. Integration tests only check correct setup, and
+should be minimal: they do not look for coverage. The full suite had come to take 20
+minutes, most of it starting `clojure` for a classpath no test looked at."
+  :about [robertluo.clodolt.files robertluo.clodolt.gen robertluo.clodolt.laws-test]}
+
+ {:name "minimum-stands-alone"
+  :why "core, server and cli are a CloDolt that starts alone. They use none of the
+other components; app gives those to them. All of it is one project, so that what a change
+to core affects elsewhere is seen."
+  :about [robertluo.clodolt.app robertluo.clodolt.cli]
+  :where [(uses-ns ?unit ?ns)
+          (or (under ?unit "core/") (under ?unit "server/") (under ?unit "cli/"))
+          (or (under ?ns "git-interop/") (under ?ns "runtime/") (under ?ns "web/") (under ?ns "app/"))]
   :enforced? true}
 
  {:name "no-git-in-core"
@@ -44,4 +88,17 @@ The rule sees the namespaces used, not what a shell is told to run."
   :where [(uses-ns ?unit ?ns)
           (under ?unit "core/")
           (under ?ns "runtime/")]
-  :enforced? true}]
+  :enforced? true}
+
+ {:name "one-operation-a-step"
+  :why "The log had become too noisy: one piece of work made over 100 operations,
+one for each definition written. What matters, in this order: reading the log, storage,
+undoing. So a step of work is one operation that says why; edits that do not are shown as
+one, but the log itself keeps every operation."
+  :about [robertluo.clodolt/transact]}
+
+ {:name "web-edits-structure"
+  :why "The web client edits code as structure: typed text is never parsed into
+code there. All Clojure and EDN is in the graph, wherever its file is, so a fact is kept
+once; a namespace's file is where it is exported to, no more."
+  :about [robertluo.clodolt.web.edit]}]

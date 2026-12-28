@@ -5,12 +5,13 @@
   (:require [robertluo.clodolt.cli :as cli])
   (:gen-class))
 
-(defn given
-  "What a server has here besides the API (see `cli/main`): loaded when one is
-  started, not for every command."
-  []
-  {:collections @(requiring-resolve 'robertluo.clodolt.runtime/collections)
-   :web (requiring-resolve 'robertluo.clodolt.web/handler)
-   :email-of (requiring-resolve 'robertluo.clodolt.git/email)})
+(def given
+  "What the command has here besides the API (see `cli/main`): each loaded when
+  it is called for, not for every command."
+  {:email-of (fn [] ((requiring-resolve 'robertluo.clodolt.git/email)))
+   :served (fn []
+             {:collections @(requiring-resolve
+                              'robertluo.clodolt.runtime/collections)
+              :web (requiring-resolve 'robertluo.clodolt.web/handler)})})
 
 (defn -main [& args] (cli/main args given))

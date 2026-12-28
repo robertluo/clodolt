@@ -62,6 +62,7 @@ function serve(
     const ok = (text: string) => ({ value: { status: 200, ok: true, headers: {}, text } })
     if (refuse && body.includes(':definitions')) return { value: { status: 422, ok: false, headers: {}, text: refuse } }
     if (body.includes(':evals')) return ok('{r {:eval/value "4"}}')
+    if (body.includes(':result/run? true')) return ok('{r {:result/passed? true}}')
     if (body.includes(':test-runs')) return ok(runs.shift() ?? '{r nil}')
     if (body.includes('{:branch/name "main"}')) return ok('{c {:change/id "main0000main0000", :change/immutable? true}}')
     if (body.includes(':changes {[nil'))
@@ -259,6 +260,23 @@ test("test runs the session's change's tests, asking again while the run goes on
     '{:pattern {:projects {:t {:test-runs {{:change/id "sess1111sess1111" :test/run? true :test/wait-ms 480000 :test/namespaces ["a.u-test"]} ?r}}}}}',
   )
   expect(r.result).toBe(done)
+})
+
+test('test asks by default for results by test, running those not known', async ($, on) => {
+  const sent: string[] = []
+  serve(on, sent)
+  await start($)
+
+  const r = await $.tool.call({ tool: 'mcp__clodolt__test' } as never)
+  const asked = () => sent.filter(b => b.includes(':result/run? true')).at(-1)
+  expect(asked()).toBe('{:pattern {:projects {:t {:test-results {{:change/id "sess1111sess1111" :result/run? true} ?r}}}}}')
+  expect(r.result).toBe('{r {:result/passed? true}}')
+
+  await $.tool.call({ tool: 'mcp__clodolt__test', change: 'abc', only: ['a.u/f'] } as never)
+  expect(asked()).toBe('{:pattern {:projects {:t {:test-results {{:change/id "abc" :result/run? true :result/only ["a.u/f"]} ?r}}}}}')
+
+  await $.tool.call({ tool: 'mcp__clodolt__test', command: true } as never)
+  expect(sent.filter(b => b.includes(':test/run? true'))).toHaveLength(1)
 })
 
 test("eval runs code in the session's change", async ($, on) => {

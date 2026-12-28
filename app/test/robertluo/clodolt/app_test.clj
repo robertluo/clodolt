@@ -6,7 +6,7 @@
   (let [{:keys [email-of served]} app/given
         {:keys [collections web]} (served)
         email (email-of)]
-    (is (= #{:evals :test-runs} (set (keys collections))))
+    (is (= #{:evals :test-results :test-runs} (set (keys collections))))
     (is (or (nil? email) (string? email)))
     (is (= 200
            (:status (web {:request-method :get

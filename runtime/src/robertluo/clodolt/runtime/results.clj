@@ -45,15 +45,18 @@
 
 (defn sorted-out
   "What is to be done of `tests`, `known` being the results kept, by key: {:run
-  :known :left}, vectors of tests, those known with their results. `:left` are the
-  impure, unless `impure`; `fresh`, none is known."
-  [tests known {:keys [impure fresh]}]
+  :known :left :unknown}, vectors of tests, those known with their results. `:left`
+  are the impure, unless `impure`; `fresh`, none is known. Where `run?` is false
+  none is run: what would be is `:unknown`."
+  [tests known {:keys [impure fresh run?] :or {run? true}}]
   (let [group (group-by #(cond (and (:impure %) (not impure)) :left
                                (and (not fresh) (not (:impure %)) (known (:key %))) :known
-                               :else :run)
+                               run? :run
+                               :else :unknown)
                         tests)]
     {:run (vec (:run group))
      :left (vec (:left group))
+     :unknown (vec (:unknown group))
      :known (mapv #(assoc % :result (known (:key %)) :kept? true) (:known group))}))
 
 (defn all-told
@@ -82,9 +85,13 @@
 ;; ---------------------------------------------------------------------------
 ;; What is told
 
-(defn answer [{:keys [known left]} ran unpinned]
-  (let [told (->> (concat known (map #(assoc % :kept? false) ran))
+(defn answer
+  "What is told of the tests `ran`, with those of the plan."
+  [{:keys [known left unknown]} ran unpinned]
+  (let [said #(select-keys % [:in :name :file :impure])
+        told (->> (concat known (map #(assoc % :kept? false) ran))
                   (sort-by (juxt :name :file))
                   (mapv #(merge (select-keys % [:in :name :file :examples? :impure :kept?]) (:result %))))]
-    (cond-> {:passed? (every? :passed? told) :tests told :left (mapv #(select-keys % [:in :name :file :impure]) left)}
+    (cond-> {:passed? (every? :passed? told) :tests told :left (mapv said left)}
+      (seq unknown) (assoc :unknown (mapv said unknown))
       (seq unpinned) (assoc :unpinned unpinned))))

@@ -12,10 +12,11 @@
   (if ok? {:ok body} {:fail (assoc (or (first (:errors body)) {:code :unknown}) :status status)}))
 
 (defn wrote
-  "The action that a write, `what` it was and `then` what follows, came to."
-  [{:keys [what then]} {:keys [ok fail]}]
+  "The action that a write, `what` it was and `then` what follows, or `else`
+  where it fails, came to."
+  [{:keys [what then else]} {:keys [ok fail]}]
   (if-let [e (or fail (first (:errors ok)))]
-    [:write-failed what e]
+    (cond-> [:write-failed what e] else (conj else))
     [:wrote what ok then]))
 
 (defn target

@@ -478,6 +478,58 @@
         (when (state/writer? s)
           [:div.row (button "Mark resolved as it is now" [:conflict/resolve (:change/id c) id])])])]))
 
+(defn- test-link
+  "A link to what test `nm`, \"a.b/f\", is defined as."
+  [s nm]
+  (let [[ns nm*] (str/split nm #"/" 2)]
+    (link (in-change s {:page :var :ns ns :name nm*}) nm)))
+
+(defn- thrown-text [{:result/keys [message type at]}]
+  (str type ": " message (when-let [{:result/keys [name line]} (first at)] (str " (" name ", line " line ")"))))
+
+(defn- failure-text
+  "What a failure of a test says, a line each."
+  [{:result/keys [message arguments expected actual thrown path found line]}]
+  (remove nil? [(when message (str message (when line (str " (line " line ")"))))
+                (when arguments (str "called with " arguments))
+                (when expected (str "expected " expected))
+                (when actual (str "actual   " actual))
+                (when path (str "at " path ": " found))
+                (when thrown (str "threw    " (thrown-text thrown)))]))
+
+(defn- failed-test-text
+  "What is said of a test that failed, a line each."
+  [{:result/keys [failures failed late ended absent seed out]}]
+  (concat (mapcat failure-text failures)
+          (when failed [(str (:result/name failed) " does not load: " (:result/message failed))])
+          (when late [(str "not over after " late " ms")])
+          (when ended [(str "the process ended: " (:result/message ended))])
+          (when absent ["not defined where it runs"])
+          (when seed [(str "seed     " seed)])
+          (when (seq out) ["printed:" out])))
+
+(defn- tests-section [{:keys [data ui] :as s} p c]
+  (when (state/runs-tests? s)
+    (let [{:result/keys [counts failed-tests unpinned passed?] :as r} (get data [:tests p c])
+          {:keys [passed failed unknown left]} counts]
+      [:section.tests
+       [:h2 "Tests "
+        (when r [:span {:class ["badge" (case passed? true "added" false "removed" "changed")]}
+                 (case passed? true "passed" false "failed" "not all known")])]
+       (if-not r
+         (waiting s [:tests p c])
+         (list
+          [:p (str passed " passed, " failed " failed" (when (pos? unknown) (str ", " unknown " not run yet for this code")))
+           (when (pos? left) [:span.muted (str " · " left " that ask the world are for the project's test command")])]
+          (when (seq unpinned) [:p.muted "No result is kept: these libraries may change unnoticed: " (str/join ", " unpinned)])
+          (for [{:result/keys [name] :as t} failed-tests]
+            [:div.failed-test {:replicant/key name}
+             [:h3 (test-link s name) (when (:result/examples? t) [:span.muted " examples"])]
+             [:pre.code (str/join "\n" (failed-test-text t))]])))
+       (when (and r (state/writer? s) (pos? unknown))
+         (let [on? (= c (:testing ui))]
+           [:div.row (button (if on? "Running…" (str "Run " unknown (if (= 1 unknown) " test" " tests"))) [:tests/run c] {:disabled? (boolean (:testing ui))})]))])))
+
 (defn- with-change
   "The page of a change, once the change and its code are here: `(f c ix)`."
   [{:keys [route] :as s} f]
@@ -502,6 +554,7 @@
         [:section
          (change-header s c)
          (conflicts-section s ix c cs)
+         (tests-section s p id)
          (if d (diff-section s ix d) (waiting s [:diff p id]))]))))
 
 ;; ---------------------------------------------------------------------------

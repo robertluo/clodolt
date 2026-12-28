@@ -7,7 +7,7 @@
     [:write {:pattern p :what \"Describe\" :then action}]
         one write on the API (POST /api); answered by [:wrote what result
         then] (`then` with the result added, when there is one) or
-        [:write-failed what error]
+        [:write-failed what error else], `:else` being an action too
     [:navigate route]  [:later ms action]
 
   Every write is one CloDolt operation (docs/api.md): the pages see what
@@ -68,8 +68,24 @@
     (if then (act s (cond-> then (some? result) (conj result))) [s []])))
 
 (defmethod act* :write-failed
-  [s [_ what error]]
-  [(state/toast s :error (str what ": " (state/error-message error))) []])
+  [s [_ what error else]]
+  (let [s (state/toast s :error (str what ": " (state/error-message error)))]
+    (if else (act s else) [s []])))
+
+;; ---------------------------------------------------------------------------
+;; Tests
+
+(defmethod act* :tests/run
+  [s [_ c]]
+  (if (get-in s [:ui :testing])
+    [s []]
+    [(assoc-in s [:ui :testing] c)
+     [[:write {:pattern {:projects {(keyword (project s)) {:test-results {{:change/id c :result/run? true} '?t}}}}
+               :what "Run tests" :then [:tests/ran (project s) c] :else [:tests/ran nil nil nil]}]]]))
+
+(defmethod act* :tests/ran
+  [s [_ p c result]]
+  [(cond-> (update s :ui dissoc :testing) result (state/arrived [:tests p c] result)) []])
 
 ;; ---------------------------------------------------------------------------
 ;; History

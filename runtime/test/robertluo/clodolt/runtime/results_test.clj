@@ -19,9 +19,10 @@
   (is (= [pure] (results/asked [pure world] {:only ["a/pure" "a/none"]})))
   (is (= [] (results/asked [pure world] {:only []})))
   (let [of (fn [opts] (update-vals (results/sorted-out [pure other world] {"k1" {:passed? true} "k3" {:passed? true}} opts) (partial map :name)))]
-    (is (= {:run ["a/other"] :known ["a/pure"] :left ["a/world"]} (of {})))
-    (is (= {:run ["a/other" "a/world"] :known ["a/pure"] :left []} (of {:impure true})) "never known, were there a result")
-    (is (= {:run ["a/pure" "a/other"] :known [] :left ["a/world"]} (of {:fresh true}))))
+    (is (= {:run ["a/other"] :known ["a/pure"] :left ["a/world"] :unknown []} (of {})))
+    (is (= {:run ["a/other" "a/world"] :known ["a/pure"] :left [] :unknown []} (of {:impure true})) "never known, were there a result")
+    (is (= {:run ["a/pure" "a/other"] :known [] :left ["a/world"] :unknown []} (of {:fresh true})))
+    (is (= {:run [] :known ["a/pure"] :left ["a/world"] :unknown ["a/other"]} (of {:run? false}))))
   (is (= [{:passed? true} true] ((juxt :result :kept?) (first (:known (results/sorted-out [pure] {"k1" {:passed? true}} {})))))))
 
 (deftest all-are-told
@@ -56,4 +57,5 @@
             :tests [{:name "a/other" :file "a.clj" :examples? true :kept? false :passed? true} {:name "a/pure" :file "a.clj" :kept? true :passed? true :assertions 1}]
             :left [{:name "a/world" :file "a.clj" :impure [{:name "a/x"}]}]}
            (results/answer {:known [known] :left [world]} ran [])))
+    (is (= [{:name "a/other" :file "a.clj"}] (:unknown (results/answer {:unknown [other]} [] []))))
     (is (= [false ["a/b"]] ((juxt :passed? :unpinned) (results/answer {:known [known]} [(assoc other :result {:passed? false})] ["a/b"]))))))

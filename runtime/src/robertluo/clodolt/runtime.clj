@@ -5,6 +5,7 @@
   made without `collections` runs no code."
   (:refer-clojure :exclude [eval])
   (:require [robertluo.clodolt :as clodolt]
+            [robertluo.clodolt.runtime.code :as code]
             [robertluo.clodolt.runtime.kept-results :as kept-results]
             [robertluo.clodolt.runtime.process :as process]
             [robertluo.clodolt.runtime.results :as results]
@@ -42,6 +43,29 @@
   (may-run! db)
   (process/evaluate db rev opts))
 
+(defn- facts
+  "What there is to know of the change at `rev` before its tests are run."
+  [db rev]
+  {:tests (clodolt/tests db rev) :unpinned (results/unpinned (clodolt/files db rev results/deps-file?))})
+
+(def ^:private known-facts "Those of the last few commits." (atom {}))
+
+(defn- facts-at
+  "`facts` of a `change`: once for its commit, as whoever looks asks again."
+  [db {:change/keys [id commit]}]
+  (let [k [(:db db) commit]]
+    (or (@known-facts k)
+        (get (swap! known-facts code/remember k (facts db id)) k))))
+
+(defn- results-of [db rev {:keys [tests unpinned]} {:keys [limit-ms fresh run?] :or {limit-ms 60000 run? true} :as opts}]
+  (when run? (may-run! db))
+  (let [tests (results/asked tests opts)
+        plan (results/sorted-out tests (kept-results/known (distinct (map :key tests))) opts)
+        g (clodolt/graph db rev)
+        ran (results/all-told #(process/run-tests db rev g % {:limit limit-ms :fresh fresh}) (:run plan))]
+    (kept-results/keep! (results/to-keep ran unpinned))
+    (results/answer plan ran unpinned)))
+
 (defn test-results
   "What the tests of the change at `rev` of project value `db` come to
   (`robertluo.clodolt/tests`): each `deftest`, and the examples of each definition
@@ -56,7 +80,9 @@
 
   `:only` is the names of those asked for, where not all. The tests that ask the
   world are `:left`, `:impure` saying by what, unless `:impure` is true; their
-  results are not kept. With `:fresh` true all are run, in a new process.
+  results are not kept. Mind that no `:jvm-opts` of the project hold there. With
+  `:fresh` true all are run, in a new process; with `:run?` false none is, and those
+  not known are `:unknown`: that a reader may ask, too.
 
   A failure of examples is {:arguments :expected}, with :actual, or :thrown, and
   :path and :found, where in it what differs is; `:threw` are the calls that threw
@@ -68,15 +94,8 @@
   nothing in the project saying so: with any, no result is kept.
 
   A project elsewhere is not run, nor a directory; and a reader may not."
-  [db rev {:keys [limit-ms fresh] :or {limit-ms 60000} :as opts}]
-  (may-run! db)
-  (let [tests (results/asked (clodolt/tests db rev) opts)
-        plan (results/sorted-out tests (kept-results/known (distinct (map :key tests))) opts)
-        unpinned (results/unpinned (clodolt/files db rev results/deps-file?))
-        g (clodolt/graph db rev)
-        ran (results/all-told #(process/run-tests db rev g % {:limit limit-ms :fresh fresh}) (:run plan))]
-    (kept-results/keep! (results/to-keep ran unpinned))
-    (results/answer plan ran unpinned)))
+  [db rev opts]
+  (results-of db rev (facts db rev) opts))
 
 ;; ---------------------------------------------------------------------------
 ;; What a server offers
@@ -84,14 +103,25 @@
 (def evaluation "What `:evals` answers." shape/evaluation)
 (def tests-run "What `:test-runs` answers." shape/tests-run)
 
+(def results "What `:test-results` answers." shape/results)
+
+(defn- change-of [db q] ('c (clodolt/pull db {:changes {(select-keys q [:change/id]) '?c}})))
+
 (defn- evaluated [db q]
-  (when-let [{:change/keys [id] :as change} ('c (clodolt/pull db {:changes {(select-keys q [:change/id]) '?c}}))]
+  (when-let [{:change/keys [id] :as change} (change-of db q)]
     (shape/evaluated change (eval db id (shape/options q)))))
 
+(defn- resulted [db q]
+  (when-let [{:change/keys [id] :as change} (change-of db q)]
+    (shape/resulted change (results-of db id (facts-at db change) (shape/results-options q)))))
+
 (def collections
-  "`:evals` and `:test-runs`, for `robertluo.clodolt/connect` to a server."
+  "`:evals`, `:test-results` and `:test-runs`, for `robertluo.clodolt/connect` to a server."
   {:evals {:schema [:map-of shape/evaluation-asked [:maybe evaluation]]
            :read evaluated}
+   :test-results {:schema [:map-of shape/results-asked [:maybe results]]
+                  :read resulted
+                  :follows-code? true}
    :test-runs {:schema [:map-of shape/tests-asked [:maybe tests-run]]
                :read test-run/lookup
                :follows-code? true}})

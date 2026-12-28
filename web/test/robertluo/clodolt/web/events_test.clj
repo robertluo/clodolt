@@ -8,7 +8,8 @@
   (is (= {:fail {:code :unknown :status 502}} (events/answer false 502 nil)))
   (let [write {:pattern 'p :what "Undo" :then [:next]} e {:code :conflict}]
     (is (= [:wrote "Undo" {'c 1} [:next]] (events/wrote write {:ok {'c 1}})))
-    (is (= [:write-failed "Undo" e] (events/wrote write {:ok {:errors [e]}}) (events/wrote write {:fail e})) "refused in part or whole")))
+    (is (= [:write-failed "Undo" e] (events/wrote write {:ok {:errors [e]}}) (events/wrote write {:fail e})) "refused in part or whole")
+    (is (= [:write-failed "Undo" e [:back]] (events/wrote (assoc write :else [:back]) {:fail e})))))
 
 (deftest where-to-go
   (let [here {:page :code :project "p" :rev "x" :file "f"}]

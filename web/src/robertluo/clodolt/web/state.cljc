@@ -61,6 +61,12 @@
   [{:keys [route] :as s}]
   (get (projects s) (:project route)))
 
+(defn runs-tests?
+  "Whether the server tells what the tests of the route's project come to: one
+  that runs no code does not."
+  [{:keys [route data]}]
+  (boolean (some-> (get data [:schema]) (entry :projects) (nth 2) (entry (keyword (:project route))) (nth 2) (entry :test-results))))
+
 (defn writer? [s] (contains? #{:member :admin} (role s)))
 (defn admin? [s] (= :admin (role s)))
 
@@ -98,7 +104,8 @@
     :history [:sub (in-project p {:history {(assoc x :change/id c) '?h}})]
     :asset [:sub (in-project p {:assets {{:change/id c :asset/path x} '?a}})]
     :diff [:sub (in-project p {:diffs {{:change/id c} '?d}})]
-    :conflicts [:sub (in-project p {:conflicts {{:change/id c} '?cs}})]))
+    :conflicts [:sub (in-project p {:conflicts {{:change/id c} '?cs}})]
+    :tests [:sub (in-project p {:test-results {{:change/id c} '?t}})]))
 
 ;; ---------------------------------------------------------------------------
 ;; What a page needs
@@ -165,6 +172,7 @@
       (and seen? c (= :asset page)) (conj [:asset p c (:path route)])
       (and seen? c (= :history page) (history-of s)) (conj [:history p c (history-of s)])
       (and seen? c (= :change page)) (conj [:diff p c] [:conflicts p c])
+      (and seen? c (= :change page) (runs-tests? s)) (conj [:tests p c])
       (and seen? c (= :file page)) (conj [:text p c (:path route)])
       (and seen? c (= :ns page) (ns-of-route s) (not (:editor s)))
       (conj (units-key s p c (ns-of-route s)))
@@ -224,6 +232,7 @@
     :asset (get body 'a)
     :diff (get body 'd)
     :conflicts (or (get body 'cs) [])
+    :tests (get body 't)
     body))
 
 (defn arrived
@@ -254,7 +263,7 @@
   "Shows `route`. While editing, the namespace page shown is the file the
   editor works in."
   [s route]
-  (cond-> (assoc s :route route :ui (select-keys (:ui s) [:search :pane :open :pick]))
+  (cond-> (assoc s :route route :ui (select-keys (:ui s) [:search :pane :open :pick :testing]))
     (and (:editor s) (= :ns (:page route)))
     (update :editor (fn [ed] (assoc ed :file (or (get-in ed [:ix :ns-by-name (:ns route) :ns/file]) (:file ed)))))))
 

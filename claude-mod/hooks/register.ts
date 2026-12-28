@@ -261,14 +261,18 @@ export const register: Register = (on, options) => {
       name: 'test',
       title: 'CloDolt test',
       description:
-        "Runs a change's tests where the project's deps.edn resolves, and answers the run, EDN: :test/passed?, " +
-        ':test/counts, :test/failures (var, file and line in the printed file, message, expected, actual) and ' +
-        "the end of :test/output. A commit's run is kept: asking again after no write answers at once.",
+        "Runs those of a change's tests whose code differs from when they last ran, and answers for all, EDN: " +
+        ':result/passed?, :result/counts (:passed :failed :kept :unknown :left) and :result/failed-tests, each with what failed, ' +
+        'in the lines of its definition. A test is a deftest, or a definition with examples in its metadata. Seconds after an ' +
+        "edit: run it after each. Tests that ask the world (files, processes) are :left: `command` runs the project's own test " +
+        'command, all tests or `namespaces`, slowly, and answers :test/passed?, :test/failures and :test/output.',
       inputSchema: {
         type: 'object',
         properties: {
           change: { type: 'string', description: 'The change, by id or a unique prefix; yours by default' },
-          namespaces: { type: 'array', items: { type: 'string' }, description: 'The test namespaces to run; all by default' },
+          only: { type: 'array', items: { type: 'string' }, description: 'The tests to run, by full name ("a.b-test/adds"); all by default' },
+          command: { type: 'boolean', description: "Run the project's test command instead: for what tests with files, databases or processes" },
+          namespaces: { type: 'array', items: { type: 'string' }, description: 'With the command, the test namespaces to run; all by default' },
           project: { type: 'string', description: "Another project than the session's" },
         },
       },
@@ -376,7 +380,7 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'The clodolt guard failed' }))
 
   on('tool.run', { tool: 'mcp__clodolt__test' }, async ($, e) => {
-    const input = e as unknown as { change?: unknown; namespaces?: unknown; project?: unknown }
+    const input = e as unknown as { change?: unknown; only?: unknown; command?: unknown; namespaces?: unknown; project?: unknown }
     const p = projectFor(input.project)
     if (typeof p !== 'string') return p
     const change =
@@ -384,7 +388,16 @@ export const register: Register = (on, options) => {
         ? input.change
         : ((await agentChange($, e.agentId))?.[1].id ?? (await current($))?.id)
     if (!change) return { deny: 'Name the change whose tests to run' }
-    const nses = Array.isArray(input.namespaces) ? input.namespaces.filter(n => typeof n === 'string') : []
+    const names = (x: unknown) => (Array.isArray(x) ? x.filter(n => typeof n === 'string') : [])
+    const nses = names(input.namespaces)
+    if (input.command !== true && !nses.length) {
+      const only = names(input.only)
+      const asked =
+        `{:change/id ${ednString(change)} :result/run? true` + (only.length ? ` :result/only [${only.map(ednString).join(' ')}]` : '') + '}'
+      const answer = await send($, p, `{:test-results {${asked} ?r}}`, TEST_WAIT)
+      void refresh($).catch(() => undefined)
+      return cut(answer)
+    }
     const q =
       `{:change/id ${ednString(change)} :test/run? true :test/wait-ms ${TEST_WAIT}` +
       (nses.length ? ` :test/namespaces [${nses.map(ednString).join(' ')}]` : '') +
@@ -595,6 +608,6 @@ The API is one data tree, read with lasagna patterns, EDN, written inside the pr
 - \`{:affected {{:change/id c} ?a}}\` is what a change changed and what depends on it, with the test namespaces among them. After a merge, or a rebase (as when a change under yours was rewritten), \`{:stale-uses {{:change/id c} ?s}}\` are the uses written for what the used was before it changed elsewhere: no conflict, but check each, most of all where \`:arguments\` changed.
 - \`{:decisions {{:change/id c} ?ds}}\` is why the project is as it is: read it before you change its shape. A decision is \`{:decision/name :decision/why :decision/about [{:var/id v} {:ns/id n}] :decision/where rule :decision/enforced? boolean}\`, written like code; record one the person makes, in the change that carries it out. \`:decision/where\` is Datalog, as text, for what must not be, finding \`?unit\`, \`?var\` or \`?ns\`: \`"[(uses-ns ?unit ?ns) (under ?unit \\"src/web/\\") (under ?ns \\"src/db/\\")]"\`. \`{:violations {{:change/id c} ?vs}}\` is what your change adds that a decision is against: look before you call it done; main does not move to one that is enforced. \`:affected/decisions\` are those about what you changed: see if they still hold, and never change one without the person.
 - \`eval\` evaluates code in a namespace of your change, as the graph has it now: try a function once it is written, look at real values, and without \`code\` check that the change loads. It defines nothing: what is to exist is written to the graph.
-- \`test\` runs a change's tests (yours by default; \`namespaces\` to run fewer) and answers the failures with the lines of the printed files; run them after a change of behaviour, before you call it done.
+- \`test\` runs the tests your edits may have changed the result of, and answers for all: cheap, so run it after each step. A function's simplest tests are examples in its metadata, \`(defn half {:examples {[4] 2, [3] ratio?, ["x"] #(instance? ClassCastException %)}} [n] (/ n 2))\`: arguments to what is returned, a value, a pattern of one (maps match the keys they have), a predicate, which is also given what was thrown. Use \`deftest\` for several steps. With \`command\` it runs the project's own test command, for tests that touch files, databases or processes: once, before you call the work done.
 - A refused write says what to fix; the parts of a request that failed are under \`:errors\`, beside what did not. \`schema\` answers every collection, attribute and write.`
 }

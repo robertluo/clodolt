@@ -274,10 +274,10 @@ and line those of the printed file.
 - **Kept.** By database, commit and namespaces, while the server runs: a
   commit is not run twice. Two runs at a time; a run stops after 30
   minutes.
-- **The `test` tool** asks for the run of its agent's change (or the
+- **The `test` tool**, given `command` or `namespaces` (section 11 is what it does
+  without), asks for the run of its agent's change (or the
   session's, or one it names) and waits for it, asking again while a run
-  outlasts one request (a fetch waits ten minutes at most). The pane shows
-  the selected change's run, with a button that starts one.
+  outlasts one request (a fetch waits ten minutes at most).
 
 ## 7. What the API and server grow
 
@@ -438,3 +438,10 @@ is the files; `loader.examples` matches.
   go on in another; one that ends the process is found by halves.
 - A test's fixtures are run around it alone. No `:jvm-opts` are used.
 - A namespace's source is no file there, so one that looks for it as it loads does not.
+
+**Offered** as `:test-results` where a server runs code (api.md, section 5). To look
+runs nothing. The tests that ask the world are not run through it: no `:jvm-opts`
+hold there, so one would find the databases in use, not those for tests. The
+mod's `test` tool asks for this by default, and with `command` for a run of the
+project's test command (section 6); the pane, and the web client on a change's page,
+show what is known, with a button for the rest.

@@ -59,17 +59,17 @@ function serve(on: On, sent: string[], told: string[]) {
     if (body.includes(':operations ?ops'))
       return ok('{ops [{:op/id "o2", :op/kind :amend, :op/description "amend change sess1111", :op/change "sess1111", :op/time #inst "2026-12-10T10:05:00.000-00:00"} {:op/id "o1", :op/kind :amend, :op/description "an edit before", :op/change "sess1111", :op/time #inst "2026-12-10T10:04:00.000-00:00"} {:op/id "o0", :op/kind :transact, :op/description "a step that says why", :op/change "sess1111", :op/time #inst "2026-12-10T10:03:00.000-00:00"}]}')
     const id = /:change\/id "([a-z0-9]+)"/.exec(body)?.[1]
+    if (body.includes(':test-results')) return ok(id === AGENT ? '{t nil}' : '{t {:result/passed? false, :result/counts {:passed 1, :failed 1, :kept 2, :unknown 3, :left 0}, :result/failed-tests [{:result/name "a.u-test/adds"}]}}')
     if (body.includes(':stale-uses'))
       return ok(id !== MERGE ? '{st []}' : '{st [{:stale/name "a.u/g", :stale/file "src/a/u.clj", :stale/side "x", :stale/uses [{:affected/name "a.u/f", :affected/how [:arguments]}]}]}')
     if (body.includes(':violations'))
       return ok(id !== MERGE ? '{vs []}' : '{vs [{:violation/name "layers", :violation/why "", :violation/enforced? true, :violation/found [{:violation/item "a.u/g", :violation/with ["b.x"]}]}]}')
     if (id === MERGE && body.includes(':files/diffs'))
-      return ok(`{c {:change/id "${MERGE}", :change/description "x", :change/parents ["${SESSION}" "${AGENT}"], :change/immutable? false, :change/conflicted? false} fs [] t nil}`)
+      return ok(`{c {:change/id "${MERGE}", :change/description "x", :change/parents ["${SESSION}" "${AGENT}"], :change/immutable? false, :change/conflicted? false} fs []}`)
     if (body.includes(':files/diffs')) {
       const c = id === AGENT ? change(AGENT, 'Add thrice', MAIN) : change(id ?? SESSION, 'Claude Code session', MAIN)
-      const t = id === AGENT ? 'nil' : '{:test/state :done, :test/passed? false, :test/counts {:tests 2, :assertions 2, :failures 1, :errors 0}}'
       const fs = id === AGENT ? '[]' : `[{:file/path "src/a/u.clj", :diff/status :changed, :text/old ${JSON.stringify(OLD)}, :text/new ${JSON.stringify(NEW)}}]`
-      return ok(`{c ${c} fs ${fs} t ${t}}`)
+      return ok(`{c ${c} fs ${fs}}`)
     }
     return ok('{}')
   })
@@ -90,7 +90,8 @@ test("the pane shows the session's change, its files and a file's patch, on ever
   expect((await ui.find({ type: 'Text', text: /amend change/ }))?.text).toContain('(+1 edit before)')
   expect(await ui.find({ type: 'Text', text: /an edit before/ })).toBeUndefined()
   expect((await ui.find({ type: 'Text', text: /a step that says why/ }))?.text).not.toContain('(+')
-  expect((await ui.find({ type: 'Text', text: /^tests/ }))?.text).toBe('tests 1 failed (2 tests)')
+  expect((await ui.find({ type: 'Text', text: /^tests/ }))?.text).toBe('tests 1 failed, 1 passed, 3 to run')
+  expect(await ui.find({ type: 'Text', text: 'a.u-test/adds' })).toBeTruthy()
 
   await ui.press({ key: `f:${SESSION}:src/a/u.clj` })
   const patch = await ui.find({ type: 'Markdown' })
@@ -122,6 +123,18 @@ test("accepting an agent's change made on main merges it with the session's, whi
   expect((await ui.find({ type: 'Text', text: /^check/ }))?.text).toBe('check a.u/g: it uses a.u/f, whose arguments changed elsewhere')
   expect((await ui.find({ type: 'Text', text: /is against/ }))?.text).toBe('a.u/g is against "layers", by b.x')
   expect(await ui.find({ key: `c:${AGENT}` })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('test in the pane runs what is not known, once at a time', async ($, on) => {
+  const sent: string[] = []
+  serve(on, sent, [])
+  await start($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'refresh' })
+  await ui.press({ key: `test:${SESSION}` })
+  const runs = sent.filter(b => b.includes(':result/run? true'))
+  expect(runs).toEqual([`{:pattern {:projects {:t {:test-results {{:change/id "${SESSION}" :result/run? true} ?t}}}}}`])
   await ui.unmount()
 })
 

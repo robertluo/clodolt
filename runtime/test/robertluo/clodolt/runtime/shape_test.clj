@@ -20,3 +20,26 @@
          (told {:failed [{:name "a/f" :id id :kind :def :line 4 :message "M" :type "T"} {:name "a" :message "N" :at []}]})))
   (is (= #:eval{:thrown #:eval{:message "M" :type "T" :data "{}" :at [#:eval{:name "a/f" :unit id :line 1}]}}
          (told {:thrown {:message "M" :type "T" :data "{}" :at [{:name "a/f" :id id :line 1}]}}))))
+
+(deftest results-of-tests
+  (let [change {:change/id "c" :change/commit "k"}
+        id (random-uuid)
+        thrown {:message "M" :type "T" :data "{}" :at [{:name "a/g" :id id :line 2}]}
+        test-of (fn [nm m] (merge {:in {:definition/id id} :name nm :file "a.clj" :kept? false} m))
+        answer {:tests [(test-of "a/f" {:passed? true :examples? true :kept? true :assertions 1 :failures [] :threw [{:arguments "[0]" :type "T" :message "M"}]})
+                        (test-of "a/g" {:passed? false :assertions 2 :failures [{:message "It" :expected "1" :thrown thrown} {:arguments "[1]" :expected "1" :actual "{:a 2}" :path "[:a]" :found "2"}] :seed 4 :out "x"})
+                        (test-of "a/h" {:passed? false :failed {:id id :name "a/x" :kind :def :line 1 :message "M" :type "T" :data "no"}})
+                        (test-of "a/i" {:passed? false :late 5}) (test-of "a/j" {:passed? false :ended thrown}) (test-of "a/k" {:passed? false :absent true :impure [{:name "a/x"}]})]
+                :left [(test-of "a/w" {})] :unknown [(test-of "a/u" {})] :unpinned ["l/l"]}
+        r (shape/resulted change answer)]
+    (is (nil? (m/explain shape/results r)))
+    (is (= {:passed 1 :failed 5 :kept 1 :unknown 1 :left 1} (:result/counts r)))
+    (is (= {:result/in {:definition/id id} :result/name "a/h" :result/file "a.clj" :result/kept? false
+            :result/failed {:result/unit id :result/name "a/x" :result/line 1 :result/message "M" :result/type "T"}}
+           (second (:result/failed-tests r))))
+    (is (= [{:result/name "a/g" :result/unit id :result/line 2}] (get-in r [:result/failed-tests 0 :result/failures 0 :result/thrown :result/at])))
+    (is (= [{:result/name "a/f" :result/arguments "[0]" :result/type "T" :result/message "M"}] (:result/threw r)))
+    (is (= [false nil true false] (map (comp :result/passed? (partial shape/resulted change))
+                                       [answer {:tests [] :unknown [1]} {:tests [{:passed? true}]} {:tests [{:passed? false}] :unknown []}]))))
+  (is (= {:run? false :fresh false} (shape/results-options {:change/id "c" :result/fresh? true})) "to look runs nothing")
+  (is (= {:run? true :fresh true :only ["a/f"] :limit-ms 5} (shape/results-options {:result/run? true :result/fresh? true :result/only ["a/f"] :result/limit-ms 5}))))

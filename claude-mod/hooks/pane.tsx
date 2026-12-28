@@ -18,12 +18,14 @@ export const PANE = 'clodolt'
 // Change a tag when its value's fields change; those of client.ts too.
 const sessionChange = atom({ plugin: 'clodolt', key: 'change' } as const, null, { shape: 'change-1' })
 const agentChanges = atom({ plugin: 'clodolt', key: 'agents' } as const, {}, { shape: 'agents-1' })
-const paneView = atom({ plugin: 'clodolt', key: 'view' } as const, null, { shape: 'view-2' })
+const paneView = atom({ plugin: 'clodolt', key: 'view' } as const, null, { shape: 'view-3' })
 const paneSelection = atom({ plugin: 'clodolt', key: 'selection' } as const, {}, { shape: 'selection-1' })
 const paneShown = atom({ plugin: 'clodolt', key: 'paneShown' } as const, true, { shape: 'shown-1' })
 
 /** The most lines of one file's patch the pane keeps. */
 const PATCH_LINES = 400
+/** How long a run of tests is waited for. */
+const TEST_WAIT = 480_000
 /** The operations the pane lists. */
 const OPS = 8
 
@@ -35,7 +37,7 @@ async function paneChange($: $, id: string, name: string): Promise<PaneChange> {
     id, name, description: '', parent: '', isImmutable: false, isConflicted: false, files: [], conflicts: [], stale: [], against: [], isGone: true,
   }
   const q = `{:change/id ${ednString(id)}}`
-  const r = await ask($, `{:changes {${q} ?c} :files/diffs {${q} ?fs} :test-runs {${q} ?t}}`)
+  const r = await ask($, `{:changes {${q} ?c} :files/diffs {${q} ?fs}}`)
   if ('deny' in r) return gone
   const c = asMap(r.value['c'])
   if (!asString(c[':change/id'])) return gone
@@ -66,7 +68,8 @@ async function paneChange($: $, id: string, name: string): Promise<PaneChange> {
   let against: string[] = []
   const vs = await ask($, `{:violations {${q} ?vs}}`)
   if (!('deny' in vs)) against = asList(vs.value['vs']).map(asMap).flatMap(againstOf)
-  const tests = testsOf(r.value['t'])
+  const ts = await ask($, `{:test-results {${q} ?t}}`)
+  const tests = 'deny' in ts ? undefined : testsOf(ts.value['t'], running.has(id))
   return {
     id,
     name,
@@ -82,35 +85,46 @@ async function paneChange($: $, id: string, name: string): Promise<PaneChange> {
   }
 }
 
-function testsOf(t: Edn | undefined): PaneTests | undefined {
+/** The changes whose tests this pane had run and that are not over. */
+const running = new Set<string>()
+
+function testsOf(t: Edn | undefined, isRunning: boolean): PaneTests | undefined {
   if (t === null || t === undefined) return undefined
   const m = asMap(t)
-  const counts = asMap(m[':test/counts'])
-  const n = (k: string) => (typeof counts[k] === 'number' ? (counts[k] as number) : undefined)
-  const error = asString(m[':test/error'])
+  const counts = asMap(m[':result/counts'])
+  const n = (k: string) => (typeof counts[k] === 'number' ? (counts[k] as number) : 0)
   return {
-    isRunning: m[':test/state'] === ':running',
-    ...(m[':test/passed?'] === undefined ? {} : { isPassed: m[':test/passed?'] === true }),
-    ...(n(':tests') === undefined ? {} : { tests: n(':tests'), failed: (n(':failures') ?? 0) + (n(':errors') ?? 0) }),
-    ...(error ? { error } : {}),
+    isRunning,
+    ...(m[':result/passed?'] === undefined ? {} : { isPassed: m[':result/passed?'] === true }),
+    passed: n(':passed'),
+    failed: n(':failed'),
+    unknown: n(':unknown'),
+    failures: asList(m[':result/failed-tests']).map(asMap).map(f => asString(f[':result/name']) ?? ''),
   }
 }
 
-/** Starts a run of a change's tests; the pane shows it as it goes. */
+/** Runs those of a change's tests that are not known for its code. */
 async function runTests($: $, c: PaneChange) {
-  const r = await ask($, `{:test-runs {{:change/id ${ednString(c.id)} :test/run? true} ?t}}`)
-  if ('deny' in r) return say($, r.deny)
+  if (found.kind !== 'project' || running.has(c.id)) return
+  running.add(c.id)
+  const run = send($, found.name, `{:test-results {{:change/id ${ednString(c.id)} :result/run? true} ?t}}`, TEST_WAIT)
+  // not waited for: a press is over long before a run may be
+  void run
+    .then(r => say($, 'deny' in r ? r.deny : `Tested ${short(c.id)}`))
+    .finally(() => {
+      running.delete(c.id)
+      return refresh($)
+    })
+    .catch(() => undefined)
   await say($, `Testing ${short(c.id)}`)
   await refresh($)
 }
 
 function testsLine(t: PaneTests | undefined): string {
-  if (!t) return 'not run'
+  if (!t) return 'not run here'
   if (t.isRunning) return 'running…'
-  if (t.error) return `could not run: ${t.error}`
-  const of = t.tests === undefined ? '' : ` (${t.tests} tests)`
-  if (t.isPassed) return `passed${of}`
-  return t.failed ? `${t.failed} failed${of}` : `failed${of}: see its output`
+  const parts = [t.failed ? `${t.failed} failed` : '', `${t.passed} passed`, t.unknown ? `${t.unknown} to run` : '']
+  return parts.filter(Boolean).join(', ')
 }
 
 /** A stale use, a line per thing used. */
@@ -368,11 +382,14 @@ export function registerPane(on: On) {
               {picked.id} on {short(picked.parent)}
             </Text>
             <Box flexDirection="row" gap={1}>
-              <Text color={picked.tests?.isPassed ? 'success' : picked.tests && !picked.tests.isRunning ? 'error' : undefined}>
+              <Text color={picked.tests?.isPassed ? 'success' : picked.tests?.failed ? 'error' : undefined}>
                 tests {testsLine(picked.tests)}
               </Text>
-              {!picked.tests?.isRunning && <Button key={`test:${picked.id}`} label="test" onPress={() => runTests($, picked)} />}
+              {!!picked.tests?.unknown && !picked.tests.isRunning && <Button key={`test:${picked.id}`} label="test" onPress={() => runTests($, picked)} />}
             </Box>
+            {picked.tests?.failures.map(f => (
+              <Text key={`t:${f}`} color="error">{f}</Text>
+            ))}
             {picked.name !== 'session' && (
               <Box flexDirection="row" gap={1}>
                 <Button key={`accept:${picked.id}`} variant="primary" label="accept" onPress={() => accept($, picked.name)} />

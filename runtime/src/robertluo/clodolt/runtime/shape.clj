@@ -73,3 +73,76 @@
     (:failed r) (assoc :eval/failed (mapv #(select-keys (named %) [:eval/name :eval/unit :eval/line :eval/message :eval/type])
                                           (:failed r)))
     (:thrown r) (assoc :eval/thrown (named (update (:thrown r) :at (partial mapv named))))))
+
+;; ---------------------------------------------------------------------------
+;; Results of tests
+
+(def ^:private thrown
+  [:map {:closed true} [:result/message :string] [:result/type :string] (opt :result/data :string)
+   (opt :result/at [:vector (closed [:result/name :string] [:result/unit :uuid] [:result/line :int])])])
+
+(def ^:private about-test [[:result/in [:map-of :keyword :any]] [:result/name :string] [:result/file :string]])
+
+(def results
+  "What `:test-results` answers."
+  (closed [:result/change :string]
+          [:result/commit :string]
+          (opt :result/passed? :boolean)
+          [:result/counts (closed [:passed :int] [:failed :int] [:kept :int] [:unknown :int] [:left :int])]
+          [:result/failed-tests
+           [:vector (into (apply closed about-test)
+                          [(opt :result/examples? :boolean)
+                           [:result/kept? :boolean]
+                           (opt :result/assertions :int)
+                           (opt :result/failures
+                                [:vector (closed (opt :result/message :string) (opt :result/arguments :string) (opt :result/expected :string)
+                                                 (opt :result/actual :string) (opt :result/thrown thrown) (opt :result/path :string)
+                                                 (opt :result/found :string) (opt :result/line :int))])
+                           (opt :result/failed (closed [:result/name :string] (opt :result/unit :uuid) (opt :result/line :int)
+                                                       [:result/message :string] (opt :result/type :string)))
+                           (opt :result/ended thrown)
+                           (opt :result/late :int)
+                           (opt :result/absent :boolean)
+                           (opt :result/seed :int)
+                           (opt :result/out :string)])]]
+          (opt :result/threw [:vector (closed [:result/name :string] [:result/arguments :string] [:result/type :string] [:result/message :string])])
+          (opt :result/unpinned [:vector :string])))
+
+(def results-asked
+  (closed [:change/id :string]
+          (opt :result/only [:vector [:string {:min 1}]])
+          (opt :result/run? :boolean)
+          (opt :result/fresh? :boolean)
+          (opt :result/limit-ms [:int {:min 1 :max 600000}])))
+
+(defn results-options
+  "The options of `robertluo.clodolt.runtime/test-results` that query `q` gives: to
+  look runs nothing."
+  [{:result/keys [only run? fresh? limit-ms]}]
+  (cond-> {:run? (boolean run?) :fresh (boolean (and run? fresh?))} only (assoc :only only) limit-ms (assoc :limit-ms limit-ms)))
+
+(defn- as-result
+  "`x` with the plain keys of its maps in the namespace of what is answered."
+  [x]
+  (cond (map? x) (into {} (for [[k v] x] [(cond (= :id k) :result/unit (simple-keyword? k) (keyword "result" (name k)) :else k) (as-result v)]))
+        (sequential? x) (mapv as-result x)
+        :else x))
+
+(defn- told-test
+  "Test `t`, that failed, as it is told: of what does not load, what and where."
+  [t]
+  (as-result (cond-> (dissoc t :passed? :impure :threw)
+               (:failed t) (update :failed select-keys [:name :id :line :message :type]))))
+
+(defn resulted
+  "Answer `r` of `test-results` on `change` as `:test-results` answers it: those
+  that passed are counted. Whether all did is not said while some are not known."
+  [{:change/keys [id commit]} {:keys [tests left unknown unpinned]}]
+  (let [{passed true failed false} (group-by (comp boolean :passed?) tests)
+        threw (for [t passed, call (:threw t)] (as-result (assoc call :name (:name t))))]
+    (cond-> {:result/change id :result/commit commit
+             :result/counts {:passed (count passed) :failed (count failed) :kept (count (filter :kept? tests)) :unknown (count unknown) :left (count left)}
+             :result/failed-tests (mapv told-test failed)}
+      (or (seq failed) (empty? unknown)) (assoc :result/passed? (empty? failed))
+      (seq threw) (assoc :result/threw (vec threw))
+      (seq unpinned) (assoc :result/unpinned unpinned))))

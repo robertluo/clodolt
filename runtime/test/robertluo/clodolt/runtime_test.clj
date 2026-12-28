@@ -201,6 +201,15 @@
       (is (= [:done false 1 {:tests 2 :assertions 2 :failures 1 :errors 0} ["a.util-test/helper-fails"]]
              ((juxt :test/state :test/passed? :test/exit :test/counts (comp (partial map :test/var) :test/failures)) @tests)))
       (is (= @tests ('r (pull {:reader {:test-runs {{:change/id main} '?r}}}))) "the run is kept for the commit"))
+    (testing "results by test: to look runs nothing, and a reader may"
+      (let [look (fn [role more] ('r (pull {role {:test-results {(merge {:change/id main} more) '?r}}})))
+            asked {:result/run? true :result/fresh? true}
+            r (look :member asked)]
+        (is (m/validate runtime/results r))
+        (is (= [false {:passed 1 :failed 1 :kept 0 :unknown 0 :left 0} ["a.util-test/helper-fails"]]
+               ((juxt :result/passed? :result/counts (comp (partial map :result/name) :result/failed-tests)) r)))
+        (is (= {:passed 1 :failed 1 :kept 2 :unknown 0 :left 0} (:result/counts (look :reader {}))))
+        (is (= :forbidden (code-of (pull {:reader {:test-results {(merge {:change/id main} asked) '?r}}}))))))
     (is (= :invalid-mutation (code-of (pull {:member {:evals {{:change/id main :eval/code "1"} '?r}}}))))
     (is (nil? ('r (pull {:member {:evals {{:change/id "ffff"} '?r}}}))))))
 
@@ -208,5 +217,5 @@
   (let [pull (puller (server {} nil))
         main (get-in (pull '{:member {:changes {{:branch/name "main"} ?c}}})
                      ['c :change/id])]
-    (doseq [k [:evals :test-runs]]
+    (doseq [k [:evals :test-results :test-runs]]
       (is (:errors (pull {:member {k {{:change/id main} '?r}}}))))))

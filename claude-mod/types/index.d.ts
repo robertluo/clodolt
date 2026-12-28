@@ -47,12 +47,14 @@ export type PaneConflict = {
 /** The run of a change's tests kept for its commit. */
 export type PaneTests = {
   isRunning: boolean
+  /** Absent while none failed and some are not run yet for this code. */
   isPassed?: boolean
-  tests?: number
-  /** Failures and errors. */
-  failed?: number
-  /** Why the run could not be made. */
-  error?: string
+  passed: number
+  failed: number
+  /** Those not run yet for this code. */
+  unknown: number
+  /** The names of those that failed. */
+  failures: string[]
 }
 
 /** A change the pane shows: the session's, or an agent's. */

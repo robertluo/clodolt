@@ -114,6 +114,6 @@
       "what the innermost says, where one that knows does")
   (is (= {:message "M" :type "T" :frames [["/a.cljs" 4 true]]} (rules/not-compiled [{:message "O" :type "O" :data {:file "/o" :line 1}} {:message "M" :type "T" :data {:file "/a.cljs" :line 4}}])))
   (is (= {:message "T" :type "T" :frames []} (rules/not-compiled [{:type "T" :data {}}])))
-  (let [w (fn [type ns] (rules/warning type "M" ns "/a.cljs" 4))]
+  (let [w (fn [type ns & locals] (rules/warning type "M" ns "/a.cljs" 4 (zipmap locals (repeat {}))))]
     (is (= [{:ns "a" :message "M" :type "undeclared-var" :frames [["/a.cljs" 4 true]]}]
-           (rules/unresolved ["a" "b"] [(w :undeclared-var "a") (w :fn-arity "a") (w :undeclared-var "lib")])))))
+           (rules/unresolved ["a" "b"] [(w :undeclared-ns "a" 'x '&form) (w :undeclared-var "a" 'x) (w :fn-arity "a") (w :undeclared-var "lib")])))))

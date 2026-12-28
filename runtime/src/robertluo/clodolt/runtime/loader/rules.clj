@@ -228,15 +228,18 @@
         :else ('{ns clojure.core/ns, ns* clojure.core/ns, defrecord* clojure.core/extend} sym)))
 
 (defn warning
-  "What the compiler warned of, as what may have failed."
-  [type message ns file line]
-  {:kind type :ns ns :message message :type (name type) :frames [[file line true]]})
+  "What the compiler warned of, as what may have failed; `locals` are the names
+  bound there."
+  [type message ns file line locals]
+  {:kind type :ns ns :message message :type (name type) :frames [[file line true]]
+   :in-macro? (contains? locals '&form)})
 
 (defn unresolved
   "Of `warnings`, those in one of `nses` of what the JVM would not compile either: a
-  name that is nothing."
+  name that is nothing. Not in a macro: ClojureScript compiles its body too, but it
+  runs on the JVM, where the name may be something."
   [nses warnings]
-  (into [] (comp (filter #(and (some #{(:ns %)} nses) (#{:undeclared-var :undeclared-ns :undeclared-ns-form} (:kind %)))) (map #(dissoc % :kind)))
+  (into [] (comp (remove :in-macro?) (filter #(and (some #{(:ns %)} nses) (#{:undeclared-var :undeclared-ns :undeclared-ns-form} (:kind %)))) (map #(dissoc % :kind :in-macro?)))
         warnings))
 
 (defn first-of

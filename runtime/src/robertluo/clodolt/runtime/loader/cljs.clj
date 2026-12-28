@@ -18,7 +18,7 @@
 
 (defn- warn [type env extra]
   (when (type ana/*cljs-warnings*)
-    (swap! warned conj (rules/warning type (ana/error-message type extra) (str (-> env :ns :name)) (str ana/*cljs-file*) (:line env)))))
+    (swap! warned conj (rules/warning type (ana/error-message type extra) (str (-> env :ns :name)) (str ana/*cljs-file*) (:line env) (:locals env)))))
 
 (defn- told "What there is to tell of `t`, thrown compiling." [t]
   (rules/not-compiled (map (fn [x] {:message (ex-message x) :type (.getName (class x)) :data (update-vals (or (ex-data x) {}) #(if (instance? File %) (str %) %))})

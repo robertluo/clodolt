@@ -43,7 +43,8 @@
   [dir]
   (doseq [[from to] {"robertluo/clodolt/runtime/loader.clj" "main.clj"
                      "robertluo/clodolt/runtime/loader/rules.clj" "main/rules.clj"
-                     "robertluo/clodolt/runtime/loader/examples.clj" "main/examples.clj"
+                     "robertluo/clodolt/runtime/loader/tell.cljc" "main/tell.cljc"
+                     "robertluo/clodolt/runtime/loader/examples.cljc" "main/examples.cljc"
                      "sg/flybot/lasagna/pattern/impl.cljc" "main/lasagna/impl.cljc"
                      "sg/flybot/lasagna/pattern/schema.cljc" "main/lasagna/schema.cljc"
                      "sg/flybot/lasagna/pattern/util.cljc" "main/lasagna/util.cljc"}]
@@ -172,13 +173,15 @@
                   a
                   (turn/restarted (attempt (start! db rev spec)) p a))))))
 
+(defn time-for "The ms a process has for `tests`, each of which has `limit`." [tests limit] (+ default-timeout-ms (* limit (count tests))))
+
 (defn run-tests
   "Runs `tests` of the change at `rev` of `db`, each for `limit` ms at most:
   {:results}, of the first of them, in order, up to one that did not end; or
   {:thrown}, when the process ended. What was loaded before is used as by
   `evaluate`. They run in the directory `at` of the project, nil for its own."
   [db rev g tests {:keys [limit fresh at]}]
-  (with-process db rev g :tests {:tests tests :at at :limit limit :fresh fresh :timeout-ms (+ default-timeout-ms (* limit (count tests)))}))
+  (with-process db rev g :tests {:tests tests :at at :limit limit :fresh fresh :timeout-ms (time-for tests limit)}))
 
 (defn evaluate
   "Loads the code of the change at `rev` of project value `db` and evaluates

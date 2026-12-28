@@ -53,13 +53,12 @@
   "What is to be done of `tests`, `known` being the results kept, by key: {:run
   :known :left :unknown :nowhere}, vectors of tests, those known with their results.
   `:left` are the impure, unless `impure`; `fresh`, none is known. Where `run?` is
-  false none is run: what would be is `:unknown`, and so are those of ClojureScript,
-  where tests do not run yet. `:nowhere` are those of none."
+  false none is run: what would be is `:unknown`. `:nowhere` are those of no platform."
   [tests known {:keys [impure fresh run?] :or {run? true}}]
   (let [group (group-by #(cond (:nowhere? %) :nowhere
                                (and (:impure %) (not impure)) :left
                                (and (not fresh) (not (:impure %)) (known (:key %))) :known
-                               (and run? (#{:clj :bb} (:platform %))) :run
+                               run? :run
                                :else :unknown)
                         tests)]
     {:run (vec (:run group))
@@ -77,7 +76,7 @@
 (defn no-runner
   "What `platform` answers for `tests` where the server has nothing to run it by."
   [platform tests]
-  {:results (mapv (constantly {:passed? false :ended {:type "not-found" :at [] :message (str "Is `" (name platform) "` on the server's PATH?")}}) tests)})
+  {:results (mapv (constantly {:passed? false :ended {:type "not-found" :at [] :message (str "Is `" ({:cljs "node"} platform (name platform)) "` on the server's PATH?")}}) tests)})
 
 (defn all-told
   "`tests` with the `:result` of each, `ask` answering for some: {:results}, of the

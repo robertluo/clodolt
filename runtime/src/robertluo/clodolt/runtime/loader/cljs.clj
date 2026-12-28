@@ -41,6 +41,8 @@
 
 (defn- expanded [env form] (try (ana/macroexpand-1 env form) (catch Throwable _ form)))
 
+(defn- js-of "`form`, in environment `env`, an expression." [opts env form] (compiler/emit-str (ana/analyze env form nil opts)))
+
 (defn- emitted
   "`text`, in namespace `ns`, as {:js}, a form each; or {:refused}."
   [opts ns text]
@@ -50,7 +52,7 @@
           forms (doall (api/forms-seq (StringReader. text) "eval.cljc"))]
       (if-let [d (some (partial rules/definition-in (partial var-of env) (partial expanded env)) forms)]
         (rules/refused d)
-        {:js (mapv #(compiler/emit-str (ana/analyze env % nil opts)) forms)}))))
+        {:js (mapv (partial js-of opts env) forms)}))))
 
 (defn- write-out!
   "What Node loads the `sources` by, in directory `out`."
@@ -61,26 +63,70 @@
     (spit f (slurp (io/resource from))))
   (spit (io/file out "clodolt_deps.js") (closure/deps-file opts sources)))
 
+;; ---------------------------------------------------------------------------
+;; Tests
+
+(def ^:private runner "What runs them in Node." 'robertluo.clodolt.runtime.loader.node-tests)
+
+(defn- test-of
+  "Test `name` compiled, of a namespace that was: {:js}, its var, or [function examples]
+  when it is `examples?`; or {:result} when there is no running it."
+  [opts {:keys [name examples?]}]
+  (let [sym (symbol name), n (symbol (namespace sym))
+        {:keys [file macro] {:keys [examples]} :meta :as d} (get-in @env/*compiler* [::ana/namespaces n :defs (symbol (clojure.core/name sym))])
+        f (if macro (list 'cljs.core/partial sym nil nil) sym)]
+    (reset! warned [])
+    (if-not d
+      {:result {:passed? false :absent true}}
+      (binding [ana/*cljs-ns* n, ana/*cljs-file* file]
+        (let [r (try {:js (js-of opts (space n) (if examples? [f examples] (list 'var sym)))}
+                     (catch Throwable t {:failed (assoc (told t) :ns (str n))}))]
+          (if-let [failed (or (:failed r) (first (rules/unresolved [(str n)] @warned)))]
+            {:result {:passed? false :failed failed}}
+            r))))))
+
+(defn- tests-compiled
+  "Compiles `tests` to directory `out`: {:plan}, each with the namespaces of `ours` it
+  `:needs`, by the names they have there and as they are to be loaded; or {:thrown},
+  when what runs them does not compile. What fails is told with the tests that need it."
+  [opts {:keys [tests ours out]}]
+  (let [{:keys [sources failed]} (compiled opts (str runner))
+        by-space (into {} (map (juxt identity (partial compiled opts))) (distinct (map (comp namespace symbol :name) tests)))
+        provided (into {} (map (juxt (comp str munge) identity)) ours)
+        needs (update-vals by-space (fn [r] (into [] (comp (mapcat :provides) (map (comp str munge)) (filter provided) (distinct)) (:sources r))))
+        unresolved (rules/unresolved ours @warned)
+        failure (fn [n] (or (:failed (by-space n)) (rules/first-of (map provided (needs n)) unresolved)))]
+    (if failed
+      {:thrown (dissoc failed :ns)}
+      (let [plan (mapv (fn [{:keys [name] :as t}]
+                         (let [n (namespace (symbol name))]
+                           (merge t {:needs (needs n)} (if-let [f (failure n)] {:result {:passed? false :failed f}} (test-of opts t)))))
+                       tests)]
+        (write-out! opts out (distinct (concat sources (mapcat :sources (vals by-space)))))
+        {:plan plan}))))
+
 (defn- answer
   "Compiles namespaces `nses`, and `text`, when there is one, in `ns`, to directory
   `out`: {:compiled nses :js}, or {:failed}, {:refused} or {:thrown}. `ours` are the
-  namespaces of the project."
-  [{:keys [nses ns text ours out]}]
+  namespaces of the project. With `tests` it compiles those (`tests-compiled`)."
+  [{:keys [nses ns text ours out tests] :as request}]
   (let [opts (closure/add-implicit-options {:output-dir out :optimizations :none :target :nodejs :source-map true
                                             ;; of libraries only: those in jars
                                             :cache-analysis true :aot-cache true})
         nses (distinct (concat nses (when text (rules/mentioned ours text))))]
     (env/with-compiler-env (env/default-compiler-env opts)
       (binding [ana/*cljs-warning-handlers* [warn]]
-        (let [done (mapv (partial compiled opts) nses)
-              failed (into (into [] (keep :failed) done) (rules/unresolved ours @warned))]
-          (reset! warned [])
-          (if (seq failed)
-            {:failed failed}
-            (let [r (if text (try (emitted opts (symbol ns) text) (catch Throwable t {:thrown (told t)})) {:js []})]
-              (write-out! opts out (distinct (mapcat :sources done)))
-              (or (some-> (first (rules/unresolved [ns] @warned)) (dissoc :ns) (->> (hash-map :thrown)))
-                  (assoc r :compiled (mapv (comp str munge) nses))))))))))
+        (if tests
+          (tests-compiled opts request)
+          (let [done (mapv (partial compiled opts) nses)
+                failed (into (into [] (keep :failed) done) (rules/unresolved ours @warned))]
+            (reset! warned [])
+            (if (seq failed)
+              {:failed failed}
+              (let [r (if text (try (emitted opts (symbol ns) text) (catch Throwable t {:thrown (told t)})) {:js []})]
+                (write-out! opts out (distinct (mapcat :sources done)))
+                (or (some-> (first (rules/unresolved [ns] @warned)) (dissoc :ns) (->> (hash-map :thrown)))
+                    (assoc r :compiled (mapv (comp str munge) nses)))))))))))
 
 (defn -main
   "Answers the request in file `from`, EDN, in file `to`."

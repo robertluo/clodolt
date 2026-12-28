@@ -3,7 +3,8 @@
   goes by: functions of what it was told and of what is defined, before and
   after. Pure; what they are given is read from the process by the loader.
   Depends on Clojure only, and runs under another name there, as it does."
-  (:require [clojure.string :as str]))
+  (:require [clojure.string :as str]
+            [robertluo.clodolt.runtime.loader.tell :as tell]))
 
 ;; ---------------------------------------------------------------------------
 ;; What fails
@@ -47,14 +48,6 @@
                   (str/join " -> " (conj (vec (drop-while (complement #{ns}) loading)) ns)))
              {:name ns :kind :ns})))
 
-(defn cut
-  {:examples {["abc" 3] "abc", ["abc" 2] "ab…"}}
-  [s n]
-  (if (> (count s) n) (str (subs s 0 n) "…") s))
-
-(defn printed [x]
-  (binding [*print-length* 200 *print-level* 20 *print-namespace-maps* false] (cut (pr-str x) 20000)))
-
 (defn where
   "Of stack `frames`, [file line], those that are definitions of `code`,
   innermost first."
@@ -69,7 +62,7 @@
         data (dissoc (or (ex-data cause) {}) ::failure)
         at (where code (map (fn [^StackTraceElement e] [(.getFileName e) (.getLineNumber e)]) (.getStackTrace ^Throwable cause)))]
     (cond-> {:message (or (ex-message cause) (str (class cause))) :type (.getName (class cause)) :at at}
-      (seq data) (assoc :data (printed data)))))
+      (seq data) (assoc :data (tell/printed data)))))
 
 (defn failed
   "What is told of `t`, thrown as namespace `n` was loaded."
@@ -246,6 +239,13 @@
   (into [] (comp (filter #(and (some #{(:ns %)} nses) (#{:undeclared-var :undeclared-ns :undeclared-ns-form} (:kind %)))) (map #(dissoc % :kind)))
         warnings))
 
+(defn first-of
+  "Of `failures`, the one of the first of `nses` that has one: what others need comes
+  before them."
+  {:examples {[["a" "b"] [{:ns "b" :n 1} {:ns "a" :n 2} {:ns "a" :n 3}]] {:ns "a" :n 2}, [["c"] [{:ns "a"}]] nil}}
+  [nses failures]
+  (some (fn [n] (some #(when (= n (:ns %)) %) failures)) nses))
+
 (defn not-compiled
   "What is told of the exceptions `thrown`, outermost first, [{:message :type :data}],
   the compiler gave up with: what the innermost says, where the innermost that knows
@@ -271,24 +271,3 @@
   one still runs, so none can beside it."
   [f tests]
   (reduce (fn [rs t] (let [r (f t)] (cond-> (conj rs r) (:late r) reduced))) [] tests))
-
-(defn by-fixture "The event that `t` is, thrown around a test and not in it." [t] {:type :error :message "Thrown by a fixture" :actual t})
-
-(defn told
-  "What `events`, those clojure.test reports of a test, come to: {:passed?
-  :assertions :failures}, a failure {:message :expected :actual :line}, or with
-  `:thrown`; and `:seed`, what a property test's trials were made up from. `thrown`
-  tells of an exception, and `line-of` where a report is from."
-  [thrown line-of events]
-  (let [seed (some (fn [{:keys [message actual]}] (some #(when (map? %) (:seed %)) [message actual])) events)
-        asserted (filter (comp #{:pass :fail :error} :type) events)
-        failures (for [{:keys [message expected actual about type] :as event} asserted :when (not= :pass type)
-                       :let [line (line-of event)
-                             said (str/join " " (remove str/blank? (concat (reverse about) [(when message (str message))])))]]
-                   (cond-> {:expected (printed expected)}
-                     (seq said) (assoc :message said)
-                     (and line (= :fail type)) (assoc :line line)
-                     (instance? Throwable actual) (assoc :thrown (thrown actual))
-                     (not (instance? Throwable actual)) (assoc :actual (printed actual))))]
-    (cond-> {:passed? (empty? failures) :assertions (count asserted) :failures (vec failures)}
-      seed (assoc :seed seed))))

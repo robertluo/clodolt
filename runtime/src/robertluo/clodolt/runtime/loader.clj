@@ -10,7 +10,8 @@
   (:require [clojure.edn :as edn]
             [clojure.string :as str]
             [clojure.test :as test]
-            [robertluo.clodolt.runtime.loader.rules :as rules])
+            [robertluo.clodolt.runtime.loader.rules :as rules]
+            [robertluo.clodolt.runtime.loader.tell :as tell])
   (:import (clojure.lang Compiler LineNumberingPushbackReader)
            (java.io ByteArrayInputStream InputStreamReader OutputStreamWriter PrintStream PushbackReader StringReader StringWriter)
            (java.util.concurrent ThreadPoolExecutor)))
@@ -203,7 +204,7 @@
         {:failed failed}
         (if-let [d (some (partial rules/definition-in var-of expanded) forms)]
           (rules/refused d)
-          {:value (keeping-state #(rules/printed (reduce (fn [_ f] (eval f)) nil forms)))})))))
+          {:value (keeping-state #(tell/printed (reduce (fn [_ f] (eval f)) nil forms)))})))))
 
 ;; ---------------------------------------------------------------------------
 ;; Tests
@@ -215,7 +216,7 @@
     (binding [test/report #(swap! events conj (assoc % :about test/*testing-contexts*))
               test/*report-counters* nil]
       ;; what the test itself throws, clojure.test reports
-      (try (test/test-vars [v]) (catch Throwable t (swap! events conj (rules/by-fixture t)))))
+      (try (test/test-vars [v]) (catch Throwable t (swap! events conj (tell/by-fixture t)))))
     @events))
 
 (defn- run-test
@@ -226,9 +227,9 @@
                   ;; loaded only here: evaluating does without
                   examples? #((requiring-resolve 'robertluo.clodolt.runtime.loader.examples/result)
                               (if (:macro (meta v)) (partial @v nil nil) @v) (partial rules/thrown code) (:examples (meta v)))
-                  :else #(rules/told (partial rules/thrown code) :line (reported v)))
+                  :else #(tell/told (partial rules/thrown code) :line (reported v)))
         r (binding [*out* out, *err* out, test/*test-out* out] (keeping-state run))]
-    (cond-> r (seq (str out)) (assoc :out (rules/cut (str out) 20000)))))
+    (cond-> r (seq (str out)) (assoc :out (tell/cut (str out) 20000)))))
 
 (defn- run-tests
   "What `tests`, [{:name :examples?}], come to, in order: {:results :failed}. One
@@ -279,7 +280,7 @@
                       :else {}))
               (catch Throwable t
                 (if (rules/restart? t) {:restart (ex-message t)} (throw t)))))]
-    (assoc r :out (rules/cut (str out) 20000) :loaded (:loaded @state) :done (:done @state) :busy (busy? before))))
+    (assoc r :out (tell/cut (str out) 20000) :loaded (:loaded @state) :done (:done @state) :busy (busy? before))))
 
 (defn -main
   "Answers requests, EDN from standard input, on standard output, until there

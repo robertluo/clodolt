@@ -28,7 +28,7 @@
     (is (= {:run ["a/other" "a/world"] :known ["a/pure"] :left [] :unknown [] :nowhere ["a/lost"]} (of {:impure true})) "never known, were there a result")
     (is (= {:run ["a/pure" "a/other"] :known [] :left ["a/world"] :unknown [] :nowhere ["a/lost"]} (of {:fresh true})))
     (is (= {:run [] :known ["a/pure"] :left ["a/world"] :unknown ["a/other"] :nowhere ["a/lost"]} (of {:run? false}))))
-  (is (= {:run [pure (assoc pure :platform :bb)] :known [] :left [] :unknown [script] :nowhere []} (results/sorted-out [pure (assoc pure :platform :bb) script] {} {})) "ClojureScript's do not run yet")
+  (is (= {:run [pure (assoc pure :platform :bb) script] :known [] :left [] :unknown [] :nowhere []} (results/sorted-out [pure (assoc pure :platform :bb) script] {} {})) "on each platform")
   (is (= [(assoc script :impure [1])] (:left (results/sorted-out [(assoc script :impure [1])] {} {}))))
   (is (= [{:passed? true} true] ((juxt :result :kept?) (first (:known (results/sorted-out [pure] {"k1" {:passed? true}} {})))))))
 
@@ -57,6 +57,9 @@
   (is (= [[pure other] [["not-found" "Is `bb` on the server's PATH?"] ["not-found" "Is `bb` on the server's PATH?"]]]
          (let [told (results/all-told (partial results/no-runner :bb) [pure other])]
            [(mapv #(dissoc % :result) told) (mapv (comp (juxt :type :message) :ended :result) told)]))))
+
+(deftest a-platform-that-is-not-there
+  (is (= "Is `node` on the server's PATH?" (:message (:ended (first (:results (results/no-runner :cljs [script]))))))))
 
 (deftest what-is-kept
   (let [ran [(assoc pure :result {:passed? false :failures [1]}) (assoc other :result {:passed? false :late 5}) (assoc world :result {:passed? true})]]

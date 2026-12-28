@@ -66,10 +66,11 @@
      :unpinned (into {} (map (juxt identity #(results/unpinned % files))) [:clj :bb :cljs])}))
 
 (def ^:private runners
-  "What runs tests, by platform, and what version of it there is, which is part of its
-  name where results are kept; nil for none."
-  {:clj {:version #(System/getProperty "java.version") :run process/run-tests}
-   :bb {:version babashka/version :run (fn [& more] (process/in-turn #(apply babashka/run-tests more)))}})
+  "What runs tests, by platform: `:run` calls what it is given last with what answers for
+  some of them. `:version` is part of its name where results are kept; nil for none."
+  {:clj {:version #(System/getProperty "java.version") :run (fn [db rev g opts f] (f #(process/run-tests db rev g % opts)))}
+   :bb {:version babashka/version :run (fn [& more] (process/in-turn #(apply babashka/run-tests more)))}
+   :cljs {:version clojurescript/version :run (fn [& more] (process/in-turn #(apply clojurescript/run-tests more)))}})
 
 (def ^:private known-facts "Those of the last few commits." (atom {}))
 
@@ -90,8 +91,9 @@
         known (into {} (mapcat (fn [[p ts]] (kept-results/known (versions p) (distinct (map :key ts))))) by-platform)
         plan (results/sorted-out tests known opts)
         run (fn [[[platform directory] ts]]
-              (let [opts {:limit limit-ms :fresh fresh :at (code/runs-in platform paths directory)}]
-                (results/all-told (if (versions platform) #((:run (runners platform)) db rev g % opts) #(results/no-runner platform %)) ts)))
+              (let [opts {:tests ts :limit limit-ms :fresh fresh :at (code/runs-in platform paths directory)}
+                    all-told #(results/all-told % ts)]
+                (if (versions platform) ((:run (runners platform)) db rev g opts all-told) (all-told (partial results/no-runner platform)))))
         ran (into [] (mapcat run) (results/batches (:run plan)))]
     (run! (fn [[p rs]] (kept-results/keep! (versions p) rs)) (results/to-keep ran unpinned))
     (results/answer plan ran unpinned)))
@@ -115,8 +117,8 @@
   not known are `:unknown`: that a reader may ask, too.
 
   Each runs on every platform the project says it is for (`:platforms`), or only on
-  `:platform`: on the JVM, and in babashka, `bb` of the PATH. ClojureScript's do not run
-  yet: they are `:unknown`. `:nowhere` are those of no platform it is for: of a .cljs
+  `:platform`: on the JVM, in babashka, `bb` of the PATH, and ClojureScript in Node,
+  `node` of the PATH. `:nowhere` are those of no platform it is for: of a .cljs
   file, say, where it does not say that it is for ClojureScript.
 
   A failure of examples is {:arguments :expected}, with :actual, or :thrown, and

@@ -11,7 +11,8 @@
             [robertluo.clodolt :as clodolt]
             [robertluo.clodolt.runtime.code :as code]
             [robertluo.clodolt.runtime.one-shot :as one-shot]
-            [robertluo.clodolt.runtime.process :as process]))
+            [robertluo.clodolt.runtime.process :as process]
+            [robertluo.clodolt.runtime.written :as written]))
 
 (defn- own-classpath
   "What `bb` makes of the bb.edn in `dir`."
@@ -31,7 +32,8 @@
 
 (def ^:private babashka
   {:loader {"robertluo/clodolt/runtime/loader/bb.clj" "bb.clj", "robertluo/clodolt/runtime/loader/rules.clj" "rules.clj"
-            "robertluo/clodolt/runtime/loader/examples.clj" "examples.clj", "sg/flybot/lasagna/pattern/impl.cljc" "lasagna/impl.cljc"
+            "robertluo/clodolt/runtime/loader/tell.cljc" "tell.cljc"
+            "robertluo/clodolt/runtime/loader/examples.cljc" "examples.cljc", "sg/flybot/lasagna/pattern/impl.cljc" "lasagna/impl.cljc"
             "sg/flybot/lasagna/pattern/schema.cljc" "lasagna/schema.cljc", "sg/flybot/lasagna/pattern/util.cljc" "lasagna/util.cljc"}
    :ask-classpath #(if (code/own-classpath? %) own-classpath clodolt/classpath)
    :ask ask})
@@ -43,12 +45,11 @@
   (one-shot/evaluate :bb babashka db rev opts))
 
 (defn run-tests
-  "As `robertluo.clodolt.runtime.process/run-tests`, in babashka: a process each time."
-  [db rev _ tests {:keys [limit fresh at]}]
-  (one-shot/evaluate :bb babashka db rev {:tests tests :limit limit :fresh fresh :at at
-                                          :timeout-ms (+ process/default-timeout-ms (* limit (count tests)))}))
+  "Calls `f` with what runs tests of the change at `rev` of `db`, as
+  `robertluo.clodolt.runtime.process/run-tests` does, in babashka: a process each time."
+  [db rev _ {:keys [limit] :as opts} f]
+  (one-shot/with-code :bb babashka db rev opts
+    (fn [{:keys [all] :as there} told]
+      (f #(told (ask (assoc there :ms (process/time-for % limit) :request (written/tests-asked all % limit))))))))
 
-(defn version
-  "The version of the `bb` there is, nil for none."
-  []
-  (try (str/trim (:out (shell/sh "bb" "--version"))) (catch java.io.IOException _ nil)))
+(defn version "The version of the `bb` there is, nil for none." [] (one-shot/version "bb"))

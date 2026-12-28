@@ -156,6 +156,36 @@
     (is (= "undeclared-var" (:type (:thrown unknown))))
     (is (= "timeout" (:type (:thrown late))))))
 
+(deftest testing-in-node
+  (let [conn (project "clodolt_node_tests"
+                      {"deps.edn" "{:paths [\"src\"] :aliases {:cljs {:extra-deps {org.clojure/clojurescript {:mvn/version \"1.12.145\"} org.clojure/test.check {:mvn/version \"1.1.1\"}}}}}\n"
+                       "src/a/h.cljc" "(ns a.h)\n\n(defn half {:examples {[4] 2, [\"x\"] js/isNaN}} [n] (/ n 2))\n\n(defn third {:examples {[3] {:n odd?}, [6] {:n odd?}}} [n] {:n (/ n 3)})\n\n(defn boom\n  [x]\n  ;; Throws.\n  (throw (ex-info \"Boom\" {:x x})))\n"
+                       "src/a/h_test.cljs" "(ns a.h-test\n  (:require [a.h :as h]\n            [cljs.test :refer-macros [deftest is testing async use-fixtures]]))\n\n(use-fixtures :each {:before #(println \"before\")})\n\n(def seen (atom 0))\n\n(deftest first-one (is (= 1 (swap! seen inc))))\n\n(deftest second-one (is (= 1 (swap! seen inc))))\n\n(deftest bad\n  ;; It is not.\n  (testing \"it\"\n    (is (= 1 (h/half 4)))))\n\n(deftest through (is (= 1 (h/boom 1))))\n\n(deftest later (async done (js/setTimeout (fn [] (is (= 1 2)) (done)) 10)))\n\n(deftest never (async done nil))\n\n(deftest forever (while true))\n\n(deftest ends (js/process.exit 0))\n\n(deftest astray (async done (js/setTimeout (fn [] (h/boom 2)) 10)))\n\n(deftest z-last (is true))\n"
+                       "src/a/broken_test.cljs" "(ns a.broken-test\n  (:require [cljs.test :refer [deftest is]]))\n\n(deftest lost\n  ;; Is not.\n  (is (nope 1)))\n"
+                       "src/a/page.cljs" "(ns a.page)\n\n(def title (.-title js/document))\n"
+                       "src/a/page_test.cljs" "(ns a.page-test\n  (:require [a.page :as p]\n            [cljs.test :refer [deftest is]]))\n\n(deftest titled (is p/title))\n"
+                       "src/a/fixed_test.cljs" "(ns a.fixed-test\n  (:require [cljs.test :refer [deftest is use-fixtures]]))\n\n(use-fixtures :each (fn [_] (throw (ex-info \"No\" {}))))\n\n(deftest fixed (is true))\n"
+                       "src/a/made_up_test.cljs" "(ns a.made-up-test\n  (:require [clojure.test.check.clojure-test :refer [defspec]]\n            [clojure.test.check.generators :as gen]\n            [clojure.test.check.properties :as prop]))\n\n(defspec small 50\n  (prop/for-all [n gen/nat] (< n 5)))\n"})
+        c (change-of conn)
+        db (:db-after (clodolt/with (clodolt/db conn) [[:platforms nil {:change/id c :platform/name :cljs}]]))
+        r (runtime/test-results db c {:limit-ms 1000 :impure true})
+        by-name (into {} (map (juxt :name identity)) (:tests r))
+        failure (comp first :failures by-name)]
+    (is (= {"a.h/half" true "a.h/third" false "a.h-test/first-one" true "a.h-test/second-one" true "a.h-test/bad" false "a.h-test/through" false "a.h-test/later" false
+            "a.h-test/never" false "a.h-test/forever" false "a.h-test/ends" false "a.h-test/astray" false "a.h-test/z-last" true
+            "a.broken-test/lost" false "a.page-test/titled" false "a.fixed-test/fixed" false "a.made-up-test/small" false}
+           (update-vals by-name :passed?)))
+    (is (= {:arguments "[6]" :expected "{:n cljs.core/odd?}" :actual "{:n 2}" :path "[:n]" :found "2"} (failure "a.h/third")))
+    (is (= {:message "it" :expected "(= 1 (h/half 4))" :actual "(not (= 1 2))" :line 3} (failure "a.h-test/bad")))
+    (is (= "before\n" (:out (by-name "a.h-test/bad"))))
+    (is (= [["a.h/boom" 4] ["a.h-test/through" 1]] (map (juxt :name :line) (:at (:thrown (failure "a.h-test/through"))))))
+    (is (= "(not (= 1 2))" (:actual (failure "a.h-test/later"))) "waited for")
+    (is (= [1000 1000] (map (comp :late by-name) ["a.h-test/never" "a.h-test/forever"])))
+    (is (= ["ended" "Boom"] [(:type (:ended (by-name "a.h-test/ends"))) (:message (:ended (by-name "a.h-test/astray")))]))
+    (is (= [["a.broken-test/lost" 3] ["a.page/title" 1]] (map (comp (juxt :name :line) :failed by-name) ["a.broken-test/lost" "a.page-test/titled"])))
+    (is (= "Thrown by a fixture" (:message (failure "a.fixed-test/fixed"))))
+    (is (int? (:seed (by-name "a.made-up-test/small"))))))
+
 (deftest running-tests
   (let [files {"deps.edn" "{:paths [\"src\" \"test\"] :deps {org.clojure/clojure {:mvn/version \"1.12.6\"} org.clojure/test.check {:mvn/version \"1.1.1\"}}}\n"
                "src/a/half.clj" "(ns a.half)\n\n(defn half\n  {:examples {[4] 2, [3] ratio?, [\"x\"] #(instance? ClassCastException %)}}\n  [n]\n  (/ n 2))\n\n(defn third {:examples {[3] {:n 2}}} [n] {:n (/ n 3)})\n"

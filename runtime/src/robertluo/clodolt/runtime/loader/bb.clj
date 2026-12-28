@@ -6,7 +6,8 @@
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.test :as test]
-            [robertluo.clodolt.runtime.loader.rules :as rules])
+            [robertluo.clodolt.runtime.loader.rules :as rules]
+            [robertluo.clodolt.runtime.loader.tell :as tell])
   (:import (java.io PushbackReader StringReader StringWriter)))
 
 (defn- told
@@ -19,7 +20,7 @@
         frames ((requiring-resolve 'sci.core/stacktrace) t)]
     (cond-> {:message (or (ex-message cause) (str (class cause))) :type (.getName (class cause))
              :frames (into [] (comp (filter :file) (map (juxt (comp str :file) :line (comp nil? :name)))) frames)}
-      (and (seq data) (not= :sci/error (:type data))) (assoc :data (rules/printed data)))))
+      (and (seq data) (not= :sci/error (:type data))) (assoc :data (tell/printed data)))))
 
 (defn- tried "`(f)`, or {:thrown}." [f]
   (try (f) (catch ^:sci/error Throwable t {:thrown (told t)})))
@@ -46,7 +47,7 @@
         {:failed failed}
         (if-let [d (some (partial rules/definition-in var-of expanded) forms)]
           (rules/refused d)
-          {:value (rules/printed (reduce (fn [_ f] (eval f)) nil forms))})))))
+          {:value (tell/printed (reduce (fn [_ f] (eval f)) nil forms))})))))
 
 ;; ---------------------------------------------------------------------------
 ;; Tests
@@ -75,20 +76,20 @@
     (binding [test/report #(swap! events conj (assoc % :about test/*testing-contexts*))
               test/*report-counters* nil]
       ;; what the test itself throws, clojure.test reports
-      (try (test/test-vars [v]) (catch Throwable t (swap! events conj (rules/by-fixture t)))))
+      (try (test/test-vars [v]) (catch Throwable t (swap! events conj (tell/by-fixture t)))))
     @events))
 
 (defn- run-test
   "What test `name` comes to: a `deftest`, or the `examples?` of what it names. A
-  `:line` is [file line], for who asks to tell."
+  `:line` is [[file line]], for who asks to tell."
   [ours {:keys [name examples?]}]
   (let [out (StringWriter.), v (find-var (symbol name))
         run (cond (nil? v) (constantly {:passed? false :absent true})
                   examples? #((requiring-resolve 'robertluo.clodolt.runtime.loader.examples/result)
                               (if (:macro (meta v)) (partial @v nil nil) @v) told (:examples (meta v)))
-                  :else #(rules/told told (juxt :file :line) (reported v)))
+                  :else #(tell/told told (comp vector (juxt :file :line)) (reported v)))
         r (binding [*out* out, *err* out, test/*test-out* out] (keeping-state ours run))]
-    (cond-> r (seq (str out)) (assoc :out (rules/cut (str out) 20000)))))
+    (cond-> r (seq (str out)) (assoc :out (tell/cut (str out) 20000)))))
 
 (defn- run-tests
   "What `tests`, [{:name :examples?}], come to, in order: one of a namespace that does
@@ -112,7 +113,7 @@
                     tests {:results (run-tests there ours tests limit)}
                     text (tried #(evaluate there ns text (into {} (map (fn [n] [n {:ns n}])) ours)))
                     :else {})))]
-    (assoc r :out (rules/cut (str out) 20000)
+    (assoc r :out (tell/cut (str out) 20000)
            :loaded (into [] (comp (map str) (filter (set ours)) (remove #(and (there %) (not (some #{%} nses))))) (sort (loaded-libs))))))
 
 (defn -main

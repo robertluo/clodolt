@@ -3,6 +3,7 @@
   written to it: what the platforms that keep no process have in common."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
+            [clojure.java.shell :as shell]
             [clojure.string :as str]
             [robertluo.clodolt :as clodolt]
             [robertluo.clodolt.runtime.classpath :as classpath]
@@ -18,6 +19,7 @@
   "What `command` answers in file `to` within `ms`, run in `dir`; what it prints is
   told when it ends without."
   [command {:keys [^File dir ^File to ms]}]
+  (.delete to) ; what one before answered
   (let [log (io/file (str to ".log"))
         process (try (-> (ProcessBuilder. ^java.util.List (mapv str command))
                          (.directory dir) (.redirectErrorStream true) (.redirectOutput log) (.redirectInput (io/file "/dev/null"))
@@ -33,15 +35,15 @@
   "What the loaders are called in a process: not what a project has."
   {"robertluo.clodolt.runtime.loader" "clodolt-loader", "sg.flybot.lasagna.pattern" "clodolt-loader.lasagna"})
 
-(defn evaluate
-  "Has the code of the change at `rev` of `db` run for `platform`, with options as
-  `robertluo.clodolt.runtime.process/evaluate`; or, given `tests`, those, each for
-  `limit` ms at most, in the directory `at` of the project: {:results}, as
-  `robertluo.clodolt.runtime.process/run-tests`. `loader` are the files of its loader,
-  {resource name}; `ask-classpath` answers what asks for the classpath, given the
-  text of the bb.edn there is; and `ask` is called with what there is, {:dir :work :cp
-  :ms :request}, for the answer, told by file and line (`written/told`)."
-  [platform {:keys [loader ask-classpath ask]} db rev {:keys [ns fresh timeout-ms tests limit at] text :code :or {timeout-ms process/default-timeout-ms}}]
+(defn with-code
+  "Calls `f` where the code of the change at `rev` of `db` is written down for
+  `platform`: with {:dir :work :cp :all}, the directories, the classpath and the
+  namespaces there are (or `ns`), and what tells an answer by definition instead of by
+  file and line (`written/told`). `loader` are the files of the platform's loader,
+  {resource name}, written to `:work`; `ask-classpath` answers what asks for the
+  classpath, given the text of the bb.edn there is. It runs in the directory `at` of
+  the project, nil for its own."
+  [platform {:keys [loader ask-classpath]} db rev {:keys [ns fresh at]} f]
   (let [home (:directory (clodolt/settings db))
         base (code/base (clodolt/graph db rev))
         sources (clodolt/sources db rev)
@@ -53,10 +55,22 @@
       (run! (fn [[from to]] (directory/write-loader! work names from to)) loader)
       (let [cp (classpath/of platform dir {:home home :base base :at at :fresh fresh} (ask-classpath (get-in beside [(code/within at "bb.edn") :text])))
             roots (classpath/roots dir at cp)
-            all (code/all-in (code/by-path roots (filter #(code/wanted? platform roots (:path %)) sources)) ns)
-            places (written/under roots places)]
-        (written/told places (written/tops [(.getCanonicalPath dir) (str dir)] roots [(.getCanonicalPath work) (str work)])
-                      (ask {:dir (directory/in dir at) :work work :cp (str/join File/pathSeparator (cons (str work) cp)) :ms timeout-ms
-                            :request {:nses (cond ns [ns] tests [] :else all) :ns ns :text text :ours all :limit limit
-                                      :tests (some->> tests (mapv #(select-keys % [:name :examples?])))}})))
+            tops (written/tops [(.getCanonicalPath dir) (str dir)] roots [(.getCanonicalPath work) (str work)])]
+        (f {:dir (directory/in dir at) :work work :cp (str/join File/pathSeparator (cons (str work) cp))
+            :all (code/all-in (code/by-path roots (filter #(code/wanted? platform roots (:path %)) sources)) ns)}
+           (partial written/told (written/under roots places) tops)))
       (finally (run! directory/delete! [dir work])))))
+
+(defn evaluate
+  "Has the code of the change at `rev` of `db` run for `platform`, with options as
+  `robertluo.clodolt.runtime.process/evaluate`: `ask`, of what the platform is (see
+  `with-code`), is called with what there is and {:ms :request}, for the answer."
+  [platform {:keys [ask] :as with} db rev {:keys [ns timeout-ms] text :code :or {timeout-ms process/default-timeout-ms} :as opts}]
+  (with-code platform with db rev opts
+    (fn [{:keys [all] :as there} told]
+      (told (ask (assoc there :ms timeout-ms :request {:nses (if ns [ns] all) :ns ns :text text :ours all}))))))
+
+(defn version
+  "The version `command`, of the PATH, says it is; nil when there is none."
+  [command]
+  (try (str/trim (:out (shell/sh command "--version"))) (catch IOException _ nil)))

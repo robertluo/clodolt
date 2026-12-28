@@ -1,7 +1,8 @@
 (ns robertluo.clodolt.runtime.loader.rules-test
   (:require [clojure.string :as str]
             [clojure.test :refer [are deftest is]]
-            [robertluo.clodolt.runtime.loader.rules :as rules]))
+            [robertluo.clodolt.runtime.loader.rules :as rules]
+            [robertluo.clodolt.runtime.loader.tell :as tell]))
 
 (def ^:private unit {:id 1 :name "a/f" :kind :def})
 (def ^:private code {"/a" {:ns "a" :units [unit {:id 2 :name "a/g"}]} "/b" {:ns "b" :units []}})
@@ -23,7 +24,7 @@
   (is (= 20 (count (rules/where code (take 50 (cycle [["a/f" 1] ["a/g" 1]]))))))
   (is (= {:message "M" :type "clojure.lang.ExceptionInfo" :at [] :data "{:x 1}"} (rules/thrown code (RuntimeException. "Outer" (ex-info "M" {:x 1})))))
   (is (= "{:x 1}" (:data (rules/thrown code (ex-info "M" {:x 1 ::rules/failure true})))))
-  (is (str/ends-with? (rules/printed (range)) " 199 ...)")))
+  (is (str/ends-with? (tell/printed (range)) " 199 ...)")))
 
 (deftest what-there-is
   (is (= {:code {"/a" 1 "/c" 3} :loaded [] :failed {} :done [] :broken {} :needs {"a" #{}} :vars {1 2}}
@@ -80,7 +81,7 @@
       'intern '{:a [(intern 'a 'b)]}
       'extend-type '(extend-type String Object))))
 
-(defn- told [events] (rules/told (partial rules/thrown code) :line events))
+(defn- told [events] (tell/told (partial rules/thrown code) :line events))
 
 (deftest tests-that-are-run
   (is (= [{:n 1} {:n 2 :late 5}] (rules/up-to-late #(cond-> {:n %} (= 2 %) (assoc :late 5)) [1 2 3])))
@@ -95,7 +96,7 @@
 
 (deftest thrown-around-a-test
   (is (= [false 1 "Thrown by a fixture" "M"]
-         ((juxt :passed? :assertions (comp :message first :failures) (comp :message :thrown first :failures)) (told [(rules/by-fixture (Exception. "M"))])))))
+         ((juxt :passed? :assertions (comp :message first :failures) (comp :message :thrown first :failures)) (told [(tell/by-fixture (Exception. "M"))])))))
 
 (deftest what-defines-by-what-names-stand-for
   (let [expansions '{(defn f [x] x) (def f (fn [x] x)), (mine 1) (let [a 1] (def b a)), (twice (+ 1 2)) (do (+ 1 2) (+ 1 2))}

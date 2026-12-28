@@ -8,20 +8,20 @@
   Runs under another name, lasagna too, so as not to clash with the project's."
   (:require [clojure.string :as str]
             [clojure.walk :as walk]
-            [robertluo.clodolt.runtime.loader.rules :as rules]
+            [robertluo.clodolt.runtime.loader.tell :as tell]
             [sg.flybot.lasagna.pattern.impl :as lasagna])
-  (:import (java.util.regex Pattern)))
+  #?(:clj (:import (java.util.regex Pattern))))
 
 (defn- no-match?
   "Whether `x` is what a `match-fn` answers when it does not match: of any
   lasagna, the project's is not this one."
   [x]
-  (and (record? x) (str/ends-with? (str (type x)) ".MatchFailure")))
+  (and (record? x) (str/ends-with? #?(:clj (str (type x)) :cljs (str (.-cljs$lang$ctorStr (type x)))) "MatchFailure")))
 
 (defn- predicate
   "The pattern of what `f` holds of; it does not of what it throws at."
   [f]
-  (list '? :pred (fn [x] (let [r (try (f x) (catch Throwable _ nil))] (boolean (and r (not (no-match? r))))))))
+  (list '? :pred (fn [x] (let [r (try (f x) (catch #?(:clj Throwable :cljs :default) _ nil))] (boolean (and r (not (no-match? r))))))))
 
 (declare unmatched)
 
@@ -33,7 +33,7 @@
 (defn pattern "What is `expected`, as lasagna has it." [expected]
   (cond
     (fn? expected) (predicate expected)
-    (instance? Pattern expected) (predicate (partial re-find expected))
+    #?(:clj (instance? Pattern expected) :cljs (regexp? expected)) (predicate (partial re-find expected))
     ;; as a pattern an empty one would match any
     (or (not (coll? expected)) (empty? expected) (record? expected)) (predicate #(= expected %))
     (map? expected) (let [{odd true plain false} (group-by (comp variable? key) expected)]
@@ -48,26 +48,29 @@
   [expected value]
   (try (let [r ((lasagna/compile-pattern (pattern expected)) (lasagna/vmr value))]
          (when (lasagna/failure? r) {:path (:path r) :found (:value r)}))
-       (catch Throwable _ {:path [] :found value})))
+       (catch #?(:clj Throwable :cljs :default) _ {:path [] :found value})))
 
-(defn- named
-  "The var that holds `f`, by name; `fn` for none."
-  [f]
-  (or (some (fn [v] (when (and (bound? v) (identical? f @v)) (symbol v))) (mapcat (comp vals ns-interns) (all-ns))) 'fn))
+#?(:clj
+   (defn- named
+     "The var that holds `f`, by name; `fn` for none."
+     [f]
+     (or (some (fn [v] (when (and (bound? v) (identical? f @v)) (symbol v))) (mapcat (comp vals ns-interns) (all-ns))) 'fn)))
 
 (defn- function-name [f]
-  (let [nm (.getName (class f))]
-    ;; in babashka a function's class says nothing of it
-    (if (str/starts-with? nm "sci.") (named f) (symbol (str/replace (Compiler/demunge nm) #"(?:--\d+|@.*)+$" "")))))
+  #?(:cljs (let [[_ space nm] (re-matches #"(.*)\$(.*)" (str (.-name f)))]
+             (if (seq nm) (symbol (demunge (str/replace space "$" ".")) (demunge nm)) 'fn))
+     :clj (let [nm (.getName (class f))]
+            ;; in babashka a function's class says nothing of it
+            (if (str/starts-with? nm "sci.") (named f) (symbol (str/replace (Compiler/demunge nm) #"(?:--\d+|@.*)+$" ""))))))
 
 (defn shown "`x` printed, a function as its name." [x]
-  (try (rules/printed (walk/postwalk #(if (fn? %) (function-name %) %) x))
-       (catch Throwable t (str "Not printed: " (class t)))))
+  (try (tell/printed (walk/postwalk #(if (fn? %) (function-name %) %) x))
+       (catch #?(:clj Throwable :cljs :default) t (str "Not printed: " (type t)))))
 
 (defn- out-of
   "What calling `f` comes to: {:value} or {:thrown}."
   [f arguments]
-  (try {:value (apply f arguments)} (catch Throwable t {:thrown t})))
+  (try {:value (apply f arguments)} (catch #?(:clj Throwable :cljs :default) t {:thrown t})))
 
 (defn- checked [f thrown [arguments expected]]
   (let [given {:arguments (shown arguments) :expected (shown expected)}]

@@ -31,13 +31,29 @@
 (deftest what-tests-come-to
   (let [frames [["/d/src/a/u.cljc" 5 false] ["/d/src/a/c.clj" 3 false]]
         [good bad thrown failed] (:results (told {:results [{:passed? true :assertions 1 :failures []}
-                                                            {:passed? false :failures [{:expected "1" :line ["/d/src/a/u.cljc" 4]} {:expected "2" :line ["Native.java" 118]}]}
+                                                            {:passed? false :failures [{:expected "1" :line [["/w/x.js" 1] ["/d/src/a/u.cljc" 4] ["/d/src/a/u.cljc" 7]]} {:expected "2" :line [["Native.java" 118]]}]}
                                                             {:passed? false :failures [{:thrown {:message "M" :type "T" :frames frames}}]}
                                                             {:passed? false :failed {:ns "a.u" :message "M" :type "T" :frames frames}}]}))]
     (is (= {:passed? true :assertions 1 :failures []} good))
     (is (= [{:expected "1" :line 2} {:expected "2"}] (:failures bad)) "the line in its own text, none elsewhere")
     (is (= [{:thrown {:message "M" :type "T" :at [{:name "a.u/f" :id 2 :line 3} {:name "a.c/h" :id 5 :line 1}]}}] (:failures thrown)))
     (is (= {:passed? false :failed {:name "a.u/f" :id 2 :kind :def :line 3 :message "M" :type "T"}} failed))))
+
+(deftest tests-compiled-then-run
+  (let [request (written/tests-asked ["a-b.c"] [{:name "a-b.c/t" :key "k"} {:name "a-b.c/t" :examples? true}] 5)
+        plan [{:name "a-b.c/t" :needs ["a_b.c"] :js "v"} {:name "a-b.c/t" :examples? true :needs ["a_b.c"] :result {:passed? false :absent true}}]]
+    (is (= {:nses [] :ours ["a-b.c"] :limit 5 :tests [{:name "a-b.c/t"} {:name "a-b.c/t" :examples? true}]} request))
+    (is (= "{\"nses\": [], \"js\": [], \"ours\": [\"a-b.c\"], \"limit\": 5, \"tests\": [{\"needs\": [\"a_b.c\"], \"js\": \"v\"}]}"
+           (written/tests-for-node plan [{:name "a-b.c/t"}] request)))
+    (is (str/includes? (written/tests-for-node plan [{:name "a-b.c/t" :examples? true}] request)
+                       "[{\"needs\": [\"a_b.c\"], \"result\": \"{:passed? false, :absent true}\", \"examples\": true}]")))
+  (is (= [1] (written/tests-in-two {:plan [1]} identity)))
+  (is (= {:thrown {:message "M"}} (written/tests-in-two {:thrown {:message "M"} :out ""} nil)))
+  (is (re-find #"has no ClojureScript" (get-in (written/tests-in-two {:thrown {:message "Could not locate cljs/analyzer"}} nil) [:thrown :message])))
+  (is (= "ended" (get-in (written/tests-in-two {} nil) [:thrown :type])))
+  (is (= [{:message "M" :type "T" :at [{:name "a.u/f" :id 2 :line 3}]} {:message "N" :at []}]
+         (map :ended (:results (told {:results [{:passed? false :ended {:message "M" :type "T" :frames [["/d/src/a/u.cljc" 5 false]]}}
+                                                {:passed? false :ended {:message "N" :frames []}}]}))))))
 
 (deftest what-does-not-load
   (let [boom {:message "M" :type "T" :frames [["/d/src/a/u.cljc" 5 false] ["/d/src/a/u.cljc" 7 true]]}

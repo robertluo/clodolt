@@ -8,6 +8,7 @@
   (:require [clojure.java.io :as io]
             [robertluo.clodolt :as clodolt]
             [robertluo.clodolt.runtime.one-shot :as one-shot]
+            [robertluo.clodolt.runtime.process :as process]
             [robertluo.clodolt.runtime.written :as written]))
 
 (defn- compile-it
@@ -20,18 +21,21 @@
                      {:dir dir :to to :ms ms})))
 
 (defn- run-it
-  "What Node answers, given what was `compiled` to `out`."
-  [{:keys [dir work request]} out compiled ms]
+  "What Node answers, given request `js`, of what was compiled to `out`."
+  [{:keys [dir work]} out js ms]
   (let [[from to] (map #(io/file work %) ["request.js" "answer"])]
-    (spit from (written/for-node compiled request))
+    (spit from js)
     (one-shot/answer ["node" "--enable-source-maps" (io/file work "clodolt_loader" "node.js") out from to] {:dir dir :to to :ms ms})))
 
-(defn- ask [{:keys [work ms] :as there}]
+(defn- ask [{:keys [work ms request] :as there}]
   (let [out (io/file work "out"), start (System/currentTimeMillis), compiled (compile-it there out)]
-    (written/in-two compiled #(run-it there out compiled (written/left ms start (System/currentTimeMillis))))))
+    (written/in-two compiled #(run-it there out (written/for-node compiled request) (written/left ms start (System/currentTimeMillis))))))
 
 (def ^:private clojurescript
   {:loader {"robertluo/clodolt/runtime/loader/cljs.clj" "cljs.clj", "robertluo/clodolt/runtime/loader/rules.clj" "rules.clj"
+            "robertluo/clodolt/runtime/loader/tell.cljc" "tell.cljc", "robertluo/clodolt/runtime/loader/node_tests.cljs" "node_tests.cljs"
+            "robertluo/clodolt/runtime/loader/examples.cljc" "examples.cljc", "sg/flybot/lasagna/pattern/impl.cljc" "lasagna/impl.cljc"
+            "sg/flybot/lasagna/pattern/schema.cljc" "lasagna/schema.cljc", "sg/flybot/lasagna/pattern/util.cljc" "lasagna/util.cljc"
             "robertluo/clodolt/runtime/loader/node.js" "node.js"}
    :ask-classpath (constantly clodolt/classpath)
    :ask ask})
@@ -41,3 +45,17 @@
   empty, and nothing is `:restarted`; `fresh` has the classpath worked out again."
   [db rev opts]
   (one-shot/evaluate :cljs clojurescript db rev opts))
+
+(defn run-tests
+  "Calls `f` with what runs tests, of `tests`, of the change at `rev` of `db`, as
+  `robertluo.clodolt.runtime.process/run-tests` does, in Node: they are compiled once,
+  and a process runs them each time."
+  [db rev _ {:keys [tests limit] :as opts} f]
+  (one-shot/with-code :cljs clojurescript db rev opts
+    (fn [{:keys [all work] :as there} told]
+      (let [out (io/file work "out")
+            request (written/tests-asked all tests limit)
+            compiled (compile-it (assoc there :ms process/default-timeout-ms :request request) out)]
+        (f (fn [ts] (told (written/tests-in-two compiled #(run-it there out (written/tests-for-node % ts request) (process/time-for ts limit))))))))))
+
+(defn version "The version of the `node` there is, nil for none." [] (one-shot/version "node"))

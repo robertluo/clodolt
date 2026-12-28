@@ -123,6 +123,9 @@
         (is (str/includes? (put {:require/name "a.util" :require/as "u" :require/on :clj :require/unless [:bb]}
                                 {:require/name "b.util" :require/macros? true :require/on :cljs})
                            "#?@(:bb [] :clj [(:require [a.util :as u])]) #?(:cljs (:require-macros"))
+        (let [option (fn [& more] {:require/name "b.util" :require/options (into [{:node/kind :keyword :keyword/name "refer-macros"}] more)})]
+          (is (str/includes? (put (option (vect (sym "go")))) "[b.util :refer-macros [go]]"))
+          (refused #"a value for each" (put (option))))
         (refused #"Required twice: b.util" (put {:require/name "b.util"} {:require/name "b.util" :require/as "b"}))
         (refused #":require/unless" (put {:require/name "b.util" :require/unless [:clj]}))))))
 

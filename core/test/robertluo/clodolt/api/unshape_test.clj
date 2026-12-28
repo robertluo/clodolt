@@ -2,6 +2,8 @@
   "Entities back to a graph: what it prints is what the graph printed."
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [malli.core :as m]
+            [robertluo.clodolt.api.schema :as schema]
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.api.unshape :as unshape]
             [robertluo.clodolt.graph :as graph]
@@ -31,6 +33,14 @@
 (deftest printing-doc-links
   (let [g (build {"src/a/u.clj" "(ns a.u)\n\n(defn helper \"Helps. See [[helper]] and [[clojure.string/join]].\" [x] x)\n"})]
     (is (= (texts g) (texts (unshape/graph (shape/entities "c" g)))))))
+
+(deftest printing-the-options-of-requires
+  (doseq [r ["[b.c :refer-macros [d e]]" "[b.c :as b :refer [f] :include-macros true]" "[\"react\" :as r :default D]" "[b.c :refer [d] :rename {d e}]"
+             "#?(:clj [clojure.test :refer :all] :cljs [cljs.test :refer-macros [is]])" "[b.c #?(:clj :refer :cljs :refer-macros) [d]]"]]
+    (testing r
+      (let [g (build {"src/a/b.cljc" (str "(ns a.b\n  (:require " r "))\n\n(def x 1)\n")}), es (shape/entities "c" g)]
+        (is (= (texts g) (texts (unshape/graph es))))
+        (is (every? (partial m/validate (schema/schema ::schema/namespace)) (:namespaces es)))))))
 
 (deftest printing-what-stands-inside-a-prefixed-form
   (doseq [form ["[1 #_#_ 2 3 4]" "{:a 1 #_#_ :b 2}" "[1 #_ #_ #_ 2 3 4 5]" "[' ;; why\n b]"

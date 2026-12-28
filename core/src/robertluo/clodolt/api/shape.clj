@@ -162,7 +162,7 @@
         macros? (assoc :require/macros? true)
         on (assoc :require/on on)
         (seq unless) (assoc :require/unless unless)
-        (seq extra) (assoc :require/options (items (mapcat identity extra)))))
+        (seq extra) (assoc :require/options (items extra))))
     {:require/form (node literal)}))
 
 (defn- ns-unit [g ns-id]

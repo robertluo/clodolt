@@ -487,6 +487,8 @@
                        :else (refuse "A require names its namespace: :require/ns or :require/name"))
           _ (when (or (and (:require/unless r) (not (:require/on r))) (some #{(:require/on r)} (:require/unless r)))
               (refuse ":require/unless names the branches before the one of :require/on"))
+          _ (when (odd? (count (:require/options r)))
+              (refuse ":require/options has a value for each option"))
           refers (:require/refer r)]
       {:edge (cond-> {:target target :origin :explicit}
                (:require/as r) (assoc :alias (:require/as r) :alias-kind :as)
@@ -498,8 +500,7 @@
                (:require/on r) (assoc :on (:require/on r))
                (seq (:require/unless r)) (assoc :unless (vec (:require/unless r)))
                (seq (:require/options r))
-               (assoc :extra (vec (partition 2 (internal-items {:g g* :ns ns-id :defined (volatile! {})}
-                                                               (:require/options r))))))})))
+               (assoc :extra (vec (internal-items {:g g* :ns ns-id :defined (volatile! {})} (:require/options r)))))})))
 
 (defn ns-form
   "The internal `ns` form of namespace `ns-id`, its requires printing

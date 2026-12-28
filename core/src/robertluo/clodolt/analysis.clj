@@ -75,12 +75,13 @@
 
 (defn external-vars
   "Vars defined in `paths` (jars or directories), as
-  {\"ns/name\" {:macro? bool}}: what is known about code outside the project."
+  {\"ns/name\" {:macro? bool}}: what is known about code outside the project. One that
+  is a macro in one version of a library is taken for one."
   [paths]
   (->> (run {:lint (vec paths)
              :config (assoc kondo-config :analysis {:var-definitions {:shallow true}})})
        :analysis :var-definitions
-       (into {} (map (fn [{:keys [ns name macro]}] [(str ns "/" name) {:macro? (boolean macro)}])))))
+       (reduce (fn [m {:keys [ns name macro]}] (update m (str ns "/" name) #(or (when (:macro? %) %) {:macro? (boolean macro)}))) {})))
 
 (defn ^{:impure false} runtime-vars
   "Public vars of the namespaces `ns-syms`, loaded in this process, in the shape

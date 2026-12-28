@@ -42,17 +42,11 @@
 (defn- differing [a b] (set (for [[id u] (:units b) :when (not= u (get-in a [:units id]))] id)))
 
 (deftest which-files
-  (is (= ["a.clj" "docs/x"] (layout/projects ["docs/x" "a.clj" ".clodolt/base" ".cpcache/1.cp" "a.clj"])))
+  (is (= ["a.clj" "docs/x"] (layout/projects ["docs/x" "a.clj" ".clodolt/base" ".cpcache/1.cp" "web/.cpcache/1.cp" "a.clj"])))
   (is (= [true false true true false] (map (layout/shown? #{".config/tool.edn"}) ["src/a.clj" "src/.env" ".config" ".config/tool.edn" ".config/.x"])))
   (is (= [true true false] (map layout/graph-file? ["a.clj" "x/.y/z.edn" "clj"])))
   (is (every? layout/outside? ["../x" "/x" "a//b" "a/./b" ".git/hooks/x" "a/.JJ/x" "C:x" "a\nb"]))
   (is (not-any? layout/outside? ["a/b" ".github/x" "..a"])))
-
-(deftest what-tells-the-classpath
-  (is (= ["clojure" "-Spath"] (layout/classpath-command {})))
-  (is (= ["clojure" "-Spath" "-A:dev:test"]
-         (layout/classpath-command {:aliases {:test {:extra-paths ["test"]} :dev {:extra-deps {'x/y {}}} :run {:main-opts []}
-                                              :alone {:extra-paths ["x"] :replace-deps {}} :odd {:extra-paths [:more]}}}))))
 
 (deftest hashes
   (let [h layout/file-hash, content (.getBytes "x")]

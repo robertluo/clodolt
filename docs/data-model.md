@@ -259,9 +259,15 @@ holds no graph yet, as one new change, its code sent as entities. An export is
 - **`clodolt/decisions.edn` is the decisions** (Decisions, below), and
   **`clodolt/platforms.edn` the platforms** the project is for (Platforms), and neither.
 - **Dependencies are analyzed, not stored.** Which library vars are macros
-  comes from the project's classpath (`clojure -Spath` with the aliases that only add to it),
-  analyzed by clj-kondo at import. Without it every library call would be an
-  unknown macro and its arguments would stay literal.
+  comes from the project's classpaths, analyzed by clj-kondo at import and sync: of
+  each deps.edn in it, a monorepo's parts too, `clojure -Spath` with the aliases that
+  only add to it, and once more with each that replaces its dependencies (as
+  `:build` does). Of the jars there only those with a namespace the code names are
+  looked into. Without that every library call would be an unknown macro and its
+  arguments would stay literal, where no rename reaches them. A part whose
+  classpath cannot be told is reported (`:libraries-unread`); the project's own
+  stops the import. A project imported before its parts were asked has what is new
+  by a `:reread`.
 - **A branch** is addressed as `database/branch` on the connection.
 - **Export lays out** with the viewer's zprint options; options that would
   change the syntax (comment wrapping, sorting map and set elements) are

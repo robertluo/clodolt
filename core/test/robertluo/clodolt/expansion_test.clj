@@ -65,7 +65,7 @@
 
 (defn- build [expansion]
   (let [{:keys [sources]} (layout/sources-and-assets (project/read-files *root* (project/project-files *root*)))]
-    (graph/build sources {:externals (project/externals *root*) :expansion expansion})))
+    (graph/build sources (assoc ((project/known *root*) sources false) :expansion expansion))))
 
 (defn- unit-of
   "The canonical unit of `path` defining var `v`."

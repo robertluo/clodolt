@@ -39,6 +39,7 @@
    robertluo.clodolt.merge {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.platforms {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.ops {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.libraries {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.order {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.project {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.reach {:message "A detail of core: use robertluo.clodolt"}

@@ -3,7 +3,8 @@
   files are values, {path {:text} or {:content :executable?}} (a `disk` here),
   and what only a machine can tell of code comes from a function, `known`:
 
-    (fn [sources expand?]) {:externals :expansion}, as `robertluo.clodolt.graph/build` takes them
+    (fn [sources expand?]) {:externals :expansion}, as `robertluo.clodolt.graph/build` takes them,
+    and :unread, [text], where libraries could not be told
 
   `robertluo.clodolt.project` reads and writes them, and has such functions."
   (:require [clojure.string :as str]
@@ -41,13 +42,13 @@
 
 (def ^:private never-project
   "What tools leave in a project, never part of it, whatever is ignored: a
-  view's own records, and the Clojure CLI's cache."
-  [".clodolt/" ".cpcache/"])
+  view's own records, and the Clojure CLI's caches, one beside each deps.edn."
+  #"\.clodolt/.*|(?:.*/)?\.cpcache/.*")
 
 (defn projects
   "Those of `paths` that are a project's, sorted."
   [paths]
-  (->> paths (remove (fn [p] (some #(str/starts-with? p %) never-project))) distinct sort vec))
+  (->> paths (remove #(re-matches never-project %)) distinct sort vec))
 
 (defn shown?
   "A predicate on paths of files and directories: whether one is looked at where
@@ -58,17 +59,6 @@
                    (for [p keep-hidden, :let [parts (str/split p #"/")], i (range 1 (count parts))]
                      (str/join "/" (take i parts))))]
     (fn [path] (or (contains? kept path) (not (str/starts-with? (peek (str/split path #"/")) "."))))))
-
-(defn classpath-command
-  "What tells the classpath of a project whose deps.edn says `deps`: with the
-  aliases that add paths or dependencies, not those replacing the project's own."
-  [deps]
-  (let [aliases (sort (for [[k a] (:aliases deps)
-                            :when (and (map? a) (or (:extra-paths a) (:extra-deps a))
-                                       (not (or (:replace-paths a) (:replace-deps a)))
-                                       (every? string? (:extra-paths a)))]
-                        k))]
-    (cond-> ["clojure" "-Spath"] (seq aliases) (conj (str "-A" (str/join aliases))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Files as values
@@ -253,25 +243,26 @@
   (vec (for [[path {:keys [errors]}] expansion, e errors] (str path ": " e))))
 
 (defn read-in
-  "What `disk` says, as a project of its own: {:graph :sources :assets :expansion}."
+  "What `disk` says, as a project of its own: {:graph :sources :assets :expansion
+  :unread}."
   [known disk {:keys [expand?]}]
   (let [{:keys [sources assets]} (sources-and-assets disk)
         [code texts] (apart sources)
-        {:keys [expansion] :as k} (known code expand?)
+        {:keys [expansion unread] :as k} (known code expand?)
         g (assoc (graph/build code k) :assets assets)]
-    {:graph (with-beside g {} texts) :sources sources :assets assets :expansion expansion}))
+    {:graph (with-beside g {} texts) :sources sources :assets assets :expansion expansion :unread unread}))
 
 (defn rebuilt
   "Reconciles graph `old` with `disk`, the files of a view of it, edited:
-  `sync/reconcile`'s answer, with :expansion-errors."
+  `sync/reconcile`'s answer, with :expansion-errors and :unread."
   [known disk old {:keys [expand? re-resolve again?]}]
   (let [{:keys [sources assets open]} (marked (sources-and-assets disk) old)
         [sources texts] (apart sources)
-        {:keys [expansion] :as k} (known sources (boolean (or expand? (expanded? old))))
+        {:keys [expansion unread] :as k} (known sources (boolean (or expand? (expanded? old))))
         new (assoc (graph/build sources k) :assets assets)
         r (sync/reconcile old new {:open open :re-resolve (or re-resolve #{}) :again? again?})]
     (assoc (update r :graph with-beside old texts)
-           :expansion-errors (expansion-errors expansion))))
+           :expansion-errors (expansion-errors expansion) :unread unread)))
 
 (defn reread
   "Graph `g` with what its files say as they are read now: the same code, ids and

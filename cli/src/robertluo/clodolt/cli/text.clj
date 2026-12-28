@@ -104,10 +104,15 @@
 ;; ---------------------------------------------------------------------------
 ;; Directories
 
-(defn imported [change {:keys [files assets units nodes expansion-errors]}]
+(defn- unread "Lines on `libraries` that could not be told." [libraries]
+  (when (seq libraries)
+    (cons "Libraries not known (code in calls to them is left as text, which no rename reaches):" (map #(str "  " %) libraries))))
+
+(defn imported [change {:keys [files assets units nodes expansion-errors libraries-unread]}]
   (str (format "Imported %d Clojure files (%d units, %d nodes) and %d other files as change %s" files units nodes assets (short-change change))
        (when (seq expansion-errors)
-         (str "\nNot expanded (left as the static rules have them):\n  " (str/join "\n  " expansion-errors)))))
+         (str "\nNot expanded (left as the static rules have them):\n  " (str/join "\n  " expansion-errors)))
+       (str/join (map #(str "\n" %) (unread libraries-unread)))))
 
 (defn viewed [dir change] (str dir " is a view of change " (short-change change)))
 
@@ -117,7 +122,7 @@
 (defn synced
   "What bringing a view's edits did: the report of `clodolt/edits`, what became of
   the change, and `:open`, lines."
-  [{:keys [change commit renamed namespaces-renamed ambiguous units written expansion-errors
+  [{:keys [change commit renamed namespaces-renamed ambiguous units written expansion-errors libraries-unread
                           conflicts moved? open]}]
   (str/join "\n" (concat
                   [(if commit
@@ -131,7 +136,8 @@
                   (when moved? ["The change was rewritten since export: merged into it"])
                   open
                   (for [p written] (str "Rewritten in the view: " p))
-                  (for [e expansion-errors] (str "Not expanded: " e)))))
+                  (for [e expansion-errors] (str "Not expanded: " e))
+                  (unread libraries-unread))))
 
 ;; ---------------------------------------------------------------------------
 ;; Projects elsewhere

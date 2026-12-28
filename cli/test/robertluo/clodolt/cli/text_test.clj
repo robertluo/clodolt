@@ -54,6 +54,9 @@
   (is (= ["Not expanded (left as the static rules have them):" "  a" "  b"] (rest (str/split-lines (text/imported x {:files 1 :units 2 :nodes 9 :assets 3 :expansion-errors ["a" "b"]})))))
   (is (= (lines (str "d is a view of change " short-x ", 2 files written") "  p" "  q") (text/checked-out "d" x ["p" "q"])))
   (is (= "Nothing changed" (text/synced {})))
+  (let [told ["Libraries not known (code in calls to them is left as text, which no rename reaches):" "  web/deps.edn: No"]]
+    (is (= told (rest (str/split-lines (text/imported x {:files 1 :units 2 :nodes 9 :assets 3 :libraries-unread ["web/deps.edn: No"]})))
+           (rest (str/split-lines (text/synced {:libraries-unread ["web/deps.edn: No"]}))))))
   (is (= (lines (str "Synced into change " short-x ": 1 units changed, 2 added, 3 removed. Commit " c1)
                 "Renamed a -> b" "Renamed c/f -> c/g" "Not taken as a rename (ambiguous): h -> i" "4 units re-resolved (a macro they use changed)"
                 "5 conflicts resolved" "The change was rewritten since export: merged into it" "Look" "Rewritten in the view: p" "Not expanded: q")

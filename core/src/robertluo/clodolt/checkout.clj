@@ -47,7 +47,7 @@
   "The effects writing the edits of view `d` into its change."
   [known {:keys [view base] :as d} opts]
   (let [{:keys [change commit branch]} view
-        {:keys [report expansion-errors entities removed] :as r} (compared known d change base opts)]
+        {:keys [report expansion-errors unread entities removed] :as r} (compared known d change base opts)]
     {:tx-data (if (edited? r)
                 [[:operations nil
                   (cond-> {:op/kind :sync :op/change change :op/base commit
@@ -55,7 +55,7 @@
                            :op/removed removed}
                     branch (assoc :op/branch branch))]]
                 [])
-     :report (assoc report :expansion-errors expansion-errors)}))
+     :report (cond-> (assoc report :expansion-errors expansion-errors) (seq unread) (assoc :libraries-unread unread))}))
 
 (defn imported
   "The effects reading project directory `d` onto `branch` of a project, which
@@ -65,7 +65,7 @@
   (let [tip (or (get heads branch) (refuse :not-found (str "No branch " branch)))
         _ (when (seq (:files (graph-at tip)))
             (refuse :invalid-mutation "The branch already holds a graph; import needs an empty one"))
-        {g :graph :keys [sources assets expansion]} (layout/read-in known (:files d) opts)
+        {g :graph :keys [sources assets expansion unread]} (layout/read-in known (:files d) opts)
         title (str "Import " (peek (str/split directory #"[/\\\\]")))
         entities (into {} (for [[k es] (shape/entities :import g) :when (seq es)] [k (vec es)]))]
     {:tx-data (cond-> [[:changes nil {:change/id :import :change/parents [branch] :change/description title}]
@@ -74,11 +74,12 @@
                 ;; where its tests run beside
                 admin? (conj [:project {:project/name name} {:project/directory directory}]))
      :tx-meta {:description title}
-     :report {:files (count sources)
+     :report (cond-> {:files (count sources)
               :assets (count assets)
               :units (count (:units g))
               :nodes (reduce + (map #(count (mapcat (partial tree-seq :children :children) (:items %))) (vals (:units g))))
-              :expansion-errors (layout/expansion-errors expansion)}}))
+              :expansion-errors (layout/expansion-errors expansion)}
+               (seq unread) (assoc :libraries-unread unread))}))
 
 ;; ---------------------------------------------------------------------------
 ;; From a project to a directory

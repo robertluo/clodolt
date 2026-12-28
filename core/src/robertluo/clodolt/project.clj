@@ -9,7 +9,8 @@
   other file is stored whole, as an asset. Paths are relative to the root.
 
   What is known about dependencies (which of their vars are macros) comes from
-  analyzing the project's classpath, `clojure -Spath`, when it has a deps.edn."
+  analyzing what the project's code uses of its classpaths, `clojure -Spath`: that of
+  each deps.edn it has (`robertluo.clodolt.libraries`)."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
@@ -18,10 +19,12 @@
             [robertluo.clodolt.expansion :as expansion]
             [robertluo.clodolt.folder :as folder]
             [robertluo.clodolt.graph :as graph]
-            [robertluo.clodolt.layout :as layout])
+            [robertluo.clodolt.layout :as layout]
+            [robertluo.clodolt.libraries :as libraries])
   (:import (java.io File)
            (java.nio.file Files)
-           (java.nio.file.attribute FileAttribute)))
+           (java.nio.file.attribute FileAttribute)
+           (java.util.zip ZipEntry ZipFile)))
 
 ;; ---------------------------------------------------------------------------
 ;; Files
@@ -75,30 +78,43 @@
   (let [f (io/file root "deps.edn")]
     (when (.isFile f) (edn/read-string (slurp f)))))
 
+(defn- asked "What `clojure` answers, run in `dir` of `root`." [root {:keys [dir command]}]
+  (apply shell/sh (concat command [:dir (str (if dir (io/file root dir) root))])))
+
 (defn classpath
-  "The project's classpath entries (`layout/classpath-command`); nil without a
+  "The project's classpath entries (`libraries/classpath-command`); nil without a
   deps.edn."
   [root]
   (when-let [deps (deps-edn root)]
-    (let [{:keys [exit out err]} (apply shell/sh (concat (layout/classpath-command deps) [:dir (str root)]))]
-      (when-not (zero? exit)
-        (throw (ex-info (str "clojure -Spath failed: " err) {:root (str root) :exit exit})))
-      (str/split (str/trim out) (re-pattern File/pathSeparator)))))
+    (let [ask {:command (libraries/classpath-command deps) :own? true}]
+      (mapv second (:entries (libraries/answered [(merge ask (asked root ask))] File/pathSeparator))))))
+
+(defn- classpaths
+  "`libraries/answered` of the project at `root`: a few are asked at a time, each being
+  a JVM of its own the first time."
+  [root sources]
+  (libraries/answered (into [] (mapcat (fn [asks] (mapv deref (mapv #(future (merge % (asked root %))) asks))))
+                            (partition-all 4 (libraries/asks sources)))
+                      File/pathSeparator))
+
+(defn- files-in "The paths of the files in jar `f`." [^File f]
+  (with-open [jar (ZipFile. f)] (mapv #(.getName ^ZipEntry %) (enumeration-seq (.entries jar)))))
 
 (defn externals
   "What is known about code outside the project at `root`: clojure.core and
-  clojure.test, and the vars defined on its `classpath` outside its own
-  files: directories under `root` are its own, those of the components of a
-  monorepo too."
-  ([root] (externals root (classpath root)))
-  ([root classpath]
-  (let [resolve (fn [p] (let [f (io/file p)] (.getCanonicalFile (if (.isAbsolute f) f (io/file root p)))))
+  clojure.test, and the vars that `sources` may name of those on the classpath,
+  `entries` [[dir entry]], outside its own files: directories under `root` are its
+  own, those of the components of a monorepo too."
+  [root entries sources]
+  (let [resolve (fn [[dir p]] (let [f (io/file p)] (.getCanonicalFile (if (.isAbsolute f) f (io/file root (or dir "") p)))))
         top (.toPath (.getCanonicalFile (io/file root)))
-        own? (fn [^File f] (and (.isDirectory f) (.startsWith (.toPath f) top)))
-        outside (->> classpath (map resolve) (remove own?) (filter #(.exists ^File %)))]
+        own? (fn [^File f] (.startsWith (.toPath f) top))
+        words (libraries/words (map :text sources))
+        used? (fn [^File f] (or (.isDirectory f) (not (str/ends-with? (.getName f) ".jar")) (libraries/used? words (files-in f))))
+        outside (->> entries (map resolve) distinct (remove #(and (.isDirectory ^File %) (own? %))) (filter #(and (.exists ^File %) (used? %))))]
     (merge @graph/default-externals
            (when (seq outside)
-             (analysis/external-vars (map str outside)))))))
+             (analysis/external-vars (map str outside))))))
 
 (defn expansion
   "What macro expansion finds in the project's `sources`, run in an ephemeral
@@ -114,8 +130,9 @@
   "The `known` (`robertluo.clodolt.layout`) of the project at `root`."
   [root]
   (fn [sources expand?]
-    (let [cp (classpath root)]
-      {:externals (externals root cp) :expansion (when expand? (expansion root cp sources))})))
+    (let [{:keys [entries unread]} (classpaths root sources)]
+      {:externals (externals root entries sources) :unread unread
+       :expansion (when expand? (expansion root (classpath root) sources))})))
 
 (defn known-of
   "The `known` of files on no disk, `disk`: they are written to a directory for it."

@@ -80,6 +80,9 @@
   (let [io "\n  (:require [clojure.java.io :as io])"]
     (is (= {"a.b/f" ["clojure.java.io/reader"]} (why "(defn f [x] (io/reader (io/file x)))" io)))
     (is (= {} (why "(defn f [x] (io/file x))" io)) "a path is no file"))
+  (is (= {"a.b/f" ["com.mjdowney.rich-comment-tests.test-runner/run-tests-in-file-tree!"]}
+         (why "(defn f [] (rct/run-tests-in-file-tree! :dirs #{\"src\"}))" "\n  (:require [com.mjdowney.rich-comment-tests.test-runner :as rct])"))
+      "what runs tests it reads in files goes by what is in them")
   (is (= {"a.b/seen" ["state"]} (why "(def seen (atom {}))\n(defn f [] (swap! seen assoc 1 1))")))
   (is (= {"a.b/seen" ["state"]} (why "(defonce ^:private seen (atom {}))\n(defn f [] @seen)"))))
 

@@ -43,7 +43,11 @@
   #{"rand" "rand-int" "rand-nth" "random-sample" "shuffle" "resolve" "require" "use" "find-ns" "eval" "load-file"
     "ns-publics" "ns-interns" "with-redefs"})
 
-(def ^:private impure-spaces #{"clojure.java.io" "clojure.java.shell" "clojure.java.process" "clojure.java.browse"})
+(def ^:private impure-spaces
+  "Namespaces of libraries, all of which is about files or processes. The last two run
+  the tests in the comments of source files, which they read."
+  #{"clojure.java.io" "clojure.java.shell" "clojure.java.process" "clojure.java.browse"
+    "com.mjdowney.rich-comment-tests" "com.mjdowney.rich-comment-tests.test-runner"})
 
 (def ^:private only-names "Of those namespaces, what is about a path and not the file there."
   #{"clojure.java.io/file" "clojure.java.io/as-file" "clojure.java.io/as-relative-path"})

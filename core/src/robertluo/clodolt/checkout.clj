@@ -123,7 +123,9 @@
         linked? (if view (:linked? view) (or (:linked? opts) (not bare?)))
         writes (cond
                  view (do (when-not edits-taken? (check-synced known d))
-                          (layout/view-writes files (unshape/graph base) g {:keep-layout? linked?}))
+                          (layout/view-writes files (unshape/graph base) g
+                                              ;; by itself, not as edits of the base: a rename there is in files yet to follow it
+                                              {:keep-layout? linked? :says #(:graph (layout/read-in known % {}))}))
                  bare? (layout/view-writes {} {} g (if options {:options options} {}))
                  ;; the project lives here already
                  :else (let [r (compared known d change entities {})]

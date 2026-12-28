@@ -224,10 +224,11 @@ a `git pull` synced in.
   files say what the change says; `.clodolt/` (its records) kept out of
   Git through `.git/info/exclude` when there is a Git repository (the
   git-interop component). What is
-  written into it keeps its own layout (`project/view-writes`): a
-  file whose code says what the change says is left as it is; another is
-  printed as CloDolt prints it, but for the top-level forms it held
-  already, which keep their text.
+  written into it keeps its own layout (`layout/view-writes`): a
+  file whose code says what the change says is left as it is, in
+  whatever way it says it (an ns form may be written in several); another
+  is printed as CloDolt prints it, but for the top-level forms it held
+  already, which keep their text and the space around them.
 - **`export`** (a tool, and `/clodolt export`; `clodolt checkout <rev>
   <dir>`) writes the session's change into the folder's files, only those
   it made differ, when something needs them (a build, an editor, git);

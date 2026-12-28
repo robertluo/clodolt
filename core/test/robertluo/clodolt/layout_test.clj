@@ -170,6 +170,25 @@
         (is (str/includes? (text after "src/a/util.clj") "(+ x 3)"))))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"no end marker" (edited m "src/a/util.clj" #(str/replace % #";; >>>>>>> .*\n" ""))))))
 
+(deftest what-says-the-same-is-left-as-written
+  (let [mine "(ns a.core\n  (:require\n   [clojure.string]\n   [a.util :as u]))\n\n;; ----\n;; Running\n;; ----\n\n(defn run [x]\n    (u/helper x))   ; runs\n\n\n(defn   twice [x] (u/helper x))\n"
+        disk {"src/a/core.clj" {:text mine} "src/a/util.clj" {:text util}}
+        g (build disk)
+        writes (fn [disk g2 opts] (update-vals (layout/view-writes disk g g2 (assoc opts :keep-layout? true)) :text))
+        read-as (fn [f] (:graph (layout/rebuilt known (update-in disk ["src/a/core.clj" :text] f) g {})))]
+    (is (not= (syntax/parse mine) (syntax/parse (text g "src/a/core.clj"))) "its ns form is printed in another way")
+    (testing "not touched, whatever else changed"
+      (is (= {} (writes disk g {})))
+      (is (= ["src/a/util.clj"] (keys (writes disk (:graph (layout/rebuilt known (update-in disk ["src/a/util.clj" :text] str/replace "inc" "dec") g {})) {})))))
+    (testing "nor once an edit of it was taken"
+      (let [f #(str/replace % "(u/helper x))   ;" "(u/helper (inc x)))   ;"), g2 (read-as f)]
+        (is (= {} (writes (update-in disk ["src/a/core.clj" :text] f) g2 {:says (constantly g2)})))))
+    (testing "written for one form, the others stay, the ns form and the space between too"
+      (is (= {"src/a/core.clj" (str/replace mine "(defn   twice [x] (u/helper x))" "(defn twice [x] (u/helper (u/helper x)))")}
+             (writes disk (read-as #(str/replace % "(defn   twice [x] (u/helper x))" "(defn twice [x] (u/helper (u/helper x)))")) {}))))
+    (testing "an ns form that says something else is written"
+      (is (str/includes? (get (writes disk (read-as #(str/replace % "[clojure.string]" "[clojure.string]\n   [clojure.set :as set]")) {}) "src/a/core.clj") "clojure.set")))))
+
 (deftest what-is-written
   (let [disk (disk-of g)
         assist (assoc-in g [:vars (var-id g "helper") :name] "assist")

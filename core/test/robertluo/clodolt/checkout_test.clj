@@ -49,6 +49,18 @@
                                  [:files "src/a/util.clj" :text])
                          "(defn   helper [x]\n    (inc x))")
           "what did not change keeps its layout")))
+  (testing "linked, a file is written for what it does not say yet, not for how it says it"
+    (let [own "(ns a.own\n  (:require\n   [clojure.string]))\n(defn f [] 1)\n"
+          files (assoc files "src/a/own.clj" {:text own})
+          g (:graph (layout/read-in known files {}))
+          named (fn [n] (assoc-in g [:vars (some #(when (= "helper" (:name %)) (:id %)) (vals (:vars g))) :name] n))
+          linked (shows (directory files) (target "k" g))
+          renamed (edit linked "src/a/util.clj" #(str/replace % "defn   helper" "defn   assist"))]
+      (is (= files (:files (shows linked (target "l" g)))))
+      (is (= own (get-in (shows linked (target "l" (named "assist"))) [:files "src/a/own.clj" :text])))
+      (is (= [own true] ((juxt #(get-in % [:files "src/a/own.clj" :text]) #(str/includes? (get-in % [:files "src/a/core.clj" :text]) "assist"))
+                         (shows renamed (target "k" (named "assist")) {:edits-taken? true})))
+          "a rename edited in one file is written where it is used")))
   (testing "elsewhere, it says where"
     (is (= "http://h" (:server (:view (shows (directory {}) (target "k" g {:server "http://h"})))))))
   (refused #"do not say" (shows (directory {"src/a/util.clj" {:text "(ns a.util)\n"}}) (target "k" g)))

@@ -125,26 +125,45 @@
   (-> (into (set (keys (:assets g))) (map :path (vals (:files g))))
       (into (for [{:keys [key path]} beside :when (seq (key g))] path))))
 
+(defn- pieces
+  "The top-level forms of `text`, each {:gap :form}, `:gap` being the space and the
+  comments before it; the last is what follows them all, with no `:form`."
+  [text]
+  (let [form? #(not (#{:whitespace :newline :comma :comment} (rn/tag %)))]
+    (loop [nodes (rn/children (rp/parse-string-all text)), out []]
+      (let [[gap [form & more]] (split-with (complement form?) nodes)
+            piece {:gap (apply str (map rn/string gap)) :said (mapv rn/string (filter #(= :comment (rn/tag %)) gap))}]
+        (if form
+          (recur more (conj out (assoc piece :form (rn/string form))))
+          (conj out piece))))))
+
+(defn- ns-form? [node] (and (= :list (:tag node)) (= "ns" (:value (first (syntax/code-children node))))))
+
+(defn- code-in "The top-level forms of parsed `nodes`, comments and the ns form aside." [nodes]
+  (remove #(or (= :comment (:tag %)) (ns-form? %)) nodes))
+
 (defn- keep-layout
-  "Text `theirs` with each top-level form that text `ours` holds too, the
-  same code, written as `ours` writes it: what the forms that did not change
-  look like in the directory. Nil when `ours` does not read."
-  [ours theirs]
+  "Text `theirs` with what is in text `ours` too as `ours` writes it: each top-level
+  form, and the space before it where the comments there are the same. `said` is what
+  `ours` says as `theirs` would write it, where that is known: an ns form may be
+  written in other ways that say the same. Nil when `ours` does not read."
+  [ours said theirs]
   (try
-    (let [nodes #(rn/children (rp/parse-string-all %))
-          code? #(not (#{:whitespace :newline :comma :comment} (rn/tag %)))
-          pool (reduce (fn [m node]
-                         (let [t (rn/string node)]
-                           (update m (syntax/parse t) (fnil conj []) t)))
-                       {} (filter code? (nodes ours)))]
-      (->> (nodes theirs)
-           (reduce (fn [[out pool] node]
-                     (let [t (rn/string node)
-                           k (when (code? node) (syntax/parse t))
-                           [hit & more] (get pool k)]
-                       (if hit
-                         [(conj out hit) (assoc pool k more)]
-                         [(conj out t) pool])))
+    (let [own (pieces ours)
+          as-said (when said (pieces said))
+          code #(some-> (:form %) syntax/parse)
+          same (if (= (count own) (count as-said))
+                 (for [[a b] (map vector own as-said) :when (and (code b) (ns-form? (first (code a))) (ns-form? (first (code b))))] [(code b) a])
+                 [])
+          pool (reduce (fn [m [k piece]] (update m k (fnil conj []) piece))
+                       {} (concat (map (juxt code identity) own) (remove (fn [[k a]] (= k (code a))) same)))]
+      (->> (let [new (pieces theirs)]
+             ;; a form that changed is where it was, as long as there are as many
+             (map vector new (if (= (count own) (count new)) own (repeat nil))))
+           (reduce (fn [[out pool] [{:keys [gap said form] :as piece} there]]
+                     (let [k (code piece), [hit & more] (get pool k), near (or hit there)
+                           gap (if (and near (= said (:said near)) (= (empty? gap) (empty? (:gap near)))) (:gap near) gap)]
+                       [(conj out gap (or (:form hit) form)) (assoc pool k more)]))
                    [[] pool])
            first
            (apply str)))
@@ -155,17 +174,25 @@
   {:content :executable?}}, to say what graph `g` says: {path file}, as
   `disk` has them, nil for one to be removed (`previous`, the graph the
   directory showed, had it and `g` has not). A file whose code says it
-  already is left as written; one that does not is written as `g` prints it
-  with zprint `options`. With `keep-layout?`, for a directory CloDolt did not
-  write, its top-level forms that the file held already keep their text."
-  [disk previous g {:keys [keep-layout? options] :or {options view/default-options}}]
-  (let [files (for [[id {:keys [path]}] (:files g)
+  already is left as written, in whatever way it does; one that does not is
+  written as `g` prints it with zprint `options`. `says` answers the graph that
+  files of `disk` say, `previous` unless they were edited since. With
+  `keep-layout?`, for a directory CloDolt did not write, its top-level forms that
+  the file held already keep their text."
+  [disk previous g {:keys [keep-layout? options says] :or {options view/default-options says (constantly previous)}}]
+  (let [other (for [[id {:keys [path]}] (:files g)
                     :let [here (:text (disk path))
                           text (view/render g id options)
-                          says (when here (syntax/parse text))]
-                    :when (or (nil? here) (not= (syntax/parse here) says))]
-                (let [merged (when (and here keep-layout?) (keep-layout here text))]
-                  [path {:text (if (and merged (= says (syntax/parse merged))) merged text)}]))
+                          parsed (when here (syntax/parse text))]
+                    :when (or (nil? here) (not= (syntax/parse here) parsed))]
+                {:path path :here here :text text :parsed parsed})
+        read (when-let [paths (seq (map :path (filter :here other)))] (says (select-keys disk paths)))
+        said (into {} (for [[id {:keys [path]}] (:files read)] [path id]))
+        files (for [{:keys [path here text parsed]} other
+                    :let [as-said (when here (some->> (said path) (#(view/render read % options))))]
+                    :when (not= as-said text)]
+                (let [merged (when (and here keep-layout?) (keep-layout here as-said text))]
+                  [path {:text (if (and merged (= (code-in parsed) (code-in (syntax/parse merged)))) merged text)}]))
         assets (for [[path {:keys [content executable?]}] (:assets g)
                      :let [here (disk path)]
                      :when (not (and (:content here)

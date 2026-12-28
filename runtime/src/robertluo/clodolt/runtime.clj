@@ -5,6 +5,7 @@
   made without `collections` runs no code."
   (:refer-clojure :exclude [eval])
   (:require [robertluo.clodolt :as clodolt]
+            [robertluo.clodolt.runtime.babashka :as babashka]
             [robertluo.clodolt.runtime.code :as code]
             [robertluo.clodolt.runtime.kept-results :as kept-results]
             [robertluo.clodolt.runtime.process :as process]
@@ -15,6 +16,8 @@
 (defn- may-run! [db]
   (when (or (:directory db) (= :reader (clodolt/role db)))
     (throw (ex-info "Running code is for members and admins of a project" {:type :forbidden}))))
+
+(def ^:private platforms "What evaluates code, by platform." {:clj process/evaluate :bb babashka/evaluate})
 
 (defn eval
   "Runs the code of the change at `rev` of project value `db`: evaluates `:code`,
@@ -38,10 +41,16 @@
   true it is a new one. What evaluated code does elsewhere, to files or to the
   state of libraries, is not undone in one that is kept.
 
+  `:platform` is what runs it, and is answered: `:clj`, Clojure on the JVM, unless
+  said; or `:bb`, babashka, where the `:bb` branches of reader conditionals are
+  taken, and a new process each time. That goes by bb.edn, where it has :paths or
+  :deps, or else by deps.edn.
+
   A project elsewhere is not run, nor a directory; and a reader may not."
   [db rev opts]
   (may-run! db)
-  (process/evaluate db rev opts))
+  (let [{:keys [platform] :as opts} (shape/checked opts (set (keys platforms)))]
+    (assoc ((platforms platform) db rev opts) :platform platform)))
 
 (defn- facts
   "What there is to know of the change at `rev` before its tests are run."

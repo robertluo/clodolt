@@ -26,7 +26,8 @@
     (if (= deps moved) text (pr-str moved))))
 
 (defn beside
-  "`files` as a run of the project at `home`, if it has one, is to find them."
+  "`files` as a run of the project at `home`, if it has one, is to find them: what its deps.edn
+  and bb.edn name."
   [files home]
-  (cond-> files
-    (and home (get-in files ["deps.edn" :text])) (update-in ["deps.edn" :text] rewrite-deps home files)))
+  (reduce (fn [all path] (cond-> all (and home (get-in all [path :text])) (update-in [path :text] rewrite-deps home files)))
+          files ["deps.edn" "bb.edn"]))

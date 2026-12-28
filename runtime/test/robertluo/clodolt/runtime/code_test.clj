@@ -23,7 +23,8 @@
     (is (not= (get-in same [1 "logo"]) (get-in same [1 "go.sh"])) "whether it may be run counts")
     (is (not= same (base {"logo" "abd"})))
     (is (not= same (base {"conf.edn" "{:run a/y}"})))
-    (is (= ["/h" #{"deps.edn"}] (update (code/deps-key "/h" same) 1 (comp set keys))))))
+    (is (= ["/h" #{"deps.edn"}] (update (code/deps-key "/h" same) 1 (comp set keys))))
+    (is (= #{"bb.edn" "x/deps.edn"} (set (keys (second (code/deps-key nil [{"bb.edn" 1 "x/deps.edn" 1 "a.edn" 1 "mydeps.edn" 1} {}]))))))))
 
 (deftest a-classpath-in-another-directory
   (let [made (code/anywhere ["/tmp/r1/src" "/private/tmp/r1/res" "/m2/x.jar" "rel"] ["/tmp/r1" "/private/tmp/r1" "/tmp/r1"])]

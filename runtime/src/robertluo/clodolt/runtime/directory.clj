@@ -1,6 +1,7 @@
 (ns robertluo.clodolt.runtime.directory
   "Directories a project's code runs in, removed once it did."
   (:require [clojure.java.io :as io]
+            [robertluo.clodolt.runtime.code :as code]
             [robertluo.clodolt.runtime.run-files :as run-files])
   (:import (java.io File)
            (java.nio.file Files)
@@ -18,6 +19,14 @@
     (io/make-parents f)
     (if text (spit f text) (io/copy ^bytes content f))
     (when executable? (.setExecutable f true))))
+
+(defn write-loader!
+  "Resource `from`, of a loader, at `to` in `dir`/clodolt_loader, namespaces `named`
+  (what each begins with) as `renamed`."
+  [dir named renamed from to]
+  (let [f (io/file dir "clodolt_loader" to)]
+    (io/make-parents f)
+    (spit f (code/renamed (slurp (io/resource from)) {named renamed}))))
 
 (defn write!
   "A new run directory holding `files` (`robertluo.clodolt/files`), its deps.edn

@@ -17,6 +17,7 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [robertluo.clodolt :as clodolt]
+            [robertluo.clodolt.runtime.classpath :as classpath]
             [robertluo.clodolt.runtime.code :as code]
             [robertluo.clodolt.runtime.directory :as directory]
             [robertluo.clodolt.runtime.kept :as kept]
@@ -30,27 +31,6 @@
 (def ^:private idle-ms "How long a process is kept for what comes next." (* 10 60 1000))
 (def ^:private at-once "Evaluations that run at the same time: more wait for their turn." (Semaphore. 4 true))
 (def ^:private most-idle "How many are kept: each has the project's code in memory." 3)
-
-;; ---------------------------------------------------------------------------
-;; The directory and the classpath
-
-(def ^:private classpaths "The last few, by what they were made of." (atom {}))
-
-(defn- classpath
-  "The classpath of the project in `dir`, a run directory for `home`, as known
-  from the last time its deps.edn files read as they do, unless `fresh`."
-  [^File dir home base fresh]
-  (let [k (code/deps-key home base)
-        known (when-not fresh (@classpaths k))]
-    (if known
-      (code/in-place known (str dir))
-      (let [cp (or (clodolt/classpath dir)
-                   (throw (ex-info "The project has no deps.edn to run its code by" {:type :not-found})))]
-        (swap! classpaths code/remember k (code/anywhere cp [(str dir) (.getCanonicalPath dir)]))
-        cp))))
-
-(defn- canonical [dir entry]
-  (let [f (io/file entry)] (.getCanonicalPath (if (.isAbsolute f) f (io/file dir entry)))))
 
 ;; ---------------------------------------------------------------------------
 ;; A process
@@ -83,7 +63,7 @@
   (let [dir (directory/write! (clodolt/files db rev (code/beside base)) home)
         work (directory/temp "clodolt-loader-")]
     (try
-      (let [cp (classpath dir home base fresh)
+      (let [cp (classpath/of :clj dir {:home home :base base :fresh fresh} clodolt/classpath)
             log (io/file work "log")
             _ (write-loader! work)
             process (-> (ProcessBuilder. ^java.util.List
@@ -95,7 +75,7 @@
                         (.start))]
         (assoc turn/start
                :process process :dir dir :work work :log log :home home :base base :key key
-               :roots (code/roots (.getCanonicalPath dir) (map #(canonical dir %) cp))
+               :roots (classpath/roots dir cp)
                :to (OutputStreamWriter. (.getOutputStream process) "UTF-8")
                :from (PushbackReader. (InputStreamReader. (.getInputStream process) "UTF-8"))))
       (catch Throwable t
@@ -174,6 +154,12 @@
     (if (and used (not fresh)) (keep! used) (stop! p))
     a))
 
+(defn in-turn
+  "`(f)`, which runs a project's code, when it is its turn."
+  [f]
+  (.acquire ^Semaphore at-once)
+  (try (f) (finally (.release ^Semaphore at-once))))
+
 (defn- with-process
   "The answer to `q` of a process for the change at `rev` of `db`, which is `g`:
   of one that is kept, unless `:fresh`, or a new one. `purpose` tells apart what
@@ -182,14 +168,11 @@
   (let [;; :home is where a relative :local/root of its deps.edn may be
         spec {:home (:directory (clodolt/settings db)) :base (code/base g) :key [(:db db) (str rev) purpose] :ns ns :fresh fresh}
         attempt (fn [p] (attempt! p db rev g q))]
-    (.acquire ^Semaphore at-once)
-    (try
-      (let [p (when-not fresh (take! spec))
-            a (when p (attempt p))]
-        (if (and a (not (:restart a)))
-          a
-          (turn/restarted (attempt (start! db rev spec)) p a)))
-      (finally (.release ^Semaphore at-once)))))
+    (in-turn #(let [p (when-not fresh (take! spec))
+                    a (when p (attempt p))]
+                (if (and a (not (:restart a)))
+                  a
+                  (turn/restarted (attempt (start! db rev spec)) p a))))))
 
 (defn run-tests
   "Runs `tests` of the change at `rev` of `db`, each for `limit` ms at most:
@@ -215,5 +198,4 @@
 
   and with `:restarted`, why the process kept could not be used."
   [db rev {:keys [ns timeout-ms fresh] text :code :or {timeout-ms default-timeout-ms}}]
-  (when (and text (not ns)) (throw (ex-info "Code is evaluated in a namespace: give :ns" {:type :invalid-mutation})))
   (with-process db rev (clodolt/graph db rev) :evals {:ns ns :text text :timeout-ms timeout-ms :fresh fresh}))

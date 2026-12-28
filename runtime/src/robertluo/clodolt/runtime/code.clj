@@ -1,17 +1,24 @@
 (ns robertluo.clodolt.runtime.code
   "The code a process is given (`robertluo.clodolt.runtime.process`), and what
   stands beside it on its classpath: pure."
-  (:require [clojure.java.io :as io]
+  (:require [clojure.edn :as edn]
+            [clojure.java.io :as io]
             [clojure.string :as str])
   (:import (java.security MessageDigest)
            (java.util Base64)))
 
 (defn- root-of [roots path] (some #(when (str/starts-with? path (str % "/")) %) (sort-by (comp - count) roots)))
 
+(defn clojure?
+  "Whether `path` is of code for a Clojure that has the JVM's classes."
+  {:examples {["a/b.clj"] true, ["b.cljc"] true, ["b.cljs"] false, ["b.edn"] false}}
+  [path]
+  (boolean (re-find #"\.cljc?$" path)))
+
 (defn wanted?
   "Whether `path` is of a namespace found under `roots`, directories in the project."
   [roots path]
-  (boolean (and (re-find #"\.cljc?$" path) (root-of roots path))))
+  (boolean (and (clojure? path) (root-of roots path))))
 
 (defn by-path
   "`sources` (`robertluo.clodolt/sources`) of the files `wanted?` under `roots`,
@@ -69,9 +76,31 @@
 ;; The classpath
 
 (defn deps-key
-  "What the classpath of a project at `home` follows from: its deps.edn files."
+  "What the classpath of a project at `home` follows from: its deps.edn
+  files, and bb.edn."
   [home base]
-  [home (into {} (filter #(str/ends-with? (key %) "deps.edn")) (first base))])
+  [home (into {} (filter #(re-find #"(?:^|/)(?:deps|bb)\.edn$" (key %))) (first base))])
+
+(defn no-deps
+  "Why a project has no classpath on `platform`."
+  {:examples {[:clj] "The project has no deps.edn to run its code by", [:bb] "The project has no deps.edn or bb.edn to run its code by"}}
+  [platform]
+  (str "The project has no deps.edn " (when (= :bb platform) "or bb.edn ") "to run its code by"))
+
+(defn own-classpath?
+  "Whether bb.edn `text`, nil when there is none, says what is on the classpath: one
+  of tasks only leaves that to deps.edn."
+  {:examples {[nil] false, ["{:tasks {a 1}}"] false, ["{:paths [\"src\"]}"] true, ["{:deps {a/b #x 1}}"] true}}
+  [text]
+  (let [config (some->> text (edn/read-string {:default tagged-literal}))]
+    (boolean (or (:paths config) (:deps config)))))
+
+(defn entries
+  "The entries of classpath `text`."
+  {:examples {["src:/a.jar\n"] ["src" "/a.jar"], [""] [], ["nil"] []}}
+  [text]
+  (let [text (str/trim text)]
+    (if (contains? #{"" "nil"} text) [] (str/split text (re-pattern (java.util.regex.Pattern/quote java.io.File/pathSeparator))))))
 
 (defn anywhere
   "Classpath `entries` with `places`, the names of the directory they were made

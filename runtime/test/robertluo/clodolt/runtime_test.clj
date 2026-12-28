@@ -63,7 +63,7 @@
         ev (fn [db ns code & [opts]] (runtime/eval db c (merge {:ns ns :code code} opts)))
         everything "(println \"hi\") [(run 1) (u/greet) (u/kind {:k :a}) (->Point 1) (a.read/twice 4) #?(:clj 1) (a.read/over 1)]"]
     (testing "a value, printed; resources, methods, full names, records and compiler settings"
-      (is (= {:value "[2 \"HELLO\" :a.util/a #a.core.Point{:x 1} 8 1 -9223372036854775808]" :out "hi\n" :loaded ["a.util" "a.core" "a.read"] :again []}
+      (is (= {:value "[2 \"HELLO\" :a.util/a #a.core.Point{:x 1} 8 1 -9223372036854775808]" :out "hi\n" :loaded ["a.util" "a.core" "a.read"] :again [] :platform :clj}
              (ev db "a.core" everything))))
     (testing "in the process there is, which finds what loading left"
       (is (= ["[5 4]" []] ((juxt :value :loaded) (ev db "a.util" "[(swap! seen inc) #my/twice 2]"))))
@@ -84,6 +84,24 @@
     (is (= [:not-found :forbidden]
            (map #(try (%) (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))
                 [#(ev db "no.such" "1") #(ev (assoc db :role-of (constantly :reader)) "a.util" "1")])))))
+
+(deftest running-in-babashka
+  (let [conn (project "clodolt_babashka_test"
+                      {"deps.edn" "{:paths [\"none\"]}\n" "bb.edn" "{:paths [\"src\" \"res\"]}\n" "res/greeting.txt" "hello"
+                       "src/a/u.cljc" "(ns a.u)\n\n(defn f [x] #?(:bb (/ 6 x) :clj :jvm))\n"
+                       "src/a/c.clj" "(ns a.c\n  (:require [a.u :as u]\n            [clojure.java.io :as io]))\n\n(defn g\n  [x]\n  ;; Through.\n  (u/f x))\n\n(defn greet [] (slurp (io/resource \"greeting.txt\")))\n"
+                       "src/user.clj" "(ns user)\n\n(def mine 7)\n"
+                       "src/a/bad.clj" "(ns a.bad)\n\n(defn h\n  []\n  ;; Is not.\n  (nope 1))\n"})
+        c (change-of conn), db (clodolt/db conn)
+        ev (fn [ns code & [opts]] (runtime/eval db c (merge {:ns ns :code code :platform :bb} opts)))]
+    (is (= {:value "[2 \"hello\" :bb 3]" :out "hi\n" :loaded ["a.c" "a.u"] :again [] :platform :bb}
+           (ev "a.c" "(println \"hi\") [(g 3) (greet) #?(:bb :bb :clj :clj) (u/f 2)]")))
+    (is (= ["Divide by zero" [["a.u/f" 3] ["a.c/g" 4]]] ((juxt :message (comp (partial map (juxt :name :line)) :at)) (:thrown (ev "a.c" "(g 0)")))))
+    (is (= [["a.bad/h" 4]] (map (juxt :name :line) (:failed (runtime/eval db c {:platform :bb})))))
+    (is (= ["7" ["user"]] ((juxt :value :loaded) (ev "user" "mine"))) "though there is a user already")
+    (is (:refused (ev "a.c" "(let [x 1] (defn other [] x))")))
+    (is (= ["timeout" "ended"] (map (comp :type :thrown) [(ev "a.c" "(Thread/sleep 60000)" {:timeout-ms 1500}) (ev "a.c" "(System/exit 0)")])))
+    (is (= :not-found (try (ev "no.such" "1") (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))))
 
 (deftest running-tests
   (let [files {"deps.edn" "{:paths [\"src\" \"test\"] :deps {org.clojure/clojure {:mvn/version \"1.12.6\"}}}\n"
@@ -197,6 +215,7 @@
           r ('r (pull {:member {:evals {ev '?r}}}))]
       (is (m/validate runtime/evaluation r))
       (is (= ["2" main] ((juxt :eval/value :eval/change) r)))
+      (is (= ["2" :bb] ((juxt :eval/value :eval/platform) ('r (pull {:member {:evals {(assoc ev :eval/platform :bb) '?r}}})))))
       (is (m/validate runtime/tests-run @tests))
       (is (= [:done false 1 {:tests 2 :assertions 2 :failures 1 :errors 0} ["a.util-test/helper-fails"]]
              ((juxt :test/state :test/passed? :test/exit :test/counts (comp (partial map :test/var) :test/failures)) @tests)))

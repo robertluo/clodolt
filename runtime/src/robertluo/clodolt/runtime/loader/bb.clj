@@ -1,0 +1,67 @@
+(ns robertluo.clodolt.runtime.loader.bb
+  "The process that runs a change's code in babashka (see
+  `robertluo.clodolt.runtime.babashka`): it loads namespaces from the files there
+  are, as babashka does, evaluates code in one, and ends. Depends on what babashka
+  has built in, and runs under another name. What it goes by is `loader.rules`'."
+  (:require [clojure.edn :as edn]
+            [clojure.java.io :as io]
+            [robertluo.clodolt.runtime.loader.rules :as rules])
+  (:import (java.io PushbackReader StringReader StringWriter)))
+
+(defn- told
+  "What there is to tell of `t`, frames as [file line top?], `top?` of what is in
+  no function."
+  [t]
+  (let [cause (last (take-while some? (iterate ex-cause t)))
+        data (ex-data cause)
+        ;; of babashka only, so asked for when it runs
+        frames ((requiring-resolve 'sci.core/stacktrace) t)]
+    (cond-> {:message (or (ex-message cause) (str (class cause))) :type (.getName (class cause))
+             :frames (into [] (comp (filter :file) (map (juxt (comp str :file) :line (comp nil? :name)))) frames)}
+      (and (seq data) (not= :sci/error (:type data))) (assoc :data (rules/printed data)))))
+
+(defn- tried "`(f)`, or {:thrown}." [f]
+  (try (f) (catch ^:sci/error Throwable t {:thrown (told t)})))
+
+(defn- load-all
+  "Requires `nses`. Answers those that failed. What is `there`, which counts as
+  loaded from the start, is loaded all the same: `user`, which a project may have too."
+  [there nses]
+  (into [] (keep (fn [n] (some-> (:thrown (tried #(do (apply require (symbol n) (when (there n) [:reload])) nil))) (assoc :ns n)))) nses))
+
+(defn- read-all [text]
+  (let [r (PushbackReader. (StringReader. text)), end (Object.)]
+    ;; as it reads files: `read` alone knows of no :bb
+    (into [] (take-while #(not (identical? end %))) (repeatedly #(read {:read-cond :allow :features #{:bb :clj} :eof end} r)))))
+
+(defn- var-of [sym] (let [v (try (resolve sym) (catch Throwable _ nil))] (when (var? v) (symbol v))))
+(defn- expanded [form] (try (macroexpand-1 form) (catch Throwable _ form)))
+
+(defn- evaluate [there ns text ours]
+  (binding [*ns* (find-ns (symbol ns))]
+    (let [forms (read-all text)
+          failed (load-all there (rules/named-namespaces ours forms))]
+      (if (seq failed)
+        {:failed failed}
+        (if-let [d (some (partial rules/definition-in var-of expanded) forms)]
+          (rules/refused d)
+          {:value (rules/printed (reduce (fn [_ f] (eval f)) nil forms))})))))
+
+(defn- answer
+  "Loads namespaces `nses`, and evaluates `text`, when there is one, in `ns`;
+  `ours` are the namespaces of the project."
+  [{:keys [nses ns text ours]}]
+  (let [out (StringWriter.), there (into #{} (map str) (loaded-libs))
+        r (binding [*out* out *err* out]
+            (let [failed (load-all there nses)]
+              (cond (seq failed) {:failed failed}
+                    text (tried #(evaluate there ns text (into {} (map (fn [n] [n {:ns n}])) ours)))
+                    :else {})))]
+    (assoc r :out (rules/cut (str out) 20000)
+           :loaded (into [] (comp (map str) (filter (set ours)) (remove #(and (there %) (not (some #{%} nses))))) (sort (loaded-libs))))))
+
+(defn -main
+  "Answers the request in file `from`, EDN, in file `to`."
+  [from to]
+  (spit (io/file to) (binding [*print-namespace-maps* false] (pr-str (answer (edn/read-string (slurp from))))))
+  (System/exit 0))

@@ -5,10 +5,13 @@
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
 
+(def ^:private platform [:enum :clj :bb])
+
 (def evaluation
   "What `:evals` answers."
   (closed [:eval/change :string]
            [:eval/commit :string]
+           [:eval/platform platform]
            (opt :eval/value :string)
            (opt :eval/failed [:vector (closed [:eval/name :string]
                                               (opt :eval/unit :uuid)
@@ -50,6 +53,7 @@
   (closed [:change/id :string]
           (opt :eval/ns [:string {:min 1}])
           (opt :eval/code [:string {:min 1}])
+          (opt :eval/platform platform)
           (opt :eval/fresh? :boolean)
           (opt :eval/timeout-ms [:int {:min 1 :max 600000}])))
 
@@ -61,8 +65,17 @@
 
 (defn options
   "The options of `robertluo.clodolt.runtime/eval` that query `q` of `:evals` gives."
-  [{:eval/keys [ns code fresh? timeout-ms]}]
-  (cond-> {:ns ns :code code :fresh fresh?} timeout-ms (assoc :timeout-ms timeout-ms)))
+  [{:eval/keys [ns code fresh? timeout-ms platform]}]
+  (cond-> {:ns ns :code code :fresh fresh?} timeout-ms (assoc :timeout-ms timeout-ms) platform (assoc :platform platform)))
+
+(defn checked
+  "The options `opts` of `eval`, `:platform` said, one of `platforms`; or what is
+  wrong with them is thrown."
+  [{:keys [ns code platform] :or {platform :clj} :as opts} platforms]
+  (let [wrong (cond (and code (not ns)) "Code is evaluated in a namespace: give :ns"
+                    (not (platforms platform)) (str "No platform " (pr-str platform) ": there are " (apply str (interpose ", " (sort platforms)))))]
+    (when wrong (throw (ex-info wrong {:type :invalid-mutation})))
+    (assoc opts :platform platform)))
 
 (defn- named [m] (update-keys m #(if (= :id %) :eval/unit (keyword "eval" (name %)))))
 

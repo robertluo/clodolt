@@ -410,6 +410,27 @@ the mod's one `eval` tool, in its agent's change by default. Without code it say
 whether the change loads.
 
 
+### Platforms
+
+Code with reader conditionals is several programs, and a branch that nothing runs is
+checked by nothing. So `eval` takes a `:platform`, and says in each answer which one
+ran: `:clj`, the default, is all of the above.
+
+`:bb` is babashka, the `bb` on the PATH of whoever serves (devenv has it).
+
+- It starts in some 30 ms, so each evaluation has a process of its own. Nothing is
+  kept or put back, `:again` is empty, and there is never a reason to restart.
+- The code is written to a directory, and babashka loads it from there as it always
+  does: a `.bb` file before a `.clj`, that before a `.cljc`, and of a reader
+  conditional the first branch of `:bb` and `:clj`. What fails is told by file and
+  line, which `runtime.written` turns into definitions.
+- What is on its classpath is what bb.edn says, when that has `:paths` or `:deps`;
+  else what deps.edn does. Its `:pods` and `:tasks` are not looked at.
+- `.bb` files are kept as they are, not in the graph: what fails there names no
+  definition.
+- Without code or a namespace all namespaces on the classpath are loaded, those too
+  that were only ever meant for the JVM.
+
 ## 11. Results of tests
 
 `(runtime/test-results db rev opts)` runs the tests `robertluo.clodolt/tests` tells

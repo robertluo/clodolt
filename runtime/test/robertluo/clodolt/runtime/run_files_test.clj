@@ -21,5 +21,6 @@
   (let [with (fn [text] (assoc files "deps.edn" {:text text})) far (with "{:deps {a/b {:local/root \"../o\"}}}")]
     (is (= (assoc files "deps.edn" '{:deps {a/b {:local/root "/home/p/o"}}})
            (update (run-files/beside far "/home/p/proj") "deps.edn" (comp edn/read-string :text))))
+    (is (= '{:deps {a/b {:local/root "/home/p/o"}}} (edn/read-string (get-in (run-files/beside {"bb.edn" (far "deps.edn")} "/home/p/proj") ["bb.edn" :text]))) "babashka's too")
     (is (= far (run-files/beside far nil)) "a project of no directory")
     (is (= files (run-files/beside files "/home/p/proj")) "one of no deps.edn")))

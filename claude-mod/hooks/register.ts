@@ -292,6 +292,7 @@ export const register: Register = (on, options) => {
           code: { type: 'string', description: 'The code; private vars and aliases of the namespace are at hand' },
           ns: { type: 'string', description: 'The namespace it is evaluated in; without code, the one to load (all by default)' },
           change: { type: 'string', description: 'The change, by id or a unique prefix; yours by default' },
+          platform: { type: 'string', enum: ['clj', 'bb'], description: 'What runs it: clj, Clojure on the JVM, by default; or bb, babashka, which takes the :bb branches of reader conditionals' },
           fresh: { type: 'boolean', description: 'In a new process: when code run before may have left something outside the project, as in a library' },
           project: { type: 'string', description: "Another project than the session's" },
         },
@@ -413,11 +414,12 @@ export const register: Register = (on, options) => {
   }).catch(() => ({ deny: 'The clodolt mod failed answering this call' }))
 
   on('tool.run', { tool: 'mcp__clodolt__eval' }, async ($, e) => {
-    const input = e as unknown as { code?: unknown; ns?: unknown; change?: unknown; fresh?: unknown; project?: unknown }
+    const input = e as unknown as { code?: unknown; ns?: unknown; change?: unknown; platform?: unknown; fresh?: unknown; project?: unknown }
     const p = projectFor(input.project)
     if (typeof p !== 'string') return p
     const text = (x: unknown) => (typeof x === 'string' && x.trim() ? x : undefined)
     const [code, ns] = [text(input.code), text(input.ns)]
+    if (input.platform !== undefined && input.platform !== 'clj' && input.platform !== 'bb') return { deny: 'platform is clj or bb' }
     if (code && !ns) return { deny: 'Code is evaluated in a namespace: give ns' }
     const change = text(input.change) ?? (await agentChange($, e.agentId))?.[1].id ?? (await current($))?.id
     if (!change) return { deny: 'Name the change whose code to run' }
@@ -425,6 +427,7 @@ export const register: Register = (on, options) => {
       `{:change/id ${ednString(change)}` +
       (ns ? ` :eval/ns ${ednString(ns)}` : '') +
       (code ? ` :eval/code ${ednString(code)}` : '') +
+      (input.platform === 'clj' || input.platform === 'bb' ? ` :eval/platform :${input.platform}` : '') +
       (input.fresh === true ? ' :eval/fresh? true' : '') +
       '}'
     return cut(await send($, p, `{:evals {${q} ?r}}`, EVAL_WAIT))

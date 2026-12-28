@@ -54,6 +54,9 @@
 (def ^:private protocol-definers (in-core ["defprotocol"]))
 (def ^:private method-heads (in-core ["defmethod"]))
 (def ^:private extend-heads (in-core ["extend-protocol" "extend-type"]))
+(def ^:private method-holders
+  "Heads of forms whose lists are methods: a name, parameters and code, no call."
+  (into extend-heads (in-core ["reify" "deftype" "defrecord" "proxy" "specify" "specify!"])))
 
 (def default-externals
   "What is known without analyzing any dependency: the vars of clojure.core
@@ -264,13 +267,24 @@
       (doc-definers t) (when (>= (count code) 4) (string-at children code 2))
       (protocol-definers t) (string-at children code 2))))
 
+(defn- method?
+  "Whether a list of `children`, in a form that holds methods, is one: a name, then
+  parameters, or arities each with its own. A type that is computed is a call."
+  [children]
+  (let [[head params] (remove #(= :uneval (:tag %)) (syntax/code-children {:children children}))
+        vector-at? #(= :vector (:tag (syntax/strip-meta %)))]
+    (and (= :symbol (:tag (syntax/strip-meta head)))
+         (or (vector-at? params)
+             (and (= :list (:tag params)) (vector-at? (first (syntax/code-children params))))))))
+
 (defn- call-contexts [env file ctx base children]
   (if (or (:quoted? base) (:literal? base) (:sq? base))
     (repeat base)
     (let [code (code-indices children)
           head-i (first code)
           head (some->> head-i (nth children))
-          unknown? (and head (= :unknown (head-status env file head)))
+          holds? (contains? method-holders (some->> head (head-target file)))
+          unknown? (and head (not (and (:methods? ctx) (method? children))) (= :unknown (head-status env file head)))
           doc-i (if (:proto-sig? ctx)
                   (when (>= (count code) 3) (string-at children code (dec (count code))))
                   (doc-index file children code))
@@ -278,12 +292,15 @@
       (map-indexed (fn [i c]
                      (cond-> base
                        (= i doc-i) (assoc :doc? true)
+                       holds? (assoc :methods? true)
+                       ;; a branch of a reader conditional, whose vector may be spliced
+                       (and (:methods? ctx) (= :keyword (:tag head))) (assoc :methods? true :spliced? true)
                        (and proto? (= :list (:tag c))) (assoc :proto-sig? true)
                        (and unknown? (not= i head-i)) (assoc :literal? true)))
                    children))))
 
 (defn- child-contexts [env file ctx {:keys [tag children]}]
-  (let [base (dissoc ctx :doc? :proto-sig?)]
+  (let [base (dissoc ctx :doc? :proto-sig? :methods? :spliced?)]
     (case tag
       (:quote :uneval) (repeat (assoc base :quoted? true))
       ;; the reader resolves symbols in syntax-quote whatever macro is around
@@ -292,6 +309,9 @@
                                              (-> base (dissoc :sq?) (assoc :literal? (:outer-literal? base)))
                                              base))
       (:list :fn) (call-contexts env file ctx base children)
+      ;; a method may be in a reader conditional, or have metadata
+      (:reader-macro :meta :meta*) (repeat (cond-> base (:methods? ctx) (assoc :methods? true)))
+      :vector (repeat (cond-> base (:spliced? ctx) (assoc :methods? true)))
       (repeat base))))
 
 (defn- visit

@@ -52,6 +52,38 @@
     (testing "quoted data stays literal; syntax-quote resolves like the reader"
       (is (= 2 (targets "a.b/f")) "`(f ...) and ~(f), not '(f) nor (f 1) under xy/mac"))))
 
+;; Each holds one call of `f`, in a method.
+(def method-forms
+  {"reify" "(defn mk [c] (reify P (m [_ x] (f c x))))"
+   "a method of Object" "(defn mk [c] (reify Object (toString [_] (f c 1))))"
+   "deftype" "(deftype T [c] P (m [_ x] (f c x)))"
+   "defrecord" "(defrecord T [c] P (m [_ x] (f c x)))"
+   "extend-type" "(extend-type String P (m [c x] (f c x)))"
+   "extend-protocol" "(extend-protocol P String (m [c x] (f c x)))"
+   "proxy" "(defn mk [c] (proxy [Object] [] (toString [] (f c 1))))"
+   "arities of a proxy" "(defn mk [c] (proxy [Object] [] (toString ([] (f c 1)))))"
+   "metadata" "(defn mk [c] (reify P (^String m ^String [_ x] (f c x))))"
+   "a comment before the parameters" "(defn mk [c] (reify P (m ; why\n [_ x] (f c x))))"
+   "in a let" "(defn mk [c] (let [d {:c c}] (reify P (m [_ x] (f d x)))))"})
+
+(deftest methods-are-no-calls
+  (let [head "(ns a.b (:require [x.y :as xy]))\n(defprotocol P (m [_ x]))\n(defn f [c x] x)\n"
+        in (fn [ext code] (build "x/y.clj" lib (str "a/b." ext) (str head code)))
+        calls (fn [ext code] (count (filter #{["a.b/f" :same-ns]} (refs (in ext code) (str "a/b." ext)))))]
+    (testing "what a method's body calls is a reference"
+      (is (= (update-vals method-forms (constantly 1)) (update-vals method-forms (partial calls "clj")))))
+    (testing "in a reader conditional too, spliced or not"
+      (is (= 1 (calls "cljc" "(defn mk [c] (reify P #?(:clj (m [_ x] (f c x)))))")))
+      (is (= 1 (calls "cljc" "(defn mk [c] (reify #?@(:clj [P (m [_ x] (f c x))])))"))))
+    (testing "its name stays literal, and so does a local that has a var's name"
+      (is (contains? (literal-symbols (in "clj" "(deftype T [f] P (m [_ x] (f x)))") "a/b.clj") "m"))
+      (is (= 0 (calls "clj" "(deftype T [f] P (m [_ x] (f x)))")))
+      (is (= 0 (calls "clj" "(defn mk [f] (reify P (m [_ x] (f x))))"))))
+    (testing "an unknown macro stays one: in a method, for a type, among a proxy's arguments"
+      (is (= 0 (calls "clj" "(defn mk [c] (reify P (m [_ x] (xy/mac (f c x)))))")))
+      (is (= 0 (calls "clj" "(extend-protocol P (xy/mac (f 1 2)) (m [_ x] x))")))
+      (is (= 0 (calls "clj" "(defn mk [c] (proxy [Object] [(xy/mac [c] (f c 1))] (toString [] \"\")))"))))))
+
 (deftest reader-resolved-keywords
   (let [g (build "x/y.clj" lib
                  "a/b.clj" "(ns a.b (:require [x.y :as xy]))\n(def m {::xy/k #::xy{:a 1} ::own 2})")]

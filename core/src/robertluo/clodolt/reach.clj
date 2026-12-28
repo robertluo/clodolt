@@ -117,7 +117,8 @@
 
 (def ^:private partly-followed
   "Calls whose names the analyzer does not all resolve: only `is` knows what the
-  first two are, and bodies of methods are left as they are."
+  first two are, names of methods are none it knows, and in a project not read again
+  since (`reread`) their bodies are left as they were."
   #{"thrown?" "thrown-with-msg?" "defrecord" "deftype" "reify" "proxy" "extend-type" "extend-protocol" "extend"})
 
 (defn- not-followed?

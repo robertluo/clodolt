@@ -828,7 +828,9 @@ changes for review:
 
 - **Protocol method implementations** in `defrecord`, `deftype`, `reify` and
   `extend-*` name their method by a bare symbol the analyzer does not report as
-  a use; they stay literal, so renaming a protocol method does not reach them.
+  a use; the name stays literal, so renaming a protocol method does not reach
+  them. What a method's body uses is references like any other; code read
+  before that was so has them after a `reread`.
 - **Renaming reaches only edges.** A literal symbol with the renamed var's name
   (inside an unknown macro's arguments) keeps the old name. A rename operation
   must report such occurrences rather than pretend it renamed everything.

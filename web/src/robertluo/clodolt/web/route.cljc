@@ -1,0 +1,68 @@
+(ns robertluo.clodolt.web.route
+  "The web client's routes (docs/web.md, Pages and routes): a path and the
+  page it names, both ways. A route is a map: `:page`, and what the page is
+  of: `:project`, `:rev` (a change id, a prefix of one, or a branch name),
+  `:ns`, `:name`, `:path`."
+  (:require [clojure.string :as str]))
+
+(def ^:private project-name #"[a-z][a-z0-9_-]*")
+
+(defn- decode [s]
+  #?(:clj (java.net.URLDecoder/decode (str/replace s "+" "%2B") "UTF-8")
+     :cljs (js/decodeURIComponent s)))
+
+(defn- encode [s]
+  #?(:clj (-> (java.net.URLEncoder/encode (str s) "UTF-8") (str/replace "+" "%20"))
+     :cljs (js/encodeURIComponent s)))
+
+(defn parse
+  "The route of `path` (query and fragment ignored); `{:page :not-found}`
+  for a path that names no page."
+  [path]
+  (let [p (-> (or path "/") (str/replace #"[?#].*$" ""))
+        segments (mapv decode (remove str/blank? (str/split p #"/")))
+        [a project b rev c & more] segments
+        project? (and (= "p" a) project (re-matches project-name project))]
+    (cond
+      (empty? segments) {:page :projects}
+      (not project?) {:page :not-found :path p}
+      (nil? b) {:page :log :project project}
+      (and (= "ops" b) (nil? rev)) {:page :ops :project project}
+      (and (= "c" b) rev (nil? c)) {:page :change :project project :rev rev}
+      (and (= "c" b) rev (= "ns" c) (= 1 (count more))) {:page :ns :project project :rev rev :ns (first more)}
+      (and (= "c" b) rev (= "v" c) (= 2 (count more))) {:page :var :project project :rev rev :ns (first more) :name (second more)}
+      (and (= "c" b) rev (= "f" c) (seq more)) {:page :file :project project :rev rev :path (str/join "/" more)}
+      (and (= "c" b) rev (= "a" c) (seq more)) {:page :asset :project project :rev rev :path (str/join "/" more)}
+      (and (= "c" b) rev (= "h" c) (= "v" (first more)) (= 3 (count more)))
+      {:page :history :of :var :project project :rev rev :ns (second more) :name (nth more 2)}
+      (and (= "c" b) rev (= "h" c) (= "ns" (first more)) (= 2 (count more)))
+      {:page :history :of :ns :project project :rev rev :ns (second more)}
+      (and (= "c" b) rev (= "h" c) (= "a" (first more)) (next more))
+      {:page :history :of :asset :project project :rev rev :path (str/join "/" (rest more))}
+      :else {:page :not-found :path p})))
+
+(defn path
+  "The path of `route`, as `parse` reads it."
+  [{:keys [page project rev ns name] :as route}]
+  (let [at (str "/p/" project)
+        change (str at "/c/" (encode rev))]
+    (case page
+      :projects "/"
+      :log at
+      :ops (str at "/ops")
+      :change change
+      :ns (str change "/ns/" (encode ns))
+      :var (str change "/v/" (encode ns) "/" (encode name))
+      :file (str change "/f/" (str/join "/" (map encode (str/split (:path route) #"/"))))
+      :asset (str change "/a/" (str/join "/" (map encode (str/split (:path route) #"/"))))
+      :history (str change "/h/"
+                    (case (:of route)
+                      :var (str "v/" (encode ns) "/" (encode name))
+                      :ns (str "ns/" (encode ns))
+                      :asset (str "a/" (str/join "/" (map encode (str/split (:path route) #"/"))))))
+      :not-found (:path route "/"))))
+
+(defn change-route?
+  "Whether `route` shows something of one change."
+  [{:keys [page]}]
+  (contains? #{:change :ns :var :file :asset :history} page))

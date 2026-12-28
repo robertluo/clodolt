@@ -1,0 +1,43 @@
+;; Outside core, CloDolt is `robertluo.clodolt` alone (and `.wire`, what the
+;; browser and the server share): the namespaces under it are details. Core has
+;; a config of its own; `bb lint` uses both.
+;; Tests look inside, wherever they are: they drop databases, build graphs.
+{:ns-groups [{:pattern ".*-test$" :name tests}]
+ :config-in-ns {tests {:linters {:discouraged-namespace {:level :off}}}}
+ :linters
+ {:discouraged-namespace
+  {:level :error
+   robertluo.clodolt.affected {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.analysis {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.api {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.api.code {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.api.edit {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.api.move {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.api.schema {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.api.shape {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.api.unshape {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.api.views {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.db {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.decisions {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.directory {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.effects {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.exchange {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.expander {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.expansion {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.folder {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.graph {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.history {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.merge {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.ops {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.order {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.project {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.registry {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.remote {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.rules {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.store {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.sync {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.syntax {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.unit {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.value {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.view {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.working-copy {:message "A detail of core: use robertluo.clodolt"}}}}

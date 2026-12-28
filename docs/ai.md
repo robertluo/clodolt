@@ -452,6 +452,8 @@ of, one by one, in a process kept for that as `eval` keeps one, and answers what
 each came to. Built: `results` decides what is run, known and kept; `kept-results`
 is the files; `loader.examples` matches.
 
+- **On the JVM alone, for now.** Tests on the other platforms a project is for are
+  `:unknown`; those of none it is for are `:nowhere` (platform-tests.md).
 - **A result is kept by the key of its test**, the hash of the code it reaches: not
   by commit, change or project. It is known again after a rebase, in another
   change, after a restart. Failures are kept too, and of a property test the

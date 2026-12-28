@@ -167,7 +167,7 @@
 
 (deftest tests-in-conditionals
   (let [of (fn [& forms] (tests {"a/b.cljc" (str "(ns a.b (:require [clojure.test :refer [deftest is]]))\n" (str/join "\n" forms) "\n")}))
-        names (fn [& forms] (set (keys (apply of forms))))]
+        names (fn [& forms] (set (for [[n t] (apply of forms) :when (not (:nowhere? t))] n)))]
     (testing "are told where the JVM reads them, wherever they stand"
       (is (= #{"a.b/t"} (names "#?(:clj (deftest t (is true)))")) "with the ns form")
       (is (= #{"a.b/u" "a.b/t"} (names "(deftest u (is true))" "#?(:clj (deftest t (is true)))")))
@@ -179,8 +179,6 @@
     (testing "each once"
       (is (= ["a.b/t" "a.b/u"]
              (map :name (reach/tests (graphs/graph {"a/b.cljc" "(ns a.b (:require [clojure.test :refer [deftest is]]))\n(deftest t (is true))\n#?(:clj (deftest u (is true)))\n"}))))))
-    (testing "in a file of ClojureScript too, which is none a JVM runs"
-      (is (= #{"a.b/t"} (set (keys (tests {"a/b.cljs" "(ns a.b (:require [cljs.test :refer [deftest is]]))\n(do (deftest t (is true)))\n"}))))))
     (testing "and so are examples"
       (is (= [["a.b/f" true]] (map (juxt :name :examples?) (vals (of "#?(:clj (defn f {:examples {[1] 1}} [x] x))"))))))
     (testing "each of its own key, though of one unit"
@@ -212,3 +210,81 @@
       (is (= [true nil] ((juxt :chance? :impure) holds)) "what it tries is made up")
       (is (contains? (:reaches holds) "a.util/helper"))
       (is (not= (:key holds) (:key (get (of "(prop/for-all [x gen/nat] (= (inc x) (u/helper x)))" 20) "a.p-test/holds")))))))
+
+(defn- told
+  "The tests of `files` in a project for `platforms`: [[name platform]], :nowhere for none."
+  [platforms files]
+  (for [{:keys [name platform nowhere?]} (reach/tests (assoc (graphs/graph files) :platforms platforms))] [name (if nowhere? :nowhere platform)]))
+
+(def ^:private everywhere {:clj {:name :clj} :cljs {:name :cljs} :bb {:name :bb}})
+
+(deftest where-tests-run
+  (let [test-in (fn [path & [form]] {path (str "(ns a.b (:require [clojure.test :refer [deftest is]]))\n(defn f [] 1)\n" (or form "(deftest t (is true))") "\n")})
+        on (fn [platforms & in] (map second (told platforms (apply test-in in))))]
+    (testing "by what reads the file, and what the project says it is for"
+      (is (= [:clj] (on nil "b.clj") (on nil "b.cljc")) "the JVM, when it says nothing")
+      (is (= [:nowhere] (on nil "b.cljs") (on {:cljs {:name :cljs}} "b.clj")) "what is said is all there is")
+      (is (= [[:clj :bb] [:cljs] [:clj :cljs :bb]] (map (partial on everywhere) ["b.clj" "b.cljs" "b.cljc"]))))
+    (testing "by the branch it stands in"
+      (let [of (fn [form] (on everywhere "b.cljc" form))]
+        (is (= [:cljs] (of "#?(:cljs (deftest t (is true)))")))
+        (is (= [:clj :bb] (of "#?(:clj (deftest t (is true)))")))
+        (is (= [:clj] (of "#?(:bb 1 :clj (deftest t (is true)))")))
+        (is (= [:cljs] (of "#?(:clj 1 :default (deftest t (is true)))")))
+        (is (= [:nowhere] (on nil "b.cljc" "#?(:cljs (deftest t (is true)))")))))
+    (testing "in the directories a platform is for"
+      (let [web {:clj {:name :clj} :cljs {:name :cljs :in #{"web"}}}]
+        (is (= [[:clj :cljs] [:clj] [:nowhere]] (map (partial on web) ["web/b.cljc" "src/b.cljc" "src/b.cljs"])))))
+    (testing "and examples likewise"
+      (is (= [["a.b/g" :clj] ["a.b/g" :cljs] ["a.b/g" :bb]] (told everywhere (test-in "b.cljc" "(defn g {:examples {[1] 1}} [x] x)")))))
+    (is (= [{:name "a.b/t" :file "b.cljs" :nowhere? true}] (map #(dissoc % :in) (reach/tests (graphs/graph (test-in "b.cljs"))))) "of one that runs nowhere no more is said")))
+
+(deftest a-key-for-each-platform
+  (let [files {"src/a/b.cljc" "(ns a.b)\n(defn f [] #?(:clj 1 :cljs 2))\n" "deps.edn" "{}\n" "bb.edn" "{}\n" "web/package.json" "{}"
+               "test/a/b_test.cljc" "(ns a.b-test (:require [a.b :as b] [clojure.test :refer [deftest is]]))\n(deftest t (is (b/f)))\n"}
+        ks (fn [files] (into {} (map (juxt :platform :key)) (reach/tests (assoc (graphs/graph files) :platforms everywhere))))
+        now (ks files)
+        other (fn [path text] (set (for [[p k] (ks (assoc files path text)) :when (not= k (now p))] p)))]
+    (is (apply distinct? (vals now)))
+    (is (= now (ks files)))
+    (is (= #{:clj :cljs :bb} (other "src/a/b.cljc" "(ns a.b)\n(defn f [] #?(:clj 3 :cljs 2))\n") (other "deps.edn" "{:deps {}}\n")))
+    (is (= #{:bb} (other "bb.edn" "{:paths []}\n")))
+    (is (= #{:cljs} (other "web/package.json" "{\"a\":1}")))
+    (is (apply distinct? (vals (ks (dissoc files "bb.edn" "web/package.json")))) "whatever else is the same")))
+
+(deftest clojurescript-is-followed-like-clojure
+  (let [reached (fn [code test] (:reaches (first (reach/tests (assoc (graphs/graph {"b.cljs" (str "(ns a.b (:require [cljs.test :refer [deftest is]]))\n" code "\n(deftest t " test ")\n")}) :platforms everywhere)))))]
+    (is (= #{"a.b/f" "a.b/t"} (reached "(defn f [] 1)\n(defn own [] 1)" "(let [own 1] (is (= (f) (inc own))))")) "a local is none of what has its name")
+    (is (= #{"a.b/f" "a.b/t"} (reached "(defn f [] 1)\n(declare h)\n(defn h [] 1)" "(is (f))")) "to declare is to do nothing")))
+
+(deftest what-asks-the-world-in-clojurescript
+  (let [asks (fn [code & [require path]]
+               (let [path (or path "b.cljs")]
+                 (into {} (for [{:keys [name platform impure]} (reach/tests (assoc (graphs/graph {path (str "(ns a.b (:require [cljs.test :refer [deftest is]]" require "))\n" code "\n(deftest t (is (f)))\n")}) :platforms everywhere))
+                                :when (= "a.b/t" name)]
+                            [platform (vec (mapcat :asks impure))]))))]
+    (doseq [[call name] {"(js/Date.now)" "js/Date.now", "(js/Date.)" "js/Date.", "(new js/Date)" "js/Date.", "(.now js/Date)" "js/Date.now", "(js/Math.random)" "js/Math.random"
+                         "(js/fetch \"x\")" "js/fetch", "js/process.env.HOME" "js/process.env.HOME", "(js/require \"fs\")" "js/require", "(js/setTimeout g 1)" "js/setTimeout"
+                         "(rand-int 3)" "cljs.core/rand-int", "(system-time)" "cljs.core/system-time"}]
+      (is (= {:cljs [name]} (asks (str "(defn f [] " call ")"))) call))
+    (doseq [call ["(js/Date. 1)" "(js/Date.UTC 1)" "(instance? js/Date 1)" "(js/Math.floor 1)" "(js/parseInt 1)" "(.exec #\"x\" 1)" "(.list x)" "(js/processed)" "(random-uuid)" "(let [a (atom 1)] @a)"]]
+      (is (= {:cljs []} (asks (str "(defn f [x] " call ")"))) call))
+    (is (= {:cljs ["state"]} (asks "(def seen (atom 1))\n(defn f [] @seen)")))
+    (testing "modules of Node"
+      (doseq [[require call] {" [\"fs\" :as fs]" "(fs/readFileSync 1)", " [\"node:fs\" :as fs]" "(fs/readFileSync 1)", " [\"fs\" :refer [readFileSync]]" "(readFileSync 1)", " [fs :as fs]" "(fs/readFileSync 1)"}]
+        (is (= {:cljs ["fs/readFileSync"]} (asks (str "(defn f [] " call ")") require)) require))
+      (is (= {:cljs []} (asks "(defn f [] (path/join 1))" " [\"path\" :as path]") (asks "(defn f [] (react/x 1))" " [\"react\" :as react]"))))
+    (testing "counts where it is asked"
+      (let [of (fn [code] (asks code nil "b.cljc"))]
+        (is (= {:clj [] :cljs ["js/Date.now"] :bb []} (of "(defn f [] #?(:cljs (js/Date.now) :default 1))")))
+        (is (= {:clj ["System/nanoTime"] :cljs ["js/Date.now"] :bb ["System/nanoTime"]} (of "(defn f [] #?(:cljs (js/Date.now) :clj (System/nanoTime)))")))
+        (is (= {:clj ["clojure.core/slurp"] :cljs [] :bb ["clojure.core/slurp"]} (of "(defn f [] #?(:clj (slurp \"x\")))")))
+        (is (= {:clj ["clojure.core/rand-int"] :cljs ["clojure.core/rand-int"] :bb ["clojure.core/rand-int"]} (of "(defn f [] (rand-int 3))")))
+        (is (= {:clj [] :cljs ["cljs.core/rand-int"] :bb []} (of "(defn f [] #?(:cljs (rand-int 3)))")))
+        (is (= {:clj [] :cljs ["state"] :bb []} (of "(defn f [] #?(:cljs @seen))\n#?(:cljs (def seen (atom 1)))")))
+        (is (= {:clj [] :cljs [] :bb []} (of "(defn ^{:impure false} f [] #?(:cljs (js/Date.now) :clj (System/nanoTime)))")) "or not at all, when it says so")))))
+
+(deftest a-test-no-jvm-runs-tests-nothing-there
+  (let [untested (fn [branch] (map :name (reach/untested (graphs/graph {"src/a/b.cljc" "(ns a.b)\n(defn f [] 1)\n"
+                                                                        "test/a/b_test.cljc" (str "(ns a.b-test (:require [a.b :as b] [clojure.test :refer [deftest is]]))\n#?(" branch " (deftest t (is (b/f))))\n")}))))]
+    (is (= [[] ["a.b/f"]] [(untested ":clj") (untested ":cljs")]))))

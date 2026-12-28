@@ -33,10 +33,12 @@
         answer {:tests [(test-of "a/f" {:passed? true :examples? true :kept? true :assertions 1 :failures [] :threw [{:arguments "[0]" :type "T" :message "M"}]})
                         (test-of "a/g" {:passed? false :assertions 2 :failures [{:message "It" :expected "1" :thrown thrown} {:arguments "[1]" :expected "1" :actual "{:a 2}" :path "[:a]" :found "2"}] :seed 4 :out "x"})
                         (test-of "a/h" {:passed? false :failed {:id id :name "a/x" :kind :def :line 1 :message "M" :type "T" :data "no"}})
-                        (test-of "a/i" {:passed? false :late 5}) (test-of "a/j" {:passed? false :ended thrown}) (test-of "a/k" {:passed? false :absent true :impure [{:name "a/x"}]})]
-                :left [(test-of "a/w" {})] :unknown [(test-of "a/u" {})] :unpinned ["l/l"]}
+                        (test-of "a/i" {:passed? false :platform :clj :late 5}) (test-of "a/j" {:passed? false :ended thrown}) (test-of "a/k" {:passed? false :absent true :impure [{:name "a/x"}]})]
+                :left [(test-of "a/w" {})] :unknown [(test-of "a/u" {})] :nowhere [{:in {:definition/id id} :name "a/n" :file "a.cljs"}] :unpinned ["l/l"]}
         r (shape/resulted change answer)]
     (is (nil? (m/explain shape/results r)))
+    (is (= [{:result/in {:definition/id id} :result/name "a/n" :result/file "a.cljs"}] (:result/nowhere r)))
+    (is (= [nil nil :clj nil nil] (map :result/platform (:result/failed-tests r)))) 
     (is (= {:passed 1 :failed 5 :kept 1 :unknown 1 :left 1} (:result/counts r)))
     (is (= {:result/in {:definition/id id} :result/name "a/h" :result/file "a.clj" :result/kept? false
             :result/failed {:result/unit id :result/name "a/x" :result/line 1 :result/message "M" :result/type "T"}}

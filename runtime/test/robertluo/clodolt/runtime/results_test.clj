@@ -10,19 +10,23 @@
     (is (= ["a/b"] (of "deps.edn" "{:deps {a/b {:local/root \"../core\"}}}")))
     (is (= ["a/b" "c/d" "e/f" "g/h"] (of "deps.edn" "{:deps {e/f {:mvn/version \"RELEASE\"} a/b {:local/root \"/x\"}} :aliases {:t {:extra-deps {c/d {:mvn/version \"1-SNAPSHOT\"} g/h {:mvn/version \"LATEST\"}}}}}")))))
 
-(def ^:private pure {:name "a/pure" :file "a.clj" :key "k1"})
-(def ^:private other {:name "a/other" :file "a.clj" :key "k2"})
-(def ^:private world {:name "a/world" :file "a.clj" :key "k3" :impure [{:name "a/x"}]})
+(def ^:private pure {:name "a/pure" :file "a.clj" :platform :clj :key "k1"})
+(def ^:private other {:name "a/other" :file "a.clj" :platform :clj :key "k2"})
+(def ^:private world {:name "a/world" :file "a.clj" :platform :clj :key "k3" :impure [{:name "a/x"}]})
+(def ^:private script (assoc pure :platform :cljs :key "k4"))
+(def ^:private lost {:name "a/lost" :file "a.cljs" :nowhere? true})
 
 (deftest which-are-run
-  (is (= [pure world] (results/asked [pure world (assoc other :file "a.cljs")] {})))
-  (is (= [pure] (results/asked [pure world] {:only ["a/pure" "a/none"]})))
+  (is (= [pure world lost] (results/asked [pure world lost] {})))
+  (is (= [pure script] (results/asked [pure script world lost] {:only ["a/pure" "a/none"]})))
   (is (= [] (results/asked [pure world] {:only []})))
-  (let [of (fn [opts] (update-vals (results/sorted-out [pure other world] {"k1" {:passed? true} "k3" {:passed? true}} opts) (partial map :name)))]
-    (is (= {:run ["a/other"] :known ["a/pure"] :left ["a/world"] :unknown []} (of {})))
-    (is (= {:run ["a/other" "a/world"] :known ["a/pure"] :left [] :unknown []} (of {:impure true})) "never known, were there a result")
-    (is (= {:run ["a/pure" "a/other"] :known [] :left ["a/world"] :unknown []} (of {:fresh true})))
-    (is (= {:run [] :known ["a/pure"] :left ["a/world"] :unknown ["a/other"]} (of {:run? false}))))
+  (let [of (fn [opts] (update-vals (results/sorted-out [pure other world lost] {"k1" {:passed? true} "k3" {:passed? true}} opts) (partial map :name)))]
+    (is (= {:run ["a/other"] :known ["a/pure"] :left ["a/world"] :unknown [] :nowhere ["a/lost"]} (of {})))
+    (is (= {:run ["a/other" "a/world"] :known ["a/pure"] :left [] :unknown [] :nowhere ["a/lost"]} (of {:impure true})) "never known, were there a result")
+    (is (= {:run ["a/pure" "a/other"] :known [] :left ["a/world"] :unknown [] :nowhere ["a/lost"]} (of {:fresh true})))
+    (is (= {:run [] :known ["a/pure"] :left ["a/world"] :unknown ["a/other"] :nowhere ["a/lost"]} (of {:run? false}))))
+  (is (= {:run [pure] :known [] :left [] :unknown [script] :nowhere []} (results/sorted-out [pure script] {} {})) "only the JVM runs them yet")
+  (is (= [(assoc script :impure [1])] (:left (results/sorted-out [(assoc script :impure [1])] {} {}))))
   (is (= [{:passed? true} true] ((juxt :result :kept?) (first (:known (results/sorted-out [pure] {"k1" {:passed? true}} {})))))))
 
 (deftest all-are-told
@@ -54,8 +58,9 @@
   (let [known (assoc pure :kept? true :result {:passed? true :assertions 1})
         ran [(assoc other :examples? true :result {:passed? true})]]
     (is (= {:passed? true
-            :tests [{:name "a/other" :file "a.clj" :examples? true :kept? false :passed? true} {:name "a/pure" :file "a.clj" :kept? true :passed? true :assertions 1}]
-            :left [{:name "a/world" :file "a.clj" :impure [{:name "a/x"}]}]}
+            :tests [{:name "a/other" :file "a.clj" :platform :clj :examples? true :kept? false :passed? true} {:name "a/pure" :file "a.clj" :platform :clj :kept? true :passed? true :assertions 1}]
+            :left [{:name "a/world" :file "a.clj" :platform :clj :impure [{:name "a/x"}]}]}
            (results/answer {:known [known] :left [world]} ran [])))
-    (is (= [{:name "a/other" :file "a.clj"}] (:unknown (results/answer {:unknown [other]} [] []))))
+    (is (= [{:name "a/other" :file "a.clj" :platform :clj}] (:unknown (results/answer {:unknown [other]} [] []))))
+    (is (= [{:name "a/lost" :file "a.cljs"}] (:nowhere (results/answer {:nowhere [lost]} [] []))))
     (is (= [false ["a/b"]] ((juxt :passed? :unpinned) (results/answer {:known [known]} [(assoc other :result {:passed? false})] ["a/b"]))))))

@@ -27,6 +27,24 @@
   [g]
   (keep #(get-in g [:platforms %]) names))
 
+(defn- for-file?
+  "Whether a platform is for the code in the file at `path`."
+  {:examples '{[{:name :clj} "a.clj"] true
+               [{:name :clj :in #{"web" "b"}} "web/a.clj"] true
+               [{:name :clj :in #{"web"}} "website/a.clj"] false
+               [{:name :clj :in #{"web"}} "a/web/a.clj"] false}}
+  [{:keys [in]} path]
+  (or (empty? in) (boolean (some #(str/starts-with? path (str % "/")) in))))
+
+(defn running
+  "Where what is in the file at `path` of graph `g` runs, `on` being the platforms
+  that read it: those of them that the project is for. It is for the JVM when it says
+  nothing."
+  [g path on]
+  (for [{:keys [name] :as p} (or (seq (listed g)) [{:name :clj}])
+        :when (and (some #{name} on) (for-file? p path))]
+    name))
+
 (defn made
   "Platform `name` for the code in directories `in`, checked. That they are in a
   project is for `robertluo.clodolt.things/check` to say."

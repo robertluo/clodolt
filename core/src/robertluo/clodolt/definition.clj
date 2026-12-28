@@ -110,7 +110,7 @@
   "What is defined in conditionals of `unit` of `g` beside what it is about, each
   as a unit of its own would be, `:on` the platforms that read it."
   [g {:keys [items file] at :anchor :as unit}]
-  (let [platforms (branches/platforms (get-in g [:files file :dialect]))]
+  (let [platforms (branches/readers (get-in g [:files file :dialect]))]
     (vec (for [[i item] (map-indexed vector items) :when (not= i at)
                [form on] (standing-in platforms item)]
            (assoc (select-keys unit [:id :file]) :kind :def :anchor 0 :items [form] :var (defined form) :on on)))))
@@ -125,6 +125,12 @@
     (cond-> unit (seq forms) (update :items (partial mapv left)))))
 
 (defn test? "Whether what `unit` defines is a test." [g unit] (defined-with? g unit #{"deftest" "defspec"}))
+
+(defn read-on
+  "The platforms that read what `unit` defines: `:on`, where it stands in a
+  conditional, or those that read its file."
+  [g {:keys [on file]}]
+  (or on (branches/readers (get-in g [:files file :dialect]))))
 
 (defn runs?
   "Whether this can be run where the tests are, a JVM: in a file of ClojureScript

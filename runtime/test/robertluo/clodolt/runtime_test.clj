@@ -138,7 +138,7 @@
         conn (project "clodolt_runtime_test" files)
         c (change-of conn)
         db (clodolt/db conn)
-        by-name (fn [r] (into {} (map (juxt :name #(dissoc % :name :in :file))) (:tests r)))
+        by-name (fn [r] (into {} (map (juxt :name #(dissoc % :name :in :file :platform))) (:tests r)))
         r (runtime/test-results db c {:limit-ms 2000 :fresh true})
         kept (fn [r] (update-vals (by-name r) (juxt :kept? :passed?)))]
     (is (= {"a.half/half" {:examples? true :kept? false :passed? true :assertions 3 :failures []}
@@ -152,6 +152,7 @@
     (is (int? (parse-long (str (:seed (get (by-name r) "a.made-up-test/small"))))) "what they were made up from is told")
     (is (= [["[\"x\"]" "java.lang.ClassCastException"]] (map (juxt :arguments :type) (:threw (get (by-name r) "a.half/half")))))
     (is (= ["a.half-test/world"] (map :name (:left r))))
+    (is (= [#{:clj} ["a.apart-test/js"]] [(set (map :platform (:tests r))) (map :name (:nowhere r))]) "one for ClojureScript, which the project does not say it is for")
     (testing "is known the next time, for as long as what it reaches is the same"
       (let [only {:only ["a.half/half" "a.half/third" "a.half-test/good" "a.half-test/bad"]}
             unit (some #(when (= "third" (:name %)) (:unit %)) (vals (:vars (clodolt/graph db c))))

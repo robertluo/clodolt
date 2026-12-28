@@ -75,7 +75,7 @@
 (defn- results-of [db rev {:keys [tests unpinned]} {:keys [limit-ms fresh run?] :or {limit-ms 60000 run? true} :as opts}]
   (when run? (may-run! db))
   (let [tests (results/asked tests opts)
-        plan (results/sorted-out tests (kept-results/known (distinct (map :key tests))) opts)
+        plan (results/sorted-out tests (kept-results/known (distinct (keep :key tests))) opts)
         g (clodolt/graph db rev)
         ran (results/all-told #(process/run-tests db rev g % {:limit limit-ms :fresh fresh}) (:run plan))]
     (kept-results/keep! (results/to-keep ran unpinned))
@@ -88,16 +88,20 @@
 
     (test-results db change {})
     => {:passed? false
-        :tests [{:in :name :file :kept? true :passed? true :assertions 3 :failures []}
-                {:in :name :file :examples? true :kept? false :passed? false :assertions 2
+        :tests [{:in :name :file :platform :clj :kept? true :passed? true :assertions 3 :failures []}
+                {:in :name :file :platform :clj :examples? true :kept? false :passed? false :assertions 2
                  :failures [{:arguments \"[3]\" :expected \"2\" :actual \"3/2\"}]}]
-        :left [{:in :name :file :impure}]}
+        :left [{:in :name :file :platform :impure}]}
 
   `:only` is the names of those asked for, where not all. The tests that ask the
   world are `:left`, `:impure` saying by what, unless `:impure` is true; their
   results are not kept. Mind that no `:jvm-opts` of the project hold there. With
   `:fresh` true all are run, in a new process; with `:run?` false none is, and those
   not known are `:unknown`: that a reader may ask, too.
+
+  Only the JVM runs them for now: those of another platform the project is for are
+  `:unknown`. `:nowhere` are those of no platform it is for: of a .cljs file, say,
+  where it does not say that it is for ClojureScript.
 
   A failure of examples is {:arguments :expected}, with :actual, or :thrown, and
   :path and :found, where in it what differs is; `:threw` are the calls that threw

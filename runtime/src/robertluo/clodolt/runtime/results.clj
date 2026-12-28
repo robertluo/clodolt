@@ -38,25 +38,28 @@
 ;; Which are run
 
 (defn asked
-  "Of `tests`, those a JVM runs and that are asked for: of the names `only`, or all."
+  "Of `tests`, those that are asked for: of the names `only`, or all."
   [tests {:keys [only]}]
   (let [only (some-> only set)]
-    (filterv #(and (not (str/ends-with? (:file %) ".cljs")) (or (nil? only) (only (:name %)))) tests)))
+    (filterv #(or (nil? only) (only (:name %))) tests)))
 
 (defn sorted-out
   "What is to be done of `tests`, `known` being the results kept, by key: {:run
-  :known :left :unknown}, vectors of tests, those known with their results. `:left`
-  are the impure, unless `impure`; `fresh`, none is known. Where `run?` is false
-  none is run: what would be is `:unknown`."
+  :known :left :unknown :nowhere}, vectors of tests, those known with their results.
+  `:left` are the impure, unless `impure`; `fresh`, none is known. Where `run?` is
+  false none is run: what would be is `:unknown`, and so are those of a platform that
+  tests do not run on yet, any but the JVM. `:nowhere` are those of none."
   [tests known {:keys [impure fresh run?] :or {run? true}}]
-  (let [group (group-by #(cond (and (:impure %) (not impure)) :left
+  (let [group (group-by #(cond (:nowhere? %) :nowhere
+                               (and (:impure %) (not impure)) :left
                                (and (not fresh) (not (:impure %)) (known (:key %))) :known
-                               run? :run
+                               (and run? (= :clj (:platform %))) :run
                                :else :unknown)
                         tests)]
     {:run (vec (:run group))
      :left (vec (:left group))
      :unknown (vec (:unknown group))
+     :nowhere (vec (:nowhere group))
      :known (mapv #(assoc % :result (known (:key %)) :kept? true) (:known group))}))
 
 (defn all-told
@@ -87,11 +90,12 @@
 
 (defn answer
   "What is told of the tests `ran`, with those of the plan."
-  [{:keys [known left unknown]} ran unpinned]
-  (let [said #(select-keys % [:in :name :file :impure])
+  [{:keys [known left unknown nowhere]} ran unpinned]
+  (let [said #(select-keys % [:in :name :file :platform :impure])
         told (->> (concat known (map #(assoc % :kept? false) ran))
                   (sort-by (juxt :name :file))
-                  (mapv #(merge (select-keys % [:in :name :file :examples? :impure :kept?]) (:result %))))]
+                  (mapv #(merge (select-keys % [:in :name :file :platform :examples? :impure :kept?]) (:result %))))]
     (cond-> {:passed? (every? :passed? told) :tests told :left (mapv said left)}
       (seq unknown) (assoc :unknown (mapv said unknown))
+      (seq nowhere) (assoc :nowhere (mapv said nowhere))
       (seq unpinned) (assoc :unpinned unpinned))))

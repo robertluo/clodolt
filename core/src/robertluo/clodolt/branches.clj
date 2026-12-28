@@ -39,6 +39,12 @@
   [dialect]
   ({:clj [:clj] :cljs [:cljs]} dialect [:clj :cljs]))
 
+(defn readers
+  "The platforms that read a file of `dialect`, those that a project may be for."
+  {:examples {[:clj] [:clj :bb], [:cljs] [:cljs], [:cljc] [:clj :cljs :bb]}}
+  [dialect]
+  ({:clj [:clj :bb] :cljs [:cljs]} dialect [:clj :cljs :bb]))
+
 (defn within
   "Those of `platforms` that take branch `k` where branches `ks` come before it; the
   branch itself when that is one of a platform not among them."

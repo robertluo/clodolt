@@ -80,12 +80,19 @@ more than needed, never less. It can be narrowed later, now that the graph knows
 use is whose; how often it would help is to be measured first.
 
 **Kept with** what ran it: the version of Java, of Node or of `bb`, as Java's is now. The
-ClojureScript version is in deps.edn, which the key has already. bb.edn joins it.
+ClojureScript version is in deps.edn, which the key has already. bb.edn joins it
+for babashka, and package.json with its lock for ClojureScript.
 
-**What asks the world** gets a list for ClojureScript: `js/Date`, `js/Math.random`,
-`js/fetch`, timers, `js/process`, `js/require`, and of `cljs.core` what is listed of
-`clojure.core`. `^:impure` marks the rest, as on the JVM. A definition that asks on one
-platform counts as asking on all, to begin with.
+**What asks the world** has a list for ClojureScript: `js/Date`, `js/Math.random`,
+`js/fetch`, timers, `js/process`, `js/require`, what a page has (`js/document`,
+`js/window`, its storage), the modules of Node that do (`"fs"`, `"http"`, …), and of
+`cljs.core` what is listed of `clojure.core`. `^:impure` marks the rest, as on the JVM.
+A name counts where it is one: `js/Date.now` in a `:cljs` branch does not make the
+JVM's test impure, nor `slurp` the ClojureScript one. What both have, as `rand-int`,
+counts on all when Clojure's branch has it, and so does a mark.
+
+Not told of is a test in a `:bb` branch: the analyzer does not read those. None of the
+libraries looked at has one.
 
 ## 4. Running them
 
@@ -124,7 +131,8 @@ Measured on a project of two tests, with nothing kept from before but libraries:
 2. **The entity**: stored, merged, printed and read back, in the API.
    *Done 2026-12-28 (data-model.md, Platforms).* Nothing goes by it yet.
 3. **`tests` tells platforms**: section 2, the keys, what asks the world in
-   ClojureScript.
+   ClojureScript. *Done 2026-12-28.* Until 4 and 5, `test-results` answers those of
+   babashka and ClojureScript as `:unknown`.
 4. **Running on babashka**, then
 5. **on ClojureScript.**
 6. **Showing it**: mod, web, `untested`, and CloDolt declaring its own platforms.

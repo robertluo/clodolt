@@ -16,7 +16,8 @@
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.requires :as requires]
             [robertluo.clodolt.rules :as rules]
-            [robertluo.clodolt.syntax :as syntax]))
+            [robertluo.clodolt.syntax :as syntax]
+            [robertluo.clodolt.view :as view]))
 
 (def ^:private cores #{"clojure.core" "cljs.core"})
 
@@ -327,6 +328,14 @@
                                 (assoc n :spelling (edit/spell! g* to {:var-id target-var :spelling spelling :on on})))))))]
     (as-> items $ (walk on $ (spell false)) (walk on $ (spell true)))))
 
+(defn- written-apart
+  "Graph `g` with the references of unit `uid` that are written otherwise on another
+  platform, two namespaces of one alias having two there, as the conditionals they are read as."
+  [g uid]
+  (let [ns-id (ns-of g (get-in g [:units uid]))]
+    (update-in g [:units uid :items] walk
+               (fn [n _] (if (and (= :symbol (:tag n)) (seq (:targets n))) (view/as-read g ns-id n) n)))))
+
 (defn- full-names
   "Items with the full names of vars, where they are no reference (quoted, in
   an EDN file), as they are now: `renamed` is {old new}."
@@ -454,7 +463,8 @@
                         (if methods? (into {} (for [x users :let [n (ns-of g2 (get-in g2 [:units x]))] :when (not= n from)] [n #{from}])) {}))
         ;; bare names that something there would take for another
         g5 (reduce (fn [g x] (update-in g [:units x] #(code/settled g %)))
-                   g4 (distinct (concat (get-in g4 [:files (:id file) :units]) users)))]
-    (check-private! g g5 id vars)
-    (check-circles! g g5)
-    g5))
+                   g4 (distinct (concat (get-in g4 [:files (:id file) :units]) users)))
+        g6 (reduce written-apart g5 (cons id users))]
+    (check-private! g g6 id vars)
+    (check-circles! g g6)
+    g6))

@@ -2,6 +2,7 @@
   "File view: source text printed from the graph, with layout from zprint.
   Every edge prints its target's current name, spelled as it was written."
   (:require [clojure.string :as str]
+            [robertluo.clodolt.branches :as branches]
             [robertluo.clodolt.requires :as requires]
             [robertluo.clodolt.syntax :as syntax]
             [robertluo.clodolt.twins :as twins]
@@ -49,21 +50,35 @@
 (defn- var-of [g id] (get-in g [:vars id]))
 (defn- ns-name-of [g id] (get-in g [:namespaces id :name]))
 
+(defn- var-text
+  "How var `v` is written in `ns-id`, spelled as `spelling`."
+  [g ns-id spelling v]
+  (let [{vname :name vns :ns} (var-of g v)
+        qualified (str (ns-name-of g vns) "/" vname)]
+    (case spelling
+      :alias (if-let [a (twins/alias-of g (get-in g [:requires ns-id]) vns)] (str a "/" vname) qualified)
+      :qualified qualified
+      vname)))
+
+(defn as-read
+  "Reference `node` of `ns-id` as its text is read: where it is written otherwise on
+  another platform, the conditional of what it is on each, else itself."
+  [g ns-id {:keys [target-var targets spelling] :as node}]
+  (let [text (partial var-text g ns-id spelling), one (text target-var)]
+    (if (every? #(= one (text %)) (vals targets))
+      node
+      (branches/node (for [[p v] (cons [:clj target-var] (sort-by key targets))
+                           :let [full? (= (text v) (var-text g ns-id :qualified v))]]
+                       [p [(cond-> (assoc (dissoc node :targets) :target-var v) full? (assoc :spelling :qualified))]])))))
+
 (defn- var-ref-str
   "A reference as it is spelled; where it says something else on another platform, as
   a conditional."
-  [g ns-id {:keys [target-var targets spelling]}]
-  (let [text (fn [v]
-               (let [{vname :name vns :ns} (var-of g v)
-                     qualified (str (ns-name-of g vns) "/" vname)]
-                 (case spelling
-                   :alias (if-let [a (twins/alias-of g (get-in g [:requires ns-id]) vns)] (str a "/" vname) qualified)
-                   :qualified qualified
-                   vname)))
-        one (text target-var), others (update-vals targets text)]
-    (if (every? #{one} (vals others))
-      one
-      (str "#?(:clj " one (str/join (map (fn [[p t]] (str " " p " " t)) (sort others))) ")"))))
+  [g ns-id {:keys [target-var spelling] :as node}]
+  (let [read (as-read g ns-id node)]
+    (if (:children read)
+      (syntax/node->str read #(when (:target-var %) (var-text g ns-id (:spelling %) (:target-var %))))
+      (var-text g ns-id spelling target-var))))
 
 (defn- ref-str [g ns-id node]
   (if (:target-var node)

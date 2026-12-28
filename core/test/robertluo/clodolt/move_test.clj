@@ -148,4 +148,10 @@
         (is (= "(ns a.one (:require #?(:clj [j.s :as s] :cljs [c.s :as s]) #?(:clj [j.t :as t]))) (defn both [x] (#?(:clj t/go :cljs s/go) x))"
                (flat (text g2 "src/a/one.cljc")))))
       (let [g (build (assoc sources "src/c/t.cljs" "(ns c.t)\n")), g2 (move/definition g (unit-of g "c.s/go") "src/c/t.cljs" nil)]
-        (is (str/ends-with? (flat (text g2 "src/a/one.cljc")) "(#?(:clj s/go :cljs t/go) x))") "the one elsewhere too")))))
+        (is (str/ends-with? (flat (text g2 "src/a/one.cljc")) "(#?(:clj s/go :cljs t/go) x))") "the one elsewhere too")))
+    (testing "one alias here is two there: it is stored as the conditional that is read"
+      (let [sources (assoc sources "src/a/two.cljc" "(ns a.two\n  (:require #?(:cljs [c.s :as cs])))\n")
+            g (build sources), g2 (move/definition g (unit-of g "a.one/both") "src/a/two.cljc" nil)
+            units #(:units (get-in (graph/canonical %) [:files "src/a/two.cljc"]))]
+        (is (str/ends-with? (flat (text g2 "src/a/two.cljc")) "(#?(:clj s/go :cljs cs/go) x))"))
+        (is (= (units g2) (units (build (assoc sources "src/a/two.cljc" (text g2 "src/a/two.cljc"))))))))))

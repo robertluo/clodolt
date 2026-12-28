@@ -322,11 +322,31 @@
 ;; ---------------------------------------------------------------------------
 ;; Vars
 
+(defn- meets
+  "The namespace where var `id`, were it named `nm`, would meet another of that
+  name: its own or one that refers it, where that has or refers the other, on
+  one platform. Nil when it meets none."
+  [g id nm]
+  (let [other? (fn [x] (if (string? x) (= nm x) (and (not= id x) (= nm (get-in g [:vars x :name])))))
+        all-of (fn [ns-id] (for [v (vals (:vars g)) :when (= ns-id (:ns v))] (:id v)))
+        referred (fn [{:keys [refers refer-all? target]}] (concat refers (when refer-all? (all-of target))))]
+    (first (for [[ns-id items] (:requires g)
+                 :let [edges (keep :edge items)
+                       ;; its own has it on all of them
+                       mine (cond-> (filter #(some #{id} (referred %)) edges)
+                              (= ns-id (get-in g [:vars id :ns])) (conj {}))]
+                 :when (seq mine)
+                 :when (or (some other? (all-of ns-id))
+                           (some (fn [e] (and (some other? (referred e)) (some (partial branches/meet? e) mine))) edges))]
+             ns-id))))
+
 (defn rename-var [g id nm]
   (let [v (or (get-in g [:vars id]) (not-found (str "No var " id)))]
     (when (:external? v) (refuse "A library's var cannot be renamed here"))
     (when (and (not= nm (:name v)) (var-named g (:ns v) nm))
       (refuse (str "A var named " nm " exists")))
+    (when-let [n (when (not= nm (:name v)) (meets g id nm))]
+      (refuse (str (get-in g [:namespaces n :name]) " would have two named " nm ": " (:name v) " and one that is there")))
     (assoc-in g [:vars id :name] nm)))
 
 ;; ---------------------------------------------------------------------------

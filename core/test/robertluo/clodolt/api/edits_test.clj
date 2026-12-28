@@ -163,3 +163,19 @@
       (is (str/includes? (flat (wrote "(defn f [x] #?(:clj (l.s/here x)))")) "#?(:clj l.s)"))
       (is (str/includes? (flat (wrote "(defn f [x] (k.s/solo x))")) " k.s)) (defn f [x] (k.s/solo x))"))
       (is (= (:requires g) (:requires (wrote "(defn f [x] #?(:cljs (k.s/solo x)))")))))))
+
+(deftest a-rename-meets-no-other
+  (let [g (graph/build [{:path "a.cljc" :text "(ns a)\n(defn f [] 1)\n(defn free [] 1)\n"} {:path "b.cljc" :text "(ns b)\n(defn g [] 1)\n"}
+                        {:path "own.cljc" :text "(ns own (:require [a :refer [f]]))\n(defn h [] (f))\n"}
+                        {:path "two.cljc" :text "(ns two (:require [a :refer [f]] [b :refer [g]]))\n(defn i [] (f))\n"}
+                        {:path "all.cljc" :text "(ns all (:require [a :refer :all]))\n(defn j [] (f))\n"}
+                        {:path "apart.cljc" :text "(ns apart (:require #?(:clj [a :refer [free]] :cljs [b :refer [g]])))\n(defn k [] 1)\n"}])
+        named (fn [nm to] (does g [:vars {} {:var/name to} (:id (var-of g nm))]))]
+    (refused #"own would have two named h" (named "f" "h"))
+    (refused #"two would have two named g" (named "f" "g"))
+    (refused #"all would have two named j" (named "f" "j"))
+    (refused #"own would have two named f" (named "h" "f"))
+    (refused #"all would have two named free" (named "j" "free"))
+    (is (named "f" "k") "one that does not refer it may have it")
+    (is (named "free" "g") "on another platform it is not met")
+    (is (= g (named "f" "f")))))

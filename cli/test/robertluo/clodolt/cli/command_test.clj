@@ -42,6 +42,10 @@
     (is (= ["ann" "git@x"] (who {:user "ann"} git)))
     (is (= ["ann" "ann@localhost"] (who {:user "ann"} (constantly nil)) (who {:user "ann"})))))
 
+(deftest a-line-of-changes
+  (is (= ["a" "b"] (command/line-of "a..b")))
+  (is (= [nil nil nil nil] (map command/line-of ["a" "a.b" "a.." "..b"]))))
+
 (deftest effects
   (is (= [[:changes nil {:change/id :new :change/parents ["a" "b"]}]] (command/new-change ["a" "b"] nil)))
   (is (= [[:changes nil {:change/id :new :change/parents ["a"] :change/description "M"}]] (command/new-change ["a"] "M")))

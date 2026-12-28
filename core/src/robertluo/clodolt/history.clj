@@ -43,6 +43,11 @@
   [repo dag rev]
   (changes/resolve-rev (ops/heads (:conn repo)) dag rev))
 
+(defn stack
+  "The changes of `repo` after `from` up to `to` (`changes/stack`)."
+  [repo from to]
+  (changes/stack (ops/state (:conn repo)) from to))
+
 ;; ---------------------------------------------------------------------------
 ;; Content
 

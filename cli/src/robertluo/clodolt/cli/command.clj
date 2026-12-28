@@ -29,6 +29,7 @@
   describe <rev> -m <msg>
   abandon <rev>        drop a change, rebasing its children onto its parent
   squash <rev>         fold a change into its parent
+  squash <from>..<to>  fold every change after <from>, up to <to>, into <from>
   rebase <rev> <dest>  move a change and its descendants onto dest
   branch <name> <rev>  point a branch at a change (main only moves forward)
   merge <from> [--branch <into>]
@@ -82,6 +83,11 @@
   {"import" #{1} "export" #{2} "sync" #{1} "check" #{1} "link" #{2} "checkout" #{2} "log" #{0} "new" #{1 2}
    "describe" #{1} "abandon" #{1} "squash" #{1} "rebase" #{2} "branch" #{2} "merge" #{1} "status" #{1}
    "op log" #{0} "op restore" #{1} "undo" #{0} "clone" #{2} "fetch" #{0} "push" #{0} "remote" #{0 2} "serve" #{0}})
+
+(defn line-of
+  "The revisions [from to] that `<from>..<to>` names; nil for one revision."
+  [rev]
+  (some-> (re-matches #"(.+?)\.\.(.+)" rev) (subvec 1)))
 
 (defn- parse [args]
   (loop [[a & more] args, out {:positional []}]

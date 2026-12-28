@@ -413,6 +413,22 @@
     (did s :squash (str "Squash change " (short-id change) " into " (short-id into-change))
          {:change change :into into-change :commit (new-of p) :rebased (dec (count new-of))})))
 
+(defn stack
+  "The changes after the one at `from` up to the one at `to`, newest first, each
+  the only parent's child: {:base change-id :changes [change-id]}. Refused when
+  they are no such line."
+  [s from to]
+  (let [[dag base {:keys [change]}] (the s from)
+        [_ top] (the s to)]
+    (loop [c top, line []]
+      (let [{:keys [parents] :as x} (dag c)]
+        (cond
+          (and (= c base) (seq line)) {:base change :changes line}
+          (= c base) (refuse :invalid-mutation (str from " and " to " are the same change"))
+          (empty? parents) (refuse :invalid-mutation (str to " is not on top of " from))
+          (next parents) (refuse :invalid-mutation (str "Change " (short-id (:change x)) ", between " from " and " to ", is a merge"))
+          :else (recur (first parents) (conj line (:change x))))))))
+
 (defn rebase
   "Moves the change at `rev`, and its descendants, onto `dest`."
   [env s rev dest]

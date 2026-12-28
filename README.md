@@ -88,7 +88,7 @@ clodolt import .    # read this project onto main (--expand: expand unknown macr
 clodolt export main DIR  # write a change out as an editable view (--server URL --project P: of a project served there)
 clodolt check DIR   # what a directory's files hold that its decisions are against, no database needed
 clodolt sync DIR    # amend the view's change (a new change above main), renames inferred
-clodolt log         # changes; new, describe, abandon, squash, rebase, branch, merge
+clodolt log         # changes; new, describe, abandon, squash (REV, or FROM..TO), rebase, branch, merge
 clodolt op log      # every operation; clodolt undo, clodolt op restore OP
 clodolt clone URL P # get project P another CloDolt serves, into a new database
 clodolt fetch       # what is new there: main moves along, or merge main@origin; clodolt push sends main

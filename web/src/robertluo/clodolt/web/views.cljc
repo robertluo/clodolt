@@ -156,8 +156,11 @@
 (defn- pick-banner [s]
   (when-let [pick (get-in s [:ui :pick])]
     [:div.banner
-     [:span (str "Pick the change to " (if (= :rebase (:kind pick)) "rebase " "merge with ")
-                 (short-id (:source pick)) (when (= :rebase (:kind pick)) " onto") ".")]
+     [:span (let [id (short-id (:source pick))]
+              (case (:kind pick)
+                :rebase (str "Pick the change to rebase " id " onto.")
+                :merge (str "Pick the change to merge with " id ".")
+                :squash (str "Pick the change to fold " id " into, with all between them.")))]
      (button "Cancel" [:log/cancel] {:class ["small"]})]))
 
 (defn- changes-pane
@@ -264,6 +267,7 @@
      [:div.row
       (button "New change on top" [:history/new [id] true])
       (when (and mutable? (seq (:change/parents c))) (button "Squash into parent" [:history/squash id]))
+      (when (and mutable? (seq (:change/parents c))) (button "Squash down to…" [:log/pick :squash id] {:title "Then pick, on the left, the change to fold it and all between into"}))
       (when mutable? (button "Rebase onto…" [:log/pick :rebase id] {:title "Then pick the new parent on the left"}))
       (button "Merge with…" [:log/pick :merge id] {:title "Then pick the other change on the left"})
       (when mutable? (confirm-button s "Abandon" [:history/abandon id (first (:change/parents c))]))]

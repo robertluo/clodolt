@@ -64,6 +64,11 @@
   [verb {:change/keys [id commit]} & more]
   (lines (str verb " change " (short-change id) (when commit (str ", commit " commit))) more))
 
+(defn squashed
+  "That `n` changes were folded, before into which."
+  [n]
+  (str "Squashed " n (if (= 1 n) " change" " changes") " into"))
+
 (defn rewritten
   "That `verb` was done to a change, and the stale uses it made: in it, of those
   there, {:in :all}, `before` and `after`, and in the others."

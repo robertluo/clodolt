@@ -71,3 +71,6 @@
   (is (= "Serving the API at http://127.0.0.1:1/api as ann <a@x>; Ctrl-C stops" (text/serving 1 {:user/name "ann" :user/email "a@x"} nil)))
   (is (= (lines "Error: Used" "  a.clj: (f) (g)") (text/failed "Used" [{:path "a.clj" :text "(f)" :var "g"}])))
   (is (= "Error: Bad" (text/failed "Bad" nil))))
+
+(deftest changes-folded
+  (is (= ["Squashed 1 change into" "Squashed 2 changes into"] (map text/squashed [1 2]))))

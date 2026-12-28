@@ -4,6 +4,15 @@
   its own. Pure: rows of lanes and the lines between them; the page draws
   them.")
 
+(defn line
+  "The ids of the changes after `from` up to `to`, newest first, when they are
+  one line, each with one parent; nil otherwise. `changes` as `rows` has them."
+  [changes from to]
+  (let [parents (into {} (map (juxt :change/id :change/parents)) changes)
+        [above below] (split-with #(not= from %)
+                                  (take-while some? (iterate #(let [[p & more] (parents %)] (when-not more p)) to)))]
+    (when (and (seq above) (seq below)) (vec above))))
+
 (defn rows
   "The rows of `changes` (newest first, each {:change/id :change/parents}).
   A row is {:change c :lane i :lanes n :lines [[from to] ...]}: the change's

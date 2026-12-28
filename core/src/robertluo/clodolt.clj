@@ -421,6 +421,24 @@
         file (or (some #(when (and target (= target (:ns %))) (:path %)) (vals (:files g))) (none (str "namespace " to)))]
     [[:definitions {:change/id (:change/id c) :change/commit (:change/commit c) :definition/id unit} {:definition/file file}]]))
 
+(defn squash
+  "The effects that fold every change after the one at `from`, up to the one at
+  `to`, into `from`: it keeps its id, holds what `to` does, and has all their
+  descriptions, oldest first. What is on top of them is rebased.
+
+    (transact conn (squash db \"kmoq\" \"topic\"))
+
+  Refused when they are not one line of changes, a merge being none; `with` and
+  `transact` refuse it when `from` is immutable. Another description is one
+  more effect, on `:changes`, after those of `:tx-data`."
+  [db from to]
+  (here! db "Changes of a project elsewhere are not squashed")
+  (let [{:keys [base changes]} (history/stack db from to)
+        short-id #(subs % 0 12)]
+    {:tx-data (mapv (fn [c] [:operations nil {:op/kind :squash :op/change c}]) changes)
+     :tx-meta {:description (str "Squash " (count changes) (if (next changes) " changes" " change") " up to "
+                                 (short-id (first changes)) " into " (short-id base))}}))
+
 (defn op-log
   "The operations, newest first, at most `limit`: [{:id :kind :description :user
   :time :heads :changes :undoes :restores :change}], `:changes` being how

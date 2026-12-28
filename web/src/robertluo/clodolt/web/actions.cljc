@@ -14,6 +14,7 @@
   it did through their subscriptions."
   (:require [clojure.string :as str]
             [robertluo.clodolt.web.editor :as editor]
+            [robertluo.clodolt.web.graph :as graph]
             [robertluo.clodolt.web.state :as state]))
 
 (defn- project [s] (get-in s [:route :project]))
@@ -82,6 +83,7 @@
         (case (:kind pick)
           :rebase (act s [:history/rebase (:source pick) c])
           :merge (act s [:history/merge (:source pick) c])
+          :squash (act s [:history/squash-line c (:source pick)])
           [s []]))
       pick [(update s :ui dissoc :pick) []]
       :else [(update-in s [:ui :pane] #(or % :changes))
@@ -128,6 +130,17 @@
 (defmethod act* :history/squash
   [s [_ c]]
   [s [(write s "Squash" {:operations {[nil {:op/kind :squash :op/change c}] '?operations}})]])
+
+(defmethod act* :history/squash-line
+  ;; as `robertluo.clodolt/squash` has it
+  [s [_ from to]]
+  (if-let [line (graph/line (get-in s [:data [:log (project s)] :changes]) from to)]
+    [s [(write s "Squash" {:operations {[nil {:op/kind :transact
+                                              :op/description (str "Squash " (count line) (if (next line) " changes" " change") " up to "
+                                                                   (subs to 0 12) " into " (subs from 0 12))
+                                              :op/effects (mapv (fn [c] [:operations nil {:op/kind :squash :op/change c}]) line)}]
+                                        '?operations}})]]
+    [(state/toast s :error "Squash: pick a change under this one, with no merge between them") []]))
 
 (defmethod act* :history/rebase
   [s [_ c dest]]

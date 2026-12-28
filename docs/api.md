@@ -629,6 +629,15 @@ done like others. `move` takes a definition to another namespace (section 5,
 (clodolt/transact conn effects)
 ```
 
+`squash` folds a line of changes into the one under them, as one operation:
+
+```clojure
+(clodolt/transact conn (clodolt/squash db "kmoq" "topic"))   ; all after kmoq, up to topic, into kmoq
+```
+
+It answers `{:tx-data :tx-meta}`, a `:squash` (section 5) for each change, the
+newest first.
+
 **Running code** is a component of its own, `runtime/` (`robertluo.clodolt.runtime`).
 Its `eval` loads the code of a change from the graph, writing
 no source file, into a process of its own, and evaluates an expression there

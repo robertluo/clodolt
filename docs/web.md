@@ -206,8 +206,9 @@ a draft of it is marked; writing the draft overwrites theirs.
 - **Changes:** the change graph newest first, a lane per line of
   descent; immutable changes filled, conflicted ones marked. A change's
   page has what can be done to it: new change on top, describe, squash
-  into parent, rebase onto… and merge with… (then pick the other change in
-  the graph), abandon (asks twice), set, move or delete a branch. Each is
+  into parent, squash down to… (it and all between into a change under
+  it), rebase onto… and merge with… (then pick the other change in the
+  graph), abandon (asks twice), set, move or delete a branch. Each is
   one write; a refusal shows the API's message.
 - **Operations:** who did what, where it left the branches; undo the last
   operation, restore any (admin, asks twice).

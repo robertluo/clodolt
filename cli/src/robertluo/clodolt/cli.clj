@@ -112,10 +112,21 @@
     (text/lines (str "Abandoned change " (text/short-change id))
                 (text/rebased-lines (clodolt/stale-uses db-before) (clodolt/stale-uses db-after) id))))
 
-(defn- squash [{:keys [conn db]} _ rev]
+(defn- squash-one [{:keys [conn db]} rev]
   (let [{:change/keys [id] [parent] :change/parents} (clodolt/change @db rev)
         {:keys [db-after]} (clodolt/transact @conn (command/squash id))]
     (text/done (str "Squashed " (text/short-change id) " into") (clodolt/change db-after parent))))
+
+(defn- squash-line [{:keys [conn db]} from to]
+  (let [id (change-at @db from)
+        {:keys [tx-data] :as effects} (clodolt/squash @db from to)
+        {:keys [db-after]} (clodolt/transact @conn effects)]
+    (text/done (text/squashed (count tx-data)) (clodolt/change db-after id))))
+
+(defn- squash [with _ rev]
+  (if-let [[from to] (command/line-of rev)]
+    (squash-line with from to)
+    (squash-one with rev)))
 
 (defn- branch [{:keys [db] :as with} _ name rev]
   (let [there? (some? ('b (clodolt/pull @db {:branches {{:branch/name name} '?b}})))]

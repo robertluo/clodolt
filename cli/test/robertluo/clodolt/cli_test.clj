@@ -59,7 +59,14 @@
           (is (str/starts-with? (run "rebase" z y) (str "Rebased change " z)))
           (is (= (str "Abandoned change " z) (run "abandon" z)))
           (is (str/starts-with? (run "squash" y) (str "Squashed " y " into change " x)))
-          (is (not (str/includes? (run "log") y)))))
+          (is (not (str/includes? (run "log") y))))
+        (let [y (id-in (run "new" x "-m" "Next"))
+              z (id-in (run "new" y "-m" "Last"))]
+          (is (str/starts-with? (run "squash" (str x ".." z)) (str "Squashed 2 changes into change " x)))
+          (is (str/includes? (run "op" "log" "--limit" "1") (str "Squash 2 changes up to " z " into " x)))
+          (run "undo")
+          (is (str/includes? (run "log") y) "undone as one")
+          (run "squash" (str x ".." z))))
       (testing "branches, and a merge"
         (is (str/starts-with? (run "branch" "topic" x) (str "Branch topic points at change " x)))
         (is (str/starts-with? (run "branch" "topic" x) "Branch topic points at"))

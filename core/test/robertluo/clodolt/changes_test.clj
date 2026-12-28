@@ -6,7 +6,7 @@
             [clojure.test.check.generators :as gen]
             [clojure.test.check.properties :as properties]
             [robertluo.clodolt.changes :as changes]
-            [robertluo.clodolt.toy :refer [code does hidden k l m of parent put-in refused restore start two-changes undo world]])
+            [robertluo.clodolt.toy :refer [change-id code does hidden k l m of parent put-in refused restore start two-changes undo world]])
   (:import (clojure.lang ExceptionInfo)
            (java.util Date)))
 
@@ -57,7 +57,27 @@
   (let [env (world), s (does env (two-changes env) [changes/squash l])]
     (is (nil? (of s l)))
     (is (= {:f "f2" :g "g2"} (code s k)))
-    (is (= "Edit f\n\nEdit g" (:description (of s k))))))
+    (is (= "Edit f\n\nEdit g" (:description (of s k)))))
+  (testing "a line of changes"
+    (let [env (world)
+          s (does env (two-changes env) [changes/new-change [l] "M"] [changes/amend m (put-in :h "h") nil] [changes/new-change [m] "N"])
+          n (change-id 3)
+          {:keys [base changes]} (changes/stack s k m)]
+      (is (= [k [m l]] [base changes]) "newest first")
+      (is (= {:base l :changes [m]} (changes/stack s l m)))
+      (is (= [m l k] (:changes (changes/stack s "main" m))) "from a branch")
+      (let [t (apply does env s (map (fn [c] [changes/squash c]) changes))]
+        (is (= [nil nil] (map #(of t %) [l m])))
+        (is (= {:f "f2" :g "g2" :h "h"} (code t k) (code t n)))
+        (is (= k (parent t n)) "what is on top goes along")
+        (is (= "Edit f\n\nEdit g\n\nM" (:description (of t k))) "oldest first"))
+      (refused #"are the same change" (changes/stack s k k))
+      (refused #"is not on top of" (changes/stack s m k))
+      (let [s (does env s [changes/new-change [n "main"] "Merge"])]
+        (refused #", is a merge" (changes/stack s k (change-id 4)))
+        (is (= {:base (change-id 4) :changes [(change-id 5)]}
+               (changes/stack (does env s [changes/new-change [(change-id 4)] "On it"]) (change-id 4) (change-id 5)))
+            "into a merge")))))
 
 (deftest rebasing
   (let [env (world)

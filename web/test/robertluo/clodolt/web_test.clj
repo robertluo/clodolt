@@ -225,6 +225,21 @@
     (testing "picking a change to rebase onto"
       (let [[s] (actions/act s [:log/pick :rebase "x"])]
         (is (= [(at {:changes {[{:change/id "x"} {:change/parents [main]}] '?changes}})] (written s [:log/select main])))))
+    (testing "picking a change to squash down to"
+      (let [[a b c d] (map #(apply str (repeat 32 %)) "klmn")
+            change (fn [id & parents] {:change/id id :change/parents (vec parents)})
+            [s] (actions/act (assoc-in s [:data [:log "alpha"] :changes] [(change d c main) (change c b) (change b a) (change a main) (change main)])
+                             [:log/pick :squash c])]
+        (is (= [(at {:operations {[nil {:op/kind :transact :op/description "Squash 2 changes up to mmmmmmmmmmmm into kkkkkkkkkkkk"
+                                        :op/effects [[:operations nil {:op/kind :squash :op/change c}]
+                                                     [:operations nil {:op/kind :squash :op/change b}]]}]
+                                  '?operations}})]
+               (written s [:log/select a])))
+        (is (str/includes? (texts (views/page s)) "Pick the change to fold mmmmmmmmmmmm into"))
+        (let [[t fx] (actions/act s [:log/select d])]
+          (is (= [] fx) "not one under it")
+          (is (str/includes? (pr-str (:toasts t)) "pick a change under this one")))
+        (is (= [] (written s [:history/squash-line b d])) "nor through a merge")))
     (testing "abandoning asks first"
       (let [[s fx] (actions/act s [:confirm [:history/abandon "x"]])]
         (is (empty? fx))

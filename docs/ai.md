@@ -286,7 +286,7 @@ and line those of the printed file.
 2. **A project's directory**: `:project/directory` (where it was imported
    from), so a run can resolve its deps.edn. Done for test runs; an export
    elsewhere could rewrite relative `:local/root` deps against it the same
-   way (`runtime.directory/rewrite-deps`), which the file workflow does not yet.
+   way (`runtime.run-files/rewrite-deps`), which the file workflow does not yet.
 3. **Test runs** (section 6). Done.
 4. **Faster answers** for agents' many small reads: a change's graph kept
    warm between requests, beyond today's few.
@@ -362,7 +362,7 @@ and an expression.
   known to hold, a new one is started: right, and only slow.
 
 Built, a component of its own (`runtime/`): `robertluo.clodolt.runtime`, and under it
-`process`; `loader`, what runs in one; `redo`, what a kept one evaluates again. Core
+`process`; `loader`, what runs in one, by `loader.rules`; `turn`, what one is asked and is after; `kept`, which is taken; `redo`, what a kept one evaluates again. Core
 knows nothing of it: a server is given its collections (api.md, section 7).
 
 

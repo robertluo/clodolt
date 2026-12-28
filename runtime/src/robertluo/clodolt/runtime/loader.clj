@@ -2,12 +2,14 @@
   "The process that runs a change's code (see `robertluo.clodolt.runtime.process`): it
   loads namespaces from what it is given, not from files, evaluates again what
   it is told to of those loaded, and evaluates code in one. Depends on Clojure only, so that it cannot clash with the project's
-  dependencies; it runs under another name, so that CloDolt can be loaded too.
+  dependencies; it runs under another name, so that CloDolt can be loaded too. What it goes by is
+  `loader.rules`'.
 
   `require` asks `load` for a namespace, and `load` is what is replaced here:
   so namespaces are loaded when and in the order Clojure would."
   (:require [clojure.edn :as edn]
-            [clojure.string :as str])
+            [clojure.string :as str]
+            [robertluo.clodolt.runtime.loader.rules :as rules])
   (:import (clojure.lang Compiler LineNumberingPushbackReader)
            (java.io ByteArrayInputStream InputStreamReader OutputStreamWriter PrintStream PushbackReader StringReader StringWriter)
            (java.util.concurrent ThreadPoolExecutor)))
@@ -22,16 +24,6 @@
   (atom {:code {} :loaded [] :failed {} :done [] :broken {} :needs {} :vars {} :shadows {} :settings {}}))
 
 (def ^:dynamic ^:private *loading* [])
-
-(defn- failure [message data] (throw (ex-info message (assoc data ::failure true))))
-
-(defn- root-cause [^Throwable t] (if-let [c (.getCause t)] (recur c) t))
-
-(defn- known-failure
-  "The failure of a definition in the causes of `t`, the innermost: a
-  namespace fails when one it requires does."
-  [t]
-  (last (filter (comp ::failure ex-data) (take-while some? (iterate ex-cause t)))))
 
 (defn- each-form
   "Calls `f` with each form of `text`, the next one read after it is done."
@@ -51,32 +43,21 @@
   (persistent! (reduce (fn [m [sym x]] (if (and (var? x) (identical? ns (.ns ^clojure.lang.Var x))) (assoc! m sym (meta x)) m))
                        (transient {}) (ns-map ns))))
 
-(defn- evaluate-unit [{:keys [file]} {:keys [id name kind text refused]}]
-  (when refused (failure refused {:id id :name name :kind kind}))
+(defn- evaluate-unit [{:keys [file]} {:keys [name text refused] :as unit}]
+  (when refused (throw (rules/failure refused (select-keys unit [:id :name :kind]))))
   (try
     ;; its name stands for the source file in stack traces
     (with-bindings {Compiler/SOURCE name, Compiler/SOURCE_PATH file}
       (each-form text eval))
-    (catch Throwable t
-      (throw (or (known-failure t)
-                 (let [data (some #(when (:clojure.error/line (ex-data %)) (ex-data %)) (take-while some? (iterate ex-cause t)))
-                       cause (root-cause t)]
-                   (ex-info (or (ex-message cause) (str (class cause)))
-                            (cond-> {::failure true :id id :name name :kind kind :type (.getName (class cause))}
-                              (:clojure.error/line data) (assoc :line (:clojure.error/line data)))
-                            t)))))))
+    (catch Throwable t (throw (rules/unit-failure unit t)))))
 
 (defn- load-unit
   "Evaluates `unit`, noting the vars it defines."
-  [code unit]
+  [code {:keys [id] :as unit}]
   (let [ns *ns*, names (ns-map ns), before (metas ns)]
     (evaluate-unit code unit)
     ;; its ns form is what makes the namespace the current one
-    (let [vars (into #{} (keep (fn [[sym m]] (when-not (identical? m (before sym)) sym))) (metas *ns*))]
-      (swap! state #(-> % (assoc-in [:vars (:id unit)] vars)
-                        (update-in [:shadows (:id unit)] into
-                                   (when (identical? ns *ns*) (filter (fn [sym] (and (names sym) (not (before sym)))) vars)))
-                        (assoc-in [:settings (:id unit)] (mapv deref settings)))))))
+    (swap! state rules/noted id (rules/defined before (metas *ns*)) names (when (identical? ns *ns*) before) (mapv deref settings))))
 
 (defn- unloaded
   "Forgets namespace `ns`: who requires it next loads it."
@@ -86,10 +67,7 @@
 
 (defn- load-namespace [path {:keys [ns units] :as code}]
   (when-let [t (get-in @state [:failed path])] (throw t))
-  (when (some #{ns} *loading*)
-    (failure (str "Namespaces depend on each other in a circle: "
-                  (str/join " -> " (conj (vec (drop-while (complement #{ns}) *loading*)) ns)))
-             {:name ns :kind :ns}))
+  (some-> (rules/circle *loading* ns) throw)
   (try
     ;; bound once for a namespace, as `load` does for a file: what its forms set lasts to its end
     (binding [*loading* (conj *loading* ns)
@@ -105,35 +83,19 @@
       (unloaded ns)
       (throw t))))
 
-(defn- absolute [path]
-  (if (str/starts-with? path "/")
-    path
-    (let [here (str "/" (-> (str (ns-name *ns*)) (str/replace "-" "_") (str/replace "." "/")))]
-      (str (subs here 0 (str/last-index-of here "/")) "/" path))))
-
 (defn- from-graph
   "`load`, asking the graph first."
   [load-file]
   (fn [& paths]
-    (doseq [path paths]
-      (if-let [code (get-in @state [:code (absolute path)])]
-        (load-namespace (absolute path) code)
+    (doseq [path paths :let [full (rules/absolute (ns-name *ns*) path)]]
+      (if-let [code (get-in @state [:code full])]
+        (load-namespace full code)
         (load-file path)))))
 
 ;; ---------------------------------------------------------------------------
 ;; Evaluating again
 
-(defn- restart
-  "Gives this process up, for `why`: a new one is to do it."
-  [& why]
-  (throw (ex-info (apply str why) {::restart true})))
-
-(defn- traits
-  "What of metadata `m`, a var's, is compiled into the code that uses it."
-  [{:keys [arglists tag] :as m}]
-  (let [hint #(some-> (:tag (meta %)) str)]
-    [(select-keys m [:macro :const :dynamic :private :inline-arities]) (boolean (:inline m)) (some-> tag str)
-     (filter #(some some? (flatten %)) (for [args (when (coll? arglists) arglists)] [(hint args) (map hint args)]))]))
+(defn- unless "Gives this process up when there is a reason `why`." [why] (some-> why rules/restart throw))
 
 (defn- borrowed
   "What symbols of namespace `ns` stand for besides its own: vars and classes of
@@ -149,155 +111,66 @@
   "Evaluates `unit`, that of the ns form of `ns`, in place of what it said."
   [ns code unit]
   (let [names (borrowed ns), aliases (ns-aliases ns), noted (into {} (filter (comp qualified-keyword? key)) (meta ns))]
-    (run! #(ns-unmap ns %) (remove #(= (names %) (get clojure.lang.RT/DEFAULT_IMPORTS %)) (keys names)))
+    (run! #(ns-unmap ns %) (rules/to-unmap names clojure.lang.RT/DEFAULT_IMPORTS))
     (run! #(ns-unalias ns %) (keys aliases))
     ;; `ns` leaves what it says nothing of, a docstring that is no more
     (reset-meta! ns nil)
     (try (load-unit code unit)
-         (catch Throwable t (restart "The ns form of " (ns-name ns) " fails: " (ex-message t))))
+         (catch Throwable t (unless (str "The ns form of " (ns-name ns) " fails: " (ex-message t)))))
     ;; what others, as clojure.test, wrote on it
     (alter-meta! ns #(merge noted %))
-    (let [now (borrowed ns), now-aliases (ns-aliases ns)]
-      (doseq [[sym x] names :let [y (now sym)]]
-        (when (if y (not= x y) (class? x)) (restart sym " is something else in " (ns-name ns))))
-      (doseq [[sym x] aliases :let [y (now-aliases sym)]]
-        (when (and y (not= x y)) (restart "The alias " sym " is of another namespace in " (ns-name ns)))))))
-
-(defn- shadowed
-  "A symbol that a unit of `units` later than one of `ids` gives another
-  meaning, and that one mentions: read again, it would have that already."
-  [units ids]
-  (loop [[{:keys [id text]} & more] units, texts []]
-    (when id
-      (or (some (fn [sym] (when (some #(str/includes? % (name sym)) texts) sym)) (get-in @state [:shadows id]))
-          (recur more (cond-> texts (ids id) (conj (str text))))))))
+    (unless (rules/renamed (ns-name ns) names (borrowed ns) aliases (ns-aliases ns)))))
 
 (defn- space-again
   "Evaluates units `ids` of namespace `ns-name` again, in place."
   [{:keys [units] :as code} ids]
   (let [ns (find-ns (symbol (:ns code)))
         before (metas ns), names (borrowed ns)
-        had (into #{} (mapcat (:vars @state)) ids)
+        vars-of (fn [] (into #{} (mapcat (:vars @state)) ids))
+        had (vars-of)
         defaults (mapv deref settings)]
-    (when-let [sym (shadowed units ids)] (restart (:ns code) " defines its own " sym " after using another"))
-    (reduce (fn [prior {:keys [id kind] :as unit}]
-              (when (ids id)
-                (with-bindings (into {#'*ns* ns} (map vector settings (get-in @state [:settings prior] defaults)))
-                  (if (= :ns kind) (ns-again ns code unit) (load-unit code unit)))
-                (swap! state update :done conj id))
-              id)
-            nil units)
-    (let [after (metas ns), vars (into #{} (mapcat (:vars @state)) ids)]
-      (doseq [sym vars]
-        (when (and (names sym) (not (before sym))) (restart sym " was something else in " (:ns code)))
-        (when (and (before sym) (or (:const (after sym)) (not= (traits (before sym)) (traits (after sym)))))
-          (restart "What uses " (:ns code) "/" sym " is compiled otherwise now")))
-      (doseq [sym had :when (and (after sym) (or (not (vars sym)) (:declared (after sym))) (not (:declared (before sym))))]
-        (restart (:ns code) "/" sym " is not defined where it was")))))
-
-(defn- needed
-  "Namespace `ns` and what of the project it needs."
-  [ns]
-  (loop [seen #{ns} todo [ns]]
-    (if-let [n (peek todo)]
-      (let [more (remove seen (get-in @state [:needs n]))]
-        (recur (into seen more) (into (pop todo) more)))
-      seen)))
-
-(defn- broken-in [ns] (keep (:broken @state) (sort (needed ns))))
+    (unless (when-let [sym (rules/shadowed (:shadows @state) units ids)] (str (:ns code) " defines its own " sym " after using another")))
+    (doseq [[prior {:keys [id kind] :as unit}] (map vector (cons nil (map :id units)) units) :when (ids id)]
+      (with-bindings (into {#'*ns* ns} (map vector settings (get-in @state [:settings prior] defaults)))
+        (if (= :ns kind) (ns-again ns code unit) (load-unit code unit)))
+      (swap! state update :done conj id))
+    (unless (rules/otherwise (:ns code) {:before before :after (metas ns) :names names :had had :vars (vars-of)}))))
 
 (defn- again
   "Brings what is loaded to `:code`: forgets namespaces `gone` and vars
   `dropped`, and evaluates the units of `again`, [[ns ids]] in order. What does
   not go is `:broken`, and what needs that is not reached."
   [{:keys [again dropped gone]}]
-  (let [by-ns (into {} (map (juxt :ns identity)) (vals (:code @state)))
+  (let [code (:code @state)
         ids (into #{} (mapcat second) again)
-        core (ns-publics 'clojure.core)]
-    (swap! state assoc :broken {})
+        core? (partial contains? (ns-publics 'clojure.core))]
     (run! unloaded gone)
-    (doseq [[ns nm] dropped :let [sym (symbol nm)]]
-      (when (or (core sym) (some (fn [{:keys [id]}] (and (not (ids id)) (contains? (get-in @state [:vars id]) sym))) (:units (by-ns ns))))
-        (restart ns "/" nm " is not defined where it was"))
-      (ns-unmap (symbol ns) sym))
-    (doseq [[ns ids] again :when (empty? (broken-in ns))]
-      (try (space-again (by-ns ns) (set ids))
+    (doseq [[ns nm] dropped]
+      (unless (rules/kept-elsewhere core? (:vars @state) (:units (rules/space-of code ns)) ids ns nm))
+      (ns-unmap (symbol ns) (symbol nm)))
+    (doseq [[ns ids] again :when (not (rules/broken-in @state ns))]
+      (try (space-again (rules/space-of code ns) (set ids))
            (catch Throwable t
-             (when (::restart (ex-data t)) (throw t))
+             (when (rules/restart? t) (throw t))
              (swap! state assoc-in [:broken ns] t))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Code to evaluate
-
-(def ^:private not-here
-  "What changes what is defined, past `def`."
-  '#{ns in-ns intern alter-var-root ns-unmap ns-unalias remove-ns defmethod remove-method remove-all-methods
-     prefer-method extend extend-type extend-protocol load-file load-string load-reader})
-
-(defn- definition-in
-  "The head of what in `form`, macros expanded, would define something."
-  [form]
-  (cond
-    (seq? form)
-    (let [h (first form)
-          v (when (symbol? h) (try (resolve h) (catch Throwable _ nil)))
-          nm (when (var? v) (symbol v))]
-      (cond
-        (= 'quote h) nil
-        (contains? '#{def deftype*} h) h
-        (and nm (= "clojure.core" (namespace nm)) (not-here (symbol (name nm)))) (symbol (name nm))
-        :else (let [x (try (macroexpand-1 form) (catch Throwable _ form))]
-                (if (identical? x form)
-                  (some definition-in form)
-                  (when-let [d (definition-in x)]
-                    ;; `defn`, as it was written, not the `def` it becomes
-                    (if (= 'def d) (if nm (symbol (name nm)) h) d))))))
-    (coll? form) (some definition-in form)))
 
 (defn- read-all [text]
   (let [forms (volatile! [])]
     (each-form text #(vswap! forms conj %))
     @forms))
 
-(defn- named-namespaces
-  "The namespaces of the project that the symbols of `forms` name in full."
-  [forms]
-  (let [ours (into #{} (map :ns) (vals (:code @state)))]
-    (distinct (filter ours (keep #(when (symbol? %) (namespace %)) (mapcat #(tree-seq coll? seq %) forms))))))
-
-(defn- cut [s n] (if (> (count s) n) (str (subs s 0 n) "…") s))
-
-(defn- printed [x]
-  (binding [*print-length* 200 *print-level* 20 *print-namespace-maps* false] (cut (pr-str x) 20000)))
-
-(defn- where
-  "The frames of `t` that are definitions of the project, innermost first."
-  [^Throwable t]
-  (let [ids (into {} (for [{:keys [units]} (vals (:code @state)), u units] [(:name u) (:id u)]))]
-    ;; a function has a frame or two of its own for each call: the first says where
-    (->> (for [^StackTraceElement e (.getStackTrace t)
-               :let [id (ids (.getFileName e))] :when id]
-           {:name (.getFileName e) :id id :line (.getLineNumber e)})
-         (partition-by :id) (map first) (take 20) vec)))
-
-(defn- thrown [t]
-  (let [cause (root-cause t)
-        data (dissoc (or (ex-data cause) {}) ::failure)]
-    (cond-> {:message (or (ex-message cause) (str (class cause))) :type (.getName (class cause)) :at (where cause)}
-      (seq data) (assoc :data (printed data)))))
-
 (defn- load-all
   "Requires `nses`. Answers what failed, by definition, once each."
   [nses]
   (vec (distinct
         (keep (fn [n]
-                (try (some-> (first (broken-in n)) throw)
+                (try (some-> (rules/broken-in @state n) throw)
                      (require (symbol n))
                      nil
-                     (catch Throwable t
-                       (if-let [f (known-failure t)]
-                         (assoc (dissoc (ex-data f) ::failure) :message (ex-message f))
-                         (assoc (thrown t) :name n)))))
+                     (catch Throwable t (rules/failed (:code @state) n t))))
               nses))))
 
 (defn- contents [x]
@@ -318,15 +191,18 @@
              (when-not (identical? root (.getRawRoot v)) (.bindRoot v root))
              (when (and put (not (identical? held (first (contents root))))) (put held)))))))
 
+(defn- var-of [sym] (let [v (try (resolve sym) (catch Throwable _ nil))] (when (var? v) (symbol v))))
+(defn- expanded [form] (try (macroexpand-1 form) (catch Throwable _ form)))
+
 (defn- evaluate [ns code]
   (binding [*ns* (find-ns (symbol ns))]
     (let [forms (read-all code)
-          failed (load-all (named-namespaces forms))]
+          failed (load-all (rules/named-namespaces (:code @state) forms))]
       (if (seq failed)
         {:failed failed}
-        (if-let [d (some definition-in forms)]
-          {:refused (str "Nothing is defined here (" d "): write it to the graph, where eval finds it")}
-          {:value (keeping-state #(printed (reduce (fn [_ f] (eval f)) nil forms)))})))))
+        (if-let [d (some (partial rules/definition-in var-of expanded) forms)]
+          (rules/refused d)
+          {:value (keeping-state #(rules/printed (reduce (fn [_ f] (eval f)) nil forms)))})))))
 
 (defn- threads
   "The threads that keep a process from ending, those of agents and futures aside."
@@ -350,9 +226,8 @@
   `text`, when there is one, in namespace `ns`: {:value :out :loaded :done :busy},
   with :failed (definitions that do not load), :refused or :thrown in place of
   :value; or {:restart why}."
-  [{:keys [code needs nses ns text] :as request}]
-  (swap! state #(-> % (assoc :loaded [] :failed {} :done [] :needs needs)
-                    (update :code (fn [c] (into {} (filter val) (merge c code))))))
+  [{:keys [nses ns text] :as request}]
+  (swap! state rules/asked request)
   (let [out (StringWriter.), before (threads)
         r (binding [*out* out *err* out]
             (try
@@ -360,11 +235,11 @@
               (let [failed (load-all nses)]
                 (cond (seq failed) {:failed failed}
                       text (try (evaluate ns text)
-                                (catch Throwable t {:thrown (thrown t)}))
+                                (catch Throwable t {:thrown (rules/thrown (:code @state) t)}))
                       :else {}))
               (catch Throwable t
-                (if (::restart (ex-data t)) {:restart (ex-message t)} (throw t)))))]
-    (assoc r :out (cut (str out) 20000) :loaded (:loaded @state) :done (:done @state) :busy (busy? before))))
+                (if (rules/restart? t) {:restart (ex-message t)} (throw t)))))]
+    (assoc r :out (rules/cut (str out) 20000) :loaded (:loaded @state) :done (:done @state) :busy (busy? before))))
 
 (defn -main
   "Answers requests, EDN from standard input, on standard output, until there
@@ -384,7 +259,7 @@
       (loop []
         (let [request (edn/read {:eof nil} in)]
           (when request
-            (let [a (try (answer request) (catch Throwable t {:thrown (thrown t) :busy true}))]
+            (let [a (try (answer request) (catch Throwable t {:thrown (rules/thrown (:code @state) t) :busy true}))]
               (.write out ^String (binding [*print-namespace-maps* false] (pr-str a)))
               (.write out "\n")
               (.flush out)

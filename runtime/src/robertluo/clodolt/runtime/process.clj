@@ -17,11 +17,12 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [robertluo.clodolt :as clodolt]
+            [robertluo.clodolt.runtime.code :as code]
             [robertluo.clodolt.runtime.directory :as directory]
-            [robertluo.clodolt.runtime.redo :as redo])
+            [robertluo.clodolt.runtime.kept :as kept]
+            [robertluo.clodolt.runtime.redo :as redo]
+            [robertluo.clodolt.runtime.turn :as turn])
   (:import (java.io File InputStreamReader OutputStreamWriter PushbackReader)
-           (java.security MessageDigest)
-           (java.util Base64)
            (java.util.concurrent Executors ScheduledExecutorService Semaphore ThreadFactory TimeUnit)))
 
 (def default-timeout-ms 120000)
@@ -31,39 +32,7 @@
 (def ^:private most-idle "How many are kept: each has the project's code in memory." 3)
 
 ;; ---------------------------------------------------------------------------
-;; The code
-
-(defn- code
-  "The namespaces of the change at `rev` of `db` found under `roots`
-  (directories, as paths in the project), as `load` asks for them: {\"/a/util\"
-  {:ns :file :units}}. Of a .clj and a .cljc file for one, the .clj, as Clojure
-  does."
-  [db rev roots]
-  (let [roots (sort-by (comp - count) roots)
-        root-of (fn [path] (some #(when (str/starts-with? path (str % "/")) %) roots))]
-    (into {}
-          (for [{:keys [path ns units]} (rseq (clodolt/sources db rev #(and (re-find #"\.cljc?$" %) (root-of %))))
-                :let [file (subs path (inc (count (root-of path))))]]
-            [(str "/" (str/replace file #"\.cljc?$" ""))
-             {:ns ns :file file
-              :units (mapv #(if (:conflict? %) (assoc % :refused "It is in conflict: resolve that first") %) units)}]))))
-
-;; ---------------------------------------------------------------------------
 ;; The directory and the classpath
-
-(defn- digest [^bytes content]
-  (.encodeToString (Base64/getEncoder) (.digest (MessageDigest/getInstance "SHA-256") content)))
-
-(defn- base
-  "What of graph `g` is no namespace, as a value: a process is of one."
-  [g]
-  (let [names (fn [u] (for [i (:items u), n (tree-seq :children :children i)
-                            :let [{:keys [ns name]} (get-in g [:vars (:target-var n)])] :when name]
-                        [(get-in g [:namespaces ns :name]) name]))]
-    [(into {} (for [{:keys [path units ns]} (vals (:files g)) :when (not ns)]
-                [path (mapv (fn [id] (let [u (get-in g [:units id])] [(:items u) (names u)])) units)]))
-     (into {} (for [[path {:keys [content executable?]}] (:assets g)]
-                [path [(boolean executable?) (digest content)]]))]))
 
 (def ^:private classpaths "The last few, by what they were made of." (atom {}))
 
@@ -71,35 +40,30 @@
   "The classpath of the project in `dir`, a run directory for `home`, as known
   from the last time its deps.edn files read as they do, unless `fresh`."
   [^File dir home base fresh]
-  (let [key [home (into {} (filter #(str/ends-with? (key %) "deps.edn")) (first base))]
-        places (sort-by (comp - count) (distinct [(str dir) (.getCanonicalPath dir)]))
-        here #(str/replace % "<dir>" (first places))]
-    (or (when-not fresh (some->> (@classpaths key) (mapv here)))
-        (when-let [cp (clodolt/classpath dir)]
-          (swap! classpaths #(assoc (if (> (count %) 16) {} %) key
-                                    (mapv (fn [e] (reduce (fn [e p] (str/replace e p "<dir>")) e places)) cp)))
-          cp)
-        (throw (ex-info "The project has no deps.edn to run its code by" {:type :not-found})))))
+  (let [k (code/deps-key home base)
+        known (when-not fresh (@classpaths k))]
+    (if known
+      (code/in-place known (str dir))
+      (let [cp (or (clodolt/classpath dir)
+                   (throw (ex-info "The project has no deps.edn to run its code by" {:type :not-found})))]
+        (swap! classpaths code/remember k (code/anywhere cp [(str dir) (.getCanonicalPath dir)]))
+        cp))))
 
-(defn- roots
-  "The entries of `classpath` that are of the project, in `dir`, as paths in it."
-  [^File dir classpath]
-  (let [top (.toPath (.getCanonicalFile dir))]
-    (for [e classpath
-          :let [f (io/file e)
-                p (.toPath (.getCanonicalFile (if (.isAbsolute f) f (io/file dir e))))]
-          :when (and (.startsWith p top) (not= p top))]
-      (str (.relativize top p)))))
+(defn- canonical [dir entry]
+  (let [f (io/file entry)] (.getCanonicalPath (if (.isAbsolute f) f (io/file dir entry)))))
 
 ;; ---------------------------------------------------------------------------
 ;; A process
 
 (def ^:private loader-ns "The loader's name in the process: not one a project has." "clodolt-loader.main")
 
-(defn- write-loader! [^File dir]
-  (let [f (io/file dir "clodolt_loader/main.clj")]
+(defn- write-loader!
+  "The loader and its rules, by the name they have there."
+  [dir]
+  (doseq [[from to] {"loader.clj" "main.clj", "loader/rules.clj" "main/rules.clj"}
+          :let [f (io/file dir "clodolt_loader" to)]]
     (io/make-parents f)
-    (spit f (str/replace-first (slurp (io/resource "robertluo/clodolt/runtime/loader.clj")) "robertluo.clodolt.runtime.loader" loader-ns))))
+    (spit f (str/replace (slurp (io/resource (str "robertluo/clodolt/runtime/" from))) "robertluo.clodolt.runtime.loader" loader-ns))))
 
 (defn- stop! [{:keys [^Process process dir work]}]
   (.destroyForcibly process)
@@ -107,11 +71,10 @@
   (run! directory/delete! [dir work]))
 
 (defn- start!
-  "A new process for the change at `rev` of `db`, nothing loaded: `:key` says what it is for,
-  `:held` what it has loaded (see `redo/plan`), `:sent` the code it was told."
+  "A new process for the change at `rev` of `db`, nothing loaded: `:key` says what it is for
+  (see `turn`)."
   [db rev {:keys [home base key fresh]}]
-  (let [others (into #{} (mapcat keys) base)
-        dir (directory/write! (clodolt/files db rev others) home)
+  (let [dir (directory/write! (clodolt/files db rev (code/beside base)) home)
         work (directory/temp "clodolt-loader-")]
     (try
       (let [cp (classpath dir home base fresh)
@@ -124,10 +87,11 @@
                         (.directory dir)
                         (.redirectError ^File log)
                         (.start))]
-        {:process process :dir dir :work work :log log :home home :base base :key key
-         :roots (vec (roots dir cp)) :sent {} :held {:units {} :spaces {} :loaded #{}}
-         :to (OutputStreamWriter. (.getOutputStream process) "UTF-8")
-         :from (PushbackReader. (InputStreamReader. (.getInputStream process) "UTF-8"))})
+        (assoc turn/start
+               :process process :dir dir :work work :log log :home home :base base :key key
+               :roots (code/roots (.getCanonicalPath dir) (map #(canonical dir %) cp))
+               :to (OutputStreamWriter. (.getOutputStream process) "UTF-8")
+               :from (PushbackReader. (InputStreamReader. (.getInputStream process) "UTF-8"))))
       (catch Throwable t
         (run! directory/delete! [dir work])
         (throw t)))))
@@ -144,12 +108,9 @@
                    (catch java.io.IOException _ ::ended)))
         a (deref answer ms ::late)]
     (case a
-      ::late {:ended true :thrown {:message (str "Stopped after " ms " ms") :type "timeout" :at []}}
+      ::late (turn/late ms)
       ;; the code evaluated may have done that
-      ::ended (do (.waitFor process 5 TimeUnit/SECONDS)
-                  {:ended true
-                   :thrown {:message (str/trim (str "The process ended without an answer. " (let [s (slurp log)] (subs s (max 0 (- (count s) 2000))))))
-                            :type "ended" :at []}})
+      ::ended (do (.waitFor process 5 TimeUnit/SECONDS) (turn/ended (slurp log)))
       a)))
 
 ;; ---------------------------------------------------------------------------
@@ -160,9 +121,8 @@
 (defn- let-go!
   "Stops the idle processes that `which`, of all of them, picks."
   [which]
-  (let [[before after] (swap-vals! idle #(let [out (set (map :process (which %)))] (into [] (remove (comp out :process)) %)))
-        kept (into #{} (map :process) after)]
-    (run! stop! (remove (comp kept :process) before))))
+  (let [[before after] (swap-vals! idle #(kept/without % (which %)))]
+    (run! stop! (kept/without before after))))
 
 (def ^:private keeper
   "Stops those not used for long, and at the end all."
@@ -171,61 +131,42 @@
     (doto ^ScheduledExecutorService
           (Executors/newSingleThreadScheduledExecutor
            (reify ThreadFactory (newThread [_ r] (doto (Thread. r "clodolt-runtime-keeper") (.setDaemon true)))))
-      (.scheduleWithFixedDelay (fn [] (let [now (System/currentTimeMillis)] (let-go! (fn [ps] (filter #(> (- now (:used %)) idle-ms) ps)))))
+      (.scheduleWithFixedDelay (fn [] (let-go! #(kept/unused % (System/currentTimeMillis) idle-ms)))
                                1 1 TimeUnit/MINUTES))))
 
 (defn- keep! [p]
   @keeper
-  (swap! idle conj (assoc p :used (System/currentTimeMillis)))
-  (let-go! #(drop-last most-idle %)))
+  (swap! idle kept/back p (System/currentTimeMillis))
+  (let-go! #(kept/surplus % most-idle)))
 
 (defn- take!
-  "An idle process that can become what is asked for, out of those kept: one
-  for the same `key` first, and namespace, else the last used."
-  [{:keys [home base key ns]}]
-  (let [fit (fn [ps] (let [ps (filter #(and (= (first key) (first (:key %))) (= home (:home %)) (.isAlive ^Process (:process %)) (= base (:base %))) ps)]
-                       (last (sort-by #(if (= key (:key %)) (if (= ns (:ns %)) 2 1) 0) ps))))
-        [before _] (swap-vals! idle (fn [ps] (let [p (fit ps)] (into [] (remove #(identical? p %)) ps))))]
-    (some-> (fit before) (assoc :was (:key (fit before)) :key key))))
+  "An idle process that can become what `spec` asks for (`kept/fit`), out of
+  those kept."
+  [spec]
+  (let [fit #(kept/fit % (fn [p] (.isAlive ^Process (:process p))) spec)
+        [before after] (swap-vals! idle #(kept/without % (some-> (fit %) list)))]
+    (some->> (first (kept/without before after)) list fit)))
 
 ;; ---------------------------------------------------------------------------
 ;; Evaluating
 
-(defn- spoiled?
-  "Whether a namespace that failed to load may have left something of it."
-  [now held {:keys [failed]}]
-  (some (fn [{:keys [id]}]
-          (let [n (get-in now [:units id :ns])]
-            (and n (not ((:loaded held) n)) (some #(seq (get-in now [:units % :marks])) (get-in now [:spaces n :order])))))
-        failed))
+(defn- turn!
+  "Has process `p` do what `q` asks of graph `g`: [answer p'] (`turn/answered`)."
+  [p db rev g {:keys [ns text timeout-ms]}]
+  (let [sources (code/by-path (:roots p) (clodolt/sources db rev (partial code/wanted? (:roots p))))
+        all (code/all-in sources ns)
+        now (redo/facts g sources)
+        {:keys [request restart] again :p} (turn/asked p sources now {:nses (if ns [ns] all) :ns ns :text text})]
+    (if restart
+      [{:restart restart} again]
+      (turn/answered p sources now request (ask! p request timeout-ms)))))
 
-(defn- run-in!
-  "Has process `p` do `asked` on the code `sources`, of which `now` are the
-  facts: [answer p], `p` nil when it is not to be used again. The answer is
-  {:restart why} when it takes a new process."
-  [p sources now {:keys [nses ns text timeout-ms]}]
-  (let [{:keys [restart] :as plan} (redo/plan (:held p) now)
-        ;; what the text names in full is loaded too
-        asked (into (set nses) (filter #(and text (str/includes? text (str % "/")))) (keys (:spaces now)))
-        stranger (redo/stranger (:held p) now asked)
-        sent (:sent p)]
-    (if (or restart stranger)
-      ;; as it was, it may still serve what it is for
-      [{:restart (or restart (str stranger " is loaded, which " ns " does not ask for"))}
-       (when (or stranger (not= (:was p) (:key p))) (assoc p :key (:was p)))]
-      (let [code (into (into {} (for [k (keys sent) :when (not (sources k))] [k nil]))
-                       (remove (fn [[k c]] (= c (sent k)))) sources)
-            a (ask! p (assoc plan :code code :nses nses :ns ns :text text
-                             :needs (update-vals (:spaces now) :needs))
-                    timeout-ms)]
-        (cond
-          (:ended a) [(dissoc a :ended) nil]
-          (:restart a) [a nil]
-          :else (let [held (redo/after (:held p) now {:again (:again plan) :loaded (:loaded a) :done (:done a)})]
-                  [(-> (dissoc a :busy :done)
-                       (assoc :again (mapv #(get-in now [:units % :name]) (:done a))))
-                   (when-not (or (:busy a) (spoiled? now held a))
-                     (assoc p :held held :sent sources :ns ns))]))))))
+(defn- attempt!
+  "The answer of a turn with `p`, which is then kept, or stopped."
+  [p db rev g {:keys [fresh] :as q}]
+  (let [[a used] (try (turn! p db rev g q) (catch Throwable t (stop! p) (throw t)))]
+    (if (and used (not fresh)) (keep! used) (stop! p))
+    a))
 
 (defn evaluate
   "Loads the code of the change at `rev` of project value `db` and evaluates
@@ -245,28 +186,14 @@
   [db rev {:keys [ns timeout-ms fresh] text :code :or {timeout-ms default-timeout-ms}}]
   (when (and text (not ns)) (throw (ex-info "Code is evaluated in a namespace: give :ns" {:type :invalid-mutation})))
   (let [g (clodolt/graph db rev)
-        key [(:db db) (str rev)]
-        ;; where a relative :local/root of its deps.edn may be
-        spec {:home (:directory (clodolt/settings db)) :base (base g) :key key :ns ns :fresh fresh}
-        attempt (fn [p]
-                  (let [used (volatile! nil)]
-                    (try
-                      (let [sources (code db rev (:roots p))
-                            all (sort (map :ns (vals sources)))]
-                        (when (and ns (not (some #{ns} all)))
-                          (throw (ex-info (str "No namespace " ns " on the project's classpath") {:type :not-found})))
-                        (let [[a p] (run-in! p sources (redo/facts g sources)
-                                             {:nses (if ns [ns] all) :ns ns :text text :timeout-ms timeout-ms})]
-                          (vreset! used p)
-                          a))
-                      ;; one that was found not to do is `used` as it was
-                      (finally (if (and @used (not fresh)) (keep! @used) (stop! p))))))]
+        ;; :home is where a relative :local/root of its deps.edn may be
+        spec {:home (:directory (clodolt/settings db)) :base (code/base g) :key [(:db db) (str rev)] :ns ns :fresh fresh}
+        attempt (fn [p] (attempt! p db rev g {:ns ns :text text :timeout-ms timeout-ms :fresh fresh}))]
     (.acquire ^Semaphore at-once)
     (try
       (let [p (when-not fresh (take! spec))
             a (when p (attempt p))]
         (if (and a (not (:restart a)))
           a
-          (cond-> (attempt (start! db rev spec))
-            (and (:restart a) (= key (:was p))) (assoc :restarted (:restart a)))))
+          (turn/restarted (attempt (start! db rev spec)) p a)))
       (finally (.release ^Semaphore at-once)))))

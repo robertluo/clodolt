@@ -1,0 +1,81 @@
+(ns robertluo.clodolt.runtime.code
+  "The code a process is given (`robertluo.clodolt.runtime.process`), and what
+  stands beside it on its classpath: pure."
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str])
+  (:import (java.security MessageDigest)
+           (java.util Base64)))
+
+(defn- root-of [roots path] (some #(when (str/starts-with? path (str % "/")) %) (sort-by (comp - count) roots)))
+
+(defn wanted?
+  "Whether `path` is of a namespace found under `roots`, directories in the project."
+  [roots path]
+  (boolean (and (re-find #"\.cljc?$" path) (root-of roots path))))
+
+(defn by-path
+  "`sources` (`robertluo.clodolt/sources`) of the files `wanted?` under `roots`,
+  as `load` asks for them: {\"/a/util\" {:ns :file :units}}. Of a .clj and a .cljc
+  file for one, the .clj, as Clojure does."
+  [roots sources]
+  (into {}
+        (for [{:keys [path ns units]} (reverse (sort-by :path sources))
+              :let [file (subs path (inc (count (root-of roots path))))]]
+          [(str "/" (str/replace file #"\.cljc?$" ""))
+           {:ns ns :file file
+            :units (mapv #(if (:conflict? %) (assoc % :refused "It is in conflict: resolve that first") %) units)}])))
+
+(defn all-in
+  "The namespaces of `code` (`by-path`), sorted; refused when `ns` is asked for
+  and is none of them."
+  [code ns]
+  (let [all (sort (map :ns (vals code)))]
+    (when (and ns (not (some #{ns} all)))
+      (throw (ex-info (str "No namespace " ns " on the project's classpath") {:type :not-found})))
+    all))
+
+;; ---------------------------------------------------------------------------
+;; What is no namespace
+
+(defn- digest [^bytes content]
+  (.encodeToString (Base64/getEncoder) (.digest (MessageDigest/getInstance "SHA-256") content)))
+
+(defn base
+  "What of graph `g` is no namespace, as a value: a process is of one."
+  [g]
+  (let [names (fn [u] (for [i (:items u), n (tree-seq :children :children i)
+                            :let [{:keys [ns name]} (get-in g [:vars (:target-var n)])] :when name]
+                        [(get-in g [:namespaces ns :name]) name]))]
+    [(into {} (for [{:keys [path units ns]} (vals (:files g)) :when (not ns)]
+                [path (mapv (fn [id] (let [u (get-in g [:units id])] [(:items u) (names u)])) units)]))
+     (into {} (for [[path {:keys [content executable?]}] (:assets g)]
+                [path [(boolean executable?) (digest content)]]))]))
+
+(defn beside "The paths of what is no namespace, of `base`." [base] (into #{} (mapcat keys) base))
+
+;; ---------------------------------------------------------------------------
+;; The classpath
+
+(defn deps-key
+  "What the classpath of a project at `home` follows from: its deps.edn files."
+  [home base]
+  [home (into {} (filter #(str/ends-with? (key %) "deps.edn")) (first base))])
+
+(defn anywhere
+  "Classpath `entries` with `places`, the names of the directory they were made
+  in, taken out."
+  [entries places]
+  (let [places (sort-by (comp - count) (distinct places))]
+    (mapv (fn [e] (reduce #(str/replace %1 %2 "<dir>") e places)) entries)))
+
+(defn in-place "`entries` (`anywhere`) in directory `dir`." [entries dir] (mapv #(str/replace % "<dir>" dir) entries))
+
+(defn remember "`m` with `v` at `k`, the last few." [m k v] (assoc (if (> (count m) 16) {} m) k v))
+
+(defn roots
+  "The `entries` of a classpath that are in directory `top`, as paths in it. Both
+  are absolute and canonical."
+  [top entries]
+  (let [top (.toPath (io/file top))]
+    (vec (for [e entries :let [p (.toPath (io/file e))] :when (and (.startsWith p top) (not= p top))]
+           (str (.relativize top p))))))

@@ -6,6 +6,7 @@
   (:refer-clojure :exclude [eval])
   (:require [robertluo.clodolt :as clodolt]
             [robertluo.clodolt.runtime.process :as process]
+            [robertluo.clodolt.runtime.shape :as shape]
             [robertluo.clodolt.runtime.test-run :as test-run]))
 
 (defn eval
@@ -39,72 +40,17 @@
 ;; ---------------------------------------------------------------------------
 ;; What a server offers
 
-(defn- closed [& entries] (into [:map {:closed true}] entries))
-(defn- opt [k schema] [k {:optional true} schema])
+(def evaluation "What `:evals` answers." shape/evaluation)
+(def tests-run "What `:test-runs` answers." shape/tests-run)
 
-(def evaluation
-  "What `:evals` answers."
-  (closed [:eval/change :string]
-           [:eval/commit :string]
-           (opt :eval/value :string)
-           (opt :eval/failed [:vector (closed [:eval/name :string]
-                                              (opt :eval/unit :uuid)
-                                              (opt :eval/line :int)
-                                              [:eval/message :string]
-                                              (opt :eval/type :string))])
-           (opt :eval/refused :string)
-           (opt :eval/thrown (closed [:eval/message :string]
-                                     [:eval/type :string]
-                                     (opt :eval/data :string)
-                                     [:eval/at [:vector (closed [:eval/name :string] [:eval/unit :uuid] [:eval/line :int])]]))
-           (opt :eval/out :string)
-           (opt :eval/loaded [:vector :string])
-           (opt :eval/again [:vector :string])
-           (opt :eval/restarted :string)))
-
-(def tests-run
-  "What `:test-runs` answers."
-  (closed [:test/change :string]
-          [:test/commit :string]
-          [:test/namespaces [:vector :string]]
-          [:test/state [:enum :running :done]]
-          [:test/started inst?]
-          (opt :test/finished inst?)
-          (opt :test/passed? :boolean)
-          (opt :test/exit :int)
-          (opt :test/counts (closed [:tests :int] [:assertions :int] [:failures :int] [:errors :int]))
-          (opt :test/failures [:vector (closed [:test/var :string]
-                                               [:test/kind [:enum :fail :error]]
-                                               [:test/file :string]
-                                               [:test/line [:maybe :int]]
-                                               (opt :test/message :string)
-                                               (opt :test/expected :string)
-                                               (opt :test/actual :string))])
-          (opt :test/output :string)
-          (opt :test/error :string)))
-
-(defn- evaluated [db {:eval/keys [ns code fresh? timeout-ms] :as q}]
-  (when-let [{:change/keys [id commit]} ('c (clodolt/pull db {:changes {(select-keys q [:change/id]) '?c}}))]
-    (let [named (fn [m] (update-keys m #(if (= :id %) :eval/unit (keyword "eval" (name %)))))
-          r (eval db id (cond-> {:ns ns :code code :fresh fresh?} timeout-ms (assoc :timeout-ms timeout-ms)))]
-      (cond-> (assoc (named r) :eval/change id :eval/commit commit)
-        (:failed r) (assoc :eval/failed (mapv #(select-keys (named %) [:eval/name :eval/unit :eval/line :eval/message :eval/type])
-                                              (:failed r)))
-        (:thrown r) (assoc :eval/thrown (named (update (:thrown r) :at (partial mapv named))))))))
+(defn- evaluated [db q]
+  (when-let [{:change/keys [id] :as change} ('c (clodolt/pull db {:changes {(select-keys q [:change/id]) '?c}}))]
+    (shape/evaluated change (eval db id (shape/options q)))))
 
 (def collections
   "`:evals` and `:test-runs`, for `robertluo.clodolt/connect` to a server."
-  {:evals {:schema [:map-of (closed [:change/id :string]
-                                    (opt :eval/ns [:string {:min 1}])
-                                    (opt :eval/code [:string {:min 1}])
-                                    (opt :eval/fresh? :boolean)
-                                    (opt :eval/timeout-ms [:int {:min 1 :max 600000}]))
-                    [:maybe evaluation]]
+  {:evals {:schema [:map-of shape/evaluation-asked [:maybe evaluation]]
            :read evaluated}
-   :test-runs {:schema [:map-of (closed [:change/id :string]
-                                        (opt :test/namespaces [:vector [:string {:min 1}]])
-                                        (opt :test/run? :boolean)
-                                        (opt :test/wait-ms [:int {:min 0 :max 600000}]))
-                        [:maybe tests-run]]
+   :test-runs {:schema [:map-of shape/tests-asked [:maybe tests-run]]
                :read test-run/lookup
                :follows-code? true}})

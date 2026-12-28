@@ -103,3 +103,30 @@
     (let [key-of (fn [h] (:key ((tests {"src/a/b.clj" (str "(ns a.b)\n\n(defn h [] " h ")\n(defn ^{:impure false} f [] (h))\n")
                                         "test/a/b_test.clj" "(ns a.b-test\n  (:require [a.b :as b]\n            [clojure.test :refer [deftest is]]))\n\n(deftest t (is (b/f)))\n"}) "a.b-test/t")))]
       (is (not= (key-of "(slurp \"x\")") (key-of "(slurp \"y\")"))))))
+
+(deftest examples-are-tests
+  (let [code (fn [examples & [body]] (str "(ns a.b)\n\n(defn odd [r] (odd? r))\n\n(defn made [] 1)\n\n(defn f\n  \"Doc.\"\n  {:examples " examples "}\n  [x]\n  " (or body "x") ")\n\n(defn g [] (f 1))\n"))
+        in (fn [text] (tests {"src/a/b.clj" text "test/a/b_test.clj" "(ns a.b-test\n  (:require [a.b :as b]\n            [clojure.test :refer [deftest is]]))\n\n(deftest t (is (b/g)))\n"}))
+        now (in (code "{[1] 1, [(made)] odd}"))
+        same (fn [other] (set (for [[n t] now :when (= (:key t) (:key (other n)))] n)))]
+    (is (= {"a.b/f" true "a.b-test/t" nil} (update-vals now :examples?)))
+    (is (= #{"a.b/f" "a.b/made" "a.b/odd"} (into #{} (:reaches (now "a.b/f")))) "what makes arguments and what looks at the return, too")
+    (is (= #{"a.b/f" "a.b/g" "a.b-test/t"} (into #{} (:reaches (now "a.b-test/t")))) "who uses it does not run them")
+    (is (= #{"a.b-test/t"} (same (in (code "{[1] 2, [(made)] odd}")))))
+    (is (= (:key (now "a.b-test/t")) (:key ((in (str/replace (code "{}") "  {:examples {}}\n" "")) "a.b-test/t"))) "nor is another for there being any")
+    (is (= #{} (same (in (code "{[1] 1, [(made)] odd}" "(dec x)")))))
+    (is (= {"a.b/f" [["a.b/f" ["clojure.core/slurp"]]]} (into {} (for [[n t] (in (code "{[(slurp \"x\")] 1}")) :when (:impure t)] [n (map (juxt :name :asks) (:impure t))]))) "they ask the world, not what they are of")
+    (is (= ["a.b/f" "a.b-test/t"] (keep (fn [n] (when (:impure ((in (code "{[1] 1}" "(slurp x)")) n)) n)) ["a.b/f" "a.b-test/t"])) "or it does")))
+
+(deftest where-examples-stand
+  (doseq [definition ["(defn ^{:examples {[1] 1}} f [x] x)" "(defn- ^:a ^{:examples {[1] 1}} f [x] x)" "(def ^{:examples {[1] 1}} f identity)" "(defn f {:impure false :examples {[1] 1}} [x] x)"
+                      "(defmulti f {:examples {[1] 1}} identity)"]]
+    (is (= ["a.b/f"] (map :name (filter :examples? (vals (tests {"src/a/b.clj" (str "(ns a.b)\n\n" definition "\n")}))))) definition))
+  (doseq [definition ["(defn f [x] {:examples {[1] 1}})" "(def f {:examples {[1] 1}})" "(defn f [{:keys [examples]}] examples)"]]
+    (is (= {} (tests {"src/a/b.clj" (str "(ns a.b)\n\n" definition "\n")})) definition)))
+
+(deftest what-stands-beside-examples-is-the-definitions
+  (let [key-of (fn [f] (:key ((tests {"src/a/b.clj" (str "(ns a.b)\n\n" f "\n") "test/a/b_test.clj" "(ns a.b-test\n  (:require [a.b :as b]\n            [clojure.test :refer [deftest is]]))\n\n(deftest t (is (b/f 1)))\n"}) "a.b-test/t")))]
+    (is (= (key-of "(defn ^:dynamic f [x] x)") (key-of "(defn ^:dynamic ^{:examples {[1] 1}} f [x] x)") (key-of "(defn ^{:examples {[1] 1}} ^:dynamic f [x] x)")))
+    (is (not= (key-of "(defn f [x] x)") (key-of "(defn ^:dynamic ^{:examples {[1] 1}} f [x] x)")))
+    (is (= (key-of "(defn f {:tag String} [x] x)") (key-of "(defn f {:tag String :examples {[1] 1}} [x] x)")))))

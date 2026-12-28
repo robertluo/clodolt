@@ -306,8 +306,8 @@
      :decisions [{:in :name :why :about}]}
 
   `:changed` is what differs, `:how` a set of :added :removed :renamed
-  :arguments (what callers must pass) :body :requires :text (docs, comments,
-  spelling); `:direct` what uses one of those whose doing changed, `:uses`
+  :arguments (what callers must pass) :body :examples :requires :text (docs,
+  comments, spelling); `:direct` what uses one of those whose doing changed, `:uses`
   naming them; `:reached` what uses those, and so on; `:tests` the test
   namespaces among them; `:decisions` those about something whose doing
   changed, to be read again. `:in` is the id `pull` takes, {:definition/id id} say.
@@ -325,8 +325,13 @@
 (defn tests
   "The tests of the change at `rev`, by name, and what each result follows from:
 
-    [{:in :name :file :key :reaches [var-name]
+    [{:in :name :file :key :reaches [var-name] :examples? true
       :impure [{:in :name :file :asks [name]}] :chance? true}]
+
+  A test is a `deftest`, or, `:examples?`, a definition with examples of itself in
+  its metadata, {[argument …] what is returned}:
+
+    (defn half {:examples {[4] 2, [3] ratio?}} [n] (/ n 2))
 
   `:key` is the hash of the code it reaches, the libraries' versions among it:
   a result holds wherever the key is the same, in another change or on another

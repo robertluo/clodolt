@@ -2,7 +2,8 @@
   "What a change affects."
   (:require [clojure.test :refer [deftest is testing]]
             [robertluo.clodolt.affected :as affected]
-            [robertluo.clodolt.graphs :as graphs]))
+            [robertluo.clodolt.graphs :as graphs]
+            [robertluo.clodolt.sync :as sync]))
 
 (def ^:private sources
   {"deps.edn" "{:paths [\"src\" \"test\"]}\n"
@@ -79,3 +80,19 @@
     (testing "between any two"
       (let [r (affected/affected g g)]
         (is (= {:changed [] :direct [] :reached [] :tests [] :decisions []} r))))))
+
+(deftest examples
+  (let [code (fn [f-examples helper] (graphs/graph {"src/a/b.clj" (str "(ns a.b)\n\n(defn helper [x] " helper ")\n\n(defn made [x] (helper x))\n\n(defn f\n  " f-examples "\n  [x]\n  x)\n\n(defn g [] (f 1))\n")}))
+        by-name (fn [r] (update-vals (select-keys r [:changed :direct :reached]) names))
+        ;; the graph of other text, its units those of the first
+        after (fn [g other] (:graph (sync/reconcile g other)))
+        g (code "{:examples {[1] 1}}" "x")]
+    (let [r (affected/affected g (after g (code "{:examples {[1] 2}}" "x")))]
+      (is (= {"a.b/f" #{:examples}} (hows r)))
+      (is (= {:changed #{"a.b/f"} :direct #{} :reached #{}} (by-name r)) "no one depends on them"))
+    (is (= #{:examples} (get (hows (affected/affected g (after g (code "" "x")))) "a.b/f")))
+    (let [g (code "{:examples {[(helper 1)] 1}}" "x")]
+      (is (= {:changed #{"a.b/helper"} :direct #{"a.b/f" "a.b/made"} :reached #{}} (by-name (affected/affected g (after g (code "{:examples {[(helper 1)] 1}}" "(inc x)")))))
+          "they depend on what they use, and who uses what they are of does not"))
+    (let [g (code "{:examples {[(made 1)] 1}}" "x")]
+      (is (= {:changed #{"a.b/helper"} :direct #{"a.b/made"} :reached #{"a.b/f"}} (by-name (affected/affected g (after g (code "{:examples {[(made 1)] 1}}" "(inc x)")))))))))

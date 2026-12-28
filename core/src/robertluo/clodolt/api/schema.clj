@@ -221,7 +221,7 @@
                     entry (fn [& more] [:vector (apply closed [:affected/in in] [:affected/name :string]
                                                        [:affected/file :string] more)])]
                 (closed [:affected/changed (entry [:affected/how [:vector [:enum :added :removed :renamed :arguments
-                                                                           :body :requires :text]]])]
+                                                                           :body :examples :requires :text]]])]
                         [:affected/direct (entry [:affected/uses [:vector :string]])]
                         [:affected/reached (entry)]
                         [:affected/tests [:vector :string]]

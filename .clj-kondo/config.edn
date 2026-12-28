@@ -24,6 +24,7 @@
    robertluo.clodolt.checkout {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.db {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.decisions {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.definition {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.directory {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.effects {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.exchange {:message "A detail of core: use robertluo.clodolt"}

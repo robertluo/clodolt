@@ -9,13 +9,15 @@
     :arguments  what its callers must pass: arities, destructured keys, a
                 record's fields; not the names of positional arguments
     :body       anything else it does
+    :examples   what its metadata gives as examples of it
     :requires   the namespaces its ns form asks for by hand
     :text       only how it reads: docs, comments, spelling
-  A rename and a text reach no further: every use follows the first, none
-  sees the second. The rest reach what uses the unit's vars, and what uses
+  A rename, examples and a text reach no further: every use follows the first,
+  none sees the others. The rest reach what uses the unit's vars, and what uses
   that, and so on."
   (:require [clojure.set :as set]
             [robertluo.clodolt.decisions :as decisions]
+            [robertluo.clodolt.definition :as definition]
             [robertluo.clodolt.syntax :as syntax]))
 
 ;; ---------------------------------------------------------------------------
@@ -37,17 +39,6 @@
   (when-not (#{:comment :doc :uneval} (:tag node))
     (cond-> (dissoc node :spelling)
       (:children node) (assoc :children (into [] (keep said) (:children node))))))
-
-(defn- name-of-head
-  "The bare name of what `form`, a unit's anchor, is a call to."
-  [g form]
-  (when (= :list (:tag form))
-    (let [head (first (syntax/code-children form))]
-      (or (get-in g [:vars (:target-var head) :name]) (:value head)))))
-
-(defn anchor "The form unit is about." [{:keys [items] at :anchor}] (when at (nth items at nil)))
-
-(defn defined-with? "Whether `unit` is a call to one of `heads`, bare names." [g unit heads] (contains? heads (name-of-head g (anchor unit))))
 
 (defn- parameters
   "What parameter vector `v` asks of a caller: how many, and the shape of what
@@ -74,9 +65,9 @@
   "What the callers of what `unit` defines must pass, or nil when it is no
   definition known to take arguments."
   [g unit]
-  (let [form (anchor unit)
+  (let [form (definition/anchor unit)
         [_ _ & more] (when form (syntax/code-children form))]
-    (case (name-of-head g form)
+    (case (definition/name-of-head g form)
       ("defn" "defn-" "defmacro" "definline") (arities false more)
       ("defrecord" "deftype") (arities true more)
       "defprotocol" (set (for [m more :when (= :list (:tag m))
@@ -102,8 +93,9 @@
                              (get-in g [:namespaces (:ns u) :name])
                              (when (= :def (:kind u)) (select-keys (get-in g [:vars (:var u)]) [:ns :name]))))
           ;; a declare around the form says nothing but that something comes later
-          code (fn [g u] (let [form (anchor u)]
-                           (into [] (comp (remove #(and (not (identical? % form)) (= "declare" (name-of-head g %)))) (keep said)) (read-as u))))
+          code (fn [g u] (let [form (definition/anchor u)]
+                           (into [] (comp (remove #(and (not (identical? % form)) (= "declare" (definition/name-of-head g %)))) (keep said)) (read-as (definition/itself g u)))))
+          examples (fn [g u] (some-> (definition/examples g u) said))
           reads? (not= (read-as a) (read-as b))
           args? (not= (arguments before a) (arguments after b))
           code? (and reads? (not= (code before a) (code after b)))
@@ -111,6 +103,7 @@
                  (not= (called before a) (called after b)) (conj :renamed)
                  args? (conj :arguments)
                  (and code? (not args?)) (conj :body)
+                 (and reads? (not= (examples before a) (examples after b))) (conj :examples)
                  (and (= :ns (:kind b)) (not= (asked-requires before (:ns a)) (asked-requires after (:ns b)))) (conj :requires))]
       (cond (seq hows) hows
             reads? #{:text}))))
@@ -141,12 +134,12 @@
   [g]
   (let [own (reduce (fn [m [id v]] (cond-> m (:unit v) (update (:unit v) (fnil conj #{}) id))) {} (:vars g))
         units (placed g)
-        protocols (into {} (for [u units :when (defined-with? g u #{"defprotocol"})] [(:var u) (own (:id u))]))]
+        protocols (into {} (for [u units :when (definition/defined-with? g u #{"defprotocol"})] [(:var u) (own (:id u))]))]
     (into {} (for [u units]
                [(:id u) {:own (own (:id u) #{})
                          :part (cond
                                  (= :method (:kind u)) #{(:var u)}
-                                 (or (= :extend (:kind u)) (defined-with? g u #{"defrecord" "deftype"}))
+                                 (or (= :extend (:kind u)) (definition/defined-with? g u #{"defrecord" "deftype"}))
                                  (into #{} (mapcat protocols) (uses u))
                                  :else #{})}]))))
 
@@ -222,7 +215,7 @@
         is (into {} (map (juxt :id identity)) units)
         changed (concat (for [u units :let [h (how before after (was (:id u)) u)] :when h] [u h])
                         (for [u (placed before) :when (not (is (:id u)))] [u #{:removed}]))
-        does (remove (fn [[_ h]] (empty? (disj h :renamed :text))) changed)
+        does (remove (fn [[_ h]] (empty? (disj h :renamed :examples :text))) changed)
         [before-has after-has] (map provided [before after])
         ;; var -> the units changed that it depends on
         seeds (reduce (fn [m [v uid]] (update m v (fnil conj #{}) uid))
@@ -235,7 +228,7 @@
                         [v (:id u)]))
         users (reduce (fn [m [v uid]] (update m v (fnil conj #{}) uid))
                       {}
-                      (for [u units, v (uses u)] [v (:id u)]))
+                      (for [u units, v (uses (definition/itself after u))] [v (:id u)]))
         direct (reduce (fn [m [uid of]] (update m uid (fnil into #{}) of))
                        {}
                        (for [[v of] seeds, uid (users v) :let [others (disj of uid)] :when (seq others)] [uid others]))
@@ -245,6 +238,12 @@
                           more (remove seen (mapcat users (set/union own part)))]
                       (recur (into seen more) (into (pop todo) (distinct) more)))
                     seen))
+        ;; what only its examples depend on it by reaches a unit, and no further
+        examples (for [u units :let [node (definition/examples after u)] :when node] [(:id u) (disj (set (references {:items [node]})) (:var u))])
+        moved (into #{} (mapcat (comp (fn [{:keys [own part]}] (concat own part)) after-has)) reached)
+        direct (reduce (fn [m [uid vars]] (let [of (disj (into #{} (mapcat seeds) vars) uid)] (cond-> m (seq of) (update uid (fnil into #{}) of))))
+                       direct examples)
+        reached (into reached (for [[uid vars] examples :when (or (direct uid) (some moved vars))] uid))
         name-of (fn [uid] (if-let [u (is uid)] (:name (entry after u)) (:name (entry before (was uid)))))
         ns-of (fn [uid] (get-in after [:files (:file (is uid)) :ns]))
         runs (into (set (keep (comp ns-of :id first) does)) (keep ns-of) reached)]
@@ -255,7 +254,7 @@
                     (assoc (entry after u) :uses (vec (sort (set (map name-of of)))))))
      :reached (vec (for [u units :when (and (reached (:id u)) (not (direct (:id u))))] (entry after u)))
      :tests (vec (sort (set (for [u units :let [ns (ns-of (:id u))]
-                                  :when (and (runs ns) (defined-with? after u #{"deftest" "defspec"}))]
+                                  :when (and (runs ns) (definition/defined-with? after u #{"deftest" "defspec"}))]
                               (get-in after [:namespaces ns :name])))))}))
 
 ;; ---------------------------------------------------------------------------

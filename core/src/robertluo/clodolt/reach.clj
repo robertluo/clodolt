@@ -2,6 +2,9 @@
   "What each test of a graph runs, and whether its result can be kept (see
   docs/data-model.md, Tests). Pure.
 
+  A test is a `deftest`, or the examples a definition gives of itself. They are no
+  part of what it does: who uses it does not depend on them.
+
   A test's result follows from the code it reaches, when none of that asks the
   world: `:key` is the hash of that code, by names, so it is the same on any
   machine. What it reaches is never less than what it runs, as far as references
@@ -12,6 +15,7 @@
   does not count: it asks the world, but always answers the same."
   (:require [clojure.walk :as walk]
             [robertluo.clodolt.affected :as affected]
+            [robertluo.clodolt.definition :as definition]
             [robertluo.clodolt.syntax :as syntax])
   (:import (java.security MessageDigest)
            (java.util HexFormat)))
@@ -117,27 +121,12 @@
           (keep (fn [n] (when-let [text (open-name n)] (named ns (not (local? text)) text))))
           (all-nodes u))))
 
-(defn- mark
-  "What the name `unit` defines is marked, true or false, or nil: `:impure` in its
-  metadata, or in the attributes of a function."
-  [g {:keys [items kind] at :anchor}]
-  (when (= :def kind)
-    (let [[_ named & more] (some-> (nth items at nil) syntax/code-children)
-          metas (->> (iterate (comp last syntax/code-children) named) (take-while (comp #{:meta :meta*} :tag)) (map (comp first syntax/code-children)))
-          attributes (when (affected/defined-with? g {:items items :anchor at} #{"defn" "defn-" "defmacro" "defmulti"})
-                       (first (remove (comp #{:string :doc} :tag) more)))
-          said (fn [m]
-                 (cond (= ":impure" (:value m)) true
-                       (= :map (:tag m)) (first (for [[k v] (partition 2 (syntax/code-children m)) :when (= ":impure" (:value k))]
-                                                (not (contains? #{"false" "nil"} (:value v)))))))]
-      (first (remove nil? (map said (cond-> (vec metas) attributes (conj attributes))))))))
-
 (defn- asks
   "What of the world unit `u`, which uses `vars`, asks itself, by name."
   [g vars u]
   (let [outside (for [v vars :let [x (get-in g [:vars v])] :when (:external? x)] [(space g (:ns x)) (:name x)])
-        state (when (affected/defined-with? g u #{"def" "defonce"})
-                (some-> (affected/anchor u) syntax/code-children last called :target-var (->> (var-name g))))]
+        state (when (definition/defined-with? g u #{"def" "defonce"})
+                (some-> (definition/anchor u) syntax/code-children last called :target-var (->> (var-name g))))]
     (into (sorted-set)
           (concat (for [[ns nm] outside
                         :let [full (str ns "/" nm)]
@@ -187,8 +176,11 @@
   [g]
   (let [named (names-of g)
         units (into {} (for [f (vals (:files g)), id (:units f), :let [u (get-in g [:units id])] :when u]
-                         (let [vars (uses g named (:ns f) u)]
-                           [id {:unit u :ns (:ns f) :path (:path f) :uses vars :mark (mark g u) :asks (asks g vars u)}])))
+                         (let [does (definition/itself g u), vars (uses g named (:ns f) does), examples (definition/examples g u)]
+                           [id (cond-> {:unit does :ns (:ns f) :uses vars :mark (definition/impure g u) :asks (asks g vars does)}
+                                 ;; a unit of its own, of the same names
+                                 examples (assoc :examples (let [u {:kind :examples :items [examples]}, vars (uses g named (:ns f) u)]
+                                                             {:unit u :uses vars :asks (asks g vars u)})))])))
         provided (affected/provided g)
         external? (fn [v] (get-in g [:vars v :external?]))
         beside? (fn [u] (next (remove #(or (= :comment (:tag %)) (= "clojure.core/declare" (some->> (called %) :target-var (var-name g)))) (:items u))))]
@@ -203,9 +195,10 @@
                       {} units)}))
 
 (defn- closure
-  "The units reached from unit `id`, it among them; not through one that `stop?`."
-  [{:keys [units of loading]} stop? id]
-  (loop [seen #{id}, todo [id]]
+  "The units reached from units `ids`, they among them; not through one that
+  `stop?`."
+  [{:keys [units of loading]} stop? ids]
+  (loop [seen (set ids), todo (vec seen)]
     (if-let [x (peek todo)]
       (let [{:keys [uses ns]} (when-not (stop? x) (units x))
             more (into #{} (remove seen) (concat (mapcat of uses) (loading ns)))]
@@ -215,29 +208,39 @@
 (defn- by-chance? [g vars] (boolean (some #(chance (space g (get-in g [:vars % :ns]))) vars)))
 
 (defn tests
-  "The tests of graph `g` by name: [{:in :name :file :key :reaches :impure}], and
-  `:chance? true` for one that makes up what it tries. `:reaches` are the names of
-  the project's vars it may use; `:impure`, when there is something, is why its
-  result is not to be kept: [{:in :name :file :asks [name]}], what it reaches
-  that asks the world itself, `:asks` empty where only a mark says so."
+  "The tests of graph `g` by name: [{:in :name :file :key :reaches :impure}], with
+  `:examples? true` for the examples of a definition, and `:chance? true` for one
+  that makes up what it tries. `:reaches` are the names of the project's vars it
+  may use; `:impure`, when there is something, is why its result is not to be
+  kept: [{:in :name :file :asks [name]}], what it reaches that asks the world
+  itself, `:asks` empty where only a mark says so."
   [g]
-  (let [{:keys [units] :as known} (facts g)
+  (let [{:keys [units of] :as known} (facts g)
         hashes (update-vals units (comp (partial code-hash g) :unit))
         base (settings g)
         names (reduce (fn [m [v {:keys [unit]}]] (update m unit (fnil conj []) v)) {} (filter (comp :unit val) (:vars g)))
-        overruled? (fn [id] (false? (get-in units [id :mark])))]
-    (vec (for [[id {:keys [unit]}] (sort-by (fn [[_ {:keys [unit]}]] (var-name g (:var unit))) units)
-               :when (and (= :def (:kind unit)) (affected/defined-with? g unit #{"deftest" "defspec"}))
-               :let [all (closure known (constantly false) id)
-                     why (for [x (closure known overruled? id)
-                               :let [{:keys [mark asks unit]} (units x)]
-                               :when (and (not (overruled? x)) (or mark (seq asks)))]
-                           (assoc (affected/entry g unit) :asks (vec asks)))]]
-           (cond-> (assoc (affected/entry g unit)
-                          :key (digest [base (sort (map hashes all))])
-                          :reaches (into (sorted-set) (comp (mapcat names) (map #(var-name g %))) all))
-             (seq why) (assoc :impure (vec (sort-by (juxt :name (comp str :in)) why)))
-             (some #(by-chance? g (:uses (units %))) all) (assoc :chance? true))))))
+        overruled? (fn [id] (false? (get-in units [id :mark])))
+        ;; `own`, facts of what is no unit of the graph, is run beside unit `id`
+        test-of (fn [id own]
+                  (let [from (into [id] (mapcat of) (:uses own))
+                        all (closure known (constantly false) from)
+                        named (affected/entry g (get-in units [id :unit]))
+                        why (concat (when (seq (:asks own)) [(assoc named :asks (vec (:asks own)))])
+                                    (for [x (closure known overruled? from)
+                                          :let [{:keys [mark asks unit]} (units x)]
+                                          :when (and (not (overruled? x)) (or mark (seq asks)))]
+                                      (assoc (affected/entry g unit) :asks (vec asks))))]
+                    (cond-> (assoc named
+                                   :key (digest [base (sort (map hashes all)) (some->> (:unit own) (code-hash g))])
+                                   :reaches (into (sorted-set) (comp (mapcat names) (map #(var-name g %))) all))
+                      own (assoc :examples? true)
+                      (seq why) (assoc :impure (vec (sort-by (juxt :name (comp str :in)) why)))
+                      (some #(by-chance? g %) (cons (:uses own) (map (comp :uses units) all))) (assoc :chance? true))))]
+    (vec (sort-by (juxt :name :file)
+                  (for [[id {:keys [unit examples]}] units
+                        :when (= :def (:kind unit))
+                        own (cond-> [] (definition/defined-with? g unit #{"deftest" "defspec"}) (conj nil) examples (conj examples))]
+                    (test-of id own))))))
 
 (defn libraries
   "The libraries that code of graph `g` calls with no mark on it: whether any of

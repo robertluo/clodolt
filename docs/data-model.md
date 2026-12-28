@@ -365,7 +365,7 @@ them.
 
 - **How a unit changed decides how far it reaches.** A rename reaches
   nothing, since every use follows it; nor does a doc, a comment or a
-  spelling. Other arguments, or another body, reach every user. An added
+  spelling, nor a definition's examples (`:examples`). Other arguments, or another body, reach every user. An added
   definition is used only by what changed too.
 - **`:arguments` is what a caller must pass**: arities, the keys taken apart, a
   record's fields. A positional argument's name is none of theirs.
@@ -382,9 +382,23 @@ them.
 
 ## Tests
 
-A test is a `deftest`, a definition like others. `tests`
-(`robertluo.clodolt.reach`) says of each what its result follows from, so that a
-result can be kept with the code it is of, not with a commit.
+A test is a `deftest`, a definition like others, or the examples a definition
+gives of itself. `tests` (`robertluo.clodolt.reach`) says of each what its result
+follows from, so that a result can be kept with the code it is of, not with a
+commit.
+
+- **Examples** are metadata, {[argument …] what is returned}:
+
+      (defn split-name
+        "\"a.b/c\" -> [\"a.b\" \"c\"]"
+        {:examples {["a.b/c"] ["a.b" "c"], ["c"] [nil string?]}}
+        [s] …)
+
+  They are code, so what they name are edges and a rename follows. They tell of
+  the definition and are no part of it: who uses it is not affected by them, and
+  their key is their own. An input and what is returned can only be said of what
+  is pure; `:impure` on such a test says it is not. A `deftest` is for what takes
+  several steps, for made-up trials, and for whether things are connected.
 
 - **The key** is the hash of all the code a test reaches, by names, and of the
   deps.edn and data_readers files. How code reads is not in it. The same key is
@@ -408,7 +422,7 @@ result can be kept with the code it is of, not with a commit.
   and when there is a new one.
 - **Made-up trials** (test.check) are `:chance?`: such a result is of its seed.
 
-Nothing runs by this yet, and no result is kept.
+Nothing runs by this yet: no example is checked, and no result is kept.
 
 ## Decisions
 

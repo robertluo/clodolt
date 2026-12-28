@@ -48,18 +48,21 @@
 (defn- var-of [g id] (get-in g [:vars id]))
 (defn- ns-name-of [g id] (get-in g [:namespaces id :name]))
 
-(defn- alias-of
-  "How code in namespace `from` names namespace `target`: its alias, or nil."
-  [g from target]
-  (requires/alias-of (get-in g [:requires from]) target))
-
-(defn- var-ref-str [g ns-id {:keys [target-var spelling]}]
-  (let [{vname :name vns :ns} (var-of g target-var)
-        qualified (str (ns-name-of g vns) "/" vname)]
-    (case spelling
-      :alias (if-let [a (alias-of g ns-id vns)] (str a "/" vname) qualified)
-      :qualified qualified
-      vname)))
+(defn- var-ref-str
+  "A reference as it is spelled; where it says something else on another platform, as
+  a conditional."
+  [g ns-id {:keys [target-var targets spelling]}]
+  (let [text (fn [v]
+               (let [{vname :name vns :ns} (var-of g v)
+                     qualified (str (ns-name-of g vns) "/" vname)]
+                 (case spelling
+                   :alias (if-let [a (requires/alias-of (get-in g [:requires ns-id]) vns)] (str a "/" vname) qualified)
+                   :qualified qualified
+                   vname)))
+        one (text target-var), others (update-vals targets text)]
+    (if (every? #{one} (vals others))
+      one
+      (str "#?(:clj " one (str/join (map (fn [[p t]] (str " " p " " t)) (sort others))) ")"))))
 
 (defn- ref-str [g ns-id node]
   (if (:target-var node)
@@ -72,7 +75,7 @@
 (defn- alias-ref-str
   "::alias/k or #::alias{}; fully qualified when the alias is gone."
   [g ns-id {:keys [tag target-ns name]}]
-  (let [a (alias-of g ns-id target-ns)
+  (let [a (requires/sure-alias-of (get-in g [:requires ns-id]) target-ns)
         prefix (if a (str "::" a) (str ":" (ns-name-of g target-ns)))]
     (if (= :keyword tag) (str prefix "/" name) prefix)))
 

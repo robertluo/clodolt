@@ -38,6 +38,26 @@
 (defn aliased [items] (for [{{:keys [alias target]} :edge} items :when alias] [alias target]))
 (defn referred [items] (for [{{:keys [refers target]} :edge} items, r refers] [r target]))
 
+(defn alias-of
+  "How code names `target`: the alias it has everywhere, or else first has; nil
+  without any. On another platform it may be another namespace's."
+  {:examples {[[{:edge {:target "a" :alias "x" :on :clj}} {:edge {:target "a" :alias "y"}}] "a"] "y", [[] "a"] nil}}
+  [items target]
+  (let [its (filter #(and (= target (:target %)) (:alias %)) (keep :edge items))]
+    (:alias (or (first (remove :on its)) (first its)))))
+
+(defn on
+  "Those of `items` that are edges on `platform`."
+  [items platform]
+  (filterv #(some-> (:edge %) (branches/holds? platform)) items))
+
+(defn aliases-on
+  "{alias target} of code read on `platform`, of those aliases that are `alias-of`."
+  {:examples {[[{:edge {:target "a" :alias "x" :on :clj}} {:edge {:target "b" :alias "x" :on :cljs}}] :cljs] {"x" "b"}
+              [[{:edge {:target "a" :alias "x" :on :clj}} {:edge {:target "a" :alias "y" :on :cljs}}] :cljs] {}}}
+  [items platform]
+  (into {} (filter (fn [[a target]] (= a (alias-of items target)))) (aliased (on items platform))))
+
 (defn aliases
   "{alias target}: how code names the namespaces required. One alias for each, the
   first it has everywhere, or else has; none that is another's on another platform."
@@ -45,16 +65,12 @@
               [[{:edge {:target "a" :alias "x" :on :clj}} {:edge {:target "a" :alias "y"}}]] {"y" "a"}
               [[{:edge {:target "a" :alias "x"}} {:edge {:target "a" :alias "x" :macros? true}}]] {"x" "a"}}}
   [items]
-  (let [none (several (aliased items))]
-    (into {} (for [[target its] (group-by (comp :target :edge) (filter #(and (get-in % [:edge :alias]) (not (none (get-in % [:edge :alias])))) items))
-                   :let [{:keys [alias]} (:edge (or (first (remove (comp :on :edge) its)) (first its)))]]
-               [alias target]))))
+  (into {} (comp (remove (comp (several (aliased items)) first)) (filter (fn [[a target]] (= a (alias-of items target))))) (aliased items)))
 
-(defn alias-of
-  "How code names `target`: its alias of `aliases`, or nil."
+(defn sure-alias-of
+  "The alias of `target` in `aliases`: it is no other's on any platform."
   [items target]
-  (when (some #(and (= target (:target (:edge %))) (:alias (:edge %))) items)
-    (some (fn [[a t]] (when (= t target) a)) (aliases items))))
+  (when-let [a (alias-of items target)] (when (= target (get (aliases items) a)) a)))
 
 (defn open-aliases "The aliases that are several namespaces'." [items] (several (aliased items)))
 (defn refers "{name target} of the names referred from one namespace." [items]

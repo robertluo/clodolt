@@ -74,6 +74,7 @@ has `:targets`, by platform:
 
 - In a branch of a conditional there is one target, that of the branch.
 - clj-kondo tells both already; only the first is used now.
+- When it finds none on one of them, and the names differ, the symbol stays text.
 - It reads `:clj` and `:cljs`. In a `:bb` or `:cljr` branch symbols stay text, as they
   are today, but for requires, which CloDolt reads itself.
 
@@ -88,7 +89,7 @@ the diff.
 | `affected`, `untested`, `violations`, stale uses | all targets count, on whatever platform |
 | keys of kept test results | the same, until tests have a platform (step four) |
 | `eval` on the JVM | goes by the edges that hold for `:clj` |
-| the API | `:require/on`, `:require/unless`, `:require/macros?`; `:node/targets` on symbols |
+| the API | `:require/on`, `:require/unless`, `:require/macros?`; `:ref/targets` on references |
 | the store | the same as attributes, additive; `:unit/uses` has all targets |
 | merging | an entry is known by its target, `:on` and `:unless`, not by its target alone |
 
@@ -105,8 +106,8 @@ undone. The text of the files stays the same but for how `ns` forms are printed.
 
 1. Requires: reading, printing, storing, merging, the API. Round trips over the corpus
    tell whether anything is lost. *Done 2026-12-28.*
-2. References with several targets, and renaming.
-3. What asks for them (section 3).
+2. References with several targets, and renaming. *Done 2026-12-28.*
+3. What asks for them (section 3). *Done with 2.*
 4. `reread`.
 
 Each is of use alone and committed apart. The first two change how code is kept, so

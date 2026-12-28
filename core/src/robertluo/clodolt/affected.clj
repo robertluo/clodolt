@@ -18,6 +18,7 @@
   (:require [clojure.set :as set]
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.definition :as definition]
+            [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.syntax :as syntax]))
 
 ;; ---------------------------------------------------------------------------
@@ -118,9 +119,9 @@
   (for [f (sort-by :path (vals (:files g))), uid (:units f), :let [u (get-in g [:units uid])] :when u] u))
 
 (defn- references
-  "The vars unit `u` refers to, once per reference."
+  "The vars unit `u` refers to, on any platform, once per reference."
   [u]
-  (for [n (nodes-of u) :when (= :reference (:role n)), v (cons (:target-var n) (:derived n)) :when v] v))
+  (mapcat graph/named (filter #(= :reference (:role %)) (nodes-of u))))
 
 (defn uses
   "The vars unit `u` refers to, or was expanded by."

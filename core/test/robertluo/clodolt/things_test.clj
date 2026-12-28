@@ -130,3 +130,12 @@
          (things/unit-in :u {:unit/kind :def :unit/anchor 1 :unit/body "[{:tag :list}]" :unit/file {:file/id :f} :unit/var {:var/id :v} :unit/ns {:ns/id :n}
                              :unit/macros [{:var/id :a} {:var/id :b}]})))
   (is (= {:id :u :file :f :kind :head :anchor nil :items []} (things/unit-in :u {:unit/kind :head :unit/body "[]" :unit/file {:file/id :f}}))))
+
+(deftest what-is-another-elsewhere
+  (let [g (graphs/graph {"j/s.clj" "(ns j.s)\n\n(defn go [x] x)\n" "c/s.cljs" "(ns c.s)\n\n(defn go [x] x)\n"
+                         "x.cljc" "(ns x\n  (:require #?(:clj [j.s :as s] :cljs [c.s :as s])))\n\n(defn f [x] (s/go x))\n"})
+        [db there] (stored g)]
+    (is (= (set (for [n ["j.s" "c.s"]] [:var/id (graphs/var-id g n "go")]))
+           (set (filter #{[:var/id (graphs/var-id g "j.s" "go")] [:var/id (graphs/var-id g "c.s" "go")]} (get-in db [[:unit/id (graphs/unit-id g "x" "f")] :unit/uses]))))
+        "both are asked for as uses")
+    (is (= (:items (get-in g [:units (graphs/unit-id g "x" "f")])) (:items (get-in there [:graph :units (graphs/unit-id g "x" "f")]))) "and it is read back")))

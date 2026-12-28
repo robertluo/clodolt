@@ -79,6 +79,13 @@
             n))
         nodes))
 
+(defn forms-on
+  "The forms of `text` as a reader with `features` reads them, not one of CloDolt's."
+  [features text]
+  (let [in (readers/string-push-back-reader text)]
+    (binding [reader/*alias-map* identity]
+      (vec (take-while #(not= ::end %) (repeatedly #(reader/read {:read-cond :allow :features features :eof ::end} in)))))))
+
 (defn ns-on
   "What the ns form of `text` says to a reader with `features`, not one of
   CloDolt's: {:requires {namespace #{options}} :macros :empty? :else

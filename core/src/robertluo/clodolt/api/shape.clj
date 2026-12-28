@@ -22,11 +22,12 @@
 (defn- ref-node
   "A reference: to a var by id, or by qualified name (`:ref-name`) for one
   the graph lacks; to a namespace by id, or by name (`:ns-name`)."
-  [{:keys [target-var target-ns ref-name ns-name spelling]}]
+  [{:keys [target-var targets target-ns ref-name ns-name spelling]}]
   (cond-> (cond target-var {:node/kind :ref :ref/var target-var}
                 ref-name {:node/kind :ref :ref/name ref-name}
                 ns-name {:node/kind :ns-ref :ref/ns-name ns-name}
                 :else {:node/kind :ns-ref :ref/ns target-ns})
+    (seq targets) (assoc :ref/targets targets)
     spelling (assoc :ref/spelling spelling)))
 
 (defn- doc-node [{:keys [children]}]

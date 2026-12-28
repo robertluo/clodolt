@@ -209,3 +209,14 @@
            (diff/diff (n (s "a") (n (s "x") (s "y"))) (n (s "a") (n (s "y")))))
         "a change deep down marks only it")
     (is (diff/marked? #{[:a]} [:a :b]))))
+
+(deftest what-is-another-elsewhere
+  (let [g (graph/build [{:path "j/s.clj" :text "(ns j.s)\n(defn go [x] x)\n"} {:path "c/s.cljs" :text "(ns c.s)\n(defn go [x] x)\n"}
+                        {:path "x.cljc" :text "(ns x (:require #?(:clj [j.s :as s] :cljs [c.s :as s])))\n(defn f [x] (s/go x))\n"}])
+        c (some (fn [n] (when (= "c.s" (:name n)) (:id n))) (vals (:namespaces g)))
+        text (fn [nm]
+               (let [es (shape/entities "k" (update g :vars update-vals #(if (= c (:ns %)) (assoc % :name nm) %)))
+                     x (some #(when (= "x" (:ns/name %)) %) (:namespaces es))]
+                 (some #(re-find #"\(defn f .*" %) (map #(code/flat-text (code/index es) x (:definition/form %)) (:definitions es)))))]
+    (is (= "(defn f [x] (s/go x))" (text "go")))
+    (is (= "(defn f [x] (#?(:clj s/go :cljs s/run) x))" (text "run")))))

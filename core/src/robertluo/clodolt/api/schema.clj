@@ -42,7 +42,9 @@
           (node-of :boolean [:boolean/value :boolean])
           (node-of :nil)
           ;; written, a reference may name what the change does not hold yet
-          (node-of :ref (opt :ref/var :uuid) (opt :ref/name :string) (opt :ref/spelling spelling))
+          (node-of :ref (opt :ref/var :uuid) (opt :ref/name :string)
+                   ;; what it is on another platform
+                   (opt :ref/targets [:map-of :keyword [:or :uuid :string]]) (opt :ref/spelling spelling))
           (node-of :ns-ref (opt :ref/ns :uuid) (opt :ref/ns-name :string) (opt :ref/spelling spelling))
           (node-of :name (opt :name/var :uuid) (opt :name/ns :uuid) (opt :name/new :string))
           (node-of :doc [:doc/segments [:vector [:or (closed [:doc/text :string])

@@ -50,7 +50,7 @@
          id)))
 
 (defn- referenced-by [unit]
-  (set (concat (for [n (nodes-of unit), id (cons (:target-var n) (:derived n)) :when id] id)
+  (set (concat (mapcat graph/named (nodes-of unit))
                (when (:var unit) [(:var unit)])
                (:macros unit))))
 
@@ -231,8 +231,9 @@
                        (set (for [f (vals files) :when (= ns-id (:ns f))
                                   uid (:units f), u (cons (units uid) (keep #(when (= uid (side-of (key %))) (val %)) units))
                                   n (nodes-of u)
-                                  :when (and (= :reference (:role n)) (#{:alias :refer} (:spelling n)))]
-                              (if-let [v (:target-var n)] (:ns (vars v)) (:target-ns n)))))
+                                  :when (and (= :reference (:role n)) (#{:alias :refer} (:spelling n)))
+                                  target (or (seq (map (comp :ns vars) (graph/named n))) [(:target-ns n)])]
+                              target)))
         req-key (fn [{:keys [edge literal]}] (if edge (requires/edge-key edge) (pr-str literal)))
         requires (into {}
                        (for [ns-id requiring

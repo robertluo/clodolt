@@ -22,6 +22,7 @@
   reference where its bare name would not read back as it."
   (:require [clojure.string :as str]
             [robertluo.clodolt.api.shape :as shape]
+            [robertluo.clodolt.branches :as branches]
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.requires :as requires]
             [robertluo.clodolt.syntax :as syntax]
@@ -44,14 +45,20 @@
   [g ns-id]
   (let [ns-ids (into {} (for [n (vals (:namespaces g))] [(:name n) (:id n)]))
         vars (into {} (for [v (vals (:vars g))] [[(:ns v) (:name v)] v]))
-        items (get-in g [:requires ns-id])]
+        items (get-in g [:requires ns-id])
+        dialect (some #(when (= ns-id (:ns %)) (:dialect %)) (vals (:files g)))
+        cores (if (= :cljs dialect) ["cljs.core" "clojure.core"] ["clojure.core" "cljs.core"])]
     {:g g
      :ns ns-id
      :ns-name (get-in g [:namespaces ns-id :name])
      ;; where bare names of the language are found, by the file's dialect
-     :cores (if (= :cljs (some #(when (= ns-id (:ns %)) (:dialect %)) (vals (:files g))))
-              ["cljs.core" "clojure.core"]
-              ["clojure.core" "cljs.core"])
+     :cores cores
+     :items items
+     :platforms (branches/platforms dialect)
+     ;; what is another on one of them
+     :by (into {} (for [p [:clj :cljs] :let [its (requires/on items p)]]
+                    [p {:edges (map :edge its) :aliases (requires/aliases-on items p) :several #{}
+                        :cores (case p :clj ["clojure.core" "cljs.core"] :cljs ["cljs.core" "clojure.core"])}]))
      :ns-ids ns-ids
      :vars vars
      :edges (keep :edge items)
@@ -116,6 +123,8 @@
     (contains? (:several cx) [:alias q]) nil
     (contains? (:aliases cx) q) [:alias (get (:aliases cx) q)]
     (contains? (:ns-ids cx) q) [:qualified (get (:ns-ids cx) q)]
+    ;; an alias only elsewhere is none here
+    (some #(= q (:alias (:edge %))) (:items cx)) nil
     (library-like? q) [:library q]))
 
 (defn- project-ns? [cx id] (some #(= id (:ns %)) (vals (get-in cx [:g :files]))))
@@ -274,11 +283,15 @@
       (when-not (and u (some-> (:target-var h) (#(full-name cx {:var %})) declarers))
         {:kind :ref :target {:var (:id v)} :spelling :same-ns}))))
 
-(defn- decide-symbol
-  "What symbol `n` is, by its text, in context `ctx`: {:kind :ref :target
-  :spelling}, {:kind :name}, {:kind :literal}, or {:kind :missing :name}.
-  A bare symbol is what Clojure resolves it to in the namespace, unless it
-  is bound around it (`(:bound ctx)`): a local."
+(defn- same-ref?
+  "Whether decision `d` is a reference to `var`, and to `targets` elsewhere."
+  [cx d var targets]
+  (and (= :ref (:kind d))
+       (= (full-name cx (:target d)) (full-name cx {:var var}))
+       (= (update-vals (:targets d) (partial full-name cx)) (update-vals targets #(full-name cx {:var %})))))
+
+(defn- decide-one
+  "`decide-symbol`, as one platform has it: that of `cx`."
   [cx ctx {:keys [ns name] :as n}]
   (cond
     (= :quote (:mode ctx)) {:kind :literal}
@@ -288,13 +301,28 @@
          {:kind :literal})
     (contains? (:names ctx) n) (or (when (:declare? ctx) (declared-elsewhere cx name)) {:kind :name})
     (or (special-forms name) (contains? (:bound ctx) name) (contains? (:several cx) [:refer name])) {:kind :literal}
-    :else (if-let [[sp t] (plain (case (:platform ctx)
-                                   :cljs (assoc cx :cores ["cljs.core" "clojure.core"])
-                                   :clj (assoc cx :cores ["clojure.core" "cljs.core"])
-                                   cx)
-                                 name)]
+    :else (if-let [[sp t] (plain cx name)]
             {:kind :ref :target t :spelling sp}
             {:kind :literal})))
+
+(defn- decide-symbol
+  "What symbol `n` is, by its text, in context `ctx`: {:kind :ref :target
+  :spelling}, {:kind :name}, {:kind :literal}, or {:kind :missing :name}.
+  A bare symbol is what Clojure resolves it to in the namespace, unless it
+  is bound around it (`(:bound ctx)`): a local. Where the platforms that read it,
+  (:on ctx), have it be another var, `:targets` has those of all but the first; in
+  a branch of a platform that is not analysed it is literal, as in the graph."
+  [cx ctx n]
+  (let [on (or (:on ctx) (:platforms cx))
+        decided (for [p on :let [as (get-in cx [:by p])] :when as] [p (decide-one (merge cx as) ctx n)])
+        core? #(= :core (:spelling (second %)))
+        [[_ d :as one] & others] (or (seq (filter (comp #{:ref} :kind second) decided)) decided)
+        others (remove #(or (= (full-name cx (:target d)) (full-name cx (:target (second %)))) (and (core? one) (core? %))) others)]
+    (cond (empty? decided) {:kind :literal}
+          (not= :ref (:kind d)) d
+          ;; here it is a var, and there one that is missing
+          :else (or (some (fn [[_ x]] (when (and (= :missing (:kind x)) (not (core? one)) (not= (:name x) (full-name cx (:target d)))) x)) decided)
+                    (cond-> d (seq others) (assoc :targets (into {} (for [[p x] others] [p (:target x)]))))))))
 
 (defn- annotate
   "`items` with each symbol and string annotated as `decide-symbol` and the
@@ -311,14 +339,8 @@
                       (= :list (:tag (second (:children n)))))
                  (let [[t l] (:children n)
                        base (dissoc ctx :doc? :names :sig? :impl?)
-                       on (volatile! nil)]
-                   (assoc n :children
-                          [t (assoc l :children
-                                    (mapv (fn [c]
-                                            (if (= :keyword (:tag c))
-                                              (do (vreset! on ({":clj" :clj ":cljs" :cljs} (:value c))) c)
-                                              (walk (cond-> base @on (assoc :platform @on)) c)))
-                                          (:children l)))]))
+                       standing (branches/standing (or (:on ctx) (:platforms cx)) (:children l))]
+                   (assoc n :children [t (assoc l :children (mapv #(walk (assoc base :on %1) %2) standing (:children l)))]))
                  (:children n)
                  (let [base (dissoc ctx :doc? :names :sig? :impl?)
                        kids (:children n)
@@ -447,7 +469,8 @@
     (cond
       (tag-of n) (read-tagged cx n)
       d (case (:kind d)
-          :ref (target-node :symbol (:target d) (:spelling d))
+          :ref (cond-> (target-node :symbol (:target d) (:spelling d))
+                 (:targets d) (assoc :targets (update-vals (:targets d) (some-fn :var :name))))
           :name (name-node cx (:name n))
           :literal (dissoc n ::decision)
           :missing (do (vswap! problems update :missing (fnil conj []) (:name d)) n))
@@ -502,11 +525,10 @@
                        {:tag :symbol :value value :ns (subs value 0 i) :name (subs value (inc i))}
                        {:tag :symbol :value value :name value})))
 
-(defn- alias-of [cx target] (some #(when (and (= target (:target %)) (:alias %)) (:alias %)) (:edges cx)))
 
 (defn- var-text [cx {:keys [target-var spelling]}]
   (let [v (get-in cx [:g :vars target-var])
-        a (when (= :alias spelling) (alias-of cx (:ns v)))]
+        a (when (= :alias spelling) (requires/alias-of (:items cx) (:ns v)))]
     (str (or a (ns-name-of cx (:ns v))) "/" (:name v))))
 
 (defn- link-text
@@ -520,6 +542,11 @@
 (defn- segments-text [cx segs]
   (apply str (map #(if (= :link (:tag %)) (str "[[" (link-text cx %) "]]") (:value %)) segs)))
 
+(defn- in-branches
+  "Var `v`, and those of `targets` elsewhere, each as `(text var)` in a branch."
+  [text v targets]
+  (branches/node (for [[p v] (into [[:clj v]] (sort-by key targets))] [p [(assoc (sym (text v)) ::was :ref ::var v)]])))
+
 (defn- plain-node
   "Internal node `n` as text would parse it, each reference spelled as it
   was written; what each symbol was is kept as ::was (:ref, :name,
@@ -532,10 +559,12 @@
                                         (:trailing? n) (assoc :trailing? true))
       (and (= :reference role) (= :symbol tag))
       (if-let [v (:target-var n)]
-        (assoc (sym (if (#{:alias :qualified} (:spelling n)) (var-text cx n) (get-in cx [:g :vars v :name])))
-               ::was :ref ::var v)
+        (let [text #(if (#{:alias :qualified} (:spelling n)) (var-text cx (assoc n :target-var %)) (get-in cx [:g :vars % :name]))]
+          (if (every? #(= (text v) (text %)) (vals (:targets n)))
+            (cond-> (assoc (sym (text v)) ::was :ref ::var v) (:targets n) (assoc ::targets (:targets n)))
+            (in-branches text v (:targets n))))
         (tagged "clj/ns" (sym (ns-name-of cx (:target-ns n)))))
-      (= :reference role) (let [a (alias-of cx (:target-ns n))
+      (= :reference role) (let [a (requires/sure-alias-of (:items cx) (:target-ns n))
                                 prefix (if a (str "::" a) (str ":" (ns-name-of cx (:target-ns n))))]
                             (if (= :keyword tag)
                               (cond-> {:tag :keyword :value (str prefix "/" (:name n)) :name (:name n)
@@ -556,15 +585,15 @@
   [cx changed n]
   (let [d (::decision n)
         made (fn [x] (vreset! changed true) x)
-        clean #(dissoc % ::decision ::was ::var)]
+        clean #(dissoc % ::decision ::was ::var ::targets)]
     (cond
       d (case (::was n)
           :literal (if (= :literal (:kind d)) (dissoc n ::decision) (made (tagged "clj/sym" (clean n))))
           :name (if (= :name (:kind d)) (dissoc n ::decision) (made (tagged "clj/def" (clean n))))
           :ref (cond
-                 (and (= :ref (:kind d)) (= (full-name cx (:target d)) (full-name cx {:var (::var n)})))
-                 (dissoc n ::decision)
+                 (same-ref? cx d (::var n) (::targets n)) (dissoc n ::decision)
                  (:ns n) (dissoc n ::decision)
+                 (::targets n) (made (in-branches #(full-name cx {:var %}) (::var n) (::targets n)))
                  :else (made (assoc (sym (full-name cx {:var (::var n)})) ::was :ref ::var (::var n))))
           (dissoc n ::decision))
       (:children n) (assoc (dissoc n ::doc?) :children (mapv #(fix cx changed %) (:children n)))
@@ -580,7 +609,7 @@
       (if @changed (recur fixed) fixed))))
 
 (defn- strip [n]
-  (cond-> (dissoc n ::was ::var ::decision ::doc?)
+  (cond-> (dissoc n ::was ::var ::targets ::decision ::doc?)
     (:children n) (update :children #(mapv strip %))))
 
 (defn- compact
@@ -643,6 +672,6 @@
                 (alongside cx items
                            (fn [n p d]
                              (if (and (= :ref (::was p)) (nil? (:ns p))
-                                      (not (and (= :ref (:kind d)) (= (full-name cx (:target d)) (full-name cx {:var (::var p)})))))
+                                      (not (same-ref? cx d (::var p) (::targets p))))
                                (assoc n :spelling :qualified)
                                n))))))))

@@ -80,6 +80,16 @@
   [node m]
   (with-meta (merge {:tag (:tag node)} m) (meta node)))
 
+(defn named
+  "The vars that `node` refers to or defines, on any platform; those it derives too."
+  [{:keys [target-var targets derived]}]
+  (cond->> (concat (vals targets) derived) target-var (cons target-var)))
+
+(defn named-on
+  "The var that reference `node` is to on `platform`."
+  [{:keys [target-var targets]} platform]
+  (get targets platform target-var))
+
 (defn- ns-form? [node]
   (and (= :list (:tag node))
        (let [h (first (syntax/code-children node))]
@@ -160,34 +170,40 @@
   [u]
   (and (core-nses (str (:to u))) (special-forms (str (:name u)))))
 
+(defn- usages-at
+  "What the symbol at position `p` is a usage of: first what it is on the JVM."
+  [file p]
+  (let [us (get-in file [:index :usages p])] (keep #(get us %) [:clj :cljs])))
+
 (defn- head-target
   "The qualified name a call head resolves to, or its literal text."
   [file head]
   (when (= :symbol (:tag head))
-    (let [u (get-in file [:index :usages (syntax/position head)])]
+    (let [u (first (usages-at file (syntax/position head)))]
       (if (and u (not (special-usage? u)))
         (str (:to u) "/" (:name u))
         (:value head)))))
 
 (defn- head-status
   ":fine when the arguments of a call with this head are code the analyzer
-  understands; :unknown when the head is (or may be) a macro it does not know."
+  understands; :unknown when the head is (or may be) a macro it does not know, or is
+  one on another platform."
   [env file head]
   (if (not= :symbol (:tag head))
     :fine
     (let [p (syntax/position head)
-          {:keys [usages locals classes]} (:index file)
-          u (let [u (get usages p)] (when-not (and u (special-usage? u)) u))
+          {:keys [locals classes]} (:index file)
+          [u & more] (remove special-usage? (usages-at file p))
+          ;; false in a namespace whose macros are known, nil when nothing is
+          macro? (fn [u]
+                   (let [to (str (:to u)), target (str to "/" (:name u))]
+                     (cond (known-nses to) false
+                           (contains? (:tentative env) target) (get (:tentative env) target)
+                           (contains? (:externals env) target) (get-in (:externals env) [target :macro?])
+                           (:macro u) true)))
           v (:value head)]
       (cond
-        u (let [to (str (:to u))
-                target (str to "/" (:name u))]
-            (if (known-nses to)
-              :fine
-              (let [macro? (cond (contains? (:tentative env) target) (get (:tentative env) target)
-                                 (contains? (:externals env) target) (get-in (:externals env) [target :macro?])
-                                 (:macro u) true)]
-                (if (false? macro?) :fine :unknown))))
+        u (if (and (false? (macro? u)) (not-any? macro? more)) :fine :unknown)
         (contains? locals p) :fine
         (special-forms v) :fine
         (contains? classes p) :fine
@@ -380,16 +396,22 @@
   [items]
   {:aliases (requires/aliases items)
    :refers (requires/refers items)
-   :refer-all (into #{} (comp (keep :edge) (filter :refer-all?) (remove :on) (map :target)) items)})
+   :refer-all (into #{} (comp (keep :edge) (filter :refer-all?) (remove :on) (map :target)) items)
+   ;; what they are on one platform
+   :on (into {} (for [p [:clj :cljs] :let [its (requires/on items p)]]
+                  [p {:aliases (requires/aliases-on items p)
+                      :refers (requires/refers its)
+                      :refer-all (into #{} (comp (map :edge) (filter :refer-all?) (map :target)) its)}]))})
 
 ;; ---------------------------------------------------------------------------
 ;; Resolution of leaves
 
 (defn- spelling
   "How `node` spells a reference into `target-ns`, when the graph can print it
-  back: through an alias, a refer, the namespace's name, or unqualified."
-  [env ns-name node target-ns]
-  (let [{:keys [aliases refers refer-all]} (get (:ns-ctx env) ns-name)
+  back: through an alias, a refer, the namespace's name, or unqualified. By what
+  those are on `platform`, or, without one, on all."
+  [env ns-name platform node target-ns]
+  (let [{:keys [aliases refers refer-all]} (get-in (:ns-ctx env) (cond-> [ns-name] platform (conj :on platform)))
         lex (:ns node)]
     (cond
       lex (cond (= target-ns (get aliases lex)) :alias
@@ -414,13 +436,27 @@
           (edge-node node (cond-> {:role :definition :target-var (:id v)}
                             (seq derived) (assoc :derived (vec derived)))))))))
 
-(defn- reference [env file node u]
-  (let [to (str (:to u))
-        nm (str (:name u))]
-    (when (and (= nm (:name node)) (not (special-usage? u)))
-      (when-let [sp (spelling env (:ns file) node to)]
-        (when-let [id (var-id env to nm)]
-          (edge-node node {:role :reference :target-var id :spelling sp}))))))
+(defn- same-lib?
+  "Whether namespaces `a` and `b` are one, or ClojureScript's own for Clojure's:
+  clojure.test is cljs.test there."
+  [a b]
+  (or (= a b) (= (str/replace a #"^clojure\." "cljs.") b)))
+
+(defn- reference
+  "The edge that `usages`, {platform usage}, make of `node`: what it is on the first
+  of them, and in :targets what else it is on another. Nil when that is not known:
+  its text stays, then, whatever is renamed."
+  [env file node usages]
+  (let [found (for [p [:clj :cljs] :let [u (usages p)] :when u
+                    :let [to (str (:to u)), nm (str (:name u)), plain? (and (= nm (:name node)) (not (special-usage? u)))
+                          sp (when plain? (spelling env (:ns file) p node to))]]
+                {:platform p :to to :spelling sp :id (when sp (var-id env to nm))})
+        {:keys [to id] sp :spelling} (first found)
+        core? #(= :core (:spelling %))
+        others (remove #(or (= id (:id %)) (and (core? (first found)) (core? %)) (and (nil? (:id %)) (same-lib? to (:to %)))) (rest found))]
+    (when (and id (or (= :core sp) (every? :id others)))
+      (edge-node node (cond-> {:role :reference :target-var id :spelling sp}
+                        (some :id others) (assoc :targets (into {} (keep #(when (:id %) [(:platform %) (:id %)])) others)))))))
 
 (defn- decide
   "What macro expansion says a symbol is, from every role it took in the
@@ -439,7 +475,7 @@
     (let [[ns-name nm] (split-name k)]
       (when (= nm (:name node))
         (case kind
-          :reference (when-let [sp (spelling env (:ns file) node ns-name)]
+          :reference (when-let [sp (spelling env (:ns file) nil node ns-name)]
                        (when-let [id (var-id env ns-name nm)]
                          (edge-node node {:role :reference :target-var id :spelling sp :resolved-by :expansion})))
           :definition (when (nil? (:ns node))
@@ -454,7 +490,7 @@
     (or (when (live? ctx)
           (when-let [ds (get-in file [:live-defs p])] (definition env node ds)))
         (when (or (:sq? ctx) (not (or (:quoted? ctx) (:literal? ctx))))
-          (when-let [u (get-in file [:index :usages p])] (reference env file node u)))
+          (when-let [us (get-in file [:index :usages p])] (reference env file node us)))
         (when-not (or (:quoted? ctx) (:sq? ctx))
           (expanded env file node))
         node)))
@@ -702,8 +738,9 @@
   (let [used (reduce (fn [m {:keys [ns units]}]
                        (update m ns (fnil into #{})
                                (for [n (nodes-in (mapcat #(get-in g [:units % :items]) units))
-                                     :when (and (= :reference (:role n)) (#{:alias :refer :qualified} (:spelling n)))]
-                                 (if-let [v (:target-var n)] (get-in g [:vars v :ns]) (:target-ns n)))))
+                                     :when (and (= :reference (:role n)) (#{:alias :refer :qualified} (:spelling n)))
+                                     target (or (seq (map #(get-in g [:vars % :ns]) (named n))) [(:target-ns n)])]
+                                 target)))
                      {}
                      (filter :ns (vals (:files g))))]
     (update g :requires
@@ -789,6 +826,7 @@
         node (fn canon [n]
                (cond-> n
                  (:target-var n) (update :target-var var-name)
+                 (:targets n) (update :targets update-vals var-name)
                  (:derived n) (update :derived #(mapv var-name %))
                  (:target-ns n) (update :target-ns ns-name)
                  (:children n) (update :children #(mapv canon %))))

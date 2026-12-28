@@ -23,10 +23,11 @@
 
 (defn- at [row col] (when (and row col) [row col]))
 
-(defn- index-by-position
-  "First entry at each position wins (a cljc file is analyzed once per platform)."
-  [pos-fn entries]
-  (reduce (fn [m e] (if-let [p (pos-fn e)] (if (contains? m p) m (assoc m p e)) m)) {} entries))
+(defn- usages-by-position
+  "{position {platform usage}}, the first at each: a cljc file is analyzed once for
+  each platform, one of `lang` says none."
+  [lang usages]
+  (reduce (fn [m u] (if-let [p (at (:name-row u) (:name-col u))] (update-in m [p (or (:lang u) lang)] #(or % u)) m)) {} usages))
 
 (defn- defs-by-position
   "All definitions at each name position, one per var (a cljc file is analyzed
@@ -42,13 +43,12 @@
   "Indexes clj-kondo's analysis by position:
     :defs    position of a defined name -> var definitions there (a record's
              name defines the record and its constructors)
-    :usages  position of a symbol -> var usage (resolved to a namespace)
+    :usages  position of a symbol -> platform -> var usage (resolved to a namespace)
     :locals  positions of local bindings and their uses
     :classes positions of Java class usages"
-  [{:keys [var-definitions var-usages locals local-usages java-class-usages]}]
+  [lang {:keys [var-definitions var-usages locals local-usages java-class-usages]}]
   {:defs (defs-by-position var-definitions)
-   :usages (index-by-position #(at (:name-row %) (:name-col %))
-                              (filter #(symbol? (:to %)) var-usages))
+   :usages (usages-by-position lang (filter #(symbol? (:to %)) var-usages))
    :locals (into (set (keep #(at (:row %) (:col %)) locals))
                  (keep #(at (:name-row %) (:name-col %)) local-usages))
    :classes (set (keep #(at (:name-row %) (:name-col %)) java-class-usages))})
@@ -56,7 +56,7 @@
 (defn analyze
   "Analyzes source `text` as `lang` (:clj, :cljs or :cljc), indexed."
   [text lang]
-  (index (:analysis (with-in-str text (run {:lint ["-"] :lang lang})))))
+  (index lang (:analysis (with-in-str text (run {:lint ["-"] :lang lang})))))
 
 (defn external-vars
   "Vars defined in `paths` (jars or directories), as

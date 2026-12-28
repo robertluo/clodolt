@@ -4,9 +4,13 @@
             [clojure.test.check :as check]
             [clojure.test.check.generators :as generators]
             [clojure.test.check.properties :as properties]
+            [clojure.walk :as walk]
+            [robertluo.clodolt.affected :as affected]
             [robertluo.clodolt.branches :as branches]
+            [robertluo.clodolt.corpus :as corpus]
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.graphs :as graphs]
+            [robertluo.clodolt.sync :as sync]
             [robertluo.clodolt.syntax :as syntax]))
 
 (defn- parsed [text] (first (syntax/parse text)))
@@ -78,7 +82,7 @@
 ;; In a graph
 
 (def ^:private others
-  {"j/s.clj" "(ns j.s)\n\n(defn go [x] x)\n" "c/s.cljs" "(ns c.s)\n\n(defn go [x] x)\n\n(defn only [x] x)\n"})
+  {"j/s.clj" "(ns j.s)\n\n(defn go [x] x)\n" "c/s.cljs" "(ns c.s)\n\n(defn go [x] x)\n\n(defn only [x] x)\n" "k/s.cljs" "(ns k.s)\n"})
 
 (defn- of-x "[requires, printed again, what `f` uses] of namespace x with these clauses and body." [clauses body]
   (let [text (str "(ns x\n  " clauses ")\n\n(defn f [x] " body ")\n")
@@ -88,7 +92,7 @@
            (get-in (graph/canonical g) [:requires "x"]))
      (str/replace (subs printed 0 (str/index-of printed "\n\n")) #"\s+" " ")
      (set (for [u (vals (:units g)) :when (= (graphs/var-id g "x" "f") (:var u)), n (mapcat #(tree-seq :children :children %) (:items u))
-                :let [v (get-in g [:vars (:target-var n)])] :when (and v (= "go" (:name v)))]
+                v (map (:vars g) (graph/named n)) :when (= "go" (:name v))]
             (get-in g [:namespaces (:ns v) :name])))]))
 
 (deftest requires-on-a-platform
@@ -99,17 +103,28 @@
            (pop (of-x "(:require #?@(:cljs [[c.s :as s] [\"react\" :as r]]))" "x")))))
   (is (= [[["j.s" "j"] ["c.s" "s" :cljs]] "(ns x (:require [j.s :as j] #?(:cljs [c.s :as s])) #?(:clj (:import (java.util Date))))" #{"j.s"}]
          (of-x "(:require [j.s :as j])\n  #?(:cljs (:require [c.s :as s]) :clj (:import (java.util Date)))" "(j/go x)")))
-  (testing "an alias of two namespaces: neither is what the name is, so it stays as written"
-    (is (= [[["j.s" "s" :clj] ["c.s" "s" :cljs]] "(ns x (:require #?(:clj [j.s :as s] :cljs [c.s :as s])))" #{}]
+  (testing "an alias of two namespaces: the name is both"
+    (is (= [[["j.s" "s" :clj] ["c.s" "s" :cljs]] "(ns x (:require #?(:clj [j.s :as s] :cljs [c.s :as s])))" #{"j.s" "c.s"}]
            (of-x "(:require #?(:clj [j.s :as s] :cljs [c.s :as s]))" "(s/go x)")
            (of-x "(:require [#?(:clj j.s :cljs c.s) :as s])" "(s/go x)")))
-    (is (= #{} (peek (of-x "(:require #?(:clj [j.s :refer [go]] :cljs [c.s :refer [go]]))" "(go x)")))))
-  (testing "nor is a name referred, or all, on one platform"
-    (is (= #{} (peek (of-x "(:require #?(:clj [j.s :refer :all]))" "(go x)")))))
+    (is (= #{"j.s" "c.s"} (peek (of-x "(:require #?(:clj [j.s :refer [go]] :cljs [c.s :refer [go]]))" "(go x)"))))
+    (is (= #{"j.s"} (peek (of-x "(:require #?(:clj [j.s :refer :all]))" "(go x)")))))
   (testing "babashka would find nothing in the clause"
     (is (= "(ns x #?@(:bb [] :clj [(:require j.s)]))" (second (of-x "(:require #?@(:bb [] :clj [[j.s]]))" "x")))))
   (testing "one entry for several, of which one is no namespace, stays as written"
     (is (= [["[#?(:clj j.s :cljs \"x\") :as r]"]] (take 1 (of-x "(:require [#?(:clj j.s :cljs \"x\") :as r])" "x")))))
+  (testing "nothing, when it is not known what it is on one of them: a rename might break that"
+    (is (= #{} (peek (of-x "(:require #?(:clj [j.s :as s] :cljs [k.s :as s]))" "(s/go x)")))))
+  (testing "what ClojureScript has under another name is no other"
+    (is (= #{"clojure.test"}
+           (let [g (graphs/graph {"x.cljc" "(ns x (:require [clojure.test :as t]))\n(defn f [x] (t/is x))\n"})]
+             (set (for [u (vals (:units g)), i (:items u), n (tree-seq :children :children i), v (map (:vars g) (graph/named n)) :when (= "is" (:name v))]
+                    (get-in g [:namespaces (:ns v) :name])))))))
+  (testing "a macro on one of them: what it is given is not followed"
+    (let [used (fn [head] (let [g (graphs/graph (assoc others "c/m.clj" "(ns c.m)\n(defmacro go [x] x)\n"
+                                                       "x.cljc" (str "(ns x (:require #?(:clj [j.s :as s] :cljs [c.m :as s :include-macros true])))\n(defn g [] 1)\n(defn f [] (" head " (g)))\n")))]
+                            (contains? (affected/uses (get-in g [:units (graphs/unit-id g "x" "f")])) (graphs/var-id g "x" "g"))))]
+      (is (used "do")) (is (not (used "s/go")))))
   (testing "one namespace, required more than once"
     (is (= [[["j.s" "s"] ["j.s" :clj]] "(ns x (:require [j.s :as s] #?(:clj [j.s :refer [go]])))" #{"j.s"}]
            (of-x "(:require [j.s :as s] #?(:clj [j.s :refer [go]]))" "(s/go x)")))
@@ -127,3 +142,61 @@
   (testing "what is no namespace stays as written"
     (is (= ["#?(:cljs [\"react\" :as r] :clj [\"x\"])" ["j.s"]]
            (first (of-x "(:require #?(:cljs [\"react\" :as r] :clj [\"x\"]) j.s)" "x"))))))
+
+;; ---------------------------------------------------------------------------
+;; Renaming what is another var on another platform
+
+(def ^:private two
+  "Generates code of names that are other vars on each platform, or only on one."
+  (generators/recursive-gen
+    (fn [inner]
+      (generators/fmap (fn [[wrap a b]] (-> wrap (str/replace "$a" a) (str/replace "$b" b)))
+                       (generators/tuple (generators/elements ["(do $a $b)" "(map $a [$b])" "#?(:clj [$a] :cljs [$b])" "[#?@(:cljs [$a]) $b]" "`(x ~[$a])"
+                                                               "#?(:bb :b :default [$a])" "(let [s 1] $a)" "{:a [$a]}" "(fn [y] $a)"])
+                                         inner inner)))
+    (generators/elements ["s/go" "s/both" "both" "#'s/go" "(s/both 1)" "#?(:clj s/one)" "#?(:cljs s/two)" "'s/go" ":k" "#?(:clj j.s/go)"])))
+
+(defn- names-on
+  "The code of `text` as `platform` reads it, its names in full."
+  [platform text]
+  (let [forms (corpus/forms-on #{platform} text)
+        specs (mapcat rest (filter #(and (seq? %) (= :require (first %))) (first forms)))
+        alias (into {} (for [[n & {:keys [as]}] specs :when as] [(str as) (str n)]))
+        refer (into {} (for [[n & {:keys [refer]}] specs, r refer] [r (str n "/" r)]))]
+    ;; what is quoted names nothing
+    (walk/prewalk (fn [x] (cond (and (seq? x) (= 'quote (first x))) :quoted
+                                (and (symbol? x) (namespace x)) (str (alias (namespace x) (namespace x)) "/" (name x))
+                                (symbol? x) (refer x (str x))
+                                :else x))
+                  (rest forms))))
+
+(deftest a-rename-is-one-on-each-platform
+  (is (= {:pass? true}
+         (select-keys
+           (check/quick-check 60
+             (properties/for-all [code two, [old new] (generators/elements [["j.s/go" "j.s/run"] ["c.s/go" "c.s/run"] ["c.s/both" "c.s/all"] ["j.s/both" "j.s/all"] ["c.s/two" "c.s/run"]])]
+               (let [g (graphs/graph {"j/s.clj" "(ns j.s)\n(defn go [x] x)\n(defn both [x] x)\n(defn one [x] x)\n"
+                                      "c/s.cljs" "(ns c.s)\n(defn go [x] x)\n(defn both [x] x)\n(defn two [x] x)\n"
+                                      "x.cljc" (str "(ns x (:require #?(:clj [j.s :as s :refer [both]] :cljs [c.s :as s :refer [both]])))\n(defn f [x] " code ")\n")})
+                     [n v] (str/split old #"/")
+                     before (graphs/text g "x.cljc")
+                     after (graphs/text (assoc-in g [:vars (graphs/var-id g n v) :name] (second (str/split new #"/"))) "x.cljc")]
+                 (every? (fn [p] (= (walk/postwalk #(if (= old %) new %) (names-on p before)) (names-on p after)))
+                         [:clj :cljs]))))
+           [:pass? :shrunk]))))
+
+(deftest what-is-another-elsewhere-counts
+  (let [files (assoc others "x.cljc" "(ns x\n  (:require #?(:clj [j.s :as s] :cljs [c.s :as s])))\n\n(defn f [x] (s/go x))\n")
+        g (graphs/graph files)
+        id (graphs/var-id g "c.s" "go")
+        changed (:graph (sync/reconcile g (graphs/graph (assoc files "c/s.cljs" "(ns c.s)\n\n(defn go [x] [x])\n\n(defn only [x] x)\n"))))
+        renamed (:graph (sync/reconcile g (graphs/graph (assoc files "c/s.cljs" "(ns c.s)\n\n(defn run [x] x)\n\n(defn only [x] x)\n"))))]
+    (is (= ["x/f"] (map :name (:direct (affected/affected g changed)))) "in what a change affects")
+    (is (= #{id (graphs/var-id g "j.s" "go")} (set (filter #(= "go" (get-in g [:vars % :name])) (affected/uses (get-in g [:units (graphs/unit-id g "x" "f")]))))))
+    (is (every? (:vars changed) (mapcat graph/named (mapcat #(tree-seq :children :children %) (mapcat :items (vals (:units changed)))))))
+    (let [edited (:graph (sync/reconcile g (graphs/graph (update files "x.cljc" str/replace "(s/go x)" "(s/go [x])"))))]
+      (is (every? (:vars edited) (mapcat graph/named (mapcat #(tree-seq :children :children %) (mapcat :items (vals (:units edited))))))
+          "an edited unit names the vars there are"))
+    (is (= "run" (get-in renamed [:vars id :name])) "a rename made in a file is one")
+    (is (str/includes? (graphs/text renamed "x.cljc") ":cljs s/run"))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"still used: c.s/go" (sync/reconcile g (graphs/graph (assoc files "c/s.cljs" "(ns c.s)\n")))))))

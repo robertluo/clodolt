@@ -73,6 +73,14 @@ A reference remembers how it was written. The view prints it from the graph:
 The same applies to alias-qualified keywords and map qualifiers, which refer to
 a namespace through an alias.
 
+### On another platform
+
+In a `.cljc` file a symbol may be another var in ClojureScript. It has that in
+`:targets`, `{:cljs var}`, besides its target, which is what it is on the JVM where it
+is something there (platforms.md). Both are uses of the unit. While both print the same
+it is one symbol; once one is renamed it prints as `#?(:clj s/go :cljs s/run)`. Where
+what it is on one of the two is not known, it is literal: a rename could break it.
+
 ## Resolution
 
 Source enters the graph through an analyzer, clj-kondo used as a library under
@@ -795,7 +803,10 @@ changes for review:
 - **Reader conditionals inside `:require`**, around it, or in an entry are printed
   around entries, neighbours in one. Where the JVM or babashka would find nothing in
   the clause, they are around the clause: both refuse an empty `(:require)`.
-- **An alias, or a name referred, of two namespaces** on two platforms names neither
-  for now: what goes through it is literal. So is an entry that names no namespace
+- **What stays literal in an ns form's requires**: an entry that names no namespace
   (`["react"]`), a conditional with a comment in it, and all of a namespace's
   `:require-macros` when one of them is no edge.
+- **An alias of two namespaces** on two platforms names both in code, but none in a
+  keyword (`::s/k`) or a `[[link]]`: those have one target.
+- **A require that new code needs** is added for the platforms that read the code: in a
+  branch of a conditional, on that branch.

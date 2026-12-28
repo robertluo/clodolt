@@ -131,5 +131,21 @@
                       "src/a/core.cljc" "(ns a.core\n  (:require #?(:clj [a.util :refer [low]] :cljs [a.util :refer [helper low]])))\n\n(defn run [x] #?(:cljs (helper x)))\n"}
                      "a.util/helper" "src/a/text.cljc")
         core (str/replace (texts "src/a/core.cljc") #"\s+" " ")]
-    (is (str/includes? core "#?(:clj [a.util :refer [low]] :cljs [a.util :refer [low]])"))
-    (is (str/includes? core "[a.text :refer [helper]]"))))
+    (is (str/includes? core "(:require #?@(:clj [[a.util :refer [low]]] :cljs [[a.util :refer [low]] [a.text :refer [helper]]]))")
+        "referred where it was")))
+
+(deftest one-of-two-moves
+  (let [sources {"src/j/s.clj" "(ns j.s)\n\n(defn go [x] x)\n" "src/j/t.clj" "(ns j.t)\n"
+                 "src/c/s.cljs" "(ns c.s)\n\n(defn go [x] x)\n"
+                 "src/a/one.cljc" "(ns a.one\n  (:require #?(:clj [j.s :as s] :cljs [c.s :as s])))\n\n(defn both [x] (s/go x))\n"
+                 "src/a/two.cljc" "(ns a.two)\n"}
+        flat #(str/trim (str/replace % #"\s+" " "))]
+    (testing "code that uses both goes with what it needs"
+      (is (= "(ns a.two (:require #?(:clj [j.s :as s] :cljs [c.s :as s]))) (defn both [x] (s/go x))"
+             (flat ((moved sources "a.one/both" "src/a/two.cljc") "src/a/two.cljc")))))
+    (testing "what uses it has it from where it is, and the other from where that was"
+      (let [g (build sources), g2 (move/definition g (unit-of g "j.s/go") "src/j/t.clj" nil)]
+        (is (= "(ns a.one (:require #?(:clj [j.s :as s] :cljs [c.s :as s]) #?(:clj [j.t :as t]))) (defn both [x] (#?(:clj t/go :cljs s/go) x))"
+               (flat (text g2 "src/a/one.cljc")))))
+      (let [g (build (assoc sources "src/c/t.cljs" "(ns c.t)\n")), g2 (move/definition g (unit-of g "c.s/go") "src/c/t.cljs" nil)]
+        (is (str/ends-with? (flat (text g2 "src/a/one.cljc")) "(#?(:clj s/go :cljs t/go) x))") "the one elsewhere too")))))

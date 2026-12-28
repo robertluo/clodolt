@@ -20,7 +20,7 @@
                             "`(a ~x ~@[$a])" "@(atom $a)" "#:n{:a $a}"
                             "#::{:a $a}" "[$a ; trailing\n $b]"
                             "[$a\n ;; alone\n $b]" "#?(:clj $a :cljs $b)"
-                            "[#?@(:clj [$a])]" "(do $a $b)" "(str $a)"])
+                            "[#?@(:clj [$a])]" "(two/x $a)" "(do $a $b)" "(str $a)"])
                          inner
                          inner)))
     (generators/elements [":k" "::k" ":a/k" "\"s\\n\"" "\"s\n\"" "\"s\tt\"" "\\a"
@@ -82,7 +82,7 @@
         on-some (case (mod (:n (first fns)) 4)
                   0 (fn [rs] rs)
                   1 (fn [rs] (map #(str "#?(:clj " % ")") rs))
-                  2 (fn [rs] (concat rs ["#?(:bb [lib.a :as la] :clj [lib.b :as lb :refer [b]])"]))
+                  2 (fn [rs] (concat rs ["#?(:clj [lib.b :as two] :cljs [lib.c :as two])" "#?(:bb [lib.a :as la] :clj [lib.e :as lb :refer [b]])"]))
                   3 (fn [rs] (cons "#?@(:cljs [[lib.c :as lc] lib.d])" (when (seq rs) [(str "#?@(:clj [" (str/join " " rs) "] :cljs [[lib.a :as la]])")]))))
         requires (for [[n uses] (sort-by key (group-by first far))
                        :let [refers (sort (distinct (for [[_ v s] uses

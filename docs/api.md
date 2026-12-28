@@ -279,7 +279,8 @@ refused: a var still used cannot go (the message names the uses), a name
 cannot be taken twice in a namespace, a var is defined by one definition.
 Requires follow references: a reference to another namespace adds the require
 it needs (aliased by the namespace's last segment, unless that alias is
-taken), and a derived require no reference needs any more is dropped.
+taken), on the platforms that read it, and a derived require no reference needs any
+more is dropped.
 
 ### `:namespaces`
 
@@ -474,7 +475,7 @@ A node is a map with `:node/kind`, one closed shape per kind (a Malli `:multi`).
 | `:string` `:number` `:char` `:regex` | `:literal/text`, as written | `"a\n"` `0x10` `\a` `#"x"` |
 | `:boolean` | `:boolean/value` | |
 | `:nil` | | |
-| `:ref` | `:ref/var` (var id), `:ref/spelling` | a use of a var |
+| `:ref` | `:ref/var` (var id), `:ref/targets` (`{:cljs id}`, where it is another var in ClojureScript), `:ref/spelling` | a use of a var |
 | `:ns-ref` | `:ref/ns` (namespace id), `:ref/spelling` | a use of a namespace as a symbol |
 | `:name` | `:name/var`, or `:name/new` (a string) when writing; `:name/ns` for an `ns` form's name | where a definition names its var; prints the var's name |
 | `:doc` | `:doc/segments [{:doc/text s} or {:doc/link ref}]` | a docstring; `[[links]]` are references |

@@ -12,6 +12,8 @@
             [robertluo.clodolt.api.code :as code]
             [robertluo.clodolt.api.edit :as edit]
             [robertluo.clodolt.api.shape :as shape]
+            [robertluo.clodolt.branches :as branches]
+            [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.requires :as requires]
             [robertluo.clodolt.rules :as rules]
             [robertluo.clodolt.syntax :as syntax]))
@@ -33,24 +35,28 @@
 
 (defn- walk
   "`items` with `f` applied to each node, parents first: `(f node where)`,
-  `where` holding :text? inside a docstring or a comment, and :var? right
-  under a #'."
-  [items f]
-  (let [go (fn go [where n]
-             (let [n (f n where)]
-               (cond-> n
-                 (:children n)
-                 (update :children (partial mapv (partial go {:text? (or (:text? where) (contains? #{:doc :comment} (:tag n)))
-                                                              :var? (= :var (:tag n))}))))))]
-    (mapv (partial go {}) items)))
+  `where` holding :text? inside a docstring or a comment, :var? right
+  under a #', and :on, those of platforms `on` that read it."
+  ([items f] (walk nil items f))
+  ([on items f]
+   (let [go (fn go [where n]
+              (let [n (f n where)
+                    under {:text? (or (:text? where) (contains? #{:doc :comment} (:tag n))) :var? (= :var (:tag n)) :on (:on where)}
+                    [t l :as kids] (:children n)]
+                (cond
+                  (nil? kids) n
+                  (and (= :reader-macro (:tag n)) (#{"?" "?@"} (:value t)))
+                  (assoc n :children [t (assoc l :children (mapv #(go (assoc under :on %1) %2) (branches/standing (:on where) (:children l)) (:children l)))])
+                  :else (assoc n :children (mapv (partial go under) kids)))))]
+     (mapv (partial go {:on on}) items))))
 
 (defn- references
-  "The references in `items` to vars: [{:var :text? :var?}]."
+  "The references in `items` to vars, on any platform: [{:var :text? :var?}]."
   [items]
   (let [acc (volatile! [])]
     (walk items (fn [n where]
-                  (when (and (= :reference (:role n)) (:target-var n))
-                    (vswap! acc conj (assoc where :var (:target-var n))))
+                  (when (= :reference (:role n))
+                    (vswap! acc into (map #(assoc where :var %)) (graph/named n)))
                   n))
     @acc))
 
@@ -222,7 +228,7 @@
   [g* to target {:keys [alias alias-kind extra] :as edge}]
   (let [g @g*
         i (edge-index g to target)
-        free? (and alias (not-any? #(= alias (get-in % [:edge :alias])) (get-in g [:requires to])))
+        free? (and alias (not-any? #(and (= alias (:alias %)) (branches/meet? edge %)) (keep :edge (get-in g [:requires to]))))
         named (when free? {:alias alias :alias-kind (or alias-kind :as)})]
     (cond
       (nil? i) (vswap! g* update-in [:requires to] (fnil conj [])
@@ -233,21 +239,34 @@
       (vswap! g* assoc-in [:requires to i :edge :alias-kind] :as))))
 
 (defn- referable?
-  "Whether namespace `ns-id` can refer `var` by its bare name."
-  [g ns-id var]
-  (let [nm (get-in g [:vars var :name])]
+  "Whether namespace `ns-id` can refer `var` by its bare name on platforms `on`."
+  [g ns-id on var]
+  (let [nm (get-in g [:vars var :name])
+        clashes? (fn [r] (and (not= var r) (= nm (if (string? r) r (get-in g [:vars r :name])))))]
     (and (not-any? #(and (= ns-id (:ns %)) (= nm (:name %))) (vals (:vars g)))
-         (not-any? (fn [{:keys [edge]}] (some #(and (not= var %) (= nm (if (string? %) % (get-in g [:vars % :name])))) (:refers edge)))
+         (not-any? (fn [{:keys [edge]}] (and edge (some (partial branches/holds? edge) on) (some clashes? (:refers edge))))
                    (get-in g [:requires ns-id])))))
 
 (defn- refer!
-  "How `var` is spelled in `ns-id` when it is to be referred."
-  [g* ns-id var]
+  "How `var` is spelled in `ns-id` when it is to be referred there on platforms `on`."
+  [g* ns-id on var]
   (let [g @g*]
     (cond
       (:refer-all? (edge-to g ns-id (get-in g [:vars var :ns]))) :refer
-      (referable? g ns-id var) (edit/spell! g* ns-id {:var-id var :spelling :refer})
-      :else (edit/spell! g* ns-id {:var-id var :spelling :alias}))))
+      (referable? g ns-id on var) (edit/spell! g* ns-id {:var-id var :spelling :refer :on on})
+      :else (edit/spell! g* ns-id {:var-id var :spelling :alias :on on}))))
+
+(defn- respelled!
+  "Reference `n`, read in `ns-id` on platforms `on`, spelled as it was or as what it
+  names now needs."
+  [g* ns-id on {:keys [target-var targets spelling] :as n}]
+  (cond
+    ;; the ones elsewhere are referred by requires of their own
+    (seq targets) (edit/spell-node! g* ns-id on n (if (#{:alias :qualified} spelling) spelling
+                                                    (when (every? #(referable? @g* ns-id [%] (graph/named-on n %)) on) :refer)))
+    (= ns-id (get-in @g* [:vars target-var :ns])) (assoc n :spelling :same-ns)
+    (= :refer spelling) (assoc n :spelling (refer! g* ns-id on target-var))
+    :else (assoc n :spelling (edit/spell! g* ns-id {:var-id target-var :spelling (when (not= :same-ns spelling) spelling) :on on}))))
 
 (defn- in-text
   "How a link in a docstring or comment names a var: it adds no require."
@@ -264,28 +283,25 @@
   [g* ns-id vars items]
   (let [spell (fn [text?]
                 (fn [n where]
-                  (if-not (and (= :reference (:role n)) (vars (:target-var n)) (= text? (boolean (:text? where))))
-                    n
-                    (let [v (:target-var n)]
-                      (assoc n :spelling
-                             (cond
-                               text? (in-text @g* ns-id v (:spelling n))
-                               (= ns-id (get-in @g* [:vars v :ns])) :same-ns
-                               (= :refer (:spelling n)) (refer! g* ns-id v)
-                               (= :same-ns (:spelling n)) (edit/spell! g* ns-id {:var-id v})
-                               :else (edit/spell! g* ns-id {:var-id v :spelling (:spelling n)})))))))]
+                  (cond
+                    (not (and (= :reference (:role n)) (some vars (graph/named n)) (= text? (boolean (:text? where))))) n
+                    text? (assoc n :spelling (in-text @g* ns-id (:target-var n) (:spelling n)))
+                    :else (respelled! g* ns-id (:on where) n))))
+        on (edit/platforms @g* ns-id)]
     ;; text last: it is spelled by the requires that code made
-    (-> items (walk (spell false)) (walk (spell true)))))
+    (as-> items $ (walk on $ (spell false)) (walk on $ (spell true)))))
 
 (defn- respell-moved
   "The items of the unit moved from namespace `from` to `to`, saying there what
   they said in `before`, the graph it was in."
   [g* before from to items]
   (let [from-name (ns-name-of before from)
+        on (edit/platforms @g* to)
         own? #(and (:auto-resolved? %) (nil? (:ns %)) (not (:role %)))
         spell (fn [text?]
                 (fn [n where]
-                  (let [{:keys [role tag spelling target-var target-ns]} n
+                  (let [{:keys [role tag spelling target-var targets target-ns]} n
+                        on (:on where)
                         target (or target-ns (get-in @g* [:vars target-var :ns]))
                         edge (when target (edge-to before from target))]
                     (cond
@@ -298,15 +314,18 @@
                       (and target-ns (= :symbol tag)) n
                       target-ns (do (when (and edge (not= to target)) (like-edge! g* to target edge)) n)
                       text? (assoc n :spelling (in-text @g* to target-var spelling))
+                      (seq targets) (do (doseq [v (graph/named n), :let [t (get-in @g* [:vars v :ns]), edge (edge-to before from t)] :when (and edge (not= to t))]
+                                          (like-edge! g* to t edge))
+                                        (respelled! g* to on n))
                       (= to target) (assoc n :spelling :same-ns)
                       (= :core spelling) n
-                      (= from target) (assoc n :spelling (edit/spell! g* to {:var-id target-var}))
+                      (= from target) (assoc n :spelling (edit/spell! g* to {:var-id target-var :on on}))
                       ;; written in full, of what nothing here required
                       (nil? edge) (assoc n :spelling :qualified)
-                      (= :refer spelling) (assoc n :spelling (refer! g* to target-var))
+                      (= :refer spelling) (assoc n :spelling (refer! g* to on target-var))
                       :else (do (like-edge! g* to target edge)
-                                (assoc n :spelling (edit/spell! g* to {:var-id target-var :spelling spelling})))))))]
-    (-> items (walk (spell false)) (walk (spell true)))))
+                                (assoc n :spelling (edit/spell! g* to {:var-id target-var :spelling spelling :on on})))))))]
+    (as-> items $ (walk on $ (spell false)) (walk on $ (spell true)))))
 
 (defn- full-names
   "Items with the full names of vars, where they are no reference (quoted, in
@@ -322,14 +341,14 @@
   [g vars to]
   (let [g* (volatile! g)]
     (doseq [[ns-id items] (:requires g), i (range (count items))
-            :let [refers (get-in items [i :edge :refers])
+            :let [edge (get-in items [i :edge]), refers (:refers edge)
                   moved (filter vars refers)]
             :when (seq moved)]
       (vswap! g* update-in [:requires ns-id i :edge]
               (fn [edge] (let [left (vec (remove vars refers))]
                            (if (seq left) (assoc edge :refers left) (dissoc edge :refers)))))
       (when (not= ns-id to)
-        (doseq [v moved] (refer! g* ns-id v))))
+        (doseq [v moved] (refer! g* ns-id (filterv (partial branches/holds? edge) (edit/platforms g ns-id)) v))))
     @g*))
 
 ;; ---------------------------------------------------------------------------

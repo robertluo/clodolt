@@ -24,6 +24,43 @@
   (let [has? #(or (= :default %) (contains? (features platform #{platform}) %))]
     (or (nil? on) (and (has? on) (not-any? has? unless)))))
 
+(defn meet?
+  "Whether what is `a` and what is `b` hold on one platform together."
+  {:examples {[{} {:on :cljs}] true, [{:on :clj} {:on :cljs}] false, [{:on :bb} {:on :clj}] true, [{:on :bb} {:on :clj :unless [:bb]}] false}}
+  [a b]
+  (boolean (some #(and (holds? a %) (holds? b %)) (keys features))))
+
+;; ---------------------------------------------------------------------------
+;; Where code stands
+
+(defn platforms
+  "Those that code in a file of `dialect` is read on, of the two that are analysed."
+  {:examples {[:clj] [:clj], [:cljs] [:cljs], [:cljc] [:clj :cljs], [nil] [:clj :cljs]}}
+  [dialect]
+  ({:clj [:clj] :cljs [:cljs]} dialect [:clj :cljs]))
+
+(defn within
+  "Those of `platforms` that take branch `k` where branches `ks` come before it; the
+  branch itself when that is one of a platform not among them."
+  {:examples {[[:clj :cljs] [] :cljs] [:cljs], [[:clj :cljs] [:clj] :default] [:cljs], [[:clj :cljs] [:bb] :default] [:clj :cljs]
+              [[:clj :cljs] [] :bb] [:bb], [[:clj] [:bb] :clj] [:clj], [[:clj :cljs] [:clj :cljs] :default] [:default]}}
+  [platforms ks k]
+  (or (not-empty (filterv (partial holds? {:on k :unless ks}) platforms)) [k]))
+
+(declare key-of)
+
+(defn standing
+  "On which of `platforms` each of `kids`, what is in the list of a conditional, is
+  read. `(kind kid)` is a branch's key, or :aside for what is no code."
+  ([platforms kids] (standing platforms kids #(if (#{:comment :uneval} (:tag %)) :aside (key-of %))))
+  ([platforms kids kind]
+   (first (reduce (fn [[out k ks] kid]
+                    (let [found (kind kid)]
+                      (cond (= :aside found) [(conj out platforms) k ks]
+                            k [(conj out (within platforms ks k)) nil (conj ks k)]
+                            :else [(conj out platforms) (or found :none) ks])))
+                  [[] nil []] kids))))
+
 ;; ---------------------------------------------------------------------------
 ;; Read
 

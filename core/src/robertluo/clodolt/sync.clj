@@ -110,7 +110,7 @@
   (for [[nu ou] unit-map
         [a b] (aligned {:children (get-in old [:units ou :items])}
                        {:children (get-in new [:units nu :items])})
-        :let [ov (:target-var a) nv (:target-var b)]
+        [ov nv] (distinct (map (fn [p] [(graph/named-on a p) (graph/named-on b p)]) [:clj :cljs]))
         :when (and ov nv (old-free ov) (new-free nv))]
     [ov nv]))
 
@@ -174,6 +174,7 @@
 (defn- remap-node [ids node]
   (cond-> node
     (:target-var node) (update :target-var #(ids :var %))
+    (:targets node) (update :targets update-vals #(ids :var %))
     (:target-ns node) (update :target-ns #(ids :ns %))
     (:derived node) (update :derived #(mapv (partial ids :var) %))
     (:children node) (update :children #(mapv (partial remap-node ids) %))))
@@ -285,8 +286,7 @@
         ;; that units kept as stored (or edges kept in edited ones) still
         ;; define, or library vars they still use
         in-kept (for [u (vals units), n (nodes-of u)
-                      id (concat [(:target-var n)] (:derived n))
-                      :when id]
+                      id (graph/named n)]
                   [(= :definition (:role n)) id])
         from-old (set (for [[definition? id] in-kept
                             :let [v (get-in old [:vars id])]
@@ -312,7 +312,7 @@
                          ns-name (get-in old [:namespaces (:ns v) :name])]
                    use (concat
                         (for [u (vals units), n (nodes-of u)
-                              :when (or (= d (:target-var n)) (some #{d} (:derived n)))]
+                              :when (some #{d} (graph/named n))]
                           {:path (get-in files [(:file u) :path]) :text (:name v)})
                         (literal-uses new (vals (apply dissoc (:units new) kept))
                                       (get (set/map-invert ns-map) (:ns v) (:ns v)) ns-name (:name v)))]

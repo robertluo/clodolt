@@ -101,3 +101,11 @@
     (is (= "(ns a.core (:require [a.util :as u]))"
            (printed (change core #"(?s)#\?.*\]\)\)\)" "[a.util :as u]))") identity))
         "one that is still required otherwise does not come back")))
+
+(deftest a-require-of-one-platform-comes-back
+  (let [x "x.cljc"
+        base (build {"j/s.clj" "(ns j.s)\n\n(defn go [x] x)\n" "c/s.cljs" "(ns c.s)\n\n(defn go [x] x)\n"
+                     x "(ns x\n  (:require #?(:clj [j.s :as s] :cljs [c.s :as s])))\n\n(defn f [x] x)\n"})
+        {:keys [graph report]} (merge/merge3 base (edit base (change x #"\s+:cljs \[c.s :as s\]" "")) (edit base (change x "[x] x" "[x] (s/go x)")) {:labels labels})]
+    (is (= 1 (count (:repairs report))))
+    (is (str/includes? (some (fn [[id f]] (when (= x (:path f)) (view/render graph id))) (:files graph)) "[c.s :as s]"))))

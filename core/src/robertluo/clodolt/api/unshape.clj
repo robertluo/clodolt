@@ -11,7 +11,7 @@
 
 (defn- by [k es] (into {} (map (juxt k identity)) es))
 
-(defn- env [g* ns] {:g g* :ns ns :defined (volatile! {})})
+(defn- env [g* ns] {:g g* :ns ns :defined (volatile! {}) :as-is? true})
 
 (defn- items
   "Before, form and after as internal items, and the form's index."

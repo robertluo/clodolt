@@ -157,6 +157,7 @@
                            (if (and (map? x) (:tag x))
                              (into (sorted-map) (cond-> (dissoc x :derived)
                                                   (:target-var x) (update :target-var #(var-name g %))
+                                                  (:targets x) (update :targets #(into (sorted-map) (update-vals % (partial var-name g))))
                                                   (:target-ns x) (update :target-ns #(space g %))))
                              x))
                          (into [(:kind u)] (keep affected/said) (:items u)))))

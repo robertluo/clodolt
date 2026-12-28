@@ -20,6 +20,7 @@
             [robertluo.clodolt.changes :as changes]
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.exchange :as exchange]
+            [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.reach :as reach]
             [robertluo.clodolt.view :as view]
             [robertluo.clodolt.writes :as writes]))
@@ -108,7 +109,7 @@
     (vec (for [u (vals (:units g))
                :when (placed (:id u))
                :let [n (count (for [i (:items u), x (tree-seq :children :children i)
-                                    :when (and (= :reference (:role x)) (= var-id (:target-var x)))]
+                                    :when (and (= :reference (:role x)) (some #{var-id} (graph/named x)))]
                                 x))]
                :when (pos? n)]
            {:reference/in (if (= :head (:kind u))
@@ -149,10 +150,9 @@
   [g u]
   (let [ns (get-in g [:files (:file u) :ns])
         names (for [i (:items u), n (tree-seq :children :children i)
-                    :let [v (:target-var n) t (:target-ns n)] :when (or v t)]
-                (if v
-                  [(get-in g [:vars v :name]) (get-in g [:namespaces (get-in g [:vars v :ns]) :name])]
-                  (get-in g [:namespaces t :name])))]
+                    name (or (seq (for [v (graph/named n)] [(get-in g [:vars v :name]) (get-in g [:namespaces (get-in g [:vars v :ns]) :name])]))
+                             (when-let [t (:target-ns n)] [(get-in g [:namespaces t :name])]))]
+                name)]
     [(:items u) (get-in g [:requires ns]) (get-in g [:namespaces ns :name]) (vec names)]))
 
 (def ^:private unit-ids {:definitions :definition/id :methods :method/id :extensions :extension/id})
@@ -287,7 +287,7 @@
   "The vars and namespaces unit `u` prints by name."
   [u]
   (set (for [i (:items u), n (tree-seq :children :children i)
-             x (concat [(:target-var n) (:target-ns n)] (:derived n)) :when x]
+             x (cons (:target-ns n) (graph/named n)) :when x]
          x)))
 
 (defn text-diffs

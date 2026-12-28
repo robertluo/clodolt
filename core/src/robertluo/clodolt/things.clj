@@ -70,7 +70,7 @@
 
 (def ^:private node-keys
   #{:tag :children :value :ns :name :auto-resolved? :trailing?
-    :role :target-var :target-ns :spelling :derived :resolved-by})
+    :role :target-var :target-ns :targets :spelling :derived :resolved-by})
 
 (def ^:private may-be-empty
   "Tags of nodes that have children even when there are none."
@@ -85,7 +85,7 @@
   (let [children (mapv canonical-node (:children n))]
     (cond-> (into {} (filter (fn [[k v]] (and v (not= :children k)
                                               (not= [:resolved-by :static] [k v])
-                                              (not (and (= :derived k) (empty? v))))))
+                                              (not (and (#{:derived :targets} k) (empty? v))))))
                   n)
       (or (seq children) (may-be-empty (:tag n))) (assoc :children children))))
 
@@ -108,9 +108,10 @@
 (defn- unit-edges
   "The edges in a unit's tree: {:defines :uses :uses-ns}, sets of ids."
   [{:keys [items]}]
-  (reduce (fn [acc {:keys [role target-var target-ns derived]}]
+  (reduce (fn [acc {:keys [role target-var targets target-ns derived]}]
             (cond-> acc
               target-var (update (if (= :definition role) :defines :uses) conj target-var)
+              targets (update :uses into (vals targets))
               target-ns (update :uses-ns conj target-ns)
               derived (update :defines into derived)))
           {:defines #{} :uses #{} :uses-ns #{}}

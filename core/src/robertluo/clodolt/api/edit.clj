@@ -11,6 +11,7 @@
   (:require [clojure.string :as str]
             [robertluo.clodolt.api.code :as code]
             [robertluo.clodolt.api.shape :as shape]
+            [robertluo.clodolt.branches :as branches]
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.requires :as requires]))
@@ -81,64 +82,83 @@
 
 (defn- requires-of [g ns-id] (get-in g [:requires ns-id] []))
 
-(defn- edge-to [g ns-id target] (requires/edge-to (requires-of g ns-id) target))
+(defn platforms
+  "Those the code of namespace `ns-id` is read on, outside a conditional."
+  [g ns-id]
+  (branches/platforms (some #(when (= ns-id (:ns %)) (:dialect %)) (vals (:files g)))))
 
-(defn- add-require!
-  "Adds a derived require edge from `ns-id` to `target`, with `alias` when
-  given; answers the edge."
-  [g* ns-id target alias]
-  (let [edge (cond-> {:target target :origin :derived} alias (assoc :alias alias :alias-kind :as))]
-    (vswap! g* update-in [:requires ns-id] (fnil conj []) {:edge edge})
-    edge))
+(defn- edge-over
+  "Where in require `items` the edge to `target` is that holds on all platforms `on`."
+  [items target on]
+  (requires/index-to (mapv #(when (and (:edge %) (every? (partial branches/holds? (:edge %)) on)) %) items) target))
 
 (defn spell!
   "How a reference from namespace `ns-id` to var `var-id` (or namespace
   `target-ns`) is printed, adding the require it needs: the spelling asked
-  for, or the plainest that works."
-  [g* ns-id {:keys [var-id target-ns spelling]}]
+  for, or the plainest that works. `on`: the platforms that read it there, all of
+  the namespace's by default."
+  [g* ns-id {:keys [var-id target-ns spelling on]}]
   (let [g @g*
+        all (platforms g ns-id)
+        on (or (seq on) all)
         target (or target-ns (get-in g [:vars var-id :ns]))
         target-name (get-in g [:namespaces target :name])
-        edge (edge-to g ns-id target)
+        items (requires-of g ns-id)
+        at (edge-over items target on)
+        ;; by one edge, or by one for each platform
+        there? (every? #(requires/edge-to (requires/on items %) target) on)
+        add! (fn [more]
+               (vswap! g* update-in [:requires ns-id] (fnil conj [])
+                       {:edge (cond-> (merge {:target target :origin :derived} more)
+                                ;; what the others may not have
+                                (and (= 1 (count on)) (not= on all)) (assoc :on (first on)))}))
+        change! (fn [f & args] (vswap! g* update-in [:requires ns-id at :edge] #(apply f % args)))
+        free? (fn [alias on] (not-any? #(some (fn [[a t]] (and (= a alias) (not= t target))) (requires/aliased (requires/on items %))) on))
         aliased (fn []
-                  (if (some #(and (= target (:target (:edge %))) (:alias (:edge %))) (requires-of @g* ns-id))
-                      ;; nil when it is another's on another platform
-                      (requires/alias-of (requires-of @g* ns-id) target)
-                      (let [alias (last (str/split target-name #"\."))
-                            taken (set (keep #(get-in % [:edge :alias]) (requires-of @g* ns-id)))]
-                        (if (taken alias)
-                          (do (when-not (edge-to @g* ns-id target) (add-require! g* ns-id target nil)) nil)
-                          (do (if (edge-to @g* ns-id target)
-                                (vswap! g* update-in [:requires ns-id]
-                                        (fn [items] (mapv #(if (= target (get-in % [:edge :target]))
-                                                             (update % :edge assoc :alias alias :alias-kind :as)
-                                                             %)
-                                                          items)))
-                                (add-require! g* ns-id target alias))
-                              alias)))))
+                  (let [has (requires/alias-of items target)
+                        alias (or has (last (str/split target-name #"\.")))]
+                    (cond
+                      (and has (every? #(= target (get (requires/aliases-on items %) has)) on)) alias
+                      (not (free? alias (if has on all))) (when-not there? (add! nil))
+                      (not there?) (do (add! {:alias alias :alias-kind :as}) alias)
+                      (and at (not has)) (do (change! assoc :alias alias :alias-kind :as) alias))))
         ;; a namespace never requires itself: its own var, as an alias or a
         ;; refer would have it, is just named
-        spelling (if (and var-id (= target ns-id) (#{:alias :refer} spelling)) :same-ns spelling)]
+        spelling (if (and var-id (= target ns-id) (#{:alias :refer} spelling)) :same-ns spelling)
+        alias-or-name #(if (aliased) :alias :qualified)]
     (case spelling
-      :alias (if (aliased) :alias :qualified)
+      :alias (alias-or-name)
       ;; the language's core is there without a require
-      :qualified (do (when-not (or edge (= target ns-id) (#{"clojure.core" "cljs.core"} target-name)) (add-require! g* ns-id target nil))
+      :qualified (do (when-not (or there? (= target ns-id) (#{"clojure.core" "cljs.core"} target-name)) (add! nil))
                      :qualified)
-      :refer (do (if edge
-                   (vswap! g* update-in [:requires ns-id]
-                           (fn [items] (mapv #(if (= target (get-in % [:edge :target]))
-                                                (update-in % [:edge :refers] (fnil (comp vec distinct conj) []) var-id)
-                                                %)
-                                             items)))
-                   (vswap! g* update-in [:requires ns-id] (fnil conj [])
-                           {:edge {:target target :refers [var-id] :origin :derived}}))
+      :refer (do (if at
+                   (change! update :refers (fnil (comp vec distinct conj) []) var-id)
+                   (add! {:refers [var-id]}))
                  :refer)
       (:same-ns :core) spelling
       (cond
         (= target ns-id) :same-ns
         (and var-id (= "clojure.core" target-name)) :core
-        (and var-id (some #{var-id} (:refers edge))) :refer
-        :else (if (aliased) :alias :qualified)))))
+        (and var-id (every? (fn [p] (some (fn [[r t]] (and (= r var-id) (= t target))) (requires/referred (requires/on items p)))) on)) :refer
+        :else (alias-or-name)))))
+
+(defn spell-node!
+  "Reference `node` to a var, spelled as `spell!` says, what it is on other platforms
+  than `on`, those that read it, left out. One spelling is for all it is."
+  [g* ns-id on {:keys [targets] :as node} spelling]
+  (let [on (or (seq on) (platforms @g* ns-id))
+        by (group-by (partial graph/named-on node) on)
+        [v & others] (keys by)
+        spell (fn [spelling] (mapv (fn [[v on]] (spell! g* ns-id {:var-id v :spelling spelling :on on})) by))
+        spelled (spell spelling)
+        node (cond-> (dissoc node :targets)
+               targets (assoc :target-var v)
+               others (assoc :targets (into {} (for [p on :let [t (graph/named-on node p)] :when (not= v t)] [p t]))))
+        bare? #{:refer :same-ns :core}]
+    (assoc node :spelling (cond (apply = spelled) (first spelled)
+                                (every? bare? spelled) :refer
+                                (not-any? bare? spelled) :alias
+                                :else (first (spell :qualified))))))
 
 (defn- ref-target
   "The var a :ref names: by id, or by qualified name."
@@ -168,57 +188,65 @@
 (defn internal
   "The internal syntax node of API node `n`, written in namespace (:ns env)
   of graph (:g env), a volatile that gains what references need. A :name with
-  :name/new defines a var, noted in (:defined env)."
-  [{:keys [g ns defined] :as env} {:node/keys [kind items form] :as n}]
-  (case kind
-    (:list :vector :set :map :fn) {:tag kind :children (internal-items env items)}
-    (:quote :syntax-quote :unquote :unquote-splicing :var :deref :eval :discard)
-    {:tag (form-tags kind) :children [(internal env form)]}
-    :meta {:tag (if (:meta/old-style? n) :meta* :meta)
-           :children [(internal env (:meta/value n)) (internal env form)]}
-    :namespaced-map (let [{:map/keys [ns ns-ref auto?] :as q} (:map/qualifier n)
-                          qualifier (if ns-ref
-                                      {:tag :map-qualifier :role :reference :target-ns ns-ref
-                                       :spelling (spell! g ns {:target-ns ns-ref :spelling (or (:ref/spelling q) :alias)})}
-                                      (cond-> {:tag :map-qualifier :value (str ":" (when auto? ":") ns)}
-                                        ns (assoc :ns ns)
-                                        auto? (assoc :auto-resolved? true)))]
-                      {:tag :namespaced-map :children [qualifier {:tag :map :children (internal-items env items)}]})
-    :reader-conditional (let [t (if (:conditional/splicing? n) "?@" "?")]
-                          {:tag :reader-macro :children [(symbol-leaf nil t) {:tag :list :children (internal-items env items)}]})
-    :tagged {:tag :reader-macro :children [(symbol-leaf nil (:tagged/tag n)) (internal env form)]}
-    :symbol (symbol-leaf (:symbol/ns n) (:symbol/name n))
-    :keyword (if-let [target (:keyword/ns-ref n)]
-               {:tag :keyword :role :reference :target-ns target :name (:keyword/name n)
-                :spelling (spell! g ns {:target-ns target :spelling :alias})}
-               (let [{:keyword/keys [ns name auto?]} n]
-                 (cond-> {:tag :keyword :value (str ":" (when auto? ":") (leaf-text ns name)) :name name}
-                   ns (assoc :ns ns)
-                   auto? (assoc :auto-resolved? true))))
-    (:string :number :char :regex) {:tag kind :value (:literal/text n)}
-    :boolean {:tag :boolean :value (str (boolean (:boolean/value n)))}
-    :nil {:tag :nil :value "nil"}
-    :ref (let [v (ref-target g ns n)]
-           {:tag :symbol :role :reference :target-var v :spelling (spell! g ns {:var-id v :spelling (:ref/spelling n)})})
-    :ns-ref (let [t (ns-target g n)]
-              {:tag :symbol :role :reference :target-ns t :spelling (spell! g ns {:target-ns t :spelling (:ref/spelling n)})})
-    :name (cond
-            (:name/var n) (if (get-in @g [:vars (:name/var n)])
-                            {:tag :symbol :role :definition :target-var (:name/var n)}
-                            (refuse (str "No var " (:name/var n))))
-            (:name/new n) (let [nm (:name/new n)]
-                            (when (or (var-named @g ns nm) (some #(= nm (:name %)) (vals @defined)))
-                              (refuse (str "A var named " nm " exists")))
-                            (let [id (random-uuid)]
-                              (vswap! defined assoc id {:id id :ns ns :name nm})
-                              {:tag :symbol :role :definition :target-var id}))
-            :else (refuse "A :name names its var: :name/var or :name/new"))
-    :doc {:tag :doc :children (vec (for [seg (:doc/segments n)]
-                                     (if (contains? seg :doc/text)
-                                       {:tag :text :value (:doc/text seg)}
-                                       (assoc (internal env (:doc/link seg)) :tag :link))))}
-    :comment (cond-> {:tag :comment :value (:comment/text n)} (:comment/trailing? n) (assoc :trailing? true))
-    (refuse (str "Unknown node kind " kind))))
+  :name/new defines a var, noted in (:defined env). (:on env): the platforms that
+  read it. With (:as-is? env) each reference has its spelling, and nothing is added."
+  [{:keys [g ns defined on as-is?] :as env} {:node/keys [kind items form] :as n}]
+  (letfn [(spell [what spelling] (if as-is? spelling (spell! g ns (assoc what :spelling spelling :on on))))]
+    (case kind
+      (:list :vector :set :map :fn) {:tag kind :children (internal-items env items)}
+      (:quote :syntax-quote :unquote :unquote-splicing :var :deref :eval :discard)
+      {:tag (form-tags kind) :children [(internal env form)]}
+      :meta {:tag (if (:meta/old-style? n) :meta* :meta)
+             :children [(internal env (:meta/value n)) (internal env form)]}
+      :namespaced-map (let [{:map/keys [ns ns-ref auto?] :as q} (:map/qualifier n)
+                            qualifier (if ns-ref
+                                        {:tag :map-qualifier :role :reference :target-ns ns-ref
+                                         :spelling (spell {:target-ns ns-ref} (or (:ref/spelling q) :alias))}
+                                        (cond-> {:tag :map-qualifier :value (str ":" (when auto? ":") ns)}
+                                          ns (assoc :ns ns)
+                                          auto? (assoc :auto-resolved? true)))]
+                        {:tag :namespaced-map :children [qualifier {:tag :map :children (internal-items env items)}]})
+      :reader-conditional (let [t (if (:conditional/splicing? n) "?@" "?")
+                                branch (fn [{:node/keys [kind] :keyword/keys [ns name auto?]}]
+                                         (cond (#{:comment :discard} kind) :aside
+                                               (and (= :keyword kind) (not auto?)) (keyword ns name)))
+                                standing (branches/standing (or (:on env) (platforms @g ns)) items branch)]
+                            {:tag :reader-macro :children [(symbol-leaf nil t) {:tag :list :children (mapv #(internal (assoc env :on %1) %2) standing items)}]})
+      :tagged {:tag :reader-macro :children [(symbol-leaf nil (:tagged/tag n)) (internal env form)]}
+      :symbol (symbol-leaf (:symbol/ns n) (:symbol/name n))
+      :keyword (if-let [target (:keyword/ns-ref n)]
+                 {:tag :keyword :role :reference :target-ns target :name (:keyword/name n)
+                  :spelling (spell {:target-ns target} :alias)}
+                 (let [{:keyword/keys [ns name auto?]} n]
+                   (cond-> {:tag :keyword :value (str ":" (when auto? ":") (leaf-text ns name)) :name name}
+                     ns (assoc :ns ns)
+                     auto? (assoc :auto-resolved? true))))
+      (:string :number :char :regex) {:tag kind :value (:literal/text n)}
+      :boolean {:tag :boolean :value (str (boolean (:boolean/value n)))}
+      :nil {:tag :nil :value "nil"}
+      :ref (let [v (ref-target g ns n)
+                 targets (update-vals (:ref/targets n) #(ref-target g ns (if (uuid? %) {:ref/var %} {:ref/name %})))
+                 node (cond-> {:tag :symbol :role :reference :target-var v} (seq targets) (assoc :targets targets))]
+             (if as-is? (assoc node :spelling (:ref/spelling n)) (spell-node! g ns on node (:ref/spelling n))))
+      :ns-ref (let [t (ns-target g n)]
+                {:tag :symbol :role :reference :target-ns t :spelling (spell {:target-ns t} (:ref/spelling n))})
+      :name (cond
+              (:name/var n) (if (get-in @g [:vars (:name/var n)])
+                              {:tag :symbol :role :definition :target-var (:name/var n)}
+                              (refuse (str "No var " (:name/var n))))
+              (:name/new n) (let [nm (:name/new n)]
+                              (when (or (var-named @g ns nm) (some #(= nm (:name %)) (vals @defined)))
+                                (refuse (str "A var named " nm " exists")))
+                              (let [id (random-uuid)]
+                                (vswap! defined assoc id {:id id :ns ns :name nm})
+                                {:tag :symbol :role :definition :target-var id}))
+              :else (refuse "A :name names its var: :name/var or :name/new"))
+      :doc {:tag :doc :children (vec (for [seg (:doc/segments n)]
+                                       (if (contains? seg :doc/text)
+                                         {:tag :text :value (:doc/text seg)}
+                                         (assoc (internal env (:doc/link seg)) :tag :link))))}
+      :comment (cond-> {:tag :comment :value (:comment/text n)} (:comment/trailing? n) (assoc :trailing? true))
+    (refuse (str "Unknown node kind " kind)))))
 
 ;; ---------------------------------------------------------------------------
 ;; Keeping the graph consistent
@@ -230,7 +258,7 @@
     (vec (distinct (for [u (vals (:units g))
                          :when (not (except (:id u)))
                          n (nodes-of u)
-                         :let [v (some ids (cons (:target-var n) (:derived n)))]
+                         :let [v (some ids (graph/named n))]
                          :when (and v (= :reference (:role n)))]
                      {:path (get-in g [:files (:file u) :path])
                       :var (str (get-in g [:namespaces (get-in g [:vars v :ns]) :name]) "/" (get-in g [:vars v :name]))})))))

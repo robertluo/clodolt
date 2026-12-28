@@ -2,6 +2,7 @@
   "What writes on the collections of a change's code do to its graph."
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [robertluo.clodolt.api.code :as code]
             [robertluo.clodolt.api.edits :as edits]
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.merge :as merge]
@@ -97,13 +98,13 @@
         run (:unit (var-of g "run"))
         flat (fn [g] (str/replace (text g "src/a/core.cljc") #"\s+" " "))
         wrote (fn [code] (flat (does g [:definitions {} {:definition/code code} run])))]
-    (testing "what is another on another platform is kept as written"
+    (testing "what is another on another platform is both"
       (doseq [code ["(defn run [x] (u/helper x))" "(defn run [x] (helper x))"]
               :let [g2 (does g [:definitions {} {:definition/code code} run])]]
         (is (str/ends-with? (str/trim (flat g2)) code))
         (is (not-any? #{"u"} (map :name (vals (:namespaces g2)))) "u is no library")
-        (is (not-any? (comp #{"helper"} :name #(get-in g2 [:vars (:target-var %)])) (mapcat #(tree-seq :children :children %) (get-in g2 [:units run :items])))
-            "and no use of either")))
+        (is (= 2 (count (filter (comp #{"helper"} :name (:vars g2)) (mapcat graph/named (mapcat #(tree-seq :children :children %) (get-in g2 [:units run :items]))))))
+            "it is a use of both")))
     (testing "and is no name for what is"
       (is (str/includes? (flat (does g [:definitions nil {:definition/file "src/a/core.cljc"
                                                           :definition/form (defined "more" (vect (sym "x")) (lst {:node/kind :ref :ref/name "a.util/helper" :ref/spelling :alias} (sym "x")))} id]))
@@ -124,3 +125,41 @@
                            "#?@(:bb [] :clj [(:require [a.util :as u])]) #?(:cljs (:require-macros"))
         (refused #"Required twice: b.util" (put {:require/name "b.util"} {:require/name "b.util" :require/as "b"}))
         (refused #":require/unless" (put {:require/name "b.util" :require/unless [:clj]}))))))
+
+(deftest code-on-platforms
+  (let [g (graph/build [{:path "j/s.clj" :text "(ns j.s)\n\n(defn go [x] x)\n\n(defn one [x] x)\n"}
+                        {:path "c/s.cljs" :text "(ns c.s)\n\n(defn go [x] x)\n"}
+                        {:path "k/s.cljs" :text "(ns k.s)\n\n(defn solo [x] x)\n"}
+                        {:path "l/s.clj" :text "(ns l.s)\n\n(defn here [x] x)\n"}
+                        {:path "x.cljc" :text "(ns x\n  (:require #?(:clj [j.s :as s] :cljs [c.s :as s])\n            #?(:cljs [k.s :as k])))\n\n(defn f [x] (s/go x))\n"}])
+        f (:unit (var-of g "f"))
+        flat #(str/trim (str/replace (text % "x.cljc") #"\s+" " "))
+        wrote (fn [code] (does g [:definitions {} {:definition/code code} f]))
+        to-c (some (fn [v] (when (= ["go" "c.s"] [(:name v) (get-in g [:namespaces (:ns v) :name])]) (:id v))) (vals (:vars g)))]
+    (is (= g (wrote "(defn f [x] (s/go x))")) "the same code is the same graph")
+    (testing "renaming one of two"
+      (let [t (does g [:vars {} {:var/name "run"} to-c])]
+        (is (str/ends-with? (flat t) "(defn f [x] (#?(:clj s/go :cljs s/run) x))"))
+        (is (str/includes? (code/unit-text t (get-in t [:units f])) "#?(:clj s/go"))
+        (is (= g (does t [:vars {} {:var/name "go"} to-c])) "and back")))
+    (testing "one of two cannot go"
+      (refused #"still used" (does g [:definitions {} nil (get-in g [:vars to-c :unit])])))
+    (testing "what is there on one platform only"
+      (refused #"No var c.s/one" (wrote "(defn f [x] (s/one x))"))
+      (is (str/ends-with? (flat (wrote "(defn f [x] #?(:clj (s/one x)))")) "(defn f [x] #?(:clj (s/one x)))")))
+    (testing "a reference by itself is spelled as it can be"
+      (let [called (fn [g head] (flat (does g [:definitions nil {:definition/file "x.cljc" :definition/form (defined "h" (vect) (lst head))} id])))
+            from-j (some (fn [v] (when (and (= "go" (:name v)) (not= to-c (:id v))) (:id v))) (vals (:vars g)))
+            both {:node/kind :ref :ref/var from-j :ref/targets {:cljs to-c}}
+            x (some (fn [n] (when (= "x" (:name n)) (:id n))) (vals (:namespaces g)))]
+        (is (str/includes? (called g both) "(defn h [] (s/go))"))
+        (is (str/includes? (called g (ref-to "l.s/here")) "(defn h [] (l.s/here))") "its alias would be another's")
+        (is (str/includes? (called (does g [:namespaces {} {:ns/requires [{:require/ns (:ns (get-in g [:vars from-j])) :require/refer [from-j] :require/on :clj}
+                                                                           {:require/name "c.s" :require/as "s" :require/on :cljs}]} x])
+                                   both)
+                           "(#?(:clj j.s/go :cljs c.s/go))")
+            "bare on one and not on the other: in full")))
+    (testing "a require is added where the code is read, and only there"
+      (is (str/includes? (flat (wrote "(defn f [x] #?(:clj (l.s/here x)))")) "#?(:clj l.s)"))
+      (is (str/includes? (flat (wrote "(defn f [x] (k.s/solo x))")) " k.s)) (defn f [x] (k.s/solo x))"))
+      (is (= (:requires g) (:requires (wrote "(defn f [x] #?(:cljs (k.s/solo x)))")))))))

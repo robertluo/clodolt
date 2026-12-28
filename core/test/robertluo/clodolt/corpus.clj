@@ -2,7 +2,9 @@
   "Source files people wrote, for round-trip tests: what `gen` does not think
   of. `all-sources`, many, for what prints code: there a file that is changed is
   damage. `sources`, few and picked for their syntax, for the rest."
-  (:require [clojure.java.io :as io]
+  (:require [clojure.tools.reader :as reader]
+            [clojure.tools.reader.reader-types :as readers]
+            [clojure.java.io :as io]
             [clojure.string :as str]
             [robertluo.clodolt.graph :as graph])
   (:import (java.util.jar JarFile)))
@@ -64,13 +66,39 @@
                (mapcat jar-sources))))
 
 (defn without-requires
-  "Top-level nodes with the :require clauses of ns forms removed: the one part
-  of a file the view prints normalized."
+  "Top-level nodes with the :require clauses of ns forms removed, and conditional
+  ones, which may have some: the one part of a file the view prints normalized
+  (`ns-on` tells what those say)."
   [nodes]
   (mapv (fn [n]
           (if (= "ns" (:value (first (:children n))))
-            (update n :children #(vec (remove (fn [c] (and (= :list (:tag c))
-                                                           (= ":require" (:value (first (:children c))))))
+            (update n :children #(vec (remove (fn [c] (or (= :reader-macro (:tag c))
+                                                          (and (= :list (:tag c))
+                                                               (= ":require" (:value (first (:children c)))))))
                                               %)))
             n))
         nodes))
+
+(defn ns-on
+  "What the ns form of `text` says to a reader with `features`, not one of
+  CloDolt's: {:requires {namespace #{options}} :macros :empty? :else
+  other clauses}; nil without one. `:empty?`: a :require of nothing, which Clojure refuses."
+  [features text]
+  (let [in (readers/string-push-back-reader text)
+        form (binding [reader/*alias-map* identity]
+               (first (filter #(or (= ::end %) (and (seq? %) (= 'ns (first %))))
+                              (repeatedly #(reader/read {:read-cond :allow :features features :eof ::end} in)))))
+        spec (fn spec [prefix x]
+               (cond (symbol? x) [[(str prefix x) nil]]
+                     (and (sequential? x) (or (keyword? (second x)) (nil? (next x))) (symbol? (first x))) [[(str prefix (first x)) (partition 2 (rest x))]]
+                     (and (sequential? x) (symbol? (first x))) (mapcat #(spec (str (first x) ".") %) (rest x))
+                     :else [[(pr-str x) nil]]))
+        ;; an empty :refer says nothing
+        options (fn [os] (for [[k v] os, o (if (and (= :refer k) (sequential? v)) (map #(vector k %) v) [[k v]])] o))
+        clause? (fn [k] #(and (seq? %) (= k (first %))))
+        said (fn [k] (reduce (fn [m [n os]] (update m n (fnil into #{}) (options os))) {}
+                             (mapcat #(spec "" %) (mapcat rest (filter (clause? k) form)))))]
+    (when (seq? form)
+      {:requires (said :require) :macros (said :require-macros)
+       :empty? (boolean (some #(and ((clause? :require) %) (nil? (next %))) form))
+       :else (remove (some-fn (clause? :require) (clause? :require-macros)) form)})))

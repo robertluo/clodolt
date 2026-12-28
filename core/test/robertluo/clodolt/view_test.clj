@@ -34,7 +34,11 @@
       (testing path
         (is (= (get-in c1 [:files path]) (get-in c2 [:files path])) "graph -> view -> graph is the identity")
         (is (= (corpus/without-requires (syntax/parse (source-text path))) (corpus/without-requires (syntax/parse text)))
-            "the view says what the source said, :require aside")))))
+            "the view says what the source said, :require aside")
+        (doseq [features [#{:clj} #{:cljs} #{:bb :clj}]]
+          (let [[was now] (map #(corpus/ns-on features %) [(source-text path) text])]
+            (is (= (dissoc was :empty?) (dissoc now :empty?)) (str "and to " features " its ns form says the same"))
+            (is (or (:empty? was) (not (:empty? now)) (= #{:cljs} features)) (str features " still reads it"))))))))
 
 (deftest element-order-is-kept
   (doseq [text ["{:b 1 :a 2 :c {:z 1 :y 2}}\n"

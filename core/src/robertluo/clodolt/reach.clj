@@ -98,19 +98,21 @@
 
 (defn- names-of
   "By namespace `ns`, what a symbol in it that is not resolved may name: answers
-  a function of its text, to a var or nil. With `bare?`, one without an alias too,
+  a function of its text, to vars: several where an alias is another on another
+  platform. With `bare?`, one without an alias too,
   though it may be a local; one with an alias is none."
   [g]
   (let [vars (into {} (for [[id v] (:vars g)] [[(:ns v) (:name v)] id]))
         spaces (into {} (for [[id n] (:namespaces g)] [(:name n) id]))
-        aliases (update-vals (:requires g) (fn [items] (into {} (for [{:keys [edge]} items :when (:alias edge)] [(:alias edge) (:target edge)]))))]
+        aliases (update-vals (:requires g) (fn [items] (reduce (fn [m {:keys [edge]}] (cond-> m (:alias edge) (update (:alias edge) (fnil conj []) (:target edge)))) {} items)))]
     (fn [ns bare? text]
       (let [[_ alias nm] (re-matches #"(?:([^/]+)/)?(.+)" text)
             ;; a record's constructors, and its class
             record (second (or (re-matches #"(?:map)?->(.+)" nm) (re-matches #"([A-Z][^.]*)\.?" nm)))
-            in (if alias (or (get-in aliases [ns alias]) (spaces alias)) ns)]
-        (or (when (or alias bare?) (vars [in nm]))
-            (when record (vars [in record])))))))
+            in (if-not alias [ns] (or (get-in aliases [ns alias]) (some-> (spaces alias) list)))]
+        (keep (fn [in] (or (when (or alias bare?) (vars [in nm]))
+                           (when record (vars [in record]))))
+              in)))))
 
 (defn- uses
   "The vars unit `u` of namespace `ns` uses or may use: a name bound to nothing in
@@ -119,7 +121,7 @@
   (let [loose (into #{} (comp (filter #(not-followed? g %)) (mapcat nodes) (keep open-name)) (all-nodes u))
         local? (into #{} (remove loose) (bound u))]
     (into (affected/uses u)
-          (keep (fn [n] (when-let [text (open-name n)] (named ns (not (local? text)) text))))
+          (mapcat (fn [n] (when-let [text (open-name n)] (named ns (not (local? text)) text))))
           (all-nodes u))))
 
 (defn- asks

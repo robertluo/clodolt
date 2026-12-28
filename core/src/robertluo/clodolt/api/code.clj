@@ -23,6 +23,7 @@
   (:require [clojure.string :as str]
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.requires :as requires]
             [robertluo.clodolt.syntax :as syntax]
             [robertluo.clodolt.view :as view]))
 
@@ -43,7 +44,7 @@
   [g ns-id]
   (let [ns-ids (into {} (for [n (vals (:namespaces g))] [(:name n) (:id n)]))
         vars (into {} (for [v (vals (:vars g))] [[(:ns v) (:name v)] v]))
-        edges (keep :edge (get-in g [:requires ns-id]))]
+        items (get-in g [:requires ns-id])]
     {:g g
      :ns ns-id
      :ns-name (get-in g [:namespaces ns-id :name])
@@ -53,8 +54,11 @@
               ["clojure.core" "cljs.core"])
      :ns-ids ns-ids
      :vars vars
-     :edges edges
-     :aliases (into {} (for [e edges :when (:alias e)] [(:alias e) (:target e)]))}))
+     :edges (keep :edge items)
+     :aliases (requires/aliases items)
+     ;; an alias, or a name referred, that is another on another platform
+     :several (into (into #{} (map #(vector :alias %)) (requires/open-aliases items))
+                    (map #(vector :refer %)) (requires/open-refers #(if (uuid? %) (get-in g [:vars % :name]) %) items))}))
 
 (defn- ns-name-of [cx id] (get-in cx [:g :namespaces id :name]))
 
@@ -106,9 +110,10 @@
 
 (defn- qualifier
   "What qualifier `q` names: [:alias ns-id], [:qualified ns-id], [:library
-  q], or nil for a class."
+  q], or nil for a class, or an alias that is several namespaces'."
   [cx q]
   (cond
+    (contains? (:several cx) [:alias q]) nil
     (contains? (:aliases cx) q) [:alias (get (:aliases cx) q)]
     (contains? (:ns-ids cx) q) [:qualified (get (:ns-ids cx) q)]
     (library-like? q) [:library q]))
@@ -282,7 +287,7 @@
            (if missing {:kind :missing :name missing} (assoc r :kind :ref)))
          {:kind :literal})
     (contains? (:names ctx) n) (or (when (:declare? ctx) (declared-elsewhere cx name)) {:kind :name})
-    (or (special-forms name) (contains? (:bound ctx) name)) {:kind :literal}
+    (or (special-forms name) (contains? (:bound ctx) name) (contains? (:several cx) [:refer name])) {:kind :literal}
     :else (if-let [[sp t] (plain (case (:platform ctx)
                                    :cljs (assoc cx :cores ["cljs.core" "clojure.core"])
                                    :clj (assoc cx :cores ["clojure.core" "cljs.core"])

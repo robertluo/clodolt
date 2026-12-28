@@ -157,3 +157,9 @@
     (is (= {} (of "(defn low [] (slurp \"f\"))\n\n(defn ^{:impure false} f [] (low))\n\n(defn g [] (f))" "(deftest t (is (b/g)))")) "what is said not to ask the world does not, whatever it uses")
     (is (= {"a.b/f" {:connected? true}} (of "(defn f {:examples {[(slurp \"x\")] 1}} [x] x)" "(deftest t (is true))")) "examples that ask the world are no pure test")
     (is (= {"a.b/f" {:impure? true :connected? true} "a.b/g" {:impure? true :connected? true}} (of "(defn f [] 1)\n\n(defn g [] 2)\n\n(slurp \"x\")" "(deftest t (is (b/f)))")) "nor is one of what does as it is loaded")))
+
+(deftest an-alias-of-several
+  (let [r ((tests {"src/a/b.cljc" "(ns a.b)\n\n(defn f [] 1)\n" "src/a/c.cljs" "(ns a.c)\n\n(defn f [] 1)\n"
+                   "test/a/b_test.cljc" "(ns a.b-test\n  (:require [clojure.test :refer [deftest is]]\n            #?(:clj [a.b :as b] :cljs [a.c :as b])))\n\n(deftest t (is (b/f)))\n"})
+           "a.b-test/t")]
+    (is (= #{"a.b/f" "a.c/f" "a.b-test/t"} (set (:reaches r))) "any of them is what it may use")))

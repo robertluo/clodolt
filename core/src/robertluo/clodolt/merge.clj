@@ -19,7 +19,8 @@
             [clojure.string :as str]
             [clojure.walk :as walk]
             [robertluo.clodolt.decisions :as decisions]
-            [robertluo.clodolt.graph :as graph])
+            [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.requires :as requires])
   (:import (java.nio ByteBuffer)
            (java.nio.charset CharacterCodingException CodingErrorAction StandardCharsets)))
 
@@ -232,20 +233,23 @@
                                   n (nodes-of u)
                                   :when (and (= :reference (:role n)) (#{:alias :refer} (:spelling n)))]
                               (if-let [v (:target-var n)] (:ns (vars v)) (:target-ns n)))))
-        req-key (fn [{:keys [edge literal]}] (if edge (:target edge) (pr-str literal)))
+        req-key (fn [{:keys [edge literal]}] (if edge (requires/edge-key edge) (pr-str literal)))
         requires (into {}
                        (for [ns-id requiring
                              :let [plain (fn [item] (if (:edge item) (update item :edge dissoc :origin) item))
                                    by-key (fn [g] (into {} (map (juxt req-key plain)) (get-in g [:requires ns-id])))
                                    [bk ok tk] (map by-key gs)
                                    used (uses-through ns-id)
-                                   items (for [k (distinct (concat (keys ok) (keys tk)))
-                                               :let [[how v] (pick (bk k) (ok k) (tk k))
+                                   picked (for [k (distinct (concat (keys ok) (keys tk)))] [k (pick (bk k) (ok k) (tk k))])
+                                   ;; what is required some way still: another for it need not come back
+                                   there (into #{} (keep (fn [[_ [how v]]] (when (and v (not= :conflict how)) (:target (:edge v))))) picked)
+                                   items (for [[k [how v]] picked
+                                               :let [target (:target (:edge (or (ok k) (tk k))))
                                                      v (case how
                                                          :conflict (do (swap! repairs conj (str "require " k " kept as on " (:ours labels)))
                                                                        (ok k))
                                                          v)
-                                                     v (or v (when (used k)
+                                                     v (or v (when (and (used target) (not (there target)))
                                                                (swap! repairs conj (str "require of " k " kept: still used through its alias"))
                                                                (or (ok k) (tk k))))]
                                                :when v]

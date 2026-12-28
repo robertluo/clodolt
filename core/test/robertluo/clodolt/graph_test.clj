@@ -87,11 +87,11 @@
                               "(defn f [] (xy/thing))")
                  "c.cljc" "(ns c (:require #?(:clj [x.y :as xy])))\n(defn g [] (xy/thing))")
         items (get-in (graph/canonical g) [:requires "a.b"])]
-    (is (= [["x.y" :derived] ["side.effect" :explicit] ["clojure.set" :explicit] ["clojure.string" :explicit]]
-           (keep #(when-let [e (:edge %)] [(:target e) (:origin e)]) items)))
-    (is (= 1 (count (filter :literal items))) "a reader conditional stays literal")
-    (is (contains? (literal-symbols g "c.cljc") "xy/thing")
-        "a reference through a literal require stays literal")))
+    (is (= [["x.y" :derived nil] ["side.effect" :explicit nil] ["clojure.set" :explicit nil] ["clojure.string" :explicit nil]
+            ["never.read" :explicit :clj]]
+           (map (fn [{e :edge}] [(:target e) (:origin e) (:on e)]) items)))
+    (is (not (contains? (literal-symbols g "c.cljc") "xy/thing"))
+        "a reference through a require in a conditional is one")))
 
 (deftest units
   (let [g (build "x/y.clj" lib

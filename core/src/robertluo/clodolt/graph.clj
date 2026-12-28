@@ -21,6 +21,8 @@
                                                     other files, added by import"
   (:require [clojure.string :as str]
             [robertluo.clodolt.analysis :as analysis]
+            [robertluo.clodolt.branches :as branches]
+            [robertluo.clodolt.requires :as requires]
             [robertluo.clodolt.syntax :as syntax]
             [robertluo.clodolt.unit :as unit]))
 
@@ -263,12 +265,6 @@
 ;; ---------------------------------------------------------------------------
 ;; Requires, from the ns form
 
-(defn- require-clause? [node]
-  (and (= :list (:tag node))
-       (let [h (first (:children node))]
-         (and (= :keyword (:tag h)) (= "require" (:name h)) (nil? (:ns h))
-              (not (:auto-resolved? h))))))
-
 (defn- option-name [k]
   (when (and (= :keyword (:tag k)) (nil? (:ns k)) (not (:auto-resolved? k))) (:name k)))
 
@@ -284,7 +280,7 @@
                                     (assoc edge :alias (:value v) :alias-kind (keyword (option-name k)))
                                     (reduced nil))
                 "refer" (cond (= "all" (option-name v)) (assoc edge :refer-all? true)
-                              (and (= :vector (:tag v)) (every? plain-symbol? (:children v)))
+                              (and (#{:vector :list} (:tag v)) (every? plain-symbol? (:children v)))
                               (update edge :refers (fnil into []) (map :value (:children v)))
                               :else (reduced nil))
                 (update edge :extra (fnil into []) [k v])))
@@ -310,13 +306,13 @@
     [{:literal node}]))
 
 (defn- merge-edges
-  "One edge per required namespace: a second libspec for the same namespace is
-  merged into the first, or kept literal when they conflict."
+  "One edge per required namespace and what it holds on: a second libspec for the
+  same is merged into the first, or kept literal when they conflict."
   [items]
   (reduce (fn [out {:keys [edge node] :as item}]
             (if-not edge
               (conj out item)
-              (if-let [i (first (keep-indexed (fn [i o] (when (= (:target edge) (get-in o [:edge :target])) i)) out))]
+              (if-let [i (first (keep-indexed (fn [i o] (when (some-> (:edge o) requires/edge-key (= (requires/edge-key edge))) i)) out))]
                 (let [prev (get-in out [i :edge])]
                   (if (and (:alias prev) (:alias edge))
                     (conj out {:literal node})
@@ -330,23 +326,61 @@
           []
           items))
 
+(defn- branch-items
+  "The items of `entries`, [[node at]]: what is no edge in a conditional of its own."
+  [entries]
+  (for [[n {:keys [on] :as at}] entries, item (libspec-items nil n)]
+    (cond (:edge item) (-> item (update :edge merge at) (assoc :node (if on (first (branches/together [[n at]])) n)))
+          on {:literal (first (branches/together [[(:literal item) at]]))}
+          :else item)))
+
+(defn- entry-items
+  "The items of entry `n` of a clause, which may be a conditional, or have one in it;
+  literal when they are none of them edges."
+  [n more]
+  (let [inside (seq (for [[x at] (branches/inside n) :when (or (not= :default (:on at)) (some :edge (libspec-items nil x)))] [x at]))
+        items (when-let [entries (or (branches/entries n) inside)]
+                (branch-items (for [[x at] entries] [x (merge at more)])))]
+    (if (and (some :edge items) (or (not inside) (every? :edge items)))
+      items
+      (branch-items [[n more]]))))
+
+(defn- clause-named
+  "Those of `kinds`, {name what-its-entries-are-besides}, that `clause` is."
+  [kinds {:keys [tag children]}]
+  (when (= :list tag) (kinds (option-name (first children)))))
+
+(defn- clause-items
+  "The items of `clause` of an ns form, also of a conditional around such, that is
+  of a `kind`; nil when it requires nothing."
+  [kind clause]
+  (if-let [more (kind clause)]
+    (or (seq (mapcat #(entry-items % more) (rest (:children clause)))) [])
+    (some-> (branches/split-clause clause kind) :entries branch-items)))
+
+(defn- clause-kind
+  "The kinds of clauses (`clause-named`) read in `ns-node`: those for macros only
+  when each entry of them is an edge, as what is literal is one of a :require."
+  [ns-node]
+  (let [macros (partial clause-named {"require-macros" {:macros? true}})]
+    (partial clause-named
+             (cond-> {"require" {}}
+               (every? :edge (merge-edges (mapcat (partial clause-items macros) (:children ns-node))))
+               (assoc "require-macros" {:macros? true})))))
+
 (defn- parse-requires [ns-node]
   (->> (:children ns-node)
-       (filter require-clause?)
-       (mapcat #(mapcat (partial libspec-items nil) (rest (:children %))))
+       (mapcat (partial clause-items (clause-kind ns-node)))
        merge-edges
-       (mapv #(drop-empty-refers (dissoc % :node)))))
+       (mapv #(drop-empty-refers (dissoc % :node)))
+       requires/ordered))
 
 (defn- ns-context
   "Name-level lookups for resolving spellings in a namespace."
   [items]
-  (reduce (fn [ctx {{:keys [target alias refers refer-all?]} :edge}]
-            (cond-> ctx
-              alias (assoc-in [:aliases alias] target)
-              refers (update :refers merge (zipmap refers (repeat target)))
-              refer-all? (update :refer-all conj target)))
-          {:aliases {} :refers {} :refer-all #{}}
-          (filter :edge items)))
+  {:aliases (requires/aliases items)
+   :refers (requires/refers items)
+   :refer-all (into #{} (comp (keep :edge) (filter :refer-all?) (remove :on) (map :target)) items)})
 
 ;; ---------------------------------------------------------------------------
 ;; Resolution of leaves
@@ -518,16 +552,20 @@
         code (code-indices kids)
         name-i (get code 1)
         doc-i (string-at kids code 2)
-        first-req (first (keep-indexed (fn [i c] (when (require-clause? c) i)) kids))
+        kind (clause-kind node)
+        requires? (comp some? (partial clause-items kind))
+        first-req (first (keep-indexed (fn [i c] (when (requires? c) i)) kids))
         leaf (fn [n ctx] (resolve-leaf env file n ctx))]
     (assoc node :children
-           (vec (keep-indexed (fn [i c]
-                                (cond (= i name-i) (resolve-ns-name env file c)
-                                      (= i doc-i) (doc-node c)
-                                      (= i first-req) (with-meta {:tag :requires} (meta c))
-                                      (require-clause? c) nil
-                                      :else (visit env file leaf {} c)))
-                              kids)))))
+           (into [] (comp (map-indexed (fn [i c]
+                                         (cond (= i name-i) [(resolve-ns-name env file c)]
+                                               (= i doc-i) [(doc-node c)]
+                                               (requires? c) [(when (= i first-req) (with-meta {:tag :requires} (meta c)))
+                                                              ;; what else a conditional has
+                                                              (some->> (:rest (branches/split-clause c kind)) (visit env file leaf {}))]
+                                               :else [(visit env file leaf {} c)])))
+                          cat (filter some?))
+                 kids))))
 
 (defn- resolve-code [env file]
   (if-not (:index file)
@@ -674,11 +712,12 @@
                          [ns-id (mapv (fn [{:keys [edge] :as item}]
                                         (if-not edge
                                           item
-                                          {:edge (assoc edge :origin (if (and (not (:refer-all? edge))
+                                          ;; one of some platforms, or for macros, is used by what is not followed, too
+                                          {:edge (assoc edge :origin (if (and (not (:refer-all? edge)) (not (:on edge)) (not (:macros? edge))
                                                                               (contains? (get used ns-id) (:target edge)))
                                                                        :derived
                                                                        :explicit))}))
-                                      items)]))))))
+                                      (requires/ordered items))]))))))
 
 (defn build
   "Builds the graph of `sources`, a seq of {:path :text}.

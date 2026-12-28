@@ -12,6 +12,7 @@
             [robertluo.clodolt.api.code :as code]
             [robertluo.clodolt.api.edit :as edit]
             [robertluo.clodolt.api.shape :as shape]
+            [robertluo.clodolt.requires :as requires]
             [robertluo.clodolt.rules :as rules]
             [robertluo.clodolt.syntax :as syntax]))
 
@@ -211,21 +212,21 @@
 ;; Spelling
 
 (defn- edge-index [g ns-id target]
-  (first (keep-indexed (fn [i {:keys [edge]}] (when (= target (:target edge)) i)) (get-in g [:requires ns-id]))))
+  (requires/index-to (get-in g [:requires ns-id]) target))
 
 (defn- edge-to [g ns-id target] (when-let [i (edge-index g ns-id target)] (get-in g [:requires ns-id i :edge])))
 
 (defn- like-edge!
   "Namespace `to` requiring `target` as `edge`, another namespace's, does:
   under its alias, unless that is taken or it has one."
-  [g* to target {:keys [alias alias-kind extra]}]
+  [g* to target {:keys [alias alias-kind extra] :as edge}]
   (let [g @g*
         i (edge-index g to target)
         free? (and alias (not-any? #(= alias (get-in % [:edge :alias])) (get-in g [:requires to])))
         named (when free? {:alias alias :alias-kind (or alias-kind :as)})]
     (cond
       (nil? i) (vswap! g* update-in [:requires to] (fnil conj [])
-                       {:edge (cond-> (merge {:target target :origin :derived} named) extra (assoc :extra extra))})
+                       {:edge (cond-> (merge {:target target :origin :derived} named (select-keys edge [:on :unless])) extra (assoc :extra extra))})
       (nil? (:alias (edge-to g to target))) (vswap! g* update-in [:requires to i :edge] merge named)
       ;; an :as-alias loads nothing
       (and (= :as alias-kind) (= :as-alias (:alias-kind (edge-to g to target))))
@@ -254,7 +255,7 @@
   (let [target (get-in g [:vars var :ns])]
     (cond (= target ns-id) :same-ns
           (and (= :core spelling) (cores (ns-name-of g target))) :core
-          (:alias (edge-to g ns-id target)) :alias
+          (requires/alias-of (get-in g [:requires ns-id]) target) :alias
           :else :qualified)))
 
 (defn- respell-uses
@@ -317,12 +318,11 @@
                   n))))
 
 (defn- move-refers
-  "Requires that refer `vars` from `from` refer them from where they are."
-  [g vars from to]
+  "Requires that refer `vars` refer them from where they are, in namespace `to`."
+  [g vars to]
   (let [g* (volatile! g)]
-    (doseq [[ns-id items] (:requires g)
-            :let [i (edge-index g ns-id from)
-                  refers (when i (get-in items [i :edge :refers]))
+    (doseq [[ns-id items] (:requires g), i (range (count items))
+            :let [refers (get-in items [i :edge :refers])
                   moved (filter vars refers)]
             :when (seq moved)]
       (vswap! g* update-in [:requires ns-id i :edge]
@@ -423,7 +423,7 @@
         g2 (-> (reduce #(assoc-in %1 [:vars %2 :ns] to) g1 vars)
                (update-in [:files (:file u) :units] (fn [us] (vec (remove #{id} us))))
                (assoc-in [:units id :file] (:id file))
-               (move-refers vars from to))
+               (move-refers vars to))
         g* (volatile! g2)
         moved (respell-moved g* g from to (get-in g2 [:units id :items]))
         _ (vswap! g* assoc-in [:units id :items] moved)

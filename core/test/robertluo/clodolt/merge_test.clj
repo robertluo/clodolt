@@ -86,3 +86,18 @@
         (is (= all-gone (left (merged more (without "src/a/u.clj" "src/a/c.clj")))))))
     (is (= [#{"a.u" "clojure.core"} #{"helper" "defn"} #{"src/a/u.clj"}] (left (merged base (without "src/a/c.clj")))))
     (is (contains? (second (left (merged base base))) "helper"))))
+
+(deftest requires-on-platforms
+  (let [core "src/a/core.cljc"
+        base (build {"src/a/util.cljc" "(ns a.util)\n\n(defn helper [x] x)\n"
+                     core "(ns a.core\n  (:require #?(:clj [a.util :as u] :cljs [a.util :as u :refer [helper]])))\n\n(defn run [x] (u/helper x))\n"})
+        printed (fn [ours theirs]
+                  (let [{:keys [graph report]} (merge/merge3 base (edit base ours) (edit base theirs) {:labels labels})]
+                    (is (= [] (vec (:conflicts report)) (vec (:repairs report))))
+                    (str/replace (first (str/split (some (fn [[id f]] (when (= core (:path f)) (view/render graph id))) (:files graph)) #"\n\n")) #"\s+" " ")))]
+    (is (= "(ns a.core (:require #?(:clj [a.util :as u] :cljs [a.util :as u]) #?(:clj lib.x)))"
+           (printed (change core " :refer [helper]" "") (change core ":cljs [a.util :as u :refer [helper]]" ":cljs [a.util :as u :refer [helper]]) #?(:clj [lib.x]")))
+        "each entry by itself")
+    (is (= "(ns a.core (:require [a.util :as u]))"
+           (printed (change core #"(?s)#\?.*\]\)\)\)" "[a.util :as u]))") identity))
+        "one that is still required otherwise does not come back")))

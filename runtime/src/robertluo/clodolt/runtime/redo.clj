@@ -7,7 +7,8 @@
   Evaluated again are the units that read otherwise, those that ran code that
   did at load time, and those expanded by a macro that did. A function that
   calls another is not: it finds the other by its var."
-  (:require [clojure.set :as set]))
+  (:require [clojure.set :as set]
+            [robertluo.clodolt :as clodolt]))
 
 ;; ---------------------------------------------------------------------------
 ;; What there is to know of a unit
@@ -138,7 +139,7 @@
      :spaces (into {} (for [[ns us] spaces]
                         [ns {:order (mapv :id us)
                              :ahead (ahead us #(declared (get-in g [:units %])))
-                             :needs (into #{} (comp (keep :edge) (remove #(= :as-alias (:alias-kind %)))
+                             :needs (into #{} (comp (keep :edge) (remove #(= :as-alias (:alias-kind %))) (remove :macros?) (filter #(clodolt/holds? % :clj))
                                                     (map #(get-in g [:namespaces (:target %) :name])) (filter named))
                                           (get-in g [:requires (by-name ns)]))}]))}))
 

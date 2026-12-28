@@ -173,6 +173,11 @@ the `ns` form (`:import`, `:refer-clojure`, `:gen-class`, ...) stays a tree.
   kept. On import, a require that is referenced is `derived`; one that is not is
   `explicit`.
 - `:refer :all` and `:use` make a require `explicit` with `refer-all`.
+- **On some platforms.** A require in a reader conditional says which branch it is
+  in, `:on`, and which come before that, `:unless` (platforms.md). A namespace has
+  one edge for each target and where it holds. One of some platforms is always
+  `explicit`: it does not go by itself.
+- **For macros.** An entry of `:require-macros` is an edge with `:macros? true`.
 
 ## Docstrings
 
@@ -587,6 +592,7 @@ The attributes of code (`things/schema`), each entity known by its first:
               :unit/body                      its tree, EDN
               :unit/defines>> :unit/uses>> :unit/uses-ns>> :unit/macros>>
 :require/id   :require/ns> :require/pos :require/target> :require/item :require/refers>>
+              :require/on :require/unless
 :asset/path   :asset/content :asset/executable?
 :decision/id  :decision/name :decision/why :decision/about :decision/where
               :decision/enforced?
@@ -771,8 +777,8 @@ changes for review:
   they sit in arguments of macros outside clojure.core/clojure.test.
   **With expansion, 1,048 remain** (expansion of the corpus takes ~6 s), and
   40 vars that only macros define become vars. What remains:
-  - 521 go through a `:require` inside a reader conditional (`.cljc`), which
-    stays literal, so their alias cannot be printed from the graph;
+  - 521 went through a `:require` inside a reader conditional (`.cljc`), which
+    was literal then (it is edges now; not counted again);
   - 284 name vars the corpus source does not define (clojure.core's `*out*`,
     `in-ns`, defined in Java): an artifact of the corpus holding clojure.core's
     own source;
@@ -784,8 +790,12 @@ changes for review:
 
 - **Links in comments** (`;; see [[foo]]`) are edges, exactly as in docstrings.
 - **`:require` is normalized**: printed from edges, one libspec per required
-  namespace, in stored order, prefix lists expanded. This is the one accepted
-  exception to syntactic fidelity.
-- **Reader conditionals inside `:require`** (`#?(:clj [a.b :as c])`) stay literal
-  syntax for now; references that go through them stay literal too. A platform
-  on the require edge comes with the Compatibility phase.
+  namespace, in stored order, prefix lists expanded, `:require-macros` after it.
+  This is the one accepted exception to syntactic fidelity.
+- **Reader conditionals inside `:require`**, around it, or in an entry are printed
+  around entries, neighbours in one. Where the JVM or babashka would find nothing in
+  the clause, they are around the clause: both refuse an empty `(:require)`.
+- **An alias, or a name referred, of two namespaces** on two platforms names neither
+  for now: what goes through it is literal. So is an entry that names no namespace
+  (`["react"]`), a conditional with a comment in it, and all of a namespace's
+  `:require-macros` when one of them is no edge.

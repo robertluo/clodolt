@@ -148,7 +148,7 @@
 
 (defn- require-entry [{:keys [edge literal]}]
   (if edge
-    (let [{:keys [target alias alias-kind refers refer-all? extra origin]} edge
+    (let [{:keys [target alias alias-kind refers refer-all? extra origin on unless macros?]} edge
           ids (filterv uuid? refers)
           names (filterv string? refers)]
       (cond-> {:require/ns target :require/origin origin}
@@ -157,6 +157,9 @@
         (seq ids) (assoc :require/refer ids)
         (seq names) (assoc :require/refer-names names)
         refer-all? (assoc :require/refer-all? true)
+        macros? (assoc :require/macros? true)
+        on (assoc :require/on on)
+        (seq unless) (assoc :require/unless unless)
         (seq extra) (assoc :require/options (items (mapcat identity extra)))))
     {:require/form (node literal)}))
 

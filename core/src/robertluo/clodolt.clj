@@ -15,6 +15,7 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [robertluo.clodolt.affected :as affected]
+            [robertluo.clodolt.branches :as branches]
             [robertluo.clodolt.api :as api]
             [robertluo.clodolt.api.schema :as schema]
             [robertluo.clodolt.db :as db]
@@ -361,6 +362,12 @@
   ([db base rev]
    (let [d (dag db)]
      (untested-since db (some->> base (history/resolve-rev db d)) (history/resolve-rev db d rev)))))
+
+(defn holds?
+  "Whether a require edge of a graph is there on `platform`, `:clj`, `:cljs`, `:bb` or
+  `:cljr`: one in a reader conditional is only where its branch is taken."
+  [edge platform]
+  (branches/holds? edge platform))
 
 (defn libraries
   "The libraries called in the change at `rev` by code that has no `:impure` mark,

@@ -143,6 +143,9 @@
                      (opt :require/refer [:vector :uuid])
                      (opt :require/refer-names [:vector :string])
                      (opt :require/refer-all? :boolean)
+                     (opt :require/macros? :boolean)
+                     (opt :require/on :keyword)
+                     (opt :require/unless [:vector :keyword])
                      (opt :require/options nodes)
                      (opt :require/origin [:enum :derived :explicit]))
    ::namespace (in-change [:ns/id :uuid]

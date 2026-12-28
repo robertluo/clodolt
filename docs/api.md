@@ -306,6 +306,9 @@ A require:
 | `:require/refer` | `[var-id]` | optional |
 | `:require/refer-names` | `[string]` | optional: referred names that are no known var |
 | `:require/refer-all?` | boolean | optional |
+| `:require/on` | keyword | optional: the branch of a reader conditional it is in, `:clj`, `:cljs`, `:bb`, `:default`, …; without it, it holds everywhere |
+| `:require/unless` | `[keyword]` | optional: the branches before that one, which a platform might take instead |
+| `:require/macros?` | boolean | optional: from `:require-macros` |
 | `:require/options` | `[node]` | optional: other options, keys and values as written |
 | `:require/origin` | `:derived` or `:explicit` | read-only: derived requires come and go with the references that need them |
 

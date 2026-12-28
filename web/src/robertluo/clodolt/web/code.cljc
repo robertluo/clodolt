@@ -44,13 +44,21 @@
   [ix v]
   (str (:ns/name (ns-of-var ix v)) "/" (:var/name v)))
 
+(defn aliased
+  "The namespace that alias `a` is of in namespace `ns`: nil when it is of none, or
+  of another on another platform."
+  [ns a]
+  (let [targets (distinct (keep (fn [{:require/keys [as as-alias] :as r}] (when (= a (or as as-alias)) (:require/ns r))) (:ns/requires ns)))]
+    (when-not (next targets) (first targets))))
+
 (defn alias-of
   "How namespace `ns` (the one code is in) names namespace `target-id`:
   its alias, or nil."
   [ns target-id]
-  (some (fn [{:require/keys [as as-alias] :as r}]
-          (when (= target-id (:require/ns r)) (or as as-alias)))
-        (:ns/requires ns)))
+  (let [its (filter #(= target-id (:require/ns %)) (:ns/requires ns))]
+    (some (fn [{:require/keys [as as-alias]}] (let [a (or as as-alias)] (when (and a (aliased ns a)) a)))
+          ;; one that holds everywhere first
+          (concat (remove :require/on its) (filter :require/on its)))))
 
 ;; ---------------------------------------------------------------------------
 ;; Tokens
@@ -167,6 +175,16 @@
 (defn- sym [s] {:node/kind :symbol :symbol/name s})
 (defn- kw [s] {:node/kind :keyword :keyword/name s})
 
+(defn- on-branch
+  "`node` of a require as it stands in a conditional: alone in one of its own, as
+  each says for itself where it holds."
+  [{:require/keys [on unless]} node]
+  (cond (not on) node
+        (seq unless) {:node/kind :reader-conditional :conditional/splicing? true
+                      :node/items (-> (into [] (mapcat (fn [k] [(kw (subs (str k) 1)) {:node/kind :vector :node/items []}])) unless)
+                                      (conj (kw (subs (str on) 1)) {:node/kind :vector :node/items [node]}))}
+        :else {:node/kind :reader-conditional :node/items [(kw (subs (str on) 1)) node]}))
+
 (defn- require-node [{:require/keys [as as-alias refer refer-names refer-all? options form] :as r}]
   (or form
       {:node/kind :vector
@@ -186,11 +204,11 @@
   [ns]
   (let [{:ns/keys [meta doc requires clauses requires-at]} ns
         name-node {:node/kind :name :name/ns (:ns/id ns)}
-        reqs (when (seq requires)
-               {:node/kind :list :node/items (into [(kw "require")] (map require-node requires))})
+        clause (fn [k rs] (when (seq rs) [{:node/kind :list :node/items (into [(kw k)] (map (fn [r] (on-branch r (require-node r))) rs))}]))
+        reqs (concat (clause "require" (remove :require/macros? requires)) (clause "require-macros" (filter :require/macros? requires)))
         at (min (or requires-at 0) (count clauses))
         body (cond-> (vec (take at clauses))
-               reqs (conj reqs)
+               :always (into reqs)
                :always (into (drop at clauses)))]
     {:node/kind :list
      :node/items (cond-> [(sym "ns") (if meta {:node/kind :meta :meta/value meta :node/form name-node} name-node)]

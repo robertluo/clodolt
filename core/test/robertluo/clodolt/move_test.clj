@@ -124,3 +124,12 @@
     (is (str/includes? (text g2 "src/a/core.clj") "(text/named x)"))
     (is (str/includes? (text g2 "src/a/core.clj") "a.util"))
     (is (str/includes? (text g2 "src/a/util.clj") "(defmethod text/named :a"))))
+
+(deftest referred-on-platforms
+  (let [texts (moved {"src/a/util.cljc" "(ns a.util)\n\n(defn helper [x] x)\n\n(defn low [x] x)\n"
+                      "src/a/text.cljc" "(ns a.text)\n"
+                      "src/a/core.cljc" "(ns a.core\n  (:require #?(:clj [a.util :refer [low]] :cljs [a.util :refer [helper low]])))\n\n(defn run [x] #?(:cljs (helper x)))\n"}
+                     "a.util/helper" "src/a/text.cljc")
+        core (str/replace (texts "src/a/core.cljc") #"\s+" " ")]
+    (is (str/includes? core "#?(:clj [a.util :refer [low]] :cljs [a.util :refer [low]])"))
+    (is (str/includes? core "[a.text :refer [helper]]"))))

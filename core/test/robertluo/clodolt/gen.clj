@@ -45,7 +45,7 @@
 (defn path
   "The file of namespace `ns`."
   [ns]
-  (str "src/" (str/replace ns "." "/") ".clj"))
+  (str "src/" (str/replace ns "." "/") ".cljc"))
 
 (defn- functions
   "The functions of `spec`, in order, each calling only those before it: any
@@ -78,6 +78,12 @@
                   :let [[n v] (split c)]
                   :when (not= n ns)]
               [n v spelling])
+        ;; some in a conditional, whose code finds them all the same
+        on-some (case (mod (:n (first fns)) 4)
+                  0 (fn [rs] rs)
+                  1 (fn [rs] (map #(str "#?(:clj " % ")") rs))
+                  2 (fn [rs] (concat rs ["#?(:bb [lib.a :as la] :clj [lib.b :as lb :refer [b]])"]))
+                  3 (fn [rs] (cons "#?@(:cljs [[lib.c :as lc] lib.d])" (when (seq rs) [(str "#?@(:clj [" (str/join " " rs) "] :cljs [[lib.a :as la]])")]))))
         requires (for [[n uses] (sort-by key (group-by first far))
                        :let [refers (sort (distinct (for [[_ v s] uses
                                                           :when (= :refer s)]
@@ -96,8 +102,9 @@
                           :else c)))]
     (str "(ns "
          ns
-         (when (seq requires)
-           (str "\n  (:require " (str/join "\n            " requires) ")"))
+         (when-let [requires (seq (on-some requires))]
+           (str (when (= 2 (mod (:n (first fns)) 4)) "\n  #?(:cljs (:require-macros [lib.a :as la]))")
+                "\n  (:require " (str/join "\n            " requires) ")"))
          ")\n"
          (str/join
            (for [{:keys [name calls n form doc? spelling]} fns]

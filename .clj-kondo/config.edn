@@ -20,6 +20,7 @@
    robertluo.clodolt.api.shape {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.api.unshape {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.api.views {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.branches {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.changes {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.checkout {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.db {:message "A detail of core: use robertluo.clodolt"}
@@ -44,6 +45,7 @@
    robertluo.clodolt.remote {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.roles {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.rules {:message "A detail of core: use robertluo.clodolt"}
+   robertluo.clodolt.requires {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.store {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.sync {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.syntax {:message "A detail of core: use robertluo.clodolt"}

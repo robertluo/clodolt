@@ -89,3 +89,38 @@
     (is (= [0 "(+ x 2)"] (of (does merged [:conflicts {} {:conflict/take :theirs} c]))))
     (is (= [0 "(+ x 1)"] (of (does merged [:conflicts {} {:conflict/take :ours} c]))))
     (refused #"Take a side" (does merged [:conflicts {} nil c]))))
+
+(deftest requires-on-platforms
+  (let [g (graph/build [{:path "src/a/util.cljc" :text "(ns a.util)\n\n(defn helper [x] x)\n"}
+                        {:path "src/b/util.cljc" :text "(ns b.util)\n\n(defn helper [x] x)\n"}
+                        {:path "src/a/core.cljc" :text "(ns a.core\n  (:require [a.util]\n            #?(:clj [a.util :as u] :cljs [b.util :as u])\n            #?(:clj [a.util :refer [helper]] :cljs [b.util :refer [helper]])))\n\n(defn run [x] (a.util/helper x))\n"}])
+        run (:unit (var-of g "run"))
+        flat (fn [g] (str/replace (text g "src/a/core.cljc") #"\s+" " "))
+        wrote (fn [code] (flat (does g [:definitions {} {:definition/code code} run])))]
+    (testing "what is another on another platform is kept as written"
+      (doseq [code ["(defn run [x] (u/helper x))" "(defn run [x] (helper x))"]
+              :let [g2 (does g [:definitions {} {:definition/code code} run])]]
+        (is (str/ends-with? (str/trim (flat g2)) code))
+        (is (not-any? #{"u"} (map :name (vals (:namespaces g2)))) "u is no library")
+        (is (not-any? (comp #{"helper"} :name #(get-in g2 [:vars (:target-var %)])) (mapcat #(tree-seq :children :children %) (get-in g2 [:units run :items])))
+            "and no use of either")))
+    (testing "and is no name for what is"
+      (is (str/includes? (flat (does g [:definitions nil {:definition/file "src/a/core.cljc"
+                                                          :definition/form (defined "more" (vect (sym "x")) (lst {:node/kind :ref :ref/name "a.util/helper" :ref/spelling :alias} (sym "x")))} id]))
+                         "(defn more [x] (a.util/helper x))")))
+    (testing "one no longer needed goes, one of some platforms stays"
+      (let [t (wrote "(defn run [x] x)")]
+        (is (str/includes? t "(:require #?("))
+        (is (str/includes? t "#?(:clj [a.util :as u :refer [helper]] :cljs [b.util :as u :refer [helper]])"))))
+    (testing "nor does it go with what uses it"
+      (let [g (graph/build [{:path "c/s.cljs" :text "(ns c.s)\n\n(defn go [x] x)\n"}
+                            {:path "x.cljc" :text "(ns x\n  (:require #?(:cljs [c.s :as s])))\n\n(defn f [x] #?(:cljs (s/go x)))\n"}])]
+        (is (str/includes? (text (does g [:definitions {} {:definition/code "(defn f [x] x)"} (:unit (var-of g "f"))]) "x.cljc") "[c.s :as s]"))))
+    (testing "written and shown as entities"
+      (let [core (some (fn [[id n]] (when (= "a.core" (:name n)) id)) (:namespaces g))
+            put (fn [& requires] (flat (does g [:namespaces {} {:ns/requires (vec requires)} core])))]
+        (is (str/includes? (put {:require/name "a.util" :require/as "u" :require/on :clj :require/unless [:bb]}
+                                {:require/name "b.util" :require/macros? true :require/on :cljs})
+                           "#?@(:bb [] :clj [(:require [a.util :as u])]) #?(:cljs (:require-macros"))
+        (refused #"Required twice: b.util" (put {:require/name "b.util"} {:require/name "b.util" :require/as "b"}))
+        (refused #":require/unless" (put {:require/name "b.util" :require/unless [:clj]}))))))

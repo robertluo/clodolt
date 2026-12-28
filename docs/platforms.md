@@ -56,7 +56,9 @@ An edge without them holds everywhere, so what is stored today stays valid.
 **Printing** puts neighbours whose branches fit together in one `#?(…)`, or `#?@(…)`
 where a branch has several. The clause is normalized already (data-model.md, Settled
 details); this widens that: a conditional around the whole clause, or inside an entry,
-is printed around the entries.
+is printed around the entries. But Clojure and babashka refuse a `(:require)` that is
+empty once read, so where one of them would find nothing in it, the conditional is
+printed around the clause: `#?(:cljs (:require [c.s :as s]))`.
 
 **`:require-macros`** entries are edges with `:macros? true`, printed in a clause of
 their own.
@@ -88,7 +90,7 @@ the diff.
 | `eval` on the JVM | goes by the edges that hold for `:clj` |
 | the API | `:require/on`, `:require/unless`, `:require/macros?`; `:node/targets` on symbols |
 | the store | the same as attributes, additive; `:unit/uses` has all targets |
-| merging | an entry is known by its target and `:on`, not by its target alone |
+| merging | an entry is known by its target, `:on` and `:unless`, not by its target alone |
 
 Counting all platforms can say too much is affected, never too little.
 
@@ -102,7 +104,7 @@ undone. The text of the files stays the same but for how `ns` forms are printed.
 ## 5. Order of work
 
 1. Requires: reading, printing, storing, merging, the API. Round trips over the corpus
-   tell whether anything is lost.
+   tell whether anything is lost. *Done 2026-12-28.*
 2. References with several targets, and renaming.
 3. What asks for them (section 3).
 4. `reread`.
@@ -114,7 +116,8 @@ branch by branch.
 ## 6. Decided
 
 1. **Renaming one of two targets** prints a conditional, `#?(:clj s/go :cljs s/run)`.
-2. **A conditional around a whole `:require`** is printed around its entries.
+2. **A conditional around a whole `:require`** is printed around its entries, unless
+   the clause would be empty somewhere (section 1).
 3. **`reread`** is done by hand, project by project: nobody gets a change they did not
    ask for.
 

@@ -9,7 +9,8 @@
             [clojure.set :as set]
             [datahike.blob :as blob]
             [robertluo.clodolt.layout :as layout]
-            [robertluo.clodolt.order :as order])
+            [robertluo.clodolt.order :as order]
+            [robertluo.clodolt.requires :as requires])
   (:import (java.math BigInteger)
            (java.security MessageDigest)
            (java.util HexFormat)))
@@ -39,6 +40,8 @@
          [:require/id :string :id] [:require/ns :ref] [:require/pos :string] [:require/target :ref]
          [:require/item :string]         ; the entry, as EDN
          [:require/refers :ref :many]    ; the vars in it
+         [:require/on :keyword]          ; the branch of a conditional it is in,
+         [:require/unless :keyword :many] ; and those tried before
 
          [:asset/path :string :id] [:asset/content :store-ref] [:asset/executable? :boolean]
 
@@ -155,7 +158,7 @@
           (doseq [n uses-ns] (need namespaces n "namespace" from)))))
     (doseq [[ns-id items] requires, :let [from (str "the :require of " (get-in namespaces [ns-id :name] ns-id))]]
       (need namespaces ns-id "namespace" from)
-      (distinct! (str "entries of " from) (keep (comp :target :edge) items))
+      (distinct! (str "entries of " from) (map requires/edge-key (keep :edge items)))
       (doseq [{:keys [target refers]} (keep :edge items)]
         (need namespaces target "namespace" from)
         (doseq [r refers :when (uuid? r)] (need vars r "var" from))))
@@ -240,6 +243,7 @@
       :require/id (let [[ns-id item pos] thing]
                     {:require/ns (ref-to :ns/id ns-id) :require/pos pos
                      :require/target (ref-to :ns/id (:target (:edge item)))
+                     :require/on (:on (:edge item))
                      :require/item (write-edn item)})
       :asset/path {:asset/content (blob/blob-id (:content thing)) :asset/executable? (boolean (:executable? thing))}
       :decision/id {:decision/name (:name thing) :decision/why (:why thing)
@@ -258,7 +262,8 @@
                  :unit/id (let [{:keys [defines uses uses-ns]} (unit-edges (first thing))]
                             {:unit/defines (refs-to :var/id defines) :unit/uses (refs-to :var/id uses)
                              :unit/uses-ns (refs-to :ns/id uses-ns)})
-                 :require/id {:require/refers (refs-to :var/id (filter uuid? (:refers (:edge (second thing)))))}
+                 :require/id {:require/refers (refs-to :var/id (filter uuid? (:refers (:edge (second thing)))))
+                              :require/unless (set (:unless (:edge (second thing))))}
                  :conflict/id {:conflict/units (refs-to :unit/id (remove nil? (vals (:sides thing))))}
                  nil))))
 
@@ -342,7 +347,7 @@
   "What a database says whose datoms are `datoms`: {:graph :sum :units {id pos}
   :requires {id pos}}. `content` answers the bytes of an asset by their id."
   [content datoms]
-  (let [wanted (disj (set (map :db/ident schema)) :unit/defines :unit/uses :unit/uses-ns :require/refers :conflict/units)
+  (let [wanted (disj (set (map :db/ident schema)) :unit/defines :unit/uses :unit/uses-ns :require/refers :require/unless :conflict/units)
         entities (persistent!
                   (reduce (fn [m datom]
                             (let [a (:a datom)]

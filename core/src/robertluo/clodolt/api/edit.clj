@@ -12,7 +12,8 @@
             [robertluo.clodolt.api.code :as code]
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.decisions :as decisions]
-            [robertluo.clodolt.graph :as graph]))
+            [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.requires :as requires]))
 
 (defn refuse
   ([msg] (refuse msg {}))
@@ -80,7 +81,7 @@
 
 (defn- requires-of [g ns-id] (get-in g [:requires ns-id] []))
 
-(defn- edge-to [g ns-id target] (some #(when (= target (get-in % [:edge :target])) (:edge %)) (requires-of g ns-id)))
+(defn- edge-to [g ns-id target] (requires/edge-to (requires-of g ns-id) target))
 
 (defn- add-require!
   "Adds a derived require edge from `ns-id` to `target`, with `alias` when
@@ -100,7 +101,9 @@
         target-name (get-in g [:namespaces target :name])
         edge (edge-to g ns-id target)
         aliased (fn []
-                  (or (:alias (edge-to @g* ns-id target))
+                  (if (some #(and (= target (:target (:edge %))) (:alias (:edge %))) (requires-of @g* ns-id))
+                      ;; nil when it is another's on another platform
+                      (requires/alias-of (requires-of @g* ns-id) target)
                       (let [alias (last (str/split target-name #"\."))
                             taken (set (keep #(get-in % [:edge :alias]) (requires-of @g* ns-id)))]
                         (if (taken alias)
@@ -272,13 +275,13 @@
   ([before after kept]
    (let [derived (set (for [[ns items] (:requires before), {:keys [edge]} items
                             :when (= :derived (:origin edge))]
-                        [ns (:target edge)]))
+                        [ns (requires/edge-key edge)]))
          g (update (graph/with-origins (decisions/pruned after)) :requires
                    (fn [requires]
                      (into {} (for [[ns items] requires
                                     :let [items (filterv (fn [{:keys [edge]}]
                                                            (not (and edge (= :explicit (:origin edge))
-                                                                     (derived [ns (:target edge)])
+                                                                     (derived [ns (requires/edge-key edge)])
                                                                      (not (contains? (get kept ns) (:target edge))))))
                                                          items)]
                                     :when (seq items)]
@@ -433,6 +436,8 @@
     (let [target (cond (:require/ns r) (:require/ns r)
                        (:require/name r) (ensure-ns g* (:require/name r))
                        :else (refuse "A require names its namespace: :require/ns or :require/name"))
+          _ (when (or (and (:require/unless r) (not (:require/on r))) (some #{(:require/on r)} (:require/unless r)))
+              (refuse ":require/unless names the branches before the one of :require/on"))
           refers (:require/refer r)]
       {:edge (cond-> {:target target :origin :explicit}
                (:require/as r) (assoc :alias (:require/as r) :alias-kind :as)
@@ -440,6 +445,9 @@
                (seq refers) (assoc :refers (vec refers))
                (seq (:require/refer-names r)) (update :refers (fnil into []) (:require/refer-names r))
                (:require/refer-all? r) (assoc :refer-all? true)
+               (:require/macros? r) (assoc :macros? true)
+               (:require/on r) (assoc :on (:require/on r))
+               (seq (:require/unless r)) (assoc :unless (vec (:require/unless r)))
                (seq (:require/options r))
                (assoc :extra (vec (partition 2 (internal-items {:g g* :ns ns-id :defined (volatile! {})}
                                                                (:require/options r))))))})))
@@ -486,6 +494,8 @@
         after (internal-items env (or (part :ns/after) []))
         written (when (contains? v :ns/requires)
                   (mapv #(internal-require g* id %) (:ns/requires v)))]
+    (when-let [twice (some (fn [[k n]] (when (< 1 n) k)) (frequencies (map requires/edge-key (keep :edge written))))]
+          (refuse (str "Required twice: " (get-in @g* [:namespaces (if (vector? twice) (first twice) twice) :name]))))
     (when written (vswap! g* assoc-in [:requires id] written))
     (finish g
             (-> @g*

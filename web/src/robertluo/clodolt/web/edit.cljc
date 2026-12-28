@@ -204,7 +204,7 @@
         [kns kname] (if-let [i (str/index-of body "/")] [(subs body 0 i) (subs body (inc i))] [nil body])]
     (cond
       (and auto? kns)
-      (if-let [target (some (fn [r] (when (= kns (:require/as r)) (:require/ns r))) (:ns/requires ns))]
+      (if-let [target (code/aliased ns kns)]
         {:node/kind :keyword :keyword/name kname :keyword/ns-ref target :keyword/auto? true :keyword/ns kns}
         {:node/kind :keyword :keyword/name kname :keyword/auto? true :keyword/ns kns})
       auto? {:node/kind :keyword :keyword/name kname :keyword/auto? true}
@@ -219,7 +219,7 @@
         ref (fn [v why] {:node {:node/kind :ref :ref/var (:var/id v)} :label t :hint why})
         named (fn [ns-id] (some #(when (= sname (:var/name %)) %) (get-in ix [:vars-by-ns ns-id])))]
     (if sns
-      (let [target (or (some (fn [r] (when (= sns (or (:require/as r) (:require/as-alias r))) (:require/ns r))) (:ns/requires ns))
+      (let [target (or (code/aliased ns sns)
                        (get-in ix [:ns-by-name sns :ns/id]))
             target-ns (get-in ix [:ns-by-id target])]
         (cond

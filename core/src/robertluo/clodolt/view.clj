@@ -2,6 +2,7 @@
   "File view: source text printed from the graph, with layout from zprint.
   Every edge prints its target's current name, spelled as it was written."
   (:require [clojure.string :as str]
+            [robertluo.clodolt.requires :as requires]
             [robertluo.clodolt.syntax :as syntax]
             [zprint.core :as zp]))
 
@@ -47,16 +48,16 @@
 (defn- var-of [g id] (get-in g [:vars id]))
 (defn- ns-name-of [g id] (get-in g [:namespaces id :name]))
 
-(defn- edge-to
-  "The require edge from namespace `from` to namespace `target`."
+(defn- alias-of
+  "How code in namespace `from` names namespace `target`: its alias, or nil."
   [g from target]
-  (some (fn [{:keys [edge]}] (when (= target (:target edge)) edge)) (get-in g [:requires from])))
+  (requires/alias-of (get-in g [:requires from]) target))
 
 (defn- var-ref-str [g ns-id {:keys [target-var spelling]}]
   (let [{vname :name vns :ns} (var-of g target-var)
         qualified (str (ns-name-of g vns) "/" vname)]
     (case spelling
-      :alias (if-let [a (:alias (edge-to g ns-id vns))] (str a "/" vname) qualified)
+      :alias (if-let [a (alias-of g ns-id vns)] (str a "/" vname) qualified)
       :qualified qualified
       vname)))
 
@@ -71,7 +72,7 @@
 (defn- alias-ref-str
   "::alias/k or #::alias{}; fully qualified when the alias is gone."
   [g ns-id {:keys [tag target-ns name]}]
-  (let [a (:alias (edge-to g ns-id target-ns))
+  (let [a (alias-of g ns-id target-ns)
         prefix (if a (str "::" a) (str ":" (ns-name-of g target-ns)))]
     (if (= :keyword tag) (str prefix "/" name) prefix)))
 
@@ -87,12 +88,8 @@
 (defn- graph-hook [g ns-id]
   (fn hook [node]
     (case (:tag node)
-      :requires (syntax/node->str
-                 {:tag :list
-                  :children (into [{:tag :keyword :value ":require"}]
-                                  (map (fn [{:keys [edge literal]}] (if edge {:tag :libspec :edge edge} literal)))
-                                  (get-in g [:requires ns-id]))}
-                 hook)
+      :requires (str/join " " (map #(syntax/node->str % hook)
+                                   (requires/clauses (get-in g [:requires ns-id]) (fn [edge] {:tag :libspec :edge edge}))))
       :libspec (libspec-str g (:edge node) hook)
       :doc (str "\"" (segments-str g ns-id (:children node)) "\"")
       :comment (when (:children node) (segments-str g ns-id (:children node)))

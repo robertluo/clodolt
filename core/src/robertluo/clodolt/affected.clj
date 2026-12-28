@@ -206,6 +206,14 @@
           :when (and was (seq hit))]
       {:in {:decision/id id} :name name :why why :about (vec (sort (distinct (map str hit))))})))
 
+(defn- to-run?
+  "Whether `unit` of `g` is a test that runs somewhere: on a platform the project is
+  for. One in a file of ClojureScript is told of all the same, declared or not."
+  [g {:keys [file] :as unit}]
+  (let [{:keys [path dialect]} (get-in g [:files file])]
+    (and (definition/test? g unit)
+         (or (= :cljs dialect) (boolean (seq (platforms/running g path (definition/read-on g unit))))))))
+
 (defn affected
   "What graph `after` has different from graph `before`, and what in `after`
   depends on it, as far as references tell:
@@ -214,7 +222,8 @@
     :direct   [{:in :name :file :uses}], what uses one of those itself, `:uses`
               being their names; it may have changed too
     :reached  [{:in :name :file}], what uses those, and so on
-    :tests    the names of the namespaces of tests among all of these
+    :tests    the names of the namespaces of tests among all of these, those that
+              run on a platform the project is for
     :decisions [{:in :name :why :about}], those about something whose doing
               changed, `:about` naming it: whether they still hold is to be
               read again"
@@ -263,7 +272,7 @@
                     (assoc (entry after u) :uses (vec (sort (set (map name-of of)))))))
      :reached (vec (for [u units :when (and (reached (:id u)) (not (direct (:id u))))] (entry after u)))
      :tests (vec (sort (set (for [u units :let [ns (ns-of (:id u))]
-                                  :when (and (runs ns) (some (partial definition/test? after) (cons u (filter (partial definition/runs? after) (definition/beside after u)))))]
+                                  :when (and (runs ns) (some (partial to-run? after) (cons u (definition/beside after u))))]
                               (get-in after [:namespaces ns :name])))))}))
 
 ;; ---------------------------------------------------------------------------

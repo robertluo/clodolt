@@ -131,9 +131,3 @@
   conditional, or those that read its file."
   [g {:keys [on file]}]
   (or on (branches/readers (get-in g [:files file :dialect]))))
-
-(defn runs?
-  "Whether this can be run where the tests are, a JVM: in a file of ClojureScript
-  a test is told all the same."
-  [g {:keys [on file]}]
-  (or (nil? on) (= :cljs (get-in g [:files file :dialect])) (boolean (some #{:clj} on))))

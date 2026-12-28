@@ -100,7 +100,17 @@
 
 (deftest tests-in-conditionals
   (let [files {"a/b.cljc" "(ns a.b (:require [clojure.test :refer [deftest is]]))\n#?(:clj (deftest t (is true)))\n"
-               "a/c.cljc" "(ns a.c (:require [clojure.test :refer [deftest is]]))\n#?(:cljs (deftest t (is true)))\n"}
+               "a/c.cljc" "(ns a.c (:require [clojure.test :refer [deftest is]]))\n#?(:cljs (deftest t (is true)))\n"
+               "a/d.cljc" "(ns a.d (:require [clojure.test :refer [deftest is]]))\n#?(:bb (deftest t (is true)))\n"
+               "a/e.cljc" "(ns a.e (:require [clojure.test :refer [deftest is]]))\n#?(:cljr (deftest t (is true)))\n"
+               "a/f.cljs" "(ns a.f (:require [cljs.test :refer [deftest is]]))\n(deftest t (is true))\n"
+               "a/g.clj" "(ns a.g (:require [clojure.test :refer [deftest is]]))\n(deftest t (is true))\n"}
         g (graphs/graph files)
-        after (:graph (sync/reconcile g (graphs/graph (update-vals files #(str/replace % "true" "1")))))]
-    (is (= ["a.b"] (:tests (affected/affected g after))))))
+        after (:graph (sync/reconcile g (graphs/graph (update-vals files #(str/replace % "true" "1")))))
+        told (fn [& names] (:tests (affected/affected g (cond-> after names (assoc :platforms (into {} (map (fn [n] [n {:name n}])) names))))))]
+    (is (= ["a.b" "a.f" "a.g"] (told)) "nothing declared: the JVM's, and files of ClojureScript")
+    (is (= ["a.b" "a.c" "a.f" "a.g"] (told :clj :cljs)))
+    (is (= ["a.b" "a.d" "a.f" "a.g"] (told :bb)) "babashka reads what is for the JVM")
+    (is (= ["a.c" "a.f"] (told :cljs)) "for ClojureScript alone")
+    (is (= ["a.f"] (told :cljr)) "nothing runs there")
+    (is (= ["a.c" "a.f"] (:tests (affected/affected g (assoc after :platforms {:clj {:name :clj :in #{"b"}} :cljs {:name :cljs :in #{"a"}}})))) "each by its directories")))

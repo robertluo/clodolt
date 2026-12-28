@@ -80,7 +80,7 @@ cd core && clojure -X:test :nses '[robertluo.clodolt.store-test]'
 
 ## Development
 
-The dev environment is managed by [devenv](https://devenv.sh) (`devenv.nix`). It provides JDK 21, the Clojure CLI, clojure-lsp, clj-kondo and babashka.
+The dev environment is managed by [devenv](https://devenv.sh) (`devenv.nix`). It provides JDK 21, the Clojure CLI, clojure-lsp, clj-kondo, babashka, git, jj and TypeScript (to type-check the mod): nothing else is to be installed.
 
 ```sh
 devenv shell        # enter the environment (databases in .devenv/state/clodolt)

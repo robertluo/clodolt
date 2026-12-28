@@ -93,7 +93,8 @@
       (is (= 1 (refs-to-helper r)) "and its helper now refers to the var"))))
 
 (deftest adding-a-unit-touches-only-its-rows
-  (let [{:keys [repo conn view]} (setup)]
+  ;; it is on no disk, where `clojure` could tell its classpath
+  (let [{:keys [repo conn view]} (setup (dissoc sources "deps.edn"))]
     (edit! view "src/a/util.clj" #(str/replace % "(defn other" "(defn first-new [] 1)\n\n(defn other"))
     (let [stat (diff-stat conn (:commit (files/sync-dir repo view)))]
       (is (= {:added 1 :removed 0} (:unit/pos stat)) "the units after it keep their order keys")

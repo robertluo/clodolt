@@ -112,7 +112,8 @@
                   name
                   (when doc? (str " \"See [[" (or (first calls) name) "]].\""))
                   " [x] "
-                  form
+                  ;; an alias only where it is required
+                  (if (= 2 (mod (:n (first fns)) 4)) form (str/replace form "(two/x" "(str"))
                   " (+ x "
                   n
                   (str/join (map #(str " (" (spelled spelling %) " x)") calls))

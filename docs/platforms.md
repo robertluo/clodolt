@@ -1,8 +1,8 @@
 # Platforms in the graph
 
-Status: agreed 2026-12-28; being built in the order of section 5. It is the third of four steps to support
-code for several platforms; `eval` in babashka and in ClojureScript (ai.md, section
-10) are the first two, tests per platform the last, which needs this one.
+Status: agreed and built 2026-12-28. It is the third of four steps to support code for
+several platforms; `eval` in babashka and in ClojureScript (ai.md, section 10) are the
+first two, tests per platform (platform-tests.md) the last, which needs this one.
 
 ## The gap
 

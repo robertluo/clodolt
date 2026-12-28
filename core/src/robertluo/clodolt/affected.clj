@@ -182,7 +182,7 @@
                 :else #{:body})}))
 
 (defn- platforms-changed [before after]
-  (for [n platforms/names
+  (for [n (platforms/of-both before after)
         :let [[a b] (map #(get-in % [:platforms n]) [before after])]
         :when (not= a b)]
     {:in {:platform/name n} :name (str n) :file platforms/path

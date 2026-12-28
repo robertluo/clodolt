@@ -31,7 +31,9 @@
     (refused #"is declared" (now (declare-it :clj)))
     (refused #"not declared" (now (redeclare :bb ["x"])))
     (refused #"not declared" (now (take-out :bb)))
-    (refused #":name|platform" (now (declare-it :jolt)))
+    (is (= [{:platform/name :clj} {:platform/name :cljs :platform/in ["site" "web"]} {:platform/name :cljr}] (now (declare-it :cljr))) "one not known here, last")
+    (is (= [:cljr :jolt] (platforms/ignored (graphs/at (does s ((declare-it :jolt) c) ((declare-it :cljr) c)) c))))
+    (refused #"name" (now (declare-it :a/b)))
     (refused #"write :platforms" (does s [:files nil {:change/id c :file/path platforms/path}]))))
 
 (deftest what-a-change-did
@@ -40,6 +42,8 @@
         how (fn [a b] (map (juxt :in :name :file :how) (:changed (affected/affected a b))))
         row (fn [how] [[{:platform/name :cljs} ":cljs" platforms/path how]])]
     (is (= [(row #{:added}) (row #{:body}) (row #{:removed}) []] [(how g0 after) (how after wider) (how after g0) (how after after)]))
+    (let [[s c] (graphs/change s0 ["main"] (declare-it :cljr))]
+      (is (= [[[{:platform/name :cljr} ":cljr" platforms/path #{:added}]]] [(how g0 (graphs/at s c))])))
     (is (= [[platforms/path :added nil (platforms/text after)]]
            (map (juxt :file/path :diff/status :text/old :text/new) (reads/text-diffs g0 after))))
     (is (= [] (reads/text-diffs after after)))
@@ -54,7 +58,8 @@
     (is (= [{:platform/name :clj} {:platform/name :cljs :platform/in ["site" "web"]} {:platform/name :bb}]
            (both (declare-it :bb) (redeclare :cljs ["web" "site"]))))
     (is (= [{:platform/name :cljs :platform/in ["web"]} {:platform/name :bb :platform/in ["x"]}] (both (take-out :clj) (declare-it :bb ["x"])))
-        "deleted on one side alone")))
+        "deleted on one side alone")
+    (is (= [{:platform/name :clj} {:platform/name :cljs :platform/in ["web"]} {:platform/name :cljr} {:platform/name :jolt}] (both (declare-it :jolt) (declare-it :cljr))))))
 
 (deftest in-a-directory
   (let [[s c] (graphs/change s0 ["main"] (declare-it :cljs ["web" "a \"b\""]) (declare-it :bb))
@@ -68,8 +73,9 @@
     (is (= [] (graphs/typed d)) "a view is what it shows")
     (is (= [] (graphs/typed (written "{:bb {}, :cljs {:in [\"a \\\"b\\\"\" \"web\"]}}"))) "however it is laid out")
     (is (= [{:platform/name :clj} {:platform/name :bb :platform/in ["scripts"]}] (synced (written "{:clj {} :bb {:in [\"scripts\"]}}"))))
+    (is (= [{:platform/name :cljs} {:platform/name :cljr :platform/in ["net"]}] (synced (written "{:cljr {:in [\"net\"]} :cljs {}}"))) "one not known here is kept")
     (is (= [] (synced (update d :files dissoc platforms/path)) (synced (written "{}"))) "no file, none declared")
-    (doseq [[bad says] {"[" #"does not read", "[:clj]" #"is a map", "{:jolt {}}" #"No platform :jolt", "{:clj {:on 1}}" #":clj is"
+    (doseq [[bad says] {"[" #"does not read", "[:clj]" #"is a map", "{:a/b {}}" #"No name of a platform: :a/b", "{:J {}}" #"No name", "{jolt {}}" #"No name", "{:clj {:on 1}}" #":clj is"
                         "{:clj {:in \"web\"}}" #":clj is", "{:clj {:in [web]}}" #":clj is", "{:clj nil}" #":clj is"}]
       (refused says (synced (written bad))))
     (testing "read into another project, and again"

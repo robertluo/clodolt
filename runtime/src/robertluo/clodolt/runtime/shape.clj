@@ -131,6 +131,7 @@
                            (opt :result/out :string)])]]
           (opt :result/threw [:vector (closed [:result/name :string] [:result/arguments :string] [:result/type :string] [:result/message :string])])
           (opt :result/nowhere [:vector (apply closed about-test)])
+          (opt :result/ignored [:vector :keyword])
           (opt :result/unpinned [:vector :string])))
 
 (def results-asked
@@ -163,7 +164,7 @@
 (defn resulted
   "Answer `r` of `test-results` on `change` as `:test-results` answers it: those
   that passed are counted. Whether all did is not said while some are not known."
-  [{:change/keys [id commit]} {:keys [tests left unknown nowhere unpinned]}]
+  [{:change/keys [id commit]} {:keys [tests left unknown nowhere ignored unpinned]}]
   (let [{passed true failed false} (group-by (comp boolean :passed?) tests)
         threw (for [t passed, call (:threw t)] (as-result (assoc call :name (:name t))))]
     (cond-> {:result/change id :result/commit commit
@@ -172,4 +173,5 @@
       (or (seq failed) (empty? unknown)) (assoc :result/passed? (empty? failed))
       (seq threw) (assoc :result/threw (vec threw))
       (seq nowhere) (assoc :result/nowhere (mapv as-result nowhere))
+      (seq ignored) (assoc :result/ignored ignored)
       (seq unpinned) (assoc :result/unpinned unpinned))))

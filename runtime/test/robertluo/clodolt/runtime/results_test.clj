@@ -75,7 +75,8 @@
     (is (= {:passed? true
             :tests [{:name "a/other" :file "a.clj" :platform :clj :examples? true :kept? false :passed? true} {:name "a/pure" :file "a.clj" :platform :clj :kept? true :passed? true :assertions 1}]
             :left [{:name "a/world" :file "a.clj" :platform :clj :impure [{:name "a/x"}]}]}
-           (results/answer {:known [known] :left [world]} ran {:bb ["c/d"]})))
-    (is (= [{:name "a/other" :file "a.clj" :platform :clj}] (:unknown (results/answer {:unknown [other]} [] {}))))
-    (is (= [{:name "a/lost" :file "a.cljs"}] (:nowhere (results/answer {:nowhere [lost]} [] {}))))
-    (is (= [false ["a/b"]] ((juxt :passed? :unpinned) (results/answer {:known [known]} [(assoc other :result {:passed? false})] {:clj ["a/b"]}))))))
+           (results/answer {:known [known] :left [world]} ran {:bb ["c/d"]} [])))
+    (is (= [{:name "a/other" :file "a.clj" :platform :clj}] (:unknown (results/answer {:unknown [other]} [] {} []))))
+    (is (= [{:name "a/lost" :file "a.cljs"}] (:nowhere (results/answer {:nowhere [lost]} [] {} []))))
+    (is (= [false ["a/b"]] ((juxt :passed? :unpinned) (results/answer {:known [known]} [(assoc other :result {:passed? false})] {:clj ["a/b"]} []))))
+    (is (= {:passed? true :tests [] :left [] :ignored [:cljr]} (results/answer {} [] {} [:cljr])) "no failure")))

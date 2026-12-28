@@ -109,7 +109,7 @@
     (is (some? (made {:assets {".github/a..b" {:path ".github/a..b" :content (byte-array 0)}}})))
     (doseq [dir ["../x" "/etc" "." "a//b" ""]]
       (refused #"Not a directory in a project" (made (assoc-in g [:platforms :cljs :in] #{dir}))))
-    (refused #"No platform :jolt" (made (assoc-in g [:platforms :jolt] {:name :jolt})))
+    (refused #"No name of a platform: :a/b" (made (assoc-in g [:platforms :a/b] {:name :a/b})))
     (doseq [path ["../x" "/etc/x" "a/../../x" ".git/hooks/pre-commit" "a/.GIT/config" ".clodolt/x" "a//b" "C:\\x" "a\\..\\b"]]
       (refused #"Not a path in a project" (made {:assets {path {:path path :content (byte-array 0)}}})))))
 

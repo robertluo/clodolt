@@ -96,7 +96,7 @@
                 (if (versions platform) ((:run (runners platform)) db rev g opts all-told) (all-told (partial results/no-runner platform)))))
         ran (into [] (mapcat run) (results/batches (:run plan)))]
     (run! (fn [[p rs]] (kept-results/keep! (versions p) rs)) (results/to-keep ran unpinned))
-    (results/answer plan ran unpinned)))
+    (results/answer plan ran unpinned (clodolt/platforms-ignored db rev))))
 
 (defn test-results
   "What the tests of the change at `rev` of project value `db` come to
@@ -119,7 +119,8 @@
   Each runs on every platform the project says it is for (`:platforms`), or only on
   `:platform`: on the JVM, in babashka, `bb` of the PATH, and ClojureScript in Node,
   `node` of the PATH. `:nowhere` are those of no platform it is for: of a .cljs
-  file, say, where it does not say that it is for ClojureScript.
+  file, say, where it does not say that it is for ClojureScript. `:ignored` are platforms it says it
+  is for that nothing runs on here, as `:cljr`: that is no failure.
 
   A failure of examples is {:arguments :expected}, with :actual, or :thrown, and
   :path and :found, where in it what differs is; `:threw` are the calls that threw

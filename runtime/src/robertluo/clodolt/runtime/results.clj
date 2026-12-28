@@ -107,8 +107,9 @@
 ;; What is told
 
 (defn answer
-  "What is told of the tests `ran`, with those of the plan; `unpinned` by platform."
-  [{:keys [known left unknown nowhere]} ran unpinned]
+  "What is told of the tests `ran`, with those of the plan; `unpinned` by platform.
+  `ignored` are the platforms of the project that nothing runs on here."
+  [{:keys [known left unknown nowhere]} ran unpinned ignored]
   (let [said #(select-keys % [:in :name :file :platform :impure])
         unpinned (vec (sort (distinct (mapcat unpinned (distinct (map :platform (concat known left unknown ran)))))))
         told (->> (concat known (map #(assoc % :kept? false) ran))
@@ -117,4 +118,5 @@
     (cond-> {:passed? (every? :passed? told) :tests told :left (mapv said left)}
       (seq unknown) (assoc :unknown (mapv said unknown))
       (seq nowhere) (assoc :nowhere (mapv said nowhere))
+      (seq ignored) (assoc :ignored (vec ignored))
       (seq unpinned) (assoc :unpinned unpinned))))

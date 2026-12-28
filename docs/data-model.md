@@ -509,6 +509,8 @@ or `:bb`, and the directories it is for when it is not for all. In a directory t
      :cljs {:in ["web"]}}
 
 - **None declared is the JVM alone**, and any declared is the whole list.
+- **One CloDolt does not run**, as `:cljr`, is kept like the others, and nothing is run
+  for it.
 - **Merging has no conflict.** What either side added is there; one deleted on one side
   and changed on the other stays; where one side says all code and the other some, it
   is all. When what the two sides took out leaves no directory, what either has left

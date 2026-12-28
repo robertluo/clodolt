@@ -29,7 +29,9 @@ An entity in the graph, `:platforms`, one for each, known by its name:
 {:platform/name :cljs, :platform/in ["web"]}
 ```
 
-- **`:platform/name`** is `:clj`, `:cljs` or `:bb`.
+- **`:platform/name`** is `:clj`, `:cljs` or `:bb`. Another, as `:cljr`, is kept and
+  otherwise ignored: nothing is run for it, which is no failure. `test-results` names it,
+  `:ignored`, as it may be a slip of the pen. A project only for such runs nowhere.
 - **`:platform/in`**, optional, are directories. The platform is for the code in them,
   and runs by the deps.edn (or bb.edn) that is there. Without it, it is for the whole
   project, by the files at its root. CloDolt needs this itself: its ClojureScript

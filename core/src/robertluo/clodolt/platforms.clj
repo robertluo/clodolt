@@ -5,7 +5,8 @@
 
     {:name :clj|:cljs|:bb :in #{\"web\"}}
 
-  `:in`, which it may have, are the directories whose code the platform is for;
+  `:name` may be one CloDolt knows nothing of, as :cljr: it is kept, and nothing is run
+  for it. `:in`, which it may have, are the directories whose code the platform is for;
   without it, it is for all. In a directory they are the file at `path`."
   (:require [clojure.edn :as edn]
             [clojure.set :as set]
@@ -13,7 +14,13 @@
 
 (def path "Where the platforms are in a directory." "clodolt/platforms.edn")
 
-(def names "The platforms there are, in the order they are told." [:clj :cljs :bb])
+(def names "The platforms code runs on here, in the order they are told." [:clj :cljs :bb])
+
+(defn- ordered
+  "Platforms `ns` in the order they are told: those not known here last."
+  {:examples {[[:jolt :bb :cljr :clj]] [:clj :bb :cljr :jolt]}}
+  [ns]
+  (concat (filter (set ns) names) (sort (remove (set names) ns))))
 
 (defn- refuse [type & s] (throw (ex-info (apply str s) {:type type})))
 
@@ -25,7 +32,14 @@
 (defn listed
   "The platforms declared in graph `g`, in order."
   [g]
-  (keep #(get-in g [:platforms %]) names))
+  (map (:platforms g) (ordered (keys (:platforms g)))))
+
+(defn of-both "The names of those declared in graph `a` or `b`, in order." [a b] (ordered (distinct (mapcat (comp keys :platforms) [a b]))))
+
+(defn ignored
+  "The platforms declared in graph `g` that code does not run on here."
+  [g]
+  (remove (set names) (map :name (listed g))))
 
 (defn- place-in
   "Which of its directories the file at `path` is in, the innermost, as {:directory},
@@ -43,7 +57,8 @@
 (defn running
   "Where what is in the file at `path` of graph `g` runs, `on` being the platforms
   that read it: those of them that the project is for, [{:name :directory}], with the
-  directory it says so of. It is for the JVM when it says nothing."
+  directory it says so of. It is for the JVM when it says nothing;
+  one only for platforms not known here runs nowhere."
   [g path on]
   (for [{:keys [name] :as p} (or (seq (listed g)) [{:name :clj}])
         :let [place (place-in p path)]
@@ -55,9 +70,11 @@
   project is for `robertluo.clodolt.things/check` to say."
   {:examples '{[:clj nil] {:name :clj}
                [:clj []] {:name :clj}
+               [:cljr nil] {:name :cljr}
                [:cljs ["web/" "web" "a/b"]] {:name :cljs :in #{"web" "a/b"}}}}
   [name in]
-  (when-not (some #{name} names) (refuse :invalid-mutation "No platform " (pr-str name) ": there are " (str/join ", " names)))
+  (when-not (and (simple-keyword? name) (re-matches #"[a-z][a-z0-9-]*" (clojure.core/name name)))
+    (refuse :invalid-mutation "No name of a platform: " (pr-str name) "; it is one like " (str/join ", " names)))
   (cond-> {:name name}
     (seq in) (assoc :in (into #{} (map #(str/replace % #"/$" "")) in))))
 
@@ -112,7 +129,7 @@
 (defn merged
   "The platforms of a merge, by name. There is no conflict in them."
   [base ours theirs]
-  (into {} (for [n names
+  (into {} (for [n (distinct (mapcat (comp keys :platforms) [base ours theirs]))
                  :let [p (apply merged-one (map #(get-in % [:platforms n]) [base ours theirs]))]
                  :when p]
              [n p])))

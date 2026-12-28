@@ -24,6 +24,7 @@
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.ops :as ops]
+            [robertluo.clodolt.platforms :as platforms]
             [robertluo.clodolt.project :as project]
             [robertluo.clodolt.reach :as reach]
             [robertluo.clodolt.registry :as registry]
@@ -348,6 +349,12 @@
   of the project's takes is {:in :name :file :nowhere? true}."
   [db rev]
   (reach/tests (graph db rev)))
+
+(defn platforms-ignored
+  "The platforms the change at `rev` says its project is for that code does not run on
+  here, as `:cljr`: their tests are told of nowhere, unless another takes them."
+  [db rev]
+  (vec (platforms/ignored (graph db rev))))
 
 (defn- untested-since [db base c]
   (if base (reach/untested (history/graph-at db base) (history/graph-at db c)) (reach/untested (history/graph-at db c))))

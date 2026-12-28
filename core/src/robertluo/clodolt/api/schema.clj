@@ -56,7 +56,8 @@
 
 (def ^:private change-id :string)
 
-(def ^:private platform "A platform there is." (into [:enum] platforms/names))
+(def ^:private platform "A platform code runs on here." (into [:enum] platforms/names))
+(def ^:private declared "A platform a project may say it is for: another, too." [:and :keyword [:fn {:error/message "is a name like :clj"} simple-keyword?]])
 
 (def ^:private about "What a decision is about." [:vector [:or (closed [:var/id :uuid]) (closed [:ns/id :uuid])]])
 (def ^:private rule
@@ -185,7 +186,7 @@
                          [:decision/about about]
                          (opt :decision/where :string)
                          (opt :decision/enforced? :boolean))
-   ::platform (in-change [:platform/name platform] (opt :platform/in [:vector :string]))
+   ::platform (in-change [:platform/name declared] (opt :platform/in [:vector :string]))
    ::violation (closed [:violation/decision (closed [:decision/id :uuid])]
                        [:violation/name :string]
                        [:violation/why :string]
@@ -227,7 +228,7 @@
    ::affected (let [in [:or (closed [:definition/id :uuid]) (closed [:method/id :uuid])
                         (closed [:extension/id :uuid]) (closed [:ns/id :uuid])
                         (closed [:file/path :string]) (closed [:asset/path :string]) (closed [:decision/id :uuid])
-                        (closed [:platform/name platform])]
+                        (closed [:platform/name declared])]
                     entry (fn [& more] [:vector (apply closed [:affected/in in] [:affected/name :string]
                                                        [:affected/file :string] more)])]
                 (closed [:affected/changed (entry [:affected/how [:vector [:enum :added :removed :renamed :arguments
@@ -359,8 +360,8 @@
                  :update (closed (opt :decision/name [:string {:min 1}]) (opt :decision/why :string)
                                  (opt :decision/about about) (opt :decision/where [:maybe rule])
                                  (opt :decision/enforced? :boolean))}
-     :platforms {:query (q [:platform/name platform])
-                 :create (closed [:change/id change-id] [:platform/name platform] (opt :platform/in [:vector [:string {:min 1}]]))
+     :platforms {:query (q [:platform/name declared])
+                 :create (closed [:change/id change-id] [:platform/name declared] (opt :platform/in [:vector [:string {:min 1}]]))
                  :update (closed [:platform/in [:maybe [:vector [:string {:min 1}]]]])}
      :conflicts {:query (q [:conflict/id :uuid])
                  :update (closed [:conflict/take [:enum :base :ours :theirs]])}}))
@@ -438,7 +439,7 @@
    [:files (code ::file [[:file/path :string]])]
    [:assets (code ::asset [[:asset/path :string]])]
    [:decisions (code ::decision [[:decision/id :uuid] [:decision/name :string]])]
-   [:platforms (code ::platform [[:platform/name platform]])]
+   [:platforms (code ::platform [[:platform/name declared]])]
    [:conflicts (code ::conflict [[:conflict/id :uuid]])]
    [:references [:map-of (closed [:change/id change-id] [:var/id :uuid]) [:vector [:ref ::reference]]]]
    [:files/text [:map-of (closed [:change/id change-id] [:file/path :string]) :string]]

@@ -224,6 +224,8 @@
     (testing "by what reads the file, and what the project says it is for"
       (is (= [:clj] (on nil "b.clj") (on nil "b.cljc")) "the JVM, when it says nothing")
       (is (= [:nowhere] (on nil "b.cljs") (on {:cljs {:name :cljs}} "b.clj")) "what is said is all there is")
+      (is (= [:nowhere] (on {:cljr {:name :cljr}} "b.clj")) "nor is it the JVM's when only platforms not known here are")
+      (is (= [:clj] (on {:clj {:name :clj} :cljr {:name :cljr}} "b.cljc")))
       (is (= [[:clj :bb] [:cljs] [:clj :cljs :bb]] (map (partial on everywhere) ["b.clj" "b.cljs" "b.cljc"]))))
     (testing "by the branch it stands in"
       (let [of (fn [form] (on everywhere "b.cljc" form))]

@@ -70,7 +70,10 @@
 (deftest namespaces-files-and-assets
   (let [t (does g [:namespaces nil {:ns/name "a.fresh" :ns/file "src/a/fresh.clj" :ns/doc {:node/kind :doc :doc/segments [{:doc/text "New."}]}} id])]
     (is (= "(ns a.fresh \"New.\")\n" (text t "src/a/fresh.clj")))
-    (is (str/starts-with? (text (does t [:namespaces {} {:ns/name "a.fresher"} id]) "src/a/fresh.clj") "(ns a.fresher"))
+    (let [renamed (does t [:namespaces {} {:ns/name "a.fresh-er"} id])]
+      (is (= [nil "(ns a.fresh-er \"New.\")\n"] (map (partial text renamed) ["src/a/fresh.clj" "src/a/fresh_er.clj"])) "its file goes along")
+      (is (= "(ns b \"New.\")\n" (text (does (does t [:files {} {:file/path "tool/x.clj"} "src/a/fresh.clj"]) [:namespaces {} {:ns/name "b"} id]) "tool/x.clj")) "one that is elsewhere stays")
+      (refused #"src/a/taken.clj exists" (does (does t [:assets nil {:asset/path "src/a/taken.clj" :asset/content (.getBytes "")} "src/a/taken.clj"]) [:namespaces {} {:ns/name "a.taken"} id])))
     (is (nil? (text (does t [:namespaces {} nil id]) "src/a/fresh.clj")))
     (let [mark (fn [k] {:node/kind :keyword :keyword/name k})
           marked (fn [t v] (text (does t [:namespaces {} v id]) "src/a/fresh.clj"))

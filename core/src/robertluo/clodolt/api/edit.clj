@@ -518,6 +518,16 @@
                             [{:tag :requires}]
                             (subvec clauses at)))}))
 
+(defn- path-for
+  "Where the file at `path` of a namespace renamed from `old` to `new` is to be: it
+  goes along when it is where `require` looks for it."
+  {:examples {["src/a/b_c.cljc" "a.b-c" "x.y-z"] "src/x/y_z.cljc", ["a/b.clj" "a.b" "a.b.c"] "a/b/c.clj", ["src/a/b.clj" "a.b" "a.b"] "src/a/b.clj"
+              ["src/xa/b.clj" "a.b" "x"] "src/xa/b.clj", ["scripts/run.clj" "a.b" "x"] "scripts/run.clj", ["src/a/b.clj" "b" "c"] "src/a/c.clj"}}
+  [path old new]
+  (let [file (fn [nm] (-> nm (str/replace "-" "_") (str/replace "." "/")))
+        [_ root ext] (re-matches (re-pattern (str "(|.*/)" (java.util.regex.Pattern/quote (file old)) "(\\.[^./]+)")) path)]
+    (if ext (str root (file new) ext) path)))
+
 (defn put-namespace
   "Creates (id nil; `v` names its :ns/file) or updates namespace `id`."
   [g id v]
@@ -531,7 +541,10 @@
         u (when old (ns-unit g id))
         path (:ns/file v)
         file (if old
-               (get-in g [:files (:file u)])
+               (let [{at :path :as f} (get-in g [:files (:file u)]), to (path-for at (:name old) nm)]
+                 (when (and (not= at to) (or (file-at g to) (get-in g [:assets to])))
+                   (refuse (str "File " to " exists, where the file of " (:name old) " would go along")))
+                 (assoc f :path to))
                (do (when-not path (refuse ":ns/file is needed"))
                    (when (file-at g path) (refuse (str "File " path " exists")))
                    {:id (random-uuid) :path path :dialect (dialect-of path) :ns id :units []}))

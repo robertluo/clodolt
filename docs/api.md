@@ -316,7 +316,7 @@ A require:
 | `:require/origin` | `:derived` or `:explicit` | read-only: derived requires come and go with the references that need them |
 
 Writes: create (a namespace and its file), update (`:ns/name` renames: one
-row; `:ns/doc` and `:ns/meta`, nil for none; explicit requires; clauses), delete (refused while used).
+row, and its file goes along where it was at the path of the old name; `:ns/doc` and `:ns/meta`, nil for none; explicit requires; clauses), delete (refused while used).
 
 ### `:vars`
 

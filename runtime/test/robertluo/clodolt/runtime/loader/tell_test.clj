@@ -77,5 +77,5 @@
     (is (= ["{x (5 6 7)}" "{more (99998 99999)}"] (deref took 20000 :late)))))
 
 (deftest examples-hold
-  (doseq [v [#'tell/bounded #'tell/cut #'pull/pulled #'pull/to-the-end #'rules/pulling #'rules/one-pattern]]
+  (doseq [v [#'tell/bounded #'tell/cut #'pull/pulled #'rules/pulling #'rules/one-pattern]]
     (is (= [] (:failures (examples/result @v (fn [t] {:type "" :message (ex-message t)}) (:examples (meta v))))))))

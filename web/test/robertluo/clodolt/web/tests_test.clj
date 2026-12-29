@@ -9,7 +9,7 @@
 (defn- server
   "The state of the page of change c1 of project t; `role`, and with `collections` besides."
   [role & collections]
-  (let [tree (into [:map [:changes (if (= :reader role) [:map-of :any :any] [:vector {:ilookup [:or [:map]]} :any])]] (map #(vector % :any)) collections)
+  (let [tree (into [:map [:changes (if (= :reader role) [:map-of :any :any] [:or [:vector :any] [:map-of [:orn [:read :map] [:create :any]] :any]])]] (map #(vector % :any)) collections)
         tree (cond-> tree (= :admin role) (conj [:grants :any]))
         s (assoc state/initial :route {:page :change :project "t" :rev "main"})]
     (-> s

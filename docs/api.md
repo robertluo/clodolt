@@ -77,7 +77,8 @@ holds one in. Its root schema (`api.schema/root`, served at `_schema`)
 names those projects, each with one of three fixed trees
 (`api.schema/trees`); a project it holds none in is not in it, just like
 one that does not exist. The schema of each collection says what keys it takes, reads and
-writes alike (its `:ilookup`, or the key of its `:map-of`): served, an `:orn`
+writes alike (the key of its `:map-of`, which is beside a `:vector` in an `:or`
+for a collection that is also listed whole): an `:orn`
 of `:read`, `:create`, `:update` and `:delete`, those the role may do, and the
 collection takes those and no others:
 

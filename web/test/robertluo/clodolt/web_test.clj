@@ -9,7 +9,7 @@
             [robertluo.clodolt.web.route :as route]
             [robertluo.clodolt.web.state :as state]
             [robertluo.clodolt.web.views :as views]
-            [sg.flybot.lasagna.collection :as coll]))
+            [sg.flybot.lasagna.pattern.schema :as pattern-schema]))
 
 (deftest routes
   (testing "a path and its page, both ways"
@@ -36,7 +36,7 @@
 (defn- served-schema
   "A caller's schema as the client gets it: the Malli form, as sent."
   [projects admin?]
-  (coll/realize (schema/root projects admin?)))
+  (pattern-schema/form (schema/root projects admin?)))
 
 (deftest roles-come-from-the-schema
   (is (= {"a" :admin "b" :member "c" :reader}

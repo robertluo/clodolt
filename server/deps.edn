@@ -5,7 +5,7 @@
         ring/ring-jetty-adapter {:mvn/version "1.15.3"}
         ;; subscriptions and live editing
         sg.flybot/lasagna-sync {:git/url "https://github.com/flybot-sg/lasagna-pattern.git"
-                                :git/sha "197b1db4393311cddee55558c29858eb66df4319" :deps/root "sync"}
+                                :git/sha "e29e6fb76935de10e2d79e094d1d27fb7b41b73b" :deps/root "sync"}
         ;; a JVM client of theirs tries every format lasagna-remote has, and
         ;; transit+msgpack needs this
         org.msgpack/msgpack-core {:mvn/version "0.9.12"}
@@ -13,9 +13,9 @@
         ;; and only the project at the top can settle that. Until lasagna-sync
         ;; is released
         sg.flybot/lasagna-pattern {:git/url "https://github.com/flybot-sg/lasagna-pattern.git"
-                                   :git/sha "197b1db4393311cddee55558c29858eb66df4319" :deps/root "pattern"}
+                                   :git/sha "e29e6fb76935de10e2d79e094d1d27fb7b41b73b" :deps/root "pattern"}
         sg.flybot/lasagna-collection {:git/url "https://github.com/flybot-sg/lasagna-pattern.git"
-                                      :git/sha "197b1db4393311cddee55558c29858eb66df4319" :deps/root "collection"}}
+                                      :git/sha "e29e6fb76935de10e2d79e094d1d27fb7b41b73b" :deps/root "collection"}}
  :aliases
  {:test {:extra-paths ["test"]
          :jvm-opts ["-Dclodolt.data=target/test-data"]

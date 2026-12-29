@@ -9,7 +9,7 @@
   (:require [malli.core :as m]
             [malli.util :as mu]
             [robertluo.clodolt.platforms :as platforms]
-            [sg.flybot.lasagna.collection.malli :as coll-malli]))
+            [sg.flybot.lasagna.pattern.malli :as pm]))
 
 (def version "17")
 
@@ -424,14 +424,15 @@
 ;; Trees
 
 (def ^:private collections
-  "A project's collections, in every role's tree."
-  [[:project [:vector {:ilookup (closed [:project/name :string])} [:ref ::project]]]
-   [:changes [:vector {:ilookup (closed (opt :change/id change-id) (opt :branch/name :string))} [:ref ::change]]]
-   [:branches [:vector {:ilookup (closed [:branch/name :string])} [:ref ::branch]]]
+  "A project's collections, in every role's tree: [:listed query entity] is
+  listed whole and looked up, [:map-of query answer] only looked up."
+  [[:project [:listed (closed [:project/name :string]) [:ref ::project]]]
+   [:changes [:listed (closed (opt :change/id change-id) (opt :branch/name :string)) [:ref ::change]]]
+   [:branches [:listed (closed [:branch/name :string]) [:ref ::branch]]]
    [:commits [:map-of [:or (closed [:commit/id :string])
                                            (closed [:branch/name :string] (opt :commit/since [:vector :string]))]
               [:or [:ref ::commit] [:vector [:ref ::commit]]]]]
-   [:operations [:vector {:ilookup (closed [:op/id :string])} [:ref ::operation]]]
+   [:operations [:listed (closed [:op/id :string]) [:ref ::operation]]]
    [:namespaces (code ::namespace [[:ns/id :uuid] [:ns/name :string]])]
    [:vars (code ::var [[:var/id :uuid] [:var/ns :string] [:var/name :string]])]
    [:definitions (code ::definition [[:definition/id :uuid]])]
@@ -488,16 +489,15 @@
 
 (defn- entry
   "Collection entry [k schema], its keys those it is read by and those of the
-  writes `w`."
-  [[k [type a b]] {:keys [query create update delete]}]
-  (let [keys-of (fn [read]
-                  (coll-malli/key-schema (cond-> {:read (m/schema read options)}
-                                           create (assoc :create create)
-                                           update (assoc :update [query update])
-                                           delete (assoc :delete delete))))]
-    [k (case type
-         :vector [:vector {:ilookup (keys-of (:ilookup a))} b]
-         :map-of [:map-of (keys-of a) b])]))
+  writes `w`, each by the name of what it does."
+  [[k [type read answer]] {:keys [query create update delete]}]
+  (let [looked-up [:map-of
+                   (cond-> [:orn [:read read]]
+                     create (conj [:create [:tuple :nil create]])
+                     update (conj [:update [:tuple query update]])
+                     delete (conj [:delete [:tuple delete :nil]]))
+                   answer]]
+    [k (if (= :listed type) [:or [:vector answer] looked-up] looked-up)]))
 
 (defn- tree
   "A project's tree as `role` sees it, with collections `more`, {name schema},
@@ -506,23 +506,26 @@
   (m/schema (into [:map {:closed true}]
                   (map #(entry % (writes role (first %))))
                   (cond-> collections
-                    (= :admin role) (conj [:grants [:vector {:ilookup (closed [:grant/user :string])} [:ref ::grant]]])
+                    (= :admin role) (conj [:grants [:listed (closed [:grant/user :string]) [:ref ::grant]]])
                     true (into (sort-by key more))))
             options))
+
+(def ^:private role-trees
+  {:reader (tree :reader nil)
+   :member (tree :member nil)
+   :admin (tree :admin nil)})
 
 (def trees
   "A project's tree as each role sees it. A reader's collections take no
   writes; a member's take writes on history and code; an admin's take all
   of them, undo and restore among the operations, and hold the project's
   grants."
-  {:reader (tree :reader nil)
-   :member (tree :member nil)
-   :admin (tree :admin nil)})
+  (update-vals role-trees pm/schema))
 
 (def ^:private tree-with "Kept: a server's collections are few, and always the same." (memoize tree))
 
 (def ^:private registry-entry
-  (entry [:registry [:vector {:ilookup (closed [:project/name :string])} [:ref ::registered]]]
+  (entry [:registry [:listed (closed [:project/name :string]) [:ref ::registered]]]
          (writes :server-admin :registry)))
 
 (defn root
@@ -532,8 +535,9 @@
   schema}, Malli forms."
   ([projects server-admin?] (root projects server-admin? nil))
   ([projects server-admin? more]
-  (m/schema (cond-> [:map {:closed true :version version}
+  (pm/schema
+   (m/schema (cond-> [:map {:closed true :version version}
                      [:projects (into [:map {:closed true}]
-                                      (for [[p r] (sort-by key projects)] [(keyword p) (if (seq more) (tree-with r more) (trees r))]))]]
+                                      (for [[p r] (sort-by key projects)] [(keyword p) (if (seq more) (tree-with r more) (role-trees r))]))]]
               server-admin? (conj registry-entry))
-            options)))
+            options))))

@@ -25,7 +25,6 @@
             [robertluo.clodolt.value :as value]
             [robertluo.clodolt.writes :as writes]
             [sg.flybot.lasagna.collection :as coll]
-            sg.flybot.lasagna.pattern.malli
             [sg.flybot.lasagna.remote :as remote]
             [sg.flybot.lasagna.remote.format :as format]))
 

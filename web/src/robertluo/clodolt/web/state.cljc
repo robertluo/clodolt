@@ -40,7 +40,7 @@
   [tree]
   (cond
     (entry tree :grants) :admin
-    (some-> (entry tree :changes) (nth 2) second :ilookup (entry :create)) :member
+    (some #(and (vector? %) (= :create (first %))) (tree-seq vector? seq (entry tree :changes))) :member
     :else :reader))
 
 (defn projects-of

@@ -12,7 +12,7 @@
             [robertluo.clodolt.files :as files]
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.registry :as registry]
-            [sg.flybot.lasagna.collection :as coll]))
+            [sg.flybot.lasagna.pattern.schema :as pattern-schema]))
 
 ;; ---------------------------------------------------------------------------
 ;; Pulling
@@ -160,7 +160,7 @@
   (let [{:keys [reg]} repo
         pull (fn [user p] (api/pull reg (who user) p))
         code (fn [r] (get-in r [:errors 0 :code]))
-        tree (fn [user] (-> (coll/realize (:schema ((api/api-fn reg) {:user (who user)}))) (nth 2) (nth 1) (nth 2) (nth 1)))]
+        tree (fn [user] (-> (pattern-schema/form (:schema ((api/api-fn reg) {:user (who user)}))) (nth 2) (nth 1) (nth 2) (nth 1)))]
     (testing "a role is the tree it holds"
       (is (seq ('cs (pull "rita" '{:projects {:t {:changes ?cs}}}))))
       (is (= :schema-violation (code (pull "rita" '{:projects {:t {:grants ?gs}}}))) "only an admin's holds grants")
@@ -169,8 +169,8 @@
              ('gs (pull "ann" '{:projects {:t {:grants ?gs}}}))))
       (is (= :schema-violation (code (pull "ann" '{:projects {:t {:changez ?cs}}}))) "the schema says what there is"))
     (testing "and what its collections take"
-      (let [takes (fn [user k] (some (fn [[ck [kind a]]]
-                                       (when (= k ck) (set (map first (drop 2 (if (= :vector kind) (:ilookup a) a))))))
+      (let [takes (fn [user k] (some (fn [[ck s]]
+                                       (when (= k ck) (set (map first (rest (second (if (= :or (first s)) (last s) s)))))))
                                      (drop 2 (tree user))))]
         (is (= #{:read} (takes "rita" :changes) (takes "rita" :vars)))
         (is (= #{:read :create :update :delete} (takes "max" :changes)))

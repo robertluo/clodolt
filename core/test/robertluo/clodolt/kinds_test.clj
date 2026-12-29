@@ -5,6 +5,8 @@
             [malli.core :as m]
             [robertluo.clodolt.api.reads :as reads]
             [robertluo.clodolt.api.schema :as schema]
+            [robertluo.clodolt.api.shape :as shape]
+            [robertluo.clodolt.api.unshape :as unshape]
             [robertluo.clodolt.api.views :as views]
             [robertluo.clodolt.changes :as changes]
             [robertluo.clodolt.graphs :as graphs]
@@ -83,7 +85,8 @@
                      [#"share one namespace" (declares :issues {:issue/a {:type :string} :b/c {:type :string}})]
                      [#"No type" (declares :issues {:issue/a {:type :text}})]
                      [#"No type" (declares :issues {:issue/a {:type [:enum]}})]
-                     [#"Nothing known as :merge" (declares :issues {:issue/a {:type :string :merge :union}})]
+                     [#"Nothing known as :merged" (declares :issues {:issue/a {:type :string :merged :union}})]
+                     [#"Not a way to merge" (declares :issues {:issue/a {:type :string :merge :union}})]
                      [#"Not an attribute" (declares :issues {:issue/id {:type :uuid}})]
                      [#"has entities" (fn [c] [:kinds {:change/id c :kind/name :tickets} nil])]]]
     (is (re-find re (str (refusal #(does s1 c1 edit)))) (str re)))
@@ -123,8 +126,89 @@
     (is (= [["Crash 2"]] (map #(map :ticket/title %) (take 1 (merging [(writes :tickets id nil)] [(writes :tickets id {:ticket/title "Crash 2"})])))) "what one side changed is kept")
     (is (= #{:ticket/a :ticket/b} (set (remove (set (keys ticket)) (keys (:kind/attributes (second (merging [(redeclares :tickets (assoc ticket :ticket/a {:type :int}))]
                                                                                                          [(redeclares :tickets (assoc ticket :ticket/b {:type :int}))]))))))))
-    (is (= :tickets (:kind/name (second (merging [(writes :tickets id nil) (fn [c] [:kinds {:change/id c :kind/name :tickets} nil])] [slow])))) "a kind something is of stays")
-    (refused #"Both sides wrote :ticket/title" (merging [(writes :tickets id {:ticket/title "a"})] [(writes :tickets id {:ticket/title "b"})]))))
+    (is (= :tickets (:kind/name (second (merging [(writes :tickets id nil) (fn [c] [:kinds {:change/id c :kind/name :tickets} nil])] [slow])))) "a kind something is of stays")))
+
+(defn- merge-of
+  "[state change] of a merge of two changes on `c1`, doing `a` and `b`."
+  [a b]
+  (let [[s x] (apply graphs/change s1 [c1] a)
+        [s y] (apply graphs/change s [c1] b)]
+    (graphs/change s [x y])))
+(defn- told "The conflicts of graph `g` as a client of the API has them." [g]
+  (update-vals (:conflicts (unshape/graph (shape/entities "z" g))) #(dissoc % :sides)))
+(defn- conflicts [[s z]] (one s :conflicts {:change/id z}))
+(defn- kind-of [[s z]] (:kind/attributes (one s :kinds {:change/id z :kind/name :tickets})))
+(defn- the-ticket [[s z]] (dissoc (one s :tickets {:change/id z :ticket/id id}) :change/id :ticket/id :ticket/labels))
+(defn- with-kind [attributes & edits] (into [(redeclares :tickets attributes)] edits))
+(def ^:private plain {:ticket/title "Crash" :ticket/state :open})
+
+(deftest what-both-sides-wrote-is-a-conflict
+  (let [[s z :as m] (merge-of [(writes :tickets id {:ticket/title "a" :ticket/votes 1})] [(writes :tickets id {:ticket/title "b" :ticket/state :closed})])
+        [c :as cs] (conflicts m)
+        resolving (fn [v & more] [(apply does s z (concat more [(fn [z] [:conflicts {:change/id z :conflict/id (:conflict/id c)} v])])) z])]
+    (is (= {:ticket/title "a" :ticket/votes 1 :ticket/state :closed} (the-ticket m)) "ours stands, the rest is of both")
+    (is (= [[:entity {:kind/name :tickets :entity/id id :entity/attributes [:ticket/title]}]] (map (juxt :conflict/kind :conflict/subject) cs)))
+    (is (= {:base "Crash" :ours "a" :theirs "b"} (update-vals (:conflict/sides c) :ticket/title)))
+    (is (m/validate (schema/schema ::schema/conflict) c))
+    (testing "taking a side takes what is in conflict, and no more"
+      (is (= [{:ticket/title "b" :ticket/votes 1 :ticket/state :closed} []] ((juxt the-ticket conflicts) (resolving {:conflict/take :theirs}))))
+      (is (= "Crash" (:ticket/title (the-ticket (resolving {:conflict/take :base}))))))
+    (testing "or it is written, and the conflict deleted"
+      (is (= ["c" []] ((juxt (comp :ticket/title the-ticket) conflicts) (resolving nil (writes :tickets id {:ticket/title "c"}))))))
+    (is (= [] (conflicts [(does s z (writes :tickets id nil)) z])) "nothing is left to resolve of what is deleted")
+    (testing "it goes along"
+      (let [g (graphs/at s z), of #(select-keys % [:entities :conflicts])
+            [s2 y] (graphs/change s [z] (writes :tickets id {:ticket/votes 5}))]
+        (is (= cs (map #(assoc % :change/id z :conflict/sides (update-vals (:conflict/sides %) (fn [e] (assoc e :change/id z)))) (conflicts [s2 y]))))
+        (is (= (of g) (of (layout/reread (constantly graphs/known) g)) (of (views/patched g z {} {:vars []}))))
+        (is (= (:conflicts g) (told g)))
+        (is (= [] (conflicts [(does s z (fn [z] [:operations nil {:op/kind :sync :op/change z :op/removed {:conflicts [(:conflict/id c)]}}])) z])) "a view may resolve it")))))
+
+(deftest a-rule-leaves-no-conflict
+  (let [rules (-> ticket (assoc-in [:ticket/state :type] [:enum :open :fixed :closed]) (assoc-in [:ticket/state :merge] [:furthest :open :fixed :closed])
+                  (assoc-in [:ticket/votes :merge] :max) (assoc-in [:ticket/labels :merge] :union))
+        [s c] (apply graphs/change s1 [c1] (with-kind rules))
+        [s x] (graphs/change s [c] (writes :tickets id {:ticket/state :closed :ticket/votes 2 :ticket/labels ["ui" "new"]}))
+        [s y] (graphs/change s [c] (writes :tickets id {:ticket/state :fixed :ticket/votes 7 :ticket/labels ["bug" "ui" "old"]}))]
+    (doseq [parents [[x y] [y x]], :let [[s z] (graphs/change s parents)]]
+      (is (= {:ticket/title "Crash" :ticket/state :closed :ticket/votes 7} (the-ticket [s z])))
+      (is (= ["new" "old" "ui"] (:ticket/labels (one s :tickets {:change/id z :ticket/id id}))))
+      (is (= [] (conflicts [s z]))))))
+
+(deftest kinds-both-sides-changed
+  (let [state (fn [& states] (assoc-in ticket [:ticket/state :type] (into [:enum] states)))
+        slow (creates :tickets {:ticket/id id2 :ticket/title "Slow"})]
+    (testing "each thing of an attribute by itself"
+      (let [m (merge-of (with-kind (state :open :lost)) (with-kind (assoc-in (state :open :closed :fixed) [:ticket/state :required?] true)))]
+        (is (= {:type [:enum :open :lost :fixed] :required? true} (:ticket/state (kind-of m))))
+        (is (= [] (conflicts m)))))
+    (testing "one thing written differently is a conflict"
+      (let [[s z :as m] (merge-of (with-kind (assoc ticket :ticket/votes {:type :string}) (writes :tickets id {:ticket/votes "many"}))
+                                  (with-kind (assoc ticket :ticket/votes {:type :double}) (writes :tickets id {:ticket/votes 1.5})))
+            [k e] (sort-by :conflict/kind #(compare %2 %1) (conflicts m))
+            take-of (fn [s c] (does s z (fn [z] [:conflicts {:change/id z :conflict/id (:conflict/id c)} {:conflict/take :theirs}])))]
+        (is (= {:type :string} (:ticket/votes (kind-of m))))
+        (is (= [[:kind {:kind/name :tickets :entity/attributes [:ticket/votes]}] [:entity {:kind/name :tickets :entity/id id :entity/attributes [:ticket/votes]}]]
+               (map (juxt :conflict/kind :conflict/subject) [k e])))
+        (is (every? #(m/validate (schema/schema ::schema/conflict) %) [k e]))
+        (is (= (:conflicts (graphs/at s z)) (told (graphs/at s z))))
+        (refused #"Not a value" (take-of s k))
+        (refused #"Not a value" (take-of s e))
+        (let [s (-> s (does z (writes :tickets id {:ticket/votes nil})) (take-of k) (take-of e))]
+          (is (= [{:type :double} 1.5 []] [(:ticket/votes (kind-of [s z])) (:ticket/votes (the-ticket [s z])) (conflicts [s z])])))))
+    (testing "what the other side used stays"
+      (is (= ticket (kind-of (merge-of (with-kind (dissoc ticket :ticket/votes)) [(writes :tickets id {:ticket/votes 1})]))))
+      (is (= [:enum :open :closed] (:type (:ticket/state (kind-of (merge-of (with-kind (state :open)) [(writes :tickets id {:ticket/state :closed})])))))))
+    (testing "what an entity made meanwhile lacks is not required, which is told"
+      (let [m (merge-of (with-kind (assoc-in ticket [:ticket/state :required?] true)) [slow])]
+        (is (= [ticket [[:kind [:ticket/state]]]] [(kind-of m) (map (juxt :conflict/kind (comp :entity/attributes :conflict/subject)) (conflicts m))]))))
+    (testing "a value that is of the type no more is told too, and one that can be is"
+      (let [m (merge-of (with-kind (assoc ticket :ticket/votes {:type :string})) [(writes :tickets id {:ticket/votes 1})])]
+        (is (= [plain [:entity]] [(the-ticket m) (map :conflict/kind (conflicts m))])))
+      (let [m (merge-of (with-kind (assoc ticket :ticket/votes {:type :double :many? true})) [(writes :tickets id {:ticket/votes 1})])]
+        (is (= [[1.0] []] [(:ticket/votes (the-ticket m)) (conflicts m)]))))
+    (testing "nothing can be both"
+      (refused #"has its attributes in" (merge-of (into [(writes :tickets id nil)] (with-kind {:issue/title {:type :string}})) [slow])))))
 
 (deftest kept-by-what-makes-a-graph-anew
   (let [g (graphs/at s1 c1), of #(select-keys % [:kinds :entities])

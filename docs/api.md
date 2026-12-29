@@ -447,7 +447,7 @@ Kinds of things of the project's own (data-model.md, Kinds).
 | Attribute | Type | |
 |---|---|---|
 | `:kind/name` | keyword, `:tickets`; not a collection's | key, with `:change/id` |
-| `:kind/attributes` | `{:ticket/title {:type :string :required? true :many? false}}` | in one namespace, the kind's; `:type` is `:string :int :double :boolean :keyword :inst :uuid` or `[:enum keyword …]` |
+| `:kind/attributes` | `{:ticket/title {:type :string :required? true :many? false}}` | in one namespace, the kind's; `:type` is `:string :int :double :boolean :keyword :inst :uuid` or `[:enum keyword …]`; `:merge`, which it may have, is `:union`, `:max`, `:min` or `[:furthest keyword …]` |
 
 Writes: create, update (`:kind/attributes` is then all it has), delete.
 
@@ -472,13 +472,13 @@ says, and a write that does not fit it is refused.
 | Attribute | Type | |
 |---|---|---|
 | `:conflict/id` | UUID | key, with `:change/id` |
-| `:conflict/kind` | `:unit :rename :name-clash :decision :asset` | |
-| `:conflict/subject` | `{:definition/id}`, `{:var/id}`, `{:decision/id}` or `{:asset/path}` | |
-| `:conflict/sides` | `{:base :ours :theirs}` | each the side's definition (its full shape) or nil, the side's name, decision or the asset |
+| `:conflict/kind` | `:unit :rename :name-clash :decision :asset :entity :kind` | |
+| `:conflict/subject` | `{:definition/id}`, `{:var/id}`, `{:decision/id}`, `{:asset/path}`, or, of what the project declares, `{:kind/name :entity/id :entity/attributes}`, without `:entity/id` for the kind itself | |
+| `:conflict/sides` | `{:base :ours :theirs}` | each the side's definition (its full shape) or nil, the side's name, decision, entity or kind |
 | `:conflict/labels` | `{:ours :theirs}` | |
 
 Writes: update `{:conflict/take :base|:ours|:theirs}` resolves a unit,
-rename or decision conflict with that side (a side that deleted the definition deletes
+rename, decision, entity or kind conflict with that side (a side that deleted the definition deletes
 it); delete resolves with the subject as it is now (write it first: a unit
 conflict whose definition has no form yet is refused). Name clashes and asset
 conflicts are resolved by delete, once their subject is as wanted.

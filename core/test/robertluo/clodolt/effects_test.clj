@@ -228,6 +228,14 @@
       (is (= #{["Crash" "a"] ["Crash" "b"]}
              (d/q '[:find ?t ?l :where [?e :ticket/title ?t] [?e :ticket/labels ?l]]
                   (clodolt/code (anew) c)))))
+    (testing "a conflict is stored"
+      (let [title (fn [x s] [[:changes nil {:change/id x :change/parents [c]}] [:tickets {:change/id x :ticket/id t} {:ticket/title s}]])
+            {{:keys [z]} :tempids} (clodolt/transact conn (concat (title :x "a") (title :y "b") [[:changes nil {:change/id :z :change/parents [:x :y]}]]))
+            now (fn [] (map (juxt :kind :subject) (clodolt/conflicts (anew) z)))]
+        (is (= [[:entity (str "tickets " (subs (str t) 0 8) ", :ticket/title")]] (now)))
+        (clodolt/transact conn [[:conflicts {:change/id z :conflict/id (:id (first (clodolt/conflicts (anew) z)))} {:conflict/take :theirs}]])
+        (is (= [] (now)))
+        (is (= "b" (ask (anew) {:tickets {{:change/id z :ticket/id t} {:ticket/title '?x}}})))))
     (testing "through the API, as over HTTP, and in another database"
       (let [there (clodolt/connect {:url "http://in.process" :project dbname :pull (api/local conn)})
             other (clodolt/connect {:database (str dbname "_clone")})]

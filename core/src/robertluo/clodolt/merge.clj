@@ -12,6 +12,8 @@
     :rename      :var renamed on both sides; :detail {:base :ours :theirs}
     :name-clash  :var added on both sides under one name; it is renamed until
                  resolved; :detail {:name}
+    :entity      one of a kind the project declares, and
+    :kind        a kind, written on both sides, ours standing (kinds.clj)
     :decision    :decision written on both sides, ours standing; :detail
                  {:base :ours :theirs}, each whole
     :asset       :path, a text file holding both versions between markers"
@@ -317,10 +319,10 @@
                        [path v]))
         {:keys [decisions] decision-conflicts :conflicts} (decisions/merged base ours theirs labels id-fn)
         declared (platforms/merged base ours theirs)
-        {:keys [kinds entities]} (kinds/merged base ours theirs)
+        {:keys [kinds entities] kind-conflicts :conflicts} (kinds/merged base ours theirs labels id-fn)
         conflicts (merge carried
                          (into {} (for [m (vals made)] [(:id (:conflict m)) (:conflict m)]))
-                         (into {} (map (juxt :id identity)) (concat renames clashes @asset-conflicts decision-conflicts)))
+                         (into {} (map (juxt :id identity)) (concat renames clashes @asset-conflicts decision-conflicts kind-conflicts)))
         result (graph/with-origins
                  (decisions/pruned
                  (cond-> {:namespaces namespaces :vars vars :requires requires :files files :units units
@@ -354,7 +356,8 @@
                                                                     (str (get-in namespaces [(:ns v) :name]) "/"
                                                                          (or (get-in c [:detail :name]) (get-in c [:detail :base]))))
                                             :decision (get-in decisions [(:decision c) :name])
-                                            :asset (:path c))}))
+                                            :asset (:path c)
+                                            (:entity :kind) (kinds/subject c))}))
               :repairs @repairs
               :re-resolve re-resolve
               :units (frequencies (map :how decided))}}))

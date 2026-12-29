@@ -357,7 +357,8 @@ later commit. Every commit stays a valid graph.
   - *name clash*: both sides added a var of the same name to a namespace (two
     vars: the second is renamed with a marker until resolved);
   - *asset*: both sides changed a text file (git-style markers in it); a
-    binary file keeps the target's version, reported.
+    binary file keeps the target's version, reported;
+  - *decision*, *entity*, *kind*: both sides wrote one thing of it (Decisions, Kinds).
 - **In the view**, a conflict is written with markers inside comments, so the
   file still parses, base included:
 
@@ -564,11 +565,29 @@ a commit, in every change as it was then.
   first. A kind with entities is not deleted.
 - **It belongs to a change**, as code does: a branch may have a kind, or an attribute,
   that another has not. What should not follow the code is kept on a branch of its own.
-- **Merging is attribute by attribute**: of several values, what either side added is
-  there, and what either took out is not. One deleted on one side and changed on the
-  other stays, and so does a kind that something is of. *Not built yet*: a conflict. A
-  merge, or a rebase, where both sides wrote one attribute differently is refused, as is
-  one after which an entity would not fit.
+- **Merging is attribute by attribute.** An entity deleted on one side and changed on
+  the other stays. What both sides wrote differently is as the attribute's `:merge`
+  says, else a conflict, ours standing, with the entity as each side has it; taking a
+  side takes the attributes in conflict, and leaves the others:
+  - `:union`, which `:many?` values are merged by anyway: what either side added is
+    there, what either took out is not;
+  - `:max`, `:min`, of an `:int`, `:double` or `:inst`;
+  - `[:furthest :open :fixed :closed]`, of keywords: the one that comes last there. One
+    not in the list, or taken out on a side, is a conflict.
+- **Kinds are merged too**, `:type`, `:required?`, `:many?` and `:merge` of an attribute
+  each by itself, and what both added to an `:enum` is all in it. One of them written
+  differently on both sides is a conflict of the kind, ours standing. What one side took
+  out while the other used it stays: a kind, an attribute, a value of an `:enum`. So
+  that every entity fits still:
+  - what an entity of the other side lacks is not required any more, a conflict of the
+    kind;
+  - a value the merged kind has another type for is out of its entity, a conflict of the
+    entity.
+
+  Taking a side is refused while what there is does not fit it: write that first, in the
+  same transaction if need be.
+- **Refused is only a merge of two namespaces**: a kind whose attributes are in one here
+  and in another there, or two kinds both declared in one.
 - **In the database they are attributes like CloDolt's own**, so Datalog joins them
   (Storage).
 - **No file has them yet**: an export, or Git, goes without. Reading a view back keeps

@@ -260,6 +260,8 @@
     {:sources (mapv (fn [src {:keys [lines]}] (assoc src :text lines)) sources stripped)
      :assets assets
      :open (-> (set open-assets)
+               ;; no file shows them, so none says they are resolved
+               (into (comp (filter kinds/conflict?) (map :id)) (vals (:conflicts old)))
                (into (mapcat :open stripped))
                (into (for [c (vals (:conflicts old))
                            :when (and decided (= :decision (:kind c)) (str/includes? decided (str (view/conflict-tag (:id c)) ":")))]

@@ -13,6 +13,7 @@
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.branches :as branches]
             [robertluo.clodolt.decisions :as decisions]
+            [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.platforms :as platforms]
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.requires :as requires]
@@ -711,6 +712,7 @@
                     (drop-conflict c)
                     (as-> g2 (delete-unit g2 (kind-prefix (:kind main)) unit)))))
       :decision (-> g (decisions/take-side c side) (drop-conflict c))
+      (:entity :kind) (-> g (kinds/take-side c side) (drop-conflict c))
       :rename (-> g (assoc-in [:vars var :name] (or (get detail side) (refuse (str "No " (name side) " side"))))
                   (drop-conflict c))
       (refuse (str "A " (name kind) " conflict is resolved by deleting it, once its subject is as wanted")))))

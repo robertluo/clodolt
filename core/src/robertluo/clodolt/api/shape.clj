@@ -257,7 +257,7 @@
     :extend (extension change g u)
     (definition change g u)))
 
-(defn conflict-entity [change g {:keys [id kind unit var path decision labels detail sides]}]
+(defn conflict-entity [change g {:keys [id kind unit var path decision of entity attributes labels detail sides]}]
   (cond-> {:change/id change
            :conflict/id id
            :conflict/kind kind
@@ -265,12 +265,16 @@
                                :unit {:definition/id unit}
                                (:rename :name-clash) {:var/id var}
                                :decision {:decision/id decision}
-                               :asset {:asset/path path})
+                               :asset {:asset/path path}
+                               :kind {:kind/name of :entity/attributes attributes}
+                               :entity {:kind/name of :entity/id entity :entity/attributes attributes})
            :conflict/labels labels}
     (= :unit kind) (assoc :conflict/sides (into {} (for [[side uid] sides
                                                          :let [u (get-in g [:units uid])]]
                                                      [side (when u (unit-entity change g u))])))
     (= :decision kind) (assoc :conflict/sides (update-vals detail #(some->> % (decision-entity change))))
+    (= :kind kind) (assoc :conflict/sides (update-vals detail #(some->> % (kind-entity change))))
+    (= :entity kind) (assoc :conflict/sides (update-vals detail #(some->> % (own-entity change))))
     (= :rename kind) (assoc :conflict/sides (select-keys detail [:base :ours :theirs]))
     (= :name-clash kind) (assoc :conflict/sides {:name (:name detail)})))
 

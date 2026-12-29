@@ -23,6 +23,7 @@
             [robertluo.clodolt.effects :as effects]
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.layout :as layout]
+            [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.platforms :as platforms]
             [robertluo.clodolt.project :as project]
@@ -454,7 +455,8 @@
                                     (or (get-in g [:vars (:var u) :name]) (name (:kind u)))))
                        (:rename :name-clash) (get-in g [:vars (:var c) :name])
                        :decision (get-in g [:decisions (:decision c) :name])
-                       :asset (:path c))}))))
+                       :asset (:path c)
+                       (:entity :kind) (kinds/subject c))}))))
 
 (defn change
   "The change at `rev`, as `:changes` has it, in a project here or elsewhere."

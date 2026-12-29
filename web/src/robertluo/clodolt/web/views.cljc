@@ -462,6 +462,7 @@
             (if u (code/unit-label ix :definitions u) "a definition"))
     :asset (:asset/path subject)
     :decision (or (some :decision/name [(:ours sides) (:theirs sides)]) "a decision")
+    (:entity :kind) (str (name (:kind/name subject)) ": " (str/join ", " (map name (:entity/attributes subject))))
     (if-let [v (get-in ix [:var-by-id (:var/id subject)])] (code/qualified-name ix v) "a name")))
 
 (defn- conflicts-section [s ix c cs]
@@ -481,7 +482,7 @@
               (and (map? v) (:definition/id v)) (side-code s ix :definitions v nil nil)
               (map? v) [:pre.code (pr-str (dissoc v :change/id :asset/content))]
               :else [:pre.code (str v)])
-            (when (and (state/writer? s) (#{:unit :rename :decision} kind))
+            (when (and (state/writer? s) (#{:unit :rename :decision :entity :kind} kind))
               (button (str "Take " (name side)) [:conflict/take (:change/id c) id side]))])]
         (when (state/writer? s)
           [:div.row (button "Mark resolved as it is now" [:conflict/resolve (:change/id c) id])])])]))

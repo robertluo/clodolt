@@ -8,6 +8,7 @@
   were expanded. Printing does not need them."
   (:require [robertluo.clodolt.api.edit :as edit]
             [robertluo.clodolt.decisions :as decisions]
+            [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.platforms :as platforms]))
 
 (defn- by [k es] (into {} (map (juxt k identity)) es))
@@ -80,6 +81,10 @@
     (= :name-clash kind) (assoc :detail {:name (:name sides)})
     (= :decision kind) (assoc :decision (:decision/id subject)
                               :detail (update-vals sides #(some-> % decision decisions/as-side)))
+    (kinds/conflict? {:kind kind}) (assoc :of (:kind/name subject) :attributes (:entity/attributes subject))
+    (= :kind kind) (assoc :detail (update-vals sides #(when % {:name (:kind/name %) :attributes (:kind/attributes %)})))
+    (= :entity kind) (assoc :entity (:entity/id subject)
+                            :detail (update-vals sides #(some-> % (dissoc :change/id) (update-vals (fn [v] (if (vector? v) (set v) v))))))
     (= :asset kind) (assoc :path (:asset/path subject))))
 
 (defn graph

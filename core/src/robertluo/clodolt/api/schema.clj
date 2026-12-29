@@ -585,12 +585,13 @@
   "A caller's schema: `projects`, {project-name role}, the projects it can
   see, each with its role's tree; and, for a server admin, the registry of
   every project. `more` are the collections a server has besides, {name
-  schema}, Malli forms; `own` the kinds each project declares, {project-name kinds}."
-  ([projects server-admin?] (root projects server-admin? nil nil))
-  ([projects server-admin? more own]
+  schema}, Malli forms; `own` the kinds each project declares, {project-name kinds};
+  `servers` the collections of the server itself, a server admin's, as `more`."
+  ([projects server-admin?] (root projects server-admin? nil nil nil))
+  ([projects server-admin? more own servers]
   (pm/schema
    (m/schema (cond-> [:map {:closed true :version version}
                      [:projects (into [:map {:closed true}]
                                       (for [[p r] (sort-by key projects)] [(keyword p) (if (or (seq more) (seq (get own p))) (tree-with r more (get own p)) (role-trees r))]))]]
-              server-admin? (conj registry-entry))
+              server-admin? (-> (conj registry-entry) (into (sort-by key servers))))
             options))))

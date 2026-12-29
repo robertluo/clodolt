@@ -72,6 +72,7 @@
   (is (= ["backup" ["/d"]] ((juxt :command :args) (command/asked ["backup" "/d"]))))
   (is (= ["backup restore" ["/d" "p" "n"]] ((juxt :command :args) (command/asked ["backup" "restore" "/d" "p" "n"]))))
   (is (:usage (command/asked ["backup" "restore" "/d"])))
+  (is (= {:backup "http://a" :takes-backups "/d"} (:opts (command/asked ["serve" "--backup" "http://a" "--takes-backups" "/d"]))))
   (is (thrown-with-msg? Exception #"No project" (command/backed-up "x" [] [])))
   (is (thrown-with-msg? Exception #"exists" (command/restored-from {} "a" nil [{:project/name "a"}])))
   (is (thrown-with-msg? Exception #"Not a project name" (command/restored-from {} "A b" nil []))))

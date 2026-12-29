@@ -131,6 +131,12 @@ A server admin holds no role in a project by being one: to see one, it is
 granted a role like anyone. Server admins are named in the registry
 (`connect` with `:founder? true`).
 
+### A server's own collections (server admin)
+
+What a server holds besides, given to `connect` as `:server-collections`: `{name {:schema
+:read :write}}`, beside `:registry` in a server admin's root. The `backup` component has
+two, `:backups` and `:backup-files` (backup.md, Elsewhere).
+
 ### Who asks
 
 Who a request is from is the application's to say, as an identity:

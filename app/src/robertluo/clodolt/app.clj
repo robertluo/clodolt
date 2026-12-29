@@ -15,6 +15,7 @@
                :points (requiring-resolve 'robertluo.clodolt.backup/points)
                :point (requiring-resolve 'robertluo.clodolt.backup/point-at)
                :source (requiring-resolve 'robertluo.clodolt.backup/source)
+               :collections (requiring-resolve 'robertluo.clodolt.backup/collections)
                :keep-up (requiring-resolve 'robertluo.clodolt.backup/keep-up)})
    :served (fn []
              {:collections @(requiring-resolve

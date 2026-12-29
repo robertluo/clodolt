@@ -110,16 +110,24 @@
              :read (fn [db query] answer)     ; the project's value, for the asker's role
              :follows-code? false}}           ; told by `watch` when a change's code is another
 
+  `:server-collections` are what a server here holds itself besides its registry, for its
+  admin alone, wherever it is asked:
+
+    {:backups {:schema [:map-of query answer]
+               :read (fn [query] answer)      ; nil where the collection is listed
+               :write (fn [query value] answer)}}
+
   `:formats`, a list, are those files may be in that become entities where a project
   says so (`:kind/format`; docs/formats.md), `[robertluo.clodolt.markdown/format]` say: of
   a project here, a server's projects, or a directory, which needs those of what it shows."
   ([] (connect {}))
-  ([{:keys [project database user url immutable founder? collections formats from] dir :directory :or {immutable #{"main"}} :as to}]
+  ([{:keys [project database user url immutable founder? collections server-collections formats from] dir :directory :or {immutable #{"main"}} :as to}]
    (when (and from (contains? to :registry))
      (from! (registry/parts (or (:registry to) (registry/database)) from)))
    (let [who (or user (me))
          formats (formats/by-name formats)
-         reg #(cond-> (registry-of (:registry to)) (contains? to :collections) (assoc :collections collections) (contains? to :formats) (assoc :formats formats))]
+         reg #(cond-> (registry-of (:registry to)) (contains? to :collections) (assoc :collections collections)
+                   server-collections (assoc :server-collections server-collections) (contains? to :formats) (assoc :formats formats))]
      (cond
        (or url (:pull to)) (remote/connection-to to)
        dir {:directory (.getCanonicalPath (io/file dir)) :formats formats}

@@ -17,7 +17,7 @@
 (deftest which-point-and-which-effect
   (is (thrown-with-msg? Exception #"More than one" (backup/the-point [{:backup/id "a-1"} {:backup/id "a-2"}] "a")))
   (is (thrown-with-msg? Exception #"No backup" (backup/the-point [] "a")))
-  (doseq [bad [nil [] [[:backups nil {}]] [[:backups "x" {:backup/of 1}]] [[:backups nil {:backup/of 1}] [:backups nil {:backup/of 1}]]]]
+  (doseq [bad [nil [] [[:backups nil {}]] [[:backups "x" {:backup/of 1}]] [[:backups nil {:backup/of 1 :backup/id "a"}]] [[:backups nil {:backup/from 1}]] [[:backups nil {:backup/of 1}] [:backups nil {:backup/of 1}]]]]
     (is (thrown-with-msg? Exception #"one effect" (backup/asked bad)))))
 
 (deftest there-and-back
@@ -119,3 +119,33 @@
       (is (not (.exists (io/file place))) "nothing is made in place of a disk that is away")
       (finally (end)))
     (is (nil? (.poll told)) "told once")))
+
+(deftest elsewhere
+  (let [d "clodolt_backup_test_sent", there "clodolt_backup_test_there", again (str d "_again")
+        _ (run! db/drop! [d there again])
+        temp #(str (Files/createTempDirectory "clodolt-backup" (make-array FileAttribute 0)))
+        dir (temp), here (temp), ann {:user/name "ann" :user/email "a@x"}
+        place (clodolt/connect {:registry there :user ann :founder? true :server-collections (backup/collections dir)})
+        conn (clodolt/connect {:database d})
+        _ (clodolt/transact conn [[:changes nil {:change/id :x :change/parents ["main"] :change/description "sent"}]])
+        back-up (fn [] (backup/transact place [[:backups nil {:backup/of (clodolt/db conn)}]]))
+        {:keys [backup copied]} (back-up)
+        bring (fn [] (backup/transact here [[:backups nil {:backup/from place :backup/id (:backup/id backup)}]]))]
+    (is (< 0 copied))
+    (is (= {:backup backup :copied 0} (back-up)))
+    (is (= [backup] (backup/points place) (backup/points dir)) "as if it were here")
+    (is (thrown-with-msg? Exception #"directory first" (backup/source place (:backup/id backup))))
+    (is (= {:backup backup :copied copied} (bring)))
+    (is (= {:backup backup :copied 0} (bring)))
+    (is (nil? (clodolt/unsound (clodolt/db (clodolt/connect {:database again :from (backup/source here (:backup/id backup))})))))
+    (testing "what is refused"
+      (doseq [server [(clodolt/connect {:registry there :user ann})
+                      (clodolt/connect {:registry there :user (assoc ann :user/name "max") :server-collections (backup/collections dir)})]]
+        (is (thrown-with-msg? Exception #"takes no backups" (backup/points server))))
+      (let [store (:backup/store backup)
+            errors (fn [k v] (:errors (clodolt/pull place {k {[nil v] '?r}})))]
+        (is (seq (errors :backup-files {:backup/store store :backup/files {"../../x" (byte-array 1)}})) "a name that leads elsewhere")
+        (is (seq (errors :backups (assoc backup :backup/id "../x-20260101-000000-000")))))
+      (.renameTo (io/file dir) (io/file (str dir "-away")))
+      (is (thrown-with-msg? Exception #"not there" (back-up)))
+      (is (not (.exists (io/file dir)))))))

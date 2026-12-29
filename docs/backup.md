@@ -1,7 +1,6 @@
 # Backup and restore
 
-Status: agreed 2026-12-29, being built in the order of section 7; steps 1 to 3
-are there (`robertluo.clodolt.backup`).
+Status: agreed 2026-12-29, and built in the order of section 7 (`robertluo.clodolt.backup`).
 
 ## What is missing
 
@@ -115,9 +114,36 @@ tried again each minute.
 
 ## 5. Elsewhere
 
-A place on another machine is served as a project is: it says which keys it lacks, and
-takes those. It checks each against its key, which is a hash of it. Whoever can read a
-place can read every project in it, so it is a server admin's.
+A place may be on another machine, held by a server that takes backups. Its connection is
+then what a directory is elsewhere here, for `transact`, `points` and `keep-up`:
+
+```clojure
+;; there
+(clodolt/connect {:registry nil :user ann :server-collections (backup/collections "/Volumes/disk/clodolt")})
+;; here
+(def place (clodolt/connect {:url "http://air:8080"}))
+(backup/transact place [[:backups nil {:backup/of server}]])
+;; to restore, a point is brought to a directory first: from any place to any other
+(backup/transact "/tmp/back" [[:backups nil {:backup/from place :backup/id id}]])
+```
+
+```
+clodolt serve --takes-backups DIR       there
+clodolt backup http://air:8080          here; list, check, restore, serve --backup too
+```
+
+- **What goes over is what is not there.** The place says which files of a store it has
+  (`:backup-files {{:backup/store id} ?sizes}`) and is sent the others, some 4 MB at a
+  time, then the point. One cut short goes on where it was.
+- **It is a server admin's**: whoever reads a place can read every project in it. The two
+  collections, `:backups` and `:backup-files`, are the server's own, beside `:registry`. A
+  name that leads out of the place is outside their schema.
+- **What arrives is not hashed there.** `backup check` does that, best on the machine that
+  has the place: of an address it fetches the whole point first.
+- `clodolt serve` answers only its own machine, so the way there is a tunnel or an
+  application's (data-model.md, Other machines).
+
+A server with two projects, 160 MB in 19,291 files, went over HTTP within one machine in 15 s.
 
 ## 6. Not in this
 
@@ -131,6 +157,6 @@ place can read every project in it, so it is a server admin's.
 1. ✔ A project to a directory and back: points, the new id, the check.
 2. ✔ A whole server and back; the `clodolt backup` command.
 3. ✔ `clodolt serve --backup DIR`: a point after work has paused, if anything changed.
-4. A place on another machine.
+4. ✔ A place on another machine.
 
 Old snapshots say the old id in their settings, and open under the new one all the same.

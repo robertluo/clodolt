@@ -239,6 +239,19 @@
 
 ;; ---------------------------------------------------------------------------
 ;; The API
+(defn- servers-own
+  "`collections`, of the server itself: each read, listed where the query is nil,
+  and written where it takes that."
+  [collections]
+  (update-vals collections
+               (fn [{:keys [read write]}]
+                 (cond-> (listed #(try (read nil)
+                                       ;; a list has no place for an error: thrown as the API's own, it is told
+                                       (catch clojure.lang.ExceptionInfo e
+                                         (throw (ex-info (ex-message e) (coll/error (writes/error-type e) (ex-message e)) e))))
+                                 (fn [q] (guarded #(read q))))
+                   write (coll/wrap-mutable (fn [_ q v] (guarded #(write q v))))))))
+
 (def ^:private valid-identity? (m/validator schema/identity))
 
 (defn- checked-identity [who]
@@ -257,7 +270,10 @@
   `:collections` of `reg` are what each project holds besides, looked up:
   {name {:schema [:map-of query answer] :read (fn [db query]) :follows-code?
   boolean}}, Malli forms, and `db` the project's value as the caller's role
-  holds it. An ex-info thrown is answered as an error of its `:type`."
+  holds it. An ex-info thrown is answered as an error of its `:type`.
+  `:server-collections` are the server's own, beside the registry and like it a
+  server admin's: {name {:schema form :read (fn [query]) :write (fn [query value])}},
+  the query nil where it is listed."
   [reg]
   (fn [{:keys [user]}]
     (let [who (checked-identity user)
@@ -266,9 +282,10 @@
           admin? (registry/server-admin? reg user)]
       {:data (cond-> {:projects (into {} (for [[name role] visible]
                                             [(keyword name) (project-tree reg name role who)]))}
-               admin? (assoc :registry (the-registry reg user)))
+               admin? (-> (assoc :registry (the-registry reg user)) (merge (servers-own (:server-collections reg)))))
        :schema (schema/root visible admin? (update-vals (:collections reg) :schema)
-                            (into {} (for [[name] visible] [name (own-kinds (registry/repo reg name))])))})))
+                            (into {} (for [[name] visible] [name (own-kinds (registry/repo reg name))]))
+                            (update-vals (:server-collections reg) :schema))})))
 
 (defn- executed
   "`pattern` run against `api`: its bindings, with the :errors of the paths
@@ -295,7 +312,7 @@
          repo (assoc repo :author (checked-identity who))
          p (:db repo)
          api (fn [_] {:data {:projects {(keyword p) (repo-tree repo :admin (tree repo) {})}}
-                      :schema (schema/root {p :admin} false nil {p (own-kinds repo)})})]
+                      :schema (schema/root {p :admin} false nil {p (own-kinds repo)} nil)})]
      (fn [pattern] (executed api pattern {})))))
 
 (defn pull-project

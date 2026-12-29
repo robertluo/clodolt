@@ -7,6 +7,8 @@
             [robertluo.clodolt :as clodolt]
             [robertluo.clodolt.cli.command :as command]
             [robertluo.clodolt.cli.text :as text])
+  (:import (java.nio.file Files)
+           (java.nio.file.attribute FileAttribute))
   (:gen-class))
 
 (defn- asked-database "The database CLODOLT_DATABASE names, if it does." [] (System/getenv "CLODOLT_DATABASE"))
@@ -186,16 +188,19 @@
   [{:keys [backups]}]
   (if backups (backups) (fail "There are no backups in this CloDolt: it has no `backup` component")))
 
-(defn- serve [{:keys [who connect served] :as with} {:keys [port backup] :or {port 8080}}]
+(defn- place-at [connect place] (if (command/address? place) (connect {:url place}) place))
+
+(defn- serve [{:keys [who connect served] :as with} {:keys [port backup takes-backups] :or {port 8080}}]
   (let [start! (requiring-resolve 'robertluo.clodolt.server/start!)
         port-of (requiring-resolve 'robertluo.clodolt.server/port)
         join (requiring-resolve 'robertluo.clodolt.server/join)
         {:keys [collections web]} (when served (served))
-        server (connect {:registry nil :user @who :founder? true :collections collections})
+        server (connect (cond-> {:registry nil :user @who :founder? true :collections collections}
+                          takes-backups (assoc :server-collections ((:collections (backups with)) takes-backups))))
         project (when-let [database (asked-database)]
                   (or (some #(when (= database (:project/database %)) %) ('ps (clodolt/pull server '{:registry ?ps})))
                       (:registry (clodolt/transact server [[:registry nil {:project/name database :project/admin (:user/name @who)}]]))))
-        _ (when backup ((:keep-up (backups with)) server backup {:tell (comp println text/kept-up)}))
+        _ (when backup ((:keep-up (backups with)) server (place-at connect backup) {:tell (comp println text/kept-up)}))
         running (start! server {:port port :web web :user @who})]
     (println (text/serving (port-of running) @who (:project/name project)))
     (join running)
@@ -205,30 +210,48 @@
 (defn- projects-of [server] ('ps (clodolt/pull server '{:registry ?ps})))
 
 (defn- backup
-  ([with _ dir]
+  ([{:keys [connect] :as with} _ place]
    (let [{:keys [transact]} (backups with), server (server-here with)]
-     (text/backed-up (transact dir [[:backups nil {:backup/of server}]]) (:besides (clodolt/stored server)))))
-  ([{:keys [connect] :as with} _ dir name]
+     (text/backed-up (transact (place-at connect place) [[:backups nil {:backup/of server}]]) (:besides (clodolt/stored server)))))
+  ([{:keys [connect] :as with} _ place name]
    (let [{:keys [transact]} (backups with), server (server-here with)
          database (command/backed-up name (projects-of server) (:besides (clodolt/stored server)))]
-     (text/backed-up (transact dir [[:backups nil {:backup/of (assoc (clodolt/db (connect {:database database})) :name name)}]]) nil))))
+     (text/backed-up (transact (place-at connect place)
+                               [[:backups nil {:backup/of (assoc (clodolt/db (connect {:database database})) :name name)}]])
+                     nil))))
+
+(defn- ^:impure delete-all! [dir] (run! #(io/delete-file % true) (reverse (file-seq (io/file dir)))))
+
+(defn- from-directory
+  "`(f dir)` of a directory that has the point `id` of `place`: `place`, or one it is
+  brought to for that, when it is elsewhere."
+  [{:keys [connect] :as with} place id f]
+  (if (command/address? place)
+    (let [dir (str (Files/createTempDirectory "clodolt-backup" (make-array FileAttribute 0)))]
+      (try ((:transact (backups with)) dir [[:backups nil {:backup/from (place-at connect place) :backup/id id}]])
+           (f dir)
+           (finally (delete-all! dir))))
+    (f place)))
+
+(defn- backup-list [{:keys [connect] :as with} _ place] (text/points ((:points (backups with)) (place-at connect place))))
 
 (defn- backup-check
-  ([with opts dir] (backup-check with opts dir (or (:backup/id (first ((:points (backups with)) dir))) (fail (str "No backups in " dir)))))
-  ([with _ dir id]
-   (let [{:keys [source point]} (backups with), id (:backup/id (point dir id))]
-     (text/sound id (clodolt/unsound (source dir id))))))
+  ([{:keys [connect] :as with} opts place]
+   (backup-check with opts place (or (:backup/id (first ((:points (backups with)) (place-at connect place)))) (fail (str "No backups in " place)))))
+  ([{:keys [connect] :as with} _ place id]
+   (let [{:keys [source point]} (backups with), id (:backup/id (point (place-at connect place) id))]
+     (from-directory with place id #(text/sound id (clodolt/unsound (source % id)))))))
 
 (defn- backup-restore
-  ([{:keys [connect who] :as with} _ dir id]
-   (let [{:keys [source point]} (backups with), {:backup/keys [id projects]} (point dir id)
-         _ (when-not projects (fail (str id " is of a project: say what the new one is to be called")))
-         server (connect {:registry nil :user @who :from (source dir id)})]
-     (text/restored-server id (projects-of server))))
-  ([{:keys [connect who] :as with} {:keys [project]} dir id name]
-   (let [{:keys [source point]} (backups with), server (server-here with)
-         of (command/restored-from (point dir id) name project (projects-of server))]
-     (connect {:database name :user @who :from (if of (source dir id of) (source dir id))})
+  ([{:keys [connect who] :as with} _ place id]
+   (let [{:keys [source point]} (backups with), {:backup/keys [id projects]} (point (place-at connect place) id)
+         _ (when-not projects (fail (str id " is of a project: say what the new one is to be called")))]
+     (from-directory with place id
+                     (fn [dir] (text/restored-server id (projects-of (connect {:registry nil :user @who :from (source dir id)})))))))
+  ([{:keys [connect who] :as with} {:keys [project]} place id name]
+   (let [{:keys [source point]} (backups with), server (server-here with), {:backup/keys [id] :as point} (point (place-at connect place) id)
+         of (command/restored-from point name project (projects-of server))]
+     (from-directory with place id #(connect {:database name :user @who :from (if of (source % id of) (source % id))}))
      (clodolt/transact server [[:registry nil {:project/name name :project/admin (:user/name @who)}]])
      (str "Restored as project " name ", database " name))))
 
@@ -257,7 +280,7 @@
    "push" push
    "remote" remote
    "backup" backup
-   "backup list" (fn [with _ dir] (text/points ((:points (backups with)) dir)))
+   "backup list" backup-list
    "backup check" backup-check
    "backup restore" backup-restore
    "serve" serve})
@@ -289,7 +312,7 @@
   {:email-of, a function that tells the user's email, for any command; :formats, one that
   answers what formats files may be in (see `clodolt/connect`); :backups, one that answers
   what backs up, {:transact :points :point :source
-  :keep-up}, as `robertluo.clodolt.backup` has them; :served,
+  :keep-up :collections}, as `robertluo.clodolt.backup` has them; :served,
   a function called when a server is started, which answers what that is to
   have: {:collections (see `clodolt/connect`) :web, a Ring handler}}, each
   optional."

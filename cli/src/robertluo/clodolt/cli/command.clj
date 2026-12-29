@@ -66,7 +66,9 @@
   backup restore <dir> <point> <name> [--project <p>]
                        a project as it was, as a new one called <name>. Of a
                        server's point it is project <p>, or the one of that name
-  serve [--port <p>] [--backup <dir>]
+  <dir> of a backup may be a server's address (http://host:port), one that takes
+                       backups, to its admin
+  serve [--port <p>] [--backup <dir>] [--takes-backups <dir>]
                        serve the API (/api), live editing
                        (/live/<project>/<change>) and, in a CloDolt that has
                        it, the web client (/, built with web-build) on
@@ -75,7 +77,9 @@
                        CLODOLT_DATABASE set, that database becomes a project, the
                        user its admin. With --backup, all of it is backed up
                        to <dir>, which is to be there, whenever it changed and
-                       a minute went by without more, or an hour
+                       a minute went by without more, or an hour. With
+                       --takes-backups, other servers' backups are kept in
+                       <dir>, which is to be there
 
   What a command does is signed by the user: --user and --email or, without
   them, the system's user and git's user.email (in a CloDolt that has git
@@ -96,7 +100,8 @@
    "--server" [:server identity]
    "--project" [:project identity]
    "--remote" [:remote identity]
-   "--backup" [:backup identity]})
+   "--backup" [:backup identity]
+   "--takes-backups" [:takes-backups identity]})
 
 (def ^:private commands
   "How many arguments each command takes."
@@ -133,6 +138,12 @@
       (and (= "remote" command) (seq args) (not project)) (wrong "remote needs --project")
       (and (= "describe" command) (not message)) {:usage usage}
       :else {:command command :args args :opts (dissoc opts :positional)})))
+
+(defn address?
+  "Whether a place for backups is told by an address, not a directory."
+  {:examples {["http://h:1"] true, ["/a/b"] false, ["C:/x"] false}}
+  [place]
+  (boolean (re-find #"^[A-Za-z][A-Za-z0-9+.-]*://" place)))
 
 (defn backed-up
   "What `backup <dir> <name>` is of: the database of the project of that

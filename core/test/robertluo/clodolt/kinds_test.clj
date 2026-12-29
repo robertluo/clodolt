@@ -108,7 +108,8 @@
     (is (= [[:kinds :added] [:tickets :added]] (diff c1)))
     (is (= [[:tickets :changed]] (diff c)))
     (is (m/validate (schema/schema ::schema/diff) (one s :diffs {:change/id c})))
-    (is (= [c c1] (map :history/change (one s :history {:change/id c :entity/id id}))))
+    ;; both are of one moment here, so in no order
+    (is (= #{c c1} (set (map :history/change (one s :history {:change/id c :entity/id id})))))
     (is (= [] (one s :history {:change/id c :entity/id id2})))))
 
 (defn- merging "The tickets of a merge of two changes on `c1`, doing `a` and `b`." [a b]

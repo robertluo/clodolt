@@ -48,11 +48,17 @@
 
 (defn within
   "Those of `platforms` that take branch `k` where branches `ks` come before it; the
-  branch itself when that is one of a platform not among them."
+  branch itself when that is one of a platform not among them. One that nothing reads,
+  `:clj` in `:cljs`, stands where the conditional does."
   {:examples {[[:clj :cljs] [] :cljs] [:cljs], [[:clj :cljs] [:clj] :default] [:cljs], [[:clj :cljs] [:bb] :default] [:clj :cljs]
-              [[:clj :cljs] [] :bb] [:bb], [[:clj] [:bb] :clj] [:clj], [[:clj :cljs] [:clj :cljs] :default] [:default]}}
+              [[:clj :cljs] [] :bb] [:bb], [[:clj] [:bb] :clj] [:clj], [[:clj :cljs] [:clj :cljs] :default] [:default]
+              [[:cljs] [] :clj] [:cljs], [[:cljs] [] :bb] [:cljs], [[:clj] [] :cljs] [:clj], [[:clj] [:clj] :default] [:clj], [[:clj] [] :bb] [:bb]}}
   [platforms ks k]
-  (or (not-empty (filterv (partial holds? {:on k :unless ks}) platforms)) [k]))
+  (let [takes? (partial holds? {:on k :unless ks})]
+    (cond (some takes? platforms) (filterv takes? platforms)
+          ;; babashka takes `:clj` too
+          (or (= [:cljs] platforms) (and (= [:clj] platforms) (not (takes? :bb)))) platforms
+          :else [k])))
 
 (declare key-of)
 

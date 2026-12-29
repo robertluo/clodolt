@@ -107,20 +107,28 @@
                             (every? #(used (:id (var-of g %))) calls)))
                         fns)))))
 
+(defn- code-reads-back?
+  "Whether the code of each definition of `g`, as it is told, is what it is."
+  [g]
+  (every? (fn [{:keys [items anchor file] :as u}]
+            (let [nodes (fn [xs] (vec (keep shape/node xs)))
+                  items (vec items)]
+              (= {:before (nodes (subvec items 0 anchor))
+                  :form (shape/node (nth items anchor))
+                  :after (nodes (subvec items (inc anchor)))}
+                 (code/read-unit g
+                                 (get-in g [:files file :ns])
+                                 (code/unit-text g u)))))
+          (filter #(= :def (:kind %)) (vals (:units g)))))
+
 (deftest code-told-reads-back
-  (holds 100
-         [one]
-         (fn [{:keys [g]}]
-           (every? (fn [{:keys [items anchor file] :as u}]
-                     (let [nodes (fn [xs] (vec (keep shape/node xs)))
-                           items (vec items)]
-                       (= {:before (nodes (subvec items 0 anchor))
-                           :form (shape/node (nth items anchor))
-                           :after (nodes (subvec items (inc anchor)))}
-                          (code/read-unit g
-                                          (get-in g [:files file :ns])
-                                          (code/unit-text g u)))))
-                   (filter #(= :def (:kind %)) (vals (:units g)))))))
+  (holds 100 [one] (fn [{:keys [g]}] (code-reads-back? g)))
+  ;; branches in branches, some that nothing reads
+  (doseq [form ["#?(:cljs #?(:clj (inc 1) :cljs :k))" "#?(:clj #?(:cljs #(inc %) :clj :k))" "#?(:cljs #?(:bb (inc 1) :cljs :k))"
+                "#?(:clj #?(:clj 1 :default (inc 1)))" "#?(:bb #?(:clj (inc 1)))" "#?(:clj #?(:bb (inc 1) :clj 2) :cljs 3)"]
+          :let [g (build {"src/p/a.cljc" (str "(ns p.a)\n\n(defn f [x] " form ")\n")})]]
+    (is (code-reads-back? g) form)
+    (is (not (str/includes? (code/unit-text g (get-in g [:units (:unit (var-of g "p.a/f"))])) "core/")) form)))
 
 (deftest entities-are-the-graph
   (holds 50

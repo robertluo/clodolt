@@ -50,7 +50,7 @@ Two kinds, declared together:
 
 ## 3. Names in the text are references
 
-Text is kept as strings and links: `["Worked out by `" {:var/id …} "`, …"]`. It prints the
+(Built, for a `:text` of any kind: data-model.md, Kinds.) Text is kept as strings and links: `["Worked out by `" {:var/id …} "`, …"]`. It prints the
 name the thing has now, so **a rename reaches the prose**, and `:mentions` and "Referred
 to by" find a section from the code.
 
@@ -110,11 +110,11 @@ A map of data and pure functions, given to `connect` as the `:collections` of a 
      :format/kinds {:pages {…} :sections {…}}
      :format/alike [[:section/title] [:section/text]]  ; section 4, in order
      :format/read  (fn [path text] …)      ; the entities, in order, or nil: not mine
-     :format/write (fn [page sections] …)  ; the text
-     :format/names (fn [text] …)}          ; ["…`" {:name "util/helper"} "`…"]
+     :format/write (fn [page sections] …)} ; the text
 
-- **A format knows no graph.** It says where a name stands; core says what it is of, by one
-  rule for all formats. It touches no file either: core hands it text.
+- **A format knows no graph.** Names between backticks are for core to find, by one rule
+  for every `:text`, a ticket's too, so a format says nothing of them. It touches no file
+  either: core hands it text.
 - **Core gets** two types for attributes, text with links and a list whose order counts,
   which any kind may use: a ticket's text can then name a function. And it gets the matching
   and `:kind/format`. It gets no Markdown: that is a component, `markdown`, beside `web`.
@@ -127,9 +127,9 @@ A map of data and pure functions, given to `connect` as the `:collections` of a 
 
 ## 8. Order of work
 
-1. Text with links, for any kind: rename, deletion, merge, `clodolt/<kind>.edn`.
+1. ✔ Text with links, for any kind: rename, deletion, merge, `clodolt/<kind>.edn`.
 2. A list whose order counts, and its merge.
-3. The `markdown` component: read, write, names. Pure, with the trial of section 4 as a test.
+3. The `markdown` component: read and write. Pure, with the trial of section 4 as a test.
 4. `:kind/format`: import, view, sync, matching, conflicts in the file.
 5. `affected`, names that are nothing's, the web client. Then our own docs, for real.
 

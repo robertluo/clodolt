@@ -447,7 +447,7 @@ Kinds of things of the project's own (data-model.md, Kinds).
 | Attribute | Type | |
 |---|---|---|
 | `:kind/name` | keyword, `:tickets`; not a collection's | key, with `:change/id` |
-| `:kind/attributes` | `{:ticket/title {:type :string :required? true :many? false}}` | in one namespace, the kind's; `:type` is `:string :int :double :boolean :keyword :inst :uuid`, `[:enum keyword …]` or `[:ref :var/id :ns/id :ticket/id …]`, a reference to what is known by one of these; `:merge`, which it may have, is `:union`, `:max`, `:min` or `[:furthest keyword …]` |
+| `:kind/attributes` | `{:ticket/title {:type :string :required? true :many? false}}` | in one namespace, the kind's; `:type` is `:string :text :int :double :boolean :keyword :inst :uuid`, `[:enum keyword …]` or `[:ref :var/id :ns/id :ticket/id …]`, a reference to what is known by one of these; `:merge`, which it may have, is `:union`, `:max`, `:min` or `[:furthest keyword …]` |
 | `:kind/merge` | string, absent for none | a function, `(fn [base ours theirs] …)`, of what both sides of a merge wrote (data-model.md, Kinds) |
 
 Writes: create, update (`:kind/attributes` is then all it has; `{:kind/merge nil}` takes
@@ -465,6 +465,14 @@ the kind's attributes and `:ticket/id`, a UUID; several values are a vector:
 {:tickets {{:change/id c :ticket/id id} {:ticket/title ?t}}}
 {:tickets {{:change/id c :ticket/state :open} ?open}}                                    ; all that say so
 {:tickets {{:change/id c :ticket/labels "ui"} ?ui}}                                      ; among several, too
+```
+
+A `:text` is written as a string. A name of the project's code between backticks in it is a
+reference (data-model.md, Kinds); one that has any is told as strings and links, which have the
+name as it is now, and may be written so too. Joined, with each `:name`, it is what to read:
+
+```clojure
+["Crashes in `" {:var/id v :short 1 :name "util/helper"} "` on nil"]
 ```
 
 What is referred to is told by its id, `{:var/id id}`, `{:ns/id id}` or `{:ticket/id id}`,

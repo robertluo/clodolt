@@ -118,9 +118,10 @@
   [s ix o v]
   (cond
     (nil? v) [:span.muted "none"]
+    (own/text? v) (for [p v] (if (string? p) p (own-value s ix o p)))
     (sequential? v) (interpose ", " (map (partial own-value s ix o) v))
     (:var/id v) (if-let [x (get-in ix [:var-by-id (:var/id v)])]
-                  (link (in-change s {:page :var :ns (:ns/name (code/ns-of-var ix x)) :name (:var/name x)}) [:code (code/qualified-name ix x)])
+                  (link (in-change s {:page :var :ns (:ns/name (code/ns-of-var ix x)) :name (:var/name x)}) [:code (or (:name v) (code/qualified-name ix x))])
                   [:span.muted "a var that is gone"])
     (:ns/id v) (if-let [x (get-in ix [:ns-by-id (:ns/id v)])]
                  (link (in-change s {:page :ns :ns (:ns/name x)}) [:code (:ns/name x)])
@@ -828,7 +829,7 @@
              [:tbody (for [e (take most es)]
                        [:tr {:replicant/key (str (own/id e))}
                         [:td (link (in-change s {:page :entity :kind (:kind route) :id (str (own/id e))}) (own/title kind e))]
-                        (for [a shown] [:td (when (some? (get e a)) (own-value s ix o (get e a)))])])]]
+                        (for [a shown] [:td (when-some [v (get e a)] (if (= :text (get-in kind [:kind/attributes a :type])) (own/first-line v) (own-value s ix o v)))])])]]
             (when (< most (count es)) [:div.row (button (str "Show all " (count es)) [:ui/set :all-own true])])))]))))
 
 (defn- entity-page

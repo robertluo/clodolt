@@ -77,3 +77,18 @@
   (let [s (at "/p/t/c/main/v/a.b/f" (assoc answers :kinds {}))]
     (is (not-any? (comp #{:own :mentions} first) (keys (:data s))))
     (is (not (str/includes? (text s) "Kinds")))))
+
+(deftest a-text-links-to-code
+  (let [text ["Not on `" {:var/id v :short 1 :name "b/f"} "`,\nof `" {:ns/id n :name "a.b"} "`"]
+        noted (assoc slow :ticket/note text)
+        here (-> answers (assoc-in [:kinds 'ks] [(assoc-in kind [:kind/attributes :ticket/note] {:type :text})]) (assoc :own {'es [noted crash]}))
+        page (fn [path] (tree-seq coll? seq (views/page (at path here))))]
+    (is (= ["Not on `b/f`," "one" ""] (map own/first-line [text "\none" ""])))
+    (is (= [true false false false] (map own/text? [text "a" [{:var/id v}] ["a"]])))
+    (is (= "Not on `b/f`," (own/title {:kind/attributes {:ticket/note {:type :text}}} noted)))
+    (testing "on its page a name in it is a link, as it is written there"
+      (let [p (page (str "/p/t/c/c1/k/tickets/" b))]
+        (is (some #{[:code "b/f"]} p))
+        (is (some #{"Not on `"} p))))
+    (testing "in the table it is one line"
+      (is (some #{[:td "Not on `b/f`,"]} (page "/p/t/c/c1/k/tickets"))))))

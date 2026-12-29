@@ -3,7 +3,8 @@
   pure functions from the internal graph to entities and nodes."
   (:require [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.kinds :as kinds]
-            [robertluo.clodolt.platforms :as platforms]))
+            [robertluo.clodolt.platforms :as platforms]
+            [robertluo.clodolt.prose :as prose]))
 
 ;; ---------------------------------------------------------------------------
 ;; Nodes
@@ -248,9 +249,13 @@
     merge (assoc :kind/merge merge)))
 
 (defn own-entity
-  "Entity `e` of a kind the project declares: several values are a vector, in order."
-  [change e]
-  (assoc (update-vals e #(if (set? %) (vec (if (map? (first %)) (sort-by (comp str first) %) (sort %))) %)) :change/id change))
+  "Entity `e` of a kind the project declares: several values are a vector, in order.
+  `name-of` (`prose/namer`) names what a text links to."
+  [change name-of e]
+  (assoc (update-vals e #(cond (set? %) (vec (if (map? (first %)) (sort-by (comp str first) %) (sort %)))
+                               (vector? %) (prose/told name-of %)
+                               :else %))
+         :change/id change))
 
 (defn- unit-entity [change g u]
   (case (:kind u)
@@ -276,7 +281,7 @@
     (= :decision kind) (assoc :conflict/sides (update-vals detail #(some->> % (decision-entity change))))
     (= :kind kind) (assoc :conflict/sides (update-vals detail #(some->> % (kind-entity change))))
     error (assoc :conflict/error error)
-    (= :entity kind) (assoc :conflict/sides (update-vals detail #(some->> % (own-entity change))))
+    (= :entity kind) (assoc :conflict/sides (update-vals detail #(some->> % (own-entity change (prose/namer g)))))
     (= :rename kind) (assoc :conflict/sides (select-keys detail [:base :ours :theirs]))
     (= :name-clash kind) (assoc :conflict/sides {:name (:name detail)})))
 
@@ -301,7 +306,7 @@
       :kinds (mapv #(kind-entity change (get-in g [:kinds %])) (kinds/names g))
       :entities (into [] (mapcat #(collection % change g)) (kinds/names g))
       :conflicts (mapv #(conflict-entity change g %) (vals (:conflicts g)))
-      (mapv #(own-entity change (val %)) (sort-by key (get-in g [:entities k]))))))
+      (let [name-of (prose/namer g)] (mapv #(own-entity change name-of (val %)) (sort-by key (get-in g [:entities k])))))))
 
 (defn entities
   "Every entity of graph `g`, the content of `change`, by collection, those of the kinds

@@ -331,7 +331,8 @@
                    (seq decisions) (assoc :decisions decisions)
                    (seq declared) (assoc :platforms declared)
                    true (kinds/with-kinds kinds entities)
-                   (seq conflicts) (assoc :conflicts conflicts)))))
+                   (seq conflicts) (assoc :conflicts conflicts)))
+                 ours theirs base))
         ;; units resolved against what the other side changed
         from (into {} (for [d decided :when (#{:same :ours :theirs} (:how d)) :when (:unit d)]
                         [(:id d) (if (= :theirs (:how d)) theirs ours)]))

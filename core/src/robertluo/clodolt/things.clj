@@ -281,8 +281,8 @@
       :conflict/id {:conflict/kind (:kind thing) :conflict/unit (ref-to :unit/id (:unit thing))
                     :conflict/var (ref-to :var/id (:var thing)) :conflict/item (write-edn thing)}
       ;; an entity of a kind of the project's: it is its attributes, a map in one being
-      ;; what it refers to
-      (let [value #(if (map? %) (let [[attr id] (first %)] (->Ref attr id)) %)]
+      ;; what it refers to, and a vector a text
+      (let [value #(cond (map? %) (let [[attr id] (first %)] (->Ref attr id)) (vector? %) (write-edn %) :else %)]
         (update-vals thing #(if (set? %) (into #{} (map value) %) (value %)))))
     attr id)))
 
@@ -421,7 +421,9 @@
         link (when (seq refs)
                (into {} (for [a (into [:ns/id :var/id] (keep (fn [[a {:keys [id?]}]] (when id? a))) own), [e id] (id-of a)] [e {a id}])))
         linked (fn [e] (reduce (fn [e a] (cond-> e (contains? e a) (update a #(if (set? %) (into #{} (map link) %) (link %))))) e refs))
-        of-kinds (into {} (for [[n k] kinds, :let [id (kinds/id-key k)]] [n (into {} (map (juxt id linked)) (having id))]))]
+        texts (for [[a {:keys [edn?]}] own :when edn?] a)
+        read (fn [e] (reduce (fn [e a] (cond-> e (contains? e a) (update a edn/read-string))) e texts))
+        of-kinds (into {} (for [[n k] kinds, :let [id (kinds/id-key k)]] [n (into {} (map (juxt id (comp read linked))) (having id))]))]
     {:sum (sum-in (:code/sum (first (having :code/key))))
      :units (into {} (map (juxt :unit/id :unit/pos)) (filter :unit/pos (having :unit/id)))
      :requires (into {} (map (juxt :require/id :require/pos)) (having :require/id))

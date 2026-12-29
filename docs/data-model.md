@@ -556,7 +556,7 @@ a commit, in every change as it was then.
                :ticket/labels {:type :string :many? true}}}
 
 - **A kind is a name and its attributes**, which share a namespace no other kind has,
-  and none of CloDolt's own. A type is `:string`, `:int`, `:double`, `:boolean`,
+  and none of CloDolt's own. A type is `:string`, `:text`, `:int`, `:double`, `:boolean`,
   `:keyword`, `:inst`, `:uuid`, `[:enum keyword …]` or `[:ref …]`. An entity is known by `id` in
   that namespace (`:ticket/id`), a UUID made for it.
 - **Every entity fits its kind**, in every change: that is checked when either is
@@ -572,6 +572,17 @@ a commit, in every change as it was then.
     which the diff of that change says; so no reference is `:required?`, and none keeps
     code from being deleted.
   - It is the project's own: a library's vars are in the graph only while code uses them.
+- **A `:text` may name code** (`robertluo.clodolt.prose`). A name between backticks,
+  alone there, is a reference to the thing: `a.b.util/helper`, `util/helper` where one
+  namespace of the project ends so, or `a.b.util`. So a rename reaches the text, and
+  `:mentions` finds it from the code.
+  - What is short stays short, unless that would name another too. A bare `helper` is a
+    word, and so is what is fenced, a library's, or nothing's.
+  - Code that a text names may be deleted: its name stays, as text.
+  - A name is looked up when the text is written. What something is called only later is
+    found when the text is written again, or by a `:reread`.
+  - In the graph, and to a merge function, it is a vector of strings and links; two texts
+    written on both sides are a conflict, whole.
 - **It belongs to a change**, as code does: a branch may have a kind, or an attribute,
   that another has not. What should not follow the code is kept on a branch of its own.
 - **Merging is attribute by attribute.** An entity deleted on one side and changed on
@@ -630,6 +641,7 @@ a commit, in every change as it was then.
 
   - A file there that has a `:kind/name` is a kind; another is data of the project's, and
     may not be where a kind declared has its own.
+  - A `:text` is a string there, the names in it as they are now.
   - What is code is told by its name, so another project that reads it finds its own. Read
     back, a name the code had before is still what it was. A name that is nothing's is
     refused.

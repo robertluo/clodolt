@@ -17,7 +17,8 @@
   (:require [clojure.edn :as edn]
             [clojure.string :as str]
             [robertluo.clodolt.decisions :as decisions]
-            [robertluo.clodolt.functions :as functions]))
+            [robertluo.clodolt.functions :as functions]
+            [robertluo.clodolt.prose :as prose]))
 
 (defn- refuse [type & s] (throw (ex-info (apply str s) {:type type})))
 
@@ -73,6 +74,7 @@
   "Per type of an attribute: what stores it, whether a value is of it, and that
   value as it is kept."
   {:string {:stored :string :is? string?}
+   :text {:stored :string :is? prose/text? :as prose/made}
    :int {:stored :long :is? int? :as long}
    :double {:stored :double :is? #(and (number? %) (Double/isFinite (double %))) :as double}
    :boolean {:stored :boolean :is? boolean?}
@@ -93,6 +95,7 @@
     (types t)))
 
 (defn- ref? [{:keys [type]}] (and (vector? type) (= :ref (first type))))
+(defn- text? [{:keys [type]}] (= :text type))
 
 (defn- kept
   "Value `v` as an entity keeps it in attribute `a`, which is as `spec` says; nil
@@ -140,6 +143,7 @@
     (refuse :invalid-mutation "No type " (pr-str (:type spec)) " for " a ": there are " (str/join ", " (sort (keys types))) ", [:enum keyword …] and [:ref :var/id :ns/id :ticket/id …]"))
   (when (and (ref? spec) (:required? spec))
     (refuse :invalid-mutation a " cannot be required: what it refers to may be deleted"))
+  (when (and (text? spec) (:many? spec)) (refuse :invalid-mutation a " is one text: :many? is of other types"))
   (doseq [k [:required? :many?]]
     (when-not (contains? #{nil true false} (k spec)) (refuse :invalid-mutation k " of " a " is true or false")))
   (when-not (rule? spec)
@@ -165,13 +169,13 @@
 
 (defn stored
   "The attributes a database keeps the entities of `kinds`, by name, in: {attribute
-  {:type :many? :id?}}."
+  {:type :many? :id? :edn?}}, `:edn?` where that is text to be read."
   {:examples '{[{:tickets {:name :tickets :attributes {:ticket/n {:type :int} :ticket/state {:type [:enum :open] :many? true}}}}]
                {:ticket/id {:type :uuid :id? true} :ticket/n {:type :long :many? false} :ticket/state {:type :keyword :many? true}}}}
   [kinds]
   (into {} (mapcat (fn [k]
                      (cons [(id-key k) {:type :uuid :id? true}]
-                           (for [[a {:keys [type many?]}] (:attributes k)] [a {:type (:stored (type-of type)) :many? (boolean many?)}]))))
+                           (for [[a {:keys [type many?]}] (:attributes k)] [a (cond-> {:type (:stored (type-of type)) :many? (boolean many?)} (= :text type) (assoc :edn? true))]))))
         (vals kinds)))
 
 (defn with-kinds
@@ -186,9 +190,10 @@
 ;; References
 
 (defn- links
-  "What value `v` of an attribute refers to."
+  "What value `v` of an attribute refers to; a text is a vector."
+  {:examples '{[#{{:var/id 1}}] #{{:var/id 1}}, [{:var/id 1}] [{:var/id 1}], [nil] nil, [["`" {:var/id 1 :short 1} "`"]] [{:var/id 1}]}}
   [v]
-  (if (set? v) v (when v [v])))
+  (cond (set? v) v (vector? v) (prose/links v) v [v]))
 
 (defn- there?
   "`(fn [link])`: whether graph `g` has what `link` refers to. What is a library's is
@@ -203,22 +208,39 @@
           (contains? (get entities (kind-of a)) id))))))
 
 (defn- referring
-  "The kinds of graph `g` that have references: {name [attribute]}."
+  "The kinds of graph `g` that have references, or text, which may: {name [attribute]}."
   [g]
-  (into {} (for [[n {:keys [attributes]}] (:kinds g), :let [as (sort (for [[a spec] attributes :when (ref? spec)] a))] :when (seq as)] [n as])))
+  (into {} (for [[n {:keys [attributes]}] (:kinds g), :let [as (sort (for [[a spec] attributes :when (or (ref? spec) (text? spec))] a))] :when (seq as)] [n as])))
 
 (defn pruned
-  "Graph `g` with no entity referring to what is not in it any more."
-  [g]
+  "Graph `g` with no entity referring to what is not in it any more. In a text its name
+  stays: the one it had in the first of graphs `befores` that has it."
+  [g & befores]
   (let [there? (there? g)
+        name-of (apply prose/namer g befores)
         kept (fn [e a]
                (let [v (get e a)]
                  (cond (every? there? (links v)) e
+                       (vector? v) (assoc e a (prose/pruned there? name-of v))
                        (set? v) (if-let [left (not-empty (into #{} (filter there?) v))] (assoc e a left) (dissoc e a))
-                       :else (dissoc e a))))]
-    (reduce (fn [g [n as]]
-              (cond-> g (get-in g [:entities n]) (update-in [:entities n] update-vals #(reduce kept % as))))
-            g (referring g))))
+                       :else (dissoc e a))))
+        ;; a side of a conflict may be taken when no graph there is has the name
+        told (fn [e] (reduce (fn [e [a v]] (cond-> e (vector? v) (kept a))) e e))]
+    (cond-> (reduce (fn [g [n as]]
+                      (cond-> g (get-in g [:entities n]) (update-in [:entities n] update-vals #(reduce kept % as))))
+                    g (referring g))
+      (:conflicts g) (update :conflicts update-vals (fn [c] (cond-> c (= :entity (:kind c)) (update :detail update-vals #(some-> % told))))))))
+
+(defn relinked
+  "Graph `g` with the names in its texts looked up again."
+  [g]
+  (let [find (prose/finder g)]
+    (reduce (fn [g [n k]]
+              (let [as (for [[a spec] (:attributes k) :when (text? spec)] a)]
+                (cond-> g
+                  (and (seq as) (get-in g [:entities n]))
+                  (update-in [:entities n] update-vals (fn [e] (reduce (fn [e a] (cond-> e (contains? e a) (update a #(prose/linked find %)))) e as))))))
+            g (:kinds g))))
 
 (defn mentions
   "The entities of graph `g` that refer to what `link` says, {:var/id id} say, kind by
@@ -234,7 +256,7 @@
 (defn carried
   "Graph `g`, made of the files of a view of graph `old`, with what they do not say."
   [g old]
-  (pruned (with-kinds g (:kinds old) (:entities old))))
+  (pruned (with-kinds g (:kinds old) (:entities old)) old))
 
 (defn names "The kinds of graphs `gs`, in order." [& gs] (sort (distinct (mapcat (comp keys :kinds) gs))))
 
@@ -326,17 +348,19 @@
   [g n q v id]
   (let [k (the-kind g n)
         there (get-in g [:entities n id])
-        stated (dissoc v :change/id)]
+        find (prose/finder g)
+        stated (into {} (for [[a v] (dissoc v :change/id)]
+                          [a (if (and (text? (get-in k [:attributes a])) (prose/text? v)) (prose/linked find v) v)]))]
     (when-let [a (id-in (or q v))]
       (when (not= a (id-key k)) (refuse :invalid-mutation "One of " n " is known by " (id-key k) ", not " a)))
     (when (and q (not there)) (refuse :not-found "None of " n " is " id))
     (when (and (nil? q) there) (refuse :invalid-mutation "One of " n " is " id " already"))
     (when (and q (contains? stated (id-key k))) (refuse :invalid-mutation "The id of an entity stays"))
     (if (nil? v)
-      (pruned (with-kinds (settled g #(= id (:entity %))) (:kinds g) (update (:entities g) n dissoc id)))
+      (pruned (with-kinds (settled g #(= id (:entity %))) (:kinds g) (update (:entities g) n dissoc id)) g)
       (let [e (fitting k (assoc (merge there stated) (id-key k) id))
             g (assoc-in g [:entities n id] e)]
-        (when-let [link (first (remove (there? g) (for [[a spec] (:attributes k) :when (and (ref? spec) (contains? stated a)), link (links (get e a))] link)))]
+        (when-let [link (first (remove (there? g) (for [[a spec] (:attributes k) :when (and (or (ref? spec) (text? spec)) (contains? stated a)), link (links (get e a))] link)))]
           (refuse :not-found "Nothing of the project is " (pr-str link) ", to refer to"))
         g))))
 
@@ -560,7 +584,7 @@
       (let [k (the-kind g of)
             now (or (get-in g [:entities of entity]) (:ours detail) (:theirs detail))]
         ;; what a side refers to may be gone since
-        (pruned (assoc-in g [:entities of entity] (fitting k (with now there))))))))
+        (pruned (assoc-in g [:entities of entity] (fitting k (with now there))) g)))))
 
 ;; ---------------------------------------------------------------------------
 ;; In a file
@@ -569,19 +593,20 @@
 
 (defn- written
   "Value `v` of an attribute as a file has it: several in a vector, what is code by its
-  name, which another project has too."
-  [g v]
-  (cond (set? v) (str "[" (str/join " " (sort (map (partial written g) v))) "]")
+  name, which another project has too, `name-of` writing it in a text."
+  [g name-of v]
+  (cond (set? v) (str "[" (str/join " " (sort (map (partial written g name-of) v))) "]")
         (string? v) (decisions/quoted v)
+        (vector? v) (decisions/quoted (prose/spelled name-of v))
         (and (map? v) (:var/id v)) (pr-str (decisions/name-of g [:var (:var/id v)]))
         (and (map? v) (:ns/id v)) (pr-str (decisions/name-of g [:ns (:ns/id v)]))
         :else (pr-str v)))
 
 (defn- in-lines
   "Map `m`, its key `k` first, a line each, `indent` in."
-  [g indent k m]
+  [g name-of indent k m]
   (str "{" (str/join (str "\n" (apply str (repeat (inc indent) " ")))
-                     (for [[a v] (sort-by (fn [[a]] [(if (= a k) 0 1) (str a)]) m)] (str a " " (written g v))))
+                     (for [[a v] (sort-by (fn [[a]] [(if (= a k) 0 1) (str a)]) m)] (str a " " (written g name-of v))))
        "}"))
 
 (defn- text
@@ -589,7 +614,8 @@
   [g tag-of n]
   (let [{:keys [attributes merge] :as k} (get-in g [:kinds n])
         conflicts (group-by :entity (filter #(and (conflict? %) (= n (:of %))) (vals (:conflicts g))))
-        one-line (fn [x] (pr-str (cond-> x (map? x) (update-vals #(if (set? %) (vec (sort-by str %)) %)))))
+        name-of (prose/namer g)
+        one-line (fn [x] (pr-str (cond-> x (map? x) (update-vals #(cond (set? %) (vec (sort-by str %)) (vector? %) (prose/spelled name-of %) :else %)))))
         marks (fn [entity indent]
                 (str/join (for [{:keys [id labels detail attributes error]} (sort-by (comp str :id) (conflicts entity))
                                 :let [there (:theirs detail)]]
@@ -606,7 +632,7 @@
            "}"
            (when merge (str "\n :kind/merge\n " (decisions/quoted merge)))
            "\n :entities\n ["
-           (str/join "\n\n  " (for [[id e] (sort-by (comp str key) (get-in g [:entities n]))] (let [m (marks id "  ")] (str (when (seq m) "\n  ") m (in-lines g 2 (id-key k) e)))))
+           (str/join "\n\n  " (for [[id e] (sort-by (comp str key) (get-in g [:entities n]))] (let [m (marks id "  ")] (str (when (seq m) "\n  ") m (in-lines g name-of 2 (id-key k) e)))))
            "]}\n"))))
 
 (defn texts
@@ -646,7 +672,8 @@
 (defn read-back
   "Graph `g`, made of the files of a view of graph `old`, with the kinds that `files`,
   {kind text}, are, and no other. What is code is known by its name, or by the name it
-  had: a reference goes along when that was renamed, and is out when it is gone. An
+  had: a reference goes along when that was renamed, and is out when it is gone. A text
+  that was not edited is what it was; in another a name that is nothing's is text. An
   entity without an id is a new one."
   [g old files]
   (let [read (into {} (for [[n text] files] [n (parsed n text)]))
@@ -660,12 +687,21 @@
                         (and here (code? here)) here
                         (and then (code? then)) then
                         :else (refuse :invalid-mutation (path n) ": one of " n " refers to " s ", which is nothing of the project's"))))
+        wrote (prose/namer old)
+        [found finds] (map prose/finder [old g])
+        text (fn [before s]
+               (if (= s (some->> before (prose/spelled wrote)))
+                 before
+                 (let [linked (into {} (for [l (remove string? before)] [(wrote l) l]))
+                       here? (fn [l] (code? (dissoc l :short)))]
+                   (prose/linked #(or (let [l (linked %)] (when (and l (here? l)) l)) (finds %) (let [l (found %)] (when (and l (here? l)) l))) s))))
         entity (fn [{:keys [name attributes] :as k} ids e]
                  (let [a (id-key k)
                        there (get-in old [:entities name])
                        before (into #{} (mapcat links) (for [[r spec] attributes :when (ref? spec)] (get-in there [(get e a) r])))
                        value (fn [v] (cond (symbol? v) (named name before v) (vector? v) (mapv #(if (symbol? %) (named name before %) %) v) :else v))
-                       e (update-vals e value)
+                       e (into {} (for [[r v] e]
+                                    [r (if (and (string? v) (prose/text? v) (text? (attributes r))) (text (get-in there [(get e a) r]) v) (value v))]))
                        fit (try (fitting k (update e a #(or % (random-uuid))))
                                 (catch clojure.lang.ExceptionInfo x (refuse :invalid-mutation (path name) ": " (ex-message x))))
                        ;; written by hand, and not laid out anew since
@@ -680,4 +716,4 @@
         [here? was?] (map there? [g old])]
     (doseq [[n as] (referring g), e (vals (get entities n)), a as, l (links (get e a))]
       (when-not (or (here? l) (was? l)) (refuse :invalid-mutation (path n) ": one of " n " refers to " (pr-str l) ", which is not there")))
-    (pruned g)))
+    (pruned g old)))

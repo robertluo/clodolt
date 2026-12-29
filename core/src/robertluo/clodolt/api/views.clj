@@ -76,7 +76,8 @@
        (seq (:conflicts g)) (assoc :conflicts (into {} (for [[id c] (:conflicts g)]
                                                          [id (if (touched? [:conflicts id])
                                                                (update c :sides #(some-> % (update-vals unit-id)))
-                                                               (get-in old [:conflicts id]))])))))))
+                                                               (get-in old [:conflicts id]))]))))
+     old)))
 
 (defn- current
   "The commit of change `change` now."

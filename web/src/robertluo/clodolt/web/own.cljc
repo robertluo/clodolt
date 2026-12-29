@@ -1,6 +1,7 @@
 (ns robertluo.clodolt.web.own
   "Things of the kinds a project declares, tickets say (docs/data-model.md, Kinds), as
-  any of them can be shown: nothing here knows of one kind. Pure.")
+  any of them can be shown: nothing here knows of one kind. Pure."
+  (:require [clojure.string :as str]))
 
 (defn id-attribute
   "The attribute that entity `e` is known by: `:ticket/id`."
@@ -22,20 +23,31 @@
      :of (into {} (map (juxt link identity)) entities)
      :by-kind (group-by (comp kind-of id-attribute) entities)}))
 
+(defn text?
+  "Whether value `v` is a text that links to code: strings and links, which have a :name."
+  [v]
+  (boolean (and (sequential? v) (some :name v))))
+
+(defn first-line
+  "The first line of text `v` that says something."
+  [v]
+  (let [s (if (text? v) (apply str (map #(or (:name %) %) v)) v)]
+    (or (first (remove str/blank? (str/split-lines s))) "")))
+
 (defn naming
   "The attribute of `kind` that says what one of it is called: :title or :name, if it has
   one."
   [{:kind/keys [attributes]}]
-  (some (fn [n] (first (for [[a {:keys [type many?]}] attributes :when (and (= n (name a)) (= :string type) (not many?))] a))) ["title" "name"]))
+  (some (fn [n] (first (for [[a {:keys [type many?]}] attributes :when (and (= n (name a)) (#{:string :text} type) (not many?))] a))) ["title" "name"]))
 
 (defn title
   "What to call entity `e` of `kind`: its :title or :name, else the first text it has,
   else the start of its id."
   [kind e]
   (let [texts (for [[a {:keys [type many?]}] (sort-by (comp str key) (:kind/attributes kind))
-                    :when (and (= :string type) (not many?) (seq (get e a)))]
+                    :when (and (#{:string :text} type) (not many?) (seq (get e a)))]
                 a)]
-    (if-let [a (or (some #{(naming kind)} texts) (first texts))] (get e a) (subs (str (id e)) 0 8))))
+    (if-let [a (or (some #{(naming kind)} texts) (first texts))] (first-line (get e a)) (subs (str (id e)) 0 8))))
 
 (defn said
   "What entity `e` says, its id aside: [[attribute value]], in order."

@@ -85,7 +85,7 @@
                      [#"CloDolt's own" (declares :vars {:v/name {:type :string}})]
                      [#"CloDolt's own" (declares :issues {:var/name {:type :string}})]
                      [#"share one namespace" (declares :issues {:issue/a {:type :string} :b/c {:type :string}})]
-                     [#"No type" (declares :issues {:issue/a {:type :text}})]
+                     [#"No type" (declares :issues {:issue/a {:type :long}})]
                      [#"No type" (declares :issues {:issue/a {:type [:enum]}})]
                      [#"Nothing known as :merged" (declares :issues {:issue/a {:type :string :merged :union}})]
                      [#"Not a way to merge" (declares :issues {:issue/a {:type :string :merge :union}})]
@@ -467,3 +467,99 @@
                                     (str/replace ":ticket/votes {:type :int}" ":ticket/votes {:type :double}")))
                      (assoc-in [:files "notes"] {:content (.getBytes "x") :executable? false})))))
     (is (= {:tickets {:removed 2} :kinds {:removed 1}} (told (update d :files dissoc tickets-file))))))
+
+;; ---------------------------------------------------------------------------
+;; Text that names code
+
+(def ^:private noting
+  "A ticket whose text names a function twice, and what is none."
+  (let [[s c] (graphs/change s2 [c2] (redeclares :tickets (assoc linked :ticket/text {:type :text}))
+                             (writes :tickets id {:ticket/text "`util/helper` is `a.util/helper`,\nin `a.util`; `helper`, `util/none`"}))]
+    [s c (graphs/shown graphs/empty-directory s c)]))
+(def ^:private s3 (first noting))
+(def ^:private c3 (second noting))
+(defn- said "The text of a ticket as one reads it." [s c id] (let [t (:ticket/text (ticket-in s c id))] (if (vector? t) (apply str (map #(:name % %) t)) t)))
+(defn- renames-helper [c] [:vars (assoc helper :change/id c) {:var/name "aid"}])
+
+(deftest a-text-names-code
+  (is (= ["`" (assoc helper :short 1 :name "util/helper") "` is `" (assoc helper :name "a.util/helper") "`,\nin `" (assoc util :name "a.util") "`; `helper`, `util/none`"]
+         (:ticket/text (ticket-in s3 c3 id))))
+  (is (= "`util/none`" (:ticket/text (ticket-in (does s3 c3 (writes :tickets id {:ticket/text "`util/none`"})) c3 id))) "one without is a string")
+  (testing "and is found from there"
+    (is (= [[:tickets [:ticket/about :ticket/text] "Crash"]] (mentioned s3 c3 helper)))
+    (is (= [[:tickets [:ticket/text] "First"]] (mentioned (does s3 c3 (writes :tickets id nil) (writes :tickets id2 {:ticket/text "`util/helper`"})) c3 helper))))
+  (testing "a rename reaches it, of a namespace too"
+    (is (= "`util/aid` is `a.util/aid`,\nin `a.util`; `helper`, `util/none`" (said (does s3 c3 renames-helper) c3 id)))
+    (is (= "`tool/helper` is `b.tool/helper`,\nin `b.tool`; `helper`, `util/none`"
+           (said (does s3 c3 (fn [c] [:namespaces (assoc util :change/id c) {:ns/name "b.tool"}])) c3 id))))
+  (testing "code is deleted, its name stays: the one it had last"
+    (let [[s c] (graphs/change (does s3 c3 renames-helper) [c3] deletes-helper)]
+      (is (= ["`util/aid` is `a.util/aid`,\nin `" (assoc util :name "a.util") "`; `helper`, `util/none`"] (:ticket/text (ticket-in s c id))))
+      (is (nil? (kinds/check (graphs/at s c) nil)))))
+  (testing "what was read can be written, changed, and what the names in it are is looked up"
+    (let [t (:ticket/text (ticket-in s3 c3 id))
+          s (does s3 c3 (writes :tickets id {:ticket/text (conj t " and `util/helper`")}))]
+      (is (= (graphs/at s3 c3) (graphs/at (does s3 c3 (writes :tickets id {:ticket/text t})) c3)))
+      (is (= (assoc helper :short 1 :name "util/helper") (nth (:ticket/text (ticket-in s c3 id)) 7)))))
+  (testing "a name that something has only later is a link once it is read again"
+    (let [s (does s3 c3 (fn [c] [:vars (assoc helper :change/id c) {:var/name "none"}]))
+          g (graphs/at s c3), again (layout/reread (constantly graphs/known) g)]
+      (is (= [3 4] (map #(count (filter map? (get-in % [:entities :tickets id :ticket/text]))) [g again])))
+      (is (= (update g :entities dissoc :tickets) (update again :entities dissoc :tickets)))))
+  (doseq [[re edit] [[#"Not a value of :ticket/text" (writes :tickets id {:ticket/text 1})]
+                     [#"Not a value of :ticket/text" (writes :tickets id {:ticket/text ["see " helper]})]
+                     [#"to refer to" (writes :tickets id {:ticket/text ["`" {:var/id id} "`"]})]
+                     [#"is one text" (redeclares :tickets (assoc linked :ticket/text {:type :text :many? true}))]]]
+    (is (re-find re (str (refusal #(does s3 c3 edit)))) (str re))))
+
+(deftest a-text-is-merged
+  (let [merge3 (fn [a b] (let [[s x] (apply graphs/change s3 [c3] a), [s y] (apply graphs/change s [c3] b)] (graphs/change s [x y])))]
+    (testing "a rename there, a text here"
+      (let [[s z :as m] (merge3 [renames-helper] [(writes :tickets id2 {:ticket/text "As `util/helper`"})])]
+        (is (= ["As `util/aid`" []] [(said s z id2) (conflicts m)]))))
+    (testing "deleted there, named here"
+      (let [[s z :as m] (merge3 [deletes-helper] [(writes :tickets id2 {:ticket/text "As `util/helper`"})])]
+        (is (= ["As `util/helper`" []] [(:ticket/text (ticket-in s z id2)) (conflicts m)]))))
+    (testing "written on both sides, one naming what the other deleted"
+      (let [[s z :as m] (merge3 [deletes-helper (writes :tickets id2 {:ticket/text "ours, `a.util`"})] [(writes :tickets id2 {:ticket/text "theirs, `util/helper`"})])
+            [c :as cs] (conflicts m), g (graphs/at s z)
+            d (graphs/shown graphs/empty-directory s z)]
+        (is (= [[:ticket/text]] (map (comp :entity/attributes :conflict/subject) cs)))
+        (is (= "theirs, `util/helper`" (get-in c [:conflict/sides :theirs :ticket/text])))
+        (is (= (map :detail (vals (:conflicts g))) (map :detail (vals (:conflicts (unshape/graph (shape/entities z g)))))))
+        (is (re-find #"on .*: \{:ticket/text \"theirs, `util/helper`\"\}; delete" (file-in d)))
+        (is (= [] (graphs/typed d)))
+        (let [s (does s z (fn [z] [:conflicts {:change/id z :conflict/id (:conflict/id c)} {:conflict/take :theirs}]))]
+          (is (= "theirs, `util/helper`" (:ticket/text (ticket-in s z id2))))
+          (is (nil? (kinds/check (graphs/at s z) nil))))))))
+
+(deftest a-text-is-stored-and-sent
+  (let [g (graphs/at s3 c3), empty-one (things/read-back nil [])
+        {:keys [loaded]} (things/made empty-one g)
+        packed (things/pack empty-one loaded)]
+    (is (= g (:graph loaded)))
+    (is (= g (:graph (:loaded (things/unpacked empty-one packed (things/id-of-sum (:sum loaded)))))))
+    (is (= (select-keys g [:kinds :entities]) (select-keys (unshape/graph (shape/entities c3 g)) [:kinds :entities])))
+    (is (every? #(m/validate (schema/schema ::schema/own) %) (one s3 :tickets {:change/id c3})))))
+
+(deftest a-text-is-in-the-file
+  (let [[s c d] noting
+        synced (fn [d] (first (graphs/does s (graphs/typed d))))
+        code #(assoc-in % [:files "src/a/util.clj" :text] %2), renamed "(ns a.util)\n\n(defn aid [x] (inc x))\n"
+        edit (fn [d a b] (typing d #(let [t (str/replace-first % a b)] (assert (not= t %) a) t)))]
+    (is (str/includes? (file-in d) ":ticket/text \"`util/helper` is `a.util/helper`,\nin `a.util`; `helper`, `util/none`\""))
+    (is (= [] (graphs/typed d)))
+    (testing "renamed in the code only, or there too, or with the text edited"
+      (doseq [[d t] [[(code d renamed) "`util/aid` is `a.util/aid`,\nin `a.util`; `helper`, `util/none`"]
+                     [(edit (code d renamed) "`util/helper`" "`util/aid`") "`util/aid` is `a.util/aid`,\nin `a.util`; `helper`, `util/none`"]
+                     [(edit (code d renamed) "` is `" "` was `") "`util/aid` was `a.util/aid`,\nin `a.util`; `helper`, `util/none`"]]
+              :let [s (synced d)]]
+        (is (= [t 3] [(said s c id) (count (filter map? (:ticket/text (ticket-in s c id))))]))))
+    (testing "a new name in it"
+      (is (= [helper] (map #(dissoc % :name) (filter map? (:ticket/text (ticket-in (synced (edit d ":ticket/title \"First\"" ":ticket/title \"First\"\n :ticket/text \"`a.util/helper` `a/b`\"")) c id2)))))))
+    (testing "gone, its name stays"
+      (is (= ["`util/helper` is `a.util/helper`,\nin `" (assoc util :name "a.util") "`; `helper`, `util/none`"]
+             (:ticket/text (ticket-in (synced (code d "(ns a.util)\n\n(defn other [y] [y y])\n")) c id)))))
+    (testing "in another project it names that one's code"
+      (let [there (:graph (layout/read-in graphs/known (:files d) {})), var-id (graphs/var-id there "a.util" "helper")]
+        (is (= [{:var/id var-id :short 1} {:var/id var-id}] (filter :var/id (get-in there [:entities :tickets id :ticket/text]))))))))

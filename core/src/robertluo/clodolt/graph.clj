@@ -89,6 +89,8 @@
   [{:keys [target-var targets derived]}]
   (cond->> (concat (vals targets) derived) target-var (cons target-var)))
 
+(defn local? "Whether `node`, of code just read, is a local or a use of one." [node] (boolean (::local? (meta node))))
+
 (defn named-on
   "The var that reference `node` is to on `platform`."
   [{:keys [target-var targets]} platform]
@@ -548,7 +550,8 @@
 
 (defn- resolve-symbol
   "Static resolution first; where it finds nothing, macro expansion (outside
-  quoted code and syntax-quote, which the reader settles)."
+  quoted code and syntax-quote, which the reader settles). What stays text says in its
+  metadata when it is a local (`local?`): so it is known of code just read, and not stored."
   [env file node ctx]
   (let [p (syntax/position node)]
     (or (when (live? ctx)
@@ -557,7 +560,7 @@
           (when-let [us (get-in file [:index :usages p])] (reference env file node us)))
         (when-not (or (:quoted? ctx) (:sq? ctx))
           (expanded env file node))
-        node)))
+        (cond-> node (contains? (get-in file [:index :locals]) p) (vary-meta assoc ::local? true)))))
 
 (defn- alias-ref
   "`::alias/k` and `#::alias{}` are resolved by the reader, through an alias."

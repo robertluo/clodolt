@@ -32,9 +32,45 @@
 ;; ---------------------------------------------------------------------------
 ;; Namespaces and files
 
+(defn- moved
+  "{b a} of the namespaces `as` and `bs`, {id {:file its-file's-name :defines names}},
+  that are the same in another place: they define mostly the same, more so than any
+  other two of them do, those with files of one name before others."
+  {:examples {[{1 {:file "u.clj" :defines #{"a" "b" "c"}}, 2 {:file "v.clj" :defines #{"d" "e"}}}
+               {3 {:file "w.clj" :defines #{"a" "b" "x"}}, 4 {:file "v.clj" :defines #{"d" "e"}}}] {3 1, 4 2}
+              [{1 {:file "u.clj" :defines #{"a" "b"}}, 2 {:file "u.cljs" :defines #{"a" "b"}}}
+               {3 {:file "u.cljs" :defines #{"a" "b"}}, 4 {:file "u.clj" :defines #{"a" "b"}}}] {3 2, 4 1}
+              [{1 {:file "u.clj" :defines #{"a" "b"}}, 2 {:file "u.clj" :defines #{"a" "b"}}}
+               {3 {:file "u.clj" :defines #{"a" "b"}}}] {}
+              [{1 {:file "u.clj" :defines #{"-main"}}} {2 {:file "v.clj" :defines #{"-main"}}}] {}
+              [{1 {:file "u.clj" :defines #{}}} {2 {:file "u.clj" :defines #{}}}] {}}}
+  [as bs]
+  (let [likeness (fn [a b]
+                   (let [same-file? (= (:file a) (:file b))
+                         shared (count (filter (:defines a) (:defines b)))
+                         part (/ (* 2 shared) (max 1 (+ (count (:defines a)) (count (:defines b)))))]
+                     (when (and (<= 3/5 part) (or same-file? (< 1 shared)))
+                       [part (if same-file? 1 0)])))
+        pairs (for [[i a] as, [j b] bs :let [l (likeness a b)] :when l] [i j l])
+        ;; that of `side` most like each of the other, if it is one
+        best (fn [side other]
+               (into {} (for [[k ps] (group-by other pairs)
+                              :let [[[p l] [_ l2]] (sort-by second #(compare %2 %1) (map (juxt side peek) ps))]
+                              :when (not= l l2)]
+                          [k p])))
+        for-b (best first second), for-a (best second first)]
+    (into {} (filter (fn [[b a]] (= b (for-a a)))) for-b)))
+
+(defn- by-definitions
+  "Those of the namespaces of `g` with a file that `which` picks, as `moved` takes them."
+  [g which]
+  (let [defined (reduce (fn [m v] (if (:external? v) m (update m (:ns v) (fnil conj #{}) (:name v)))) {} (vals (:vars g)))]
+    (into {} (for [[id path] (twins/homes g) :when (which id)]
+               [id {:file (last (str/split path #"/")) :defines (get defined id #{})}]))))
+
 (defn- match-namespaces
-  "{new-ns-id old-ns-id}: by name (`twins/matching`), and a namespace renamed in a
-  file that kept its path."
+  "{new-ns-id old-ns-id}: by name (`twins/matching`), a namespace renamed in a
+  file that kept its path, and one that is elsewhere under another name (`moved`)."
   [old new]
   (let [by-name (twins/matching old new)
         kept (set (vals by-name))
@@ -43,8 +79,10 @@
                       :let [of (old-files (:path f))]
                       :when (and of (:ns f) (:ns of))
                       :when (and (not (by-name (:ns f))) (not (kept (:ns of))))]
-                  [(:ns f) (:ns of)])]
-    (merge by-name (one-to-one renames))))
+                  [(:ns f) (:ns of)])
+        in-place (merge by-name (one-to-one renames))]
+    (merge in-place (moved (by-definitions old (complement (set (vals in-place))))
+                           (by-definitions new (complement in-place))))))
 
 (defn- match-files
   "{new-file-id old-file-id}: by path, and a file moved with its namespace."
@@ -128,15 +166,18 @@
         new-bodies (into {} (keep (fn [n] (when-let [t (body-text new n)] [n t]))) new-left)
         ;; in the new text, what still reads as the old name (a call to
         ;; itself, a [[link]] to itself) is the var's own name too
-        same-body? (fn [o n]
-                     (let [old-name (get-in old [:vars o :name])]
-                       (= (old-bodies o)
-                          (str/replace (new-bodies n)
-                                       (re-pattern (str "(?<![^\\s\\[\\](){}\"'`~@^#])"
-                                                        (java.util.regex.Pattern/quote old-name)
-                                                        "(?![^\\s\\[\\](){}\"])"))
-                                       "\u00a7"))))
-        body-pairs (for [o (keys old-bodies), n (keys new-bodies) :when (same-body? o n)] [o n])
+        own-name (fn [o] (re-pattern (str "(?<![^\\s\\[\\](){}\"'`~@^#])"
+                                          (java.util.regex.Pattern/quote (get-in old [:vars o :name]))
+                                          "(?![^\\s\\[\\](){}\"])")))
+        ;; no name has these in it: they are as they were, whatever is renamed
+        shape #(str/replace % #"[^\s\[\](){}\"]" "")
+        shaped (group-by (comp shape val) new-bodies)
+        body-pairs (for [[o text] old-bodies
+                         :let [alike (shaped (shape text))] :when alike
+                         :let [own (own-name o)]
+                         [n new-text] alike
+                         :when (= text (str/replace new-text own "\u00a7"))]
+                     [o n])
         by-body (one-to-one body-pairs)
         renamed (merge by-refs by-body)
         ambiguous (->> (concat votes body-pairs)
@@ -183,19 +224,32 @@
     item))
 
 (defn- literal-uses
-  "Literal symbols in `units` that read as the var `ns-name`/`nm`."
-  [g units ns-id ns-name nm]
-  (for [u units
+  "Those of `literals`, [unit symbol-node] by the name of the symbol, that read as the
+  var `ns-name`/`nm`."
+  [g literals ns-id ns-name nm]
+  (for [[u n] (literals nm)
         :let [file (get-in g [:files (:file u)])
               reqs (keep :edge (get-in g [:requires (:ns file)]))
               aliases (set (keep #(when (= ns-id (:target %)) (:alias %)) reqs))
               referred? (some #(and (= ns-id (:target %)) (some #{nm} (:refers %))) reqs)]
-        n (nodes-of u)
-        :when (and (= :symbol (:tag n)) (nil? (:role n)) (= nm (:name n))
-                   (if-let [q (:ns n)]
-                     (or (= q ns-name) (aliases q))
-                     (or (= ns-id (:ns file)) referred?)))]
+        :when (if-let [q (:ns n)]
+                (or (= q ns-name) (aliases q))
+                (or (= ns-id (:ns file)) referred?))]
     {:path (:path file) :text (:value n)}))
+
+(defn- by-name
+  "The literal symbols in `units` with one of `names`, but locals, as `literal-uses`
+  takes them."
+  [units names]
+  (group-by (comp :name second)
+            (for [u units, n (nodes-of u) :when (and (= :symbol (:tag n)) (nil? (:role n)) (names (:name n)) (not (graph/local? n)))] [u n])))
+
+(defn- another?
+  "Whether unit `n`, which reads as unit `o` did, means another var where that meant one
+  of `lost`."
+  [lost o n]
+  (some (fn [[a b]] (and (some lost (graph/named a)) (seq (graph/named b))))
+        (when (some lost (mapcat graph/named (nodes-of o))) (aligned {:children (:items o)} {:children (:items n)}))))
 
 (defn- place-after
   "`order` with each of `extra` placed after its nearest predecessor in
@@ -247,7 +301,11 @@
         ;; a unit is kept when its text says what it said in the base view
         unchanged? (fn [nu ou] (= (view/unit-text old (get-in old [:units ou]))
                                   (view/unit-text new (get-in new [:units nu]))))
-        kept0 (set (keep (fn [[nu ou]] (when (unchanged? nu ou) nu)) unit-map))
+        ;; vars that are no more: code that says what it said may mean another's now
+        lost (into #{} (remove (set (vals var-map))) old-free)
+        kept0 (set (keep (fn [[nu ou]]
+                           (when (and (unchanged? nu ou) (not (another? lost (get-in old [:units ou]) (get-in new [:units nu])))) nu))
+                         unit-map))
         ;; stale macros: kept units expanded through a macro whose unit changed
         changed-vars (set (for [nu (keys (:units new))
                                 :when (not (kept0 nu))
@@ -310,15 +368,18 @@
                          [id (cond-> (assoc f :id id :units (place-after order (get-in old [:files id :units]) open-here))
                                (:ns f) (update :ns #(ids :ns %)))]))
         deleted (remove vars (filter (partial project-var? old) (keys (:vars old))))
+        names (delay (by-name (vals (apply dissoc (:units new) kept)) (into #{} (map #(get-in old [:vars % :name])) deleted)))
+        used (when (seq deleted)
+               (let [deleted? (set deleted)]
+                 (group-by first (for [u (vals units), n (nodes-of u), id (graph/named n) :when (deleted? id)] [id u]))))
         uses (for [d deleted
                    :let [v (get-in old [:vars d])
                          ns-name (get-in old [:namespaces (:ns v) :name])]
                    use (concat
-                        (for [u (vals units), n (nodes-of u)
-                              :when (some #{d} (graph/named n))]
+                        (for [[_ u] (used d)]
                           {:path (get-in files [(:file u) :path]) :text (:name v)})
                         (when-not (gone d)
-                          (literal-uses new (vals (apply dissoc (:units new) kept))
+                          (literal-uses new @names
                                         (get (set/map-invert ns-map) (:ns v) (:ns v)) ns-name (:name v))))]
                (assoc use :var (str ns-name "/" (:name v))))]
     (when (seq uses)

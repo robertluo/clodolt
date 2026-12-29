@@ -299,7 +299,9 @@ to a change, and sync amends it** (see Changes and rewriting).
   prints the same as in the base view.
 - **Matching**: namespaces by name, those of one name by file; files by path; a file whose path stays but
   whose `ns` name changes is a namespace rename; a file at a new path with the
-  same namespace was moved. Vars by namespace and name; the rest are rename
+  same namespace was moved; and one at a new path under a new name is the namespace
+  gone that defines mostly the same names (three in five of both together), when no
+  other is as like it. Vars by namespace and name; the rest are rename
   candidates.
 - **Renames are inferred and applied when unambiguous**: old `foo` became new
   `bar` when the references moved (where the base had an edge to `foo`, in
@@ -320,7 +322,7 @@ to a change, and sync amends it** (see Changes and rewriting).
 - **Require origins** are worked out again from the reconciled graph: the
   untouched caller of a renamed var still uses its require.
 - **Deleting a var that is still used is refused**, listing the uses, like a
-  compile error: the graph stays consistent.
+  compile error: the graph stays consistent. A local of that name is no use of it.
 - **Stale macros**: a kept unit expanded through a macro whose definition
   changed is re-resolved. Sync expands when asked (`--expand`) or when the
   branch's graph was built with expansion.

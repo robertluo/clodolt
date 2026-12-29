@@ -14,12 +14,15 @@
   (is (= [{:platform :clj} {:ns "a" :code "1" :platform :bb}] (map #(shape/checked % #{:clj :bb}) [{} {:ns "a" :code "1" :platform :bb}])))
   (is (= ["Code is evaluated in a namespace: give :ns" "No platform :cljr: there are :bb, :clj"]
          (map #(try (shape/checked % #{:clj :bb}) (catch clojure.lang.ExceptionInfo e (ex-message e))) [{:code "1"} {:platform :cljr}])))
+  (is (= "?x" (:pattern (shape/options {:eval/ns "a" :eval/code "1" :eval/pattern "?x"}))))
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"give :code" (shape/checked {:pattern "?x"} #{:clj})))
   (is (= [true false false] (map #(m/validate shape/evaluation-asked (merge {:change/id "x"} %)) [{} {:eval/code ""} {:other 1}])))
   (is (= [true false] (map #(m/validate shape/tests-asked (merge {:change/id "x"} %)) [{:test/run? true} {:test/wait-ms -1}]))))
 
 (deftest what-is-answered
   (is (= {:eval/change "x" :eval/commit "c" :eval/value "2" :eval/platform :bb} (shape/evaluated change {:value "2" :platform :bb})))
   (is (= #:eval{:value "2" :out "" :loaded ["a"] :again [] :restarted "Why"} (told {:value "2" :out "" :loaded ["a"] :again [] :restarted "Why"})))
+  (is (= #:eval{:unmatched #:eval{:message "M" :path "[:a]" :found "1"}} (told {:unmatched {:message "M" :path "[:a]" :found "1"}})))
   (is (= #:eval{:failed [#:eval{:name "a/f" :unit id :line 4 :message "M" :type "T"} #:eval{:name "a" :message "N"}]}
          (told {:failed [{:name "a/f" :id id :kind :def :line 4 :message "M" :type "T"} {:name "a" :message "N" :at []}]})))
   (is (= #:eval{:thrown #:eval{:message "M" :type "T" :data "{}" :at [#:eval{:name "a/f" :unit id :line 1}]}}

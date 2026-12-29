@@ -34,7 +34,7 @@
 (def ^:private clojurescript
   {:loader {"robertluo/clodolt/runtime/loader/cljs.clj" "cljs.clj", "robertluo/clodolt/runtime/loader/rules.clj" "rules.clj"
             "robertluo/clodolt/runtime/loader/tell.cljc" "tell.cljc", "robertluo/clodolt/runtime/loader/node_tests.cljs" "node_tests.cljs"
-            "robertluo/clodolt/runtime/loader/examples.cljc" "examples.cljc", "sg/flybot/lasagna/pattern/impl.cljc" "lasagna/impl.cljc"
+            "robertluo/clodolt/runtime/loader/examples.cljc" "examples.cljc", "robertluo/clodolt/runtime/loader/pull.cljc" "pull.cljc", "sg/flybot/lasagna/pattern/impl.cljc" "lasagna/impl.cljc"
             "sg/flybot/lasagna/pattern/schema.cljc" "lasagna/schema.cljc", "sg/flybot/lasagna/pattern/util.cljc" "lasagna/util.cljc"
             "robertluo/clodolt/runtime/loader/node.js" "node.js"}
    :ask-classpath (constantly clodolt/classpath)

@@ -33,7 +33,7 @@
 (def ^:private babashka
   {:loader {"robertluo/clodolt/runtime/loader/bb.clj" "bb.clj", "robertluo/clodolt/runtime/loader/rules.clj" "rules.clj"
             "robertluo/clodolt/runtime/loader/tell.cljc" "tell.cljc"
-            "robertluo/clodolt/runtime/loader/examples.cljc" "examples.cljc", "sg/flybot/lasagna/pattern/impl.cljc" "lasagna/impl.cljc"
+            "robertluo/clodolt/runtime/loader/examples.cljc" "examples.cljc", "robertluo/clodolt/runtime/loader/pull.cljc" "pull.cljc", "sg/flybot/lasagna/pattern/impl.cljc" "lasagna/impl.cljc"
             "sg/flybot/lasagna/pattern/schema.cljc" "lasagna/schema.cljc", "sg/flybot/lasagna/pattern/util.cljc" "lasagna/util.cljc"}
    :ask-classpath #(if (code/own-classpath? %) own-classpath clodolt/classpath)
    :ask ask})

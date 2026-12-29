@@ -1,7 +1,7 @@
 // The process that runs a change's ClojureScript, compiled by loader/cljs.clj: loads
 // namespaces, evaluates code, and writes what that came to, EDN, to a file.
 //   node --enable-source-maps node.js OUT REQUEST ANSWER
-// REQUEST is JavaScript: {nses, ours, js}, or with {tests, limit} what it is to run.
+// REQUEST is JavaScript: {nses, ours, js, pull}, or with {tests, limit} what it is to run.
 const fs = require('fs'), path = require('path'), { Worker } = require('worker_threads')
 const [out, request, answer] = process.argv.slice(2)
 
@@ -116,9 +116,11 @@ const main = async () => {
       let v
       // one that is a promise is waited for
       for (const j of q.js) v = await (0, eval)(j)
-      cljs.core._STAR_print_length_STAR_ = 200
-      cljs.core._STAR_print_level_STAR_ = 20
-      r.value = cljs.core.pr_str(v)
+      goog.require('clodolt_loader.tell')
+      if (q.pull) {
+        goog.require('clodolt_loader.pull')
+        Object.assign(r, cljs.core.clj__GT_js((0, eval)('(' + q.pull + ')')(clodolt_loader.pull.pulled, v)))
+      } else r.value = clodolt_loader.tell.printed(v)
     } catch (e) { r.thrown = told(e) }
   }
   r.out = printed

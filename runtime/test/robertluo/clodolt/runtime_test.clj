@@ -72,6 +72,11 @@
       (is (= "5" (:value (ev db "a.util" "(swap! seen inc)")))))
     (is (= [["a.util/boom" 4] ["a.core/fails" 5]] (map (juxt :name :line) (:at (:thrown (ev db "a.core" "(fails 1)"))))))
     (is (:refused (ev db "a.util" "(let [x 1] (defn other [] x))")))
+    (is (= ["{x 2, more (98 99)}" {:message "Predicate fail" :path "[:xs 0]" :found "0"} true]
+           ((juxt (comp :value first) (comp :unmatched second) (comp boolean :refused last))
+            (map #(ev db "a.util" "{:n 2 :xs (range 100)}" {:pattern %})
+                 ["{:n (?x :when #(= 3 (helper %))) :xs [(?_ :skip 98) ?more*]}" "{:xs [1 ?_*]}" "{:n (?x :when #(def y %))}"])))
+        "what a pattern takes of it")
     (is (= "[\"web\" [\"in\"]]" (:value (ev db "w.page" "[(title) (:paths (read-string (slurp \"deps.edn\")))]"))) "by the deps.edn of its directory, and in that")
     (testing "an edit is evaluated there, with what ran it"
       (is (= ["[31 20]" ["a.util/helper" "a.util/seen"] nil]
@@ -102,6 +107,8 @@
     (is (= ["Divide by zero" [["a.u/f" 3] ["a.c/g" 4]]] ((juxt :message (comp (partial map (juxt :name :line)) :at)) (:thrown (ev "a.c" "(g 0)")))))
     (is (= [["a.bad/h" 4]] (map (juxt :name :line) (:failed (runtime/eval db c {:platform :bb})))))
     (is (= ["7" ["user"]] ((juxt :value :loaded) (ev "user" "mine"))) "though there is a user already")
+    (is (= ["{x 4, more (98 99)}" "0"] ((juxt (comp :value first) (comp :found :unmatched second))
+                                          (map #(ev "a.c" "{:n 4 :xs (range 100)}" {:pattern %}) ["{:n (?x :when #(= 4 %)) :xs [(?_ :skip 98) ?more*]}" "{:xs [1 ?_*]}"]))))
     (is (:refused (ev "a.c" "(let [x 1] (defn other [] x))")))
     (is (= ["timeout" "ended"] (map (comp :type :thrown) [(ev "a.c" "(Thread/sleep 60000)" {:timeout-ms 1500}) (ev "a.c" "(System/exit 0)")])))
     (is (= :not-found (try (ev "no.such" "1") (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))))
@@ -150,8 +157,10 @@
         asked (mapv (fn [f] (future (f)))
                     [#(ev "a.c" "(println \"hi\") [(g \"3\") ::u/x (str/upper-case \"a\") #?(:cljs :cljs :clj :clj)]")
                      #(ev "a.c" "(through 1)") #(failed nil) #(ev "a.c" "(let [x 1] (defn other [] x))")
-                     #(ev "a.c" "(js/Promise.resolve 3)") #(ev "a.c" "(nope)") #(ev "a.c" "(while true)" {:timeout-ms 15000})])
-        [value through all refused promise unknown late] (mapv deref asked)]
+                     #(ev "a.c" "(js/Promise.resolve 3)") #(ev "a.c" "(nope)") #(ev "a.c" "(while true)" {:timeout-ms 15000})
+                     #(ev "a.c" "{:n 4 :t \"6\" :xs (range 200)}" {:pattern "{:n (?n :when even?) :t (?t :when #(= [6 6] (g %))) :xs [(?_ :skip 98) (?x* :take 2) ?_*]}"})
+                     #(ev "a.c" "{:n 4}" {:pattern "{:n (?n :when odd?)}"}) #(ev "a.c" "(range)")])
+        [value through all refused promise unknown late pulled unmatched endless] (mapv deref asked)]
     (is (= {:value "[[3 3] :a.my-u/x \"A\" :cljs]" :out "hi\n" :loaded ["a.c" "a.my-u"] :again [] :platform :cljs} value))
     (is (= ["Boom" "{:x 1}" [["a.my-u/boom" 4] ["a.c/through" 4]]] ((juxt :message :data (comp (partial map (juxt :name :line)) :at)) (:thrown through))))
     (is (= #{["a.bad/h" 4] ["a.syntax/h" 4]} (set all)))
@@ -159,7 +168,10 @@
     (is (:refused refused))
     (is (= "3" (:value promise)))
     (is (= "undeclared-var" (:type (:thrown unknown))))
-    (is (= "timeout" (:type (:thrown late))))))
+    (is (= "timeout" (:type (:thrown late))))
+    (is (= "{n 4, x (98 99), t \"6\"}" (:value pulled)) (pr-str pulled))
+    (is (= ["[:n]" "4"] ((juxt :path :found) (:unmatched unmatched))) (pr-str unmatched))
+    (is (re-find #"^\(0 1 .* #clodolt/more \{:from \d+\}\)$" (str (:value endless))) "with the size of any answer")))
 
 (deftest testing-in-node
   (let [conn (project "clodolt_node_tests"

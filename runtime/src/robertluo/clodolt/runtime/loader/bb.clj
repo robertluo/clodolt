@@ -39,15 +39,23 @@
 (defn- var-of [sym] (let [v (try (resolve sym) (catch Throwable _ nil))] (when (var? v) (symbol v))))
 (defn- expanded [form] (try (macroexpand-1 form) (catch Throwable _ form)))
 
-(defn- evaluate [there ns text ours]
+(defn- told-of
+  "What is told of `value`: it, printed, or what `pattern`, [form], takes of it."
+  [value [form :as pattern]]
+  (if (seq pattern)
+    ((requiring-resolve 'robertluo.clodolt.runtime.loader.pull/pulled) form {:resolve resolve :eval-fn eval} value)
+    {:value (tell/printed value)}))
+
+(defn- evaluate [there ns text pattern ours]
   (binding [*ns* (find-ns (symbol ns))]
     (let [forms (read-all text)
-          failed (load-all there (rules/named-namespaces ours forms))]
+          pattern (rules/one-pattern (some-> pattern read-all))
+          failed (load-all there (rules/named-namespaces ours (concat forms pattern)))]
       (if (seq failed)
         {:failed failed}
-        (if-let [d (some (partial rules/definition-in var-of expanded) forms)]
+        (if-let [d (some (partial rules/definition-in var-of expanded) (concat forms pattern))]
           (rules/refused d)
-          {:value (tell/printed (reduce (fn [_ f] (eval f)) nil forms))})))))
+          (told-of (reduce (fn [_ f] (eval f)) nil forms) pattern))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Tests
@@ -103,15 +111,16 @@
                       tests)))
 
 (defn- answer
-  "Loads namespaces `nses`, and evaluates `text`, when there is one, in `ns`, or runs
+  "Loads namespaces `nses`, and evaluates `text`, when there is one, in `ns`, `pattern`
+  saying what to tell of its value, or runs
   `tests`; `ours` are the namespaces of the project."
-  [{:keys [nses ns text ours tests limit]}]
+  [{:keys [nses ns text pattern ours tests limit]}]
   (let [out (StringWriter.), there (into #{} (map str) (loaded-libs))
         r (binding [*out* out *err* out]
             (let [failed (load-all there nses)]
               (cond (seq failed) {:failed failed}
                     tests {:results (run-tests there ours tests limit)}
-                    text (tried #(evaluate there ns text (into {} (map (fn [n] [n {:ns n}])) ours)))
+                    text (tried #(evaluate there ns text pattern (into {} (map (fn [n] [n {:ns n}])) ours)))
                     :else {})))]
     (assoc r :out (tell/cut (str out) 20000)
            :loaded (into [] (comp (map str) (filter (set ours)) (remove #(and (there %) (not (some #{%} nses))))) (sort (loaded-libs))))))

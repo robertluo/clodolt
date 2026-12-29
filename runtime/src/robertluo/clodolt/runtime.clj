@@ -31,6 +31,15 @@
     (eval db change {:ns \"a.util\" :code \"(helper 3)\"})
     => {:value \"4\" :out \"\" :loaded [\"a.util\"] :again []}
 
+  `:value` is one form, of 20,000 characters at most: what is left out for that is
+  marked where it stands, `#clodolt/more {:from 40 :of 214}`. `:pattern`, text, is
+  lasagna's, and takes what is wanted of the value before anything is left out: then
+  `:value` is a map of what its variables took, or `:unmatched` {:message :path
+  :found} where the value is not as it says.
+
+    (eval db change {:ns \"a.util\" :code \"(report)\" :pattern \"{:owners [(?_ :skip 40) (?more* :take 9) ?_*]}\"})
+    => {:value \"{more (…)}\" …}
+
   Nothing is defined by it: code that would is `:refused`, for what is
   defined is defined in the graph. In place of `:value` it may also answer
   `:failed`, the definitions that do not load, or `:thrown`, what was thrown

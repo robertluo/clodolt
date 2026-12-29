@@ -43,16 +43,27 @@
 
 (defn- js-of "`form`, in environment `env`, an expression." [opts env form] (compiler/emit-str (ana/analyze env form nil opts)))
 
+(defn- known?
+  "Whether `sym`, in environment `env`, names what there is when it runs."
+  [env sym]
+  (when-let [full (when-not (ana/specials sym) (:name (ana/resolve-var env sym)))]
+    (when-let [d (get-in @env/*compiler* [::ana/namespaces (some-> (namespace full) symbol) :defs (symbol (name full))])]
+      (not (:macro d)))))
+
 (defn- emitted
-  "`text`, in namespace `ns`, as {:js}, a form each; or {:refused}."
-  [opts ns text]
+  "`text`, in namespace `ns`, as {:js}, a form each, and `pattern`, when there is one,
+  as `:pull`, a function of the value; or {:refused}."
+  [opts ns text pattern]
   (binding [ana/*cljs-ns* ns, ana/*cljs-file* nil]
     (let [env (space ns)
           ;; by the name reader conditionals are allowed
-          forms (doall (api/forms-seq (StringReader. text) "eval.cljc"))]
-      (if-let [d (some (partial rules/definition-in (partial var-of env) (partial expanded env)) forms)]
+          read-all (fn [text] (doall (api/forms-seq (StringReader. text) "eval.cljc")))
+          forms (read-all text)
+          [form :as pattern] (rules/one-pattern (some-> pattern read-all))]
+      (if-let [d (some (partial rules/definition-in (partial var-of env) (partial expanded env)) (concat forms pattern))]
         (rules/refused d)
-        {:js (mapv (partial js-of opts env) forms)}))))
+        (cond-> {:js (mapv (partial js-of opts env) forms)}
+          (seq pattern) (assoc :pull (js-of opts env (rules/pulling (partial known? env) form))))))))
 
 (defn- write-out!
   "What Node loads the `sources` by, in directory `out`."
@@ -105,15 +116,20 @@
         (write-out! opts out (distinct (concat sources (mapcat :sources (vals by-space)))))
         {:plan plan}))))
 
+(defn- helpers
+  "The names of what tells of a value in Node, when `text` is evaluated."
+  [text pattern]
+  (cond-> [] text (conj "robertluo.clodolt.runtime.loader.tell") pattern (conj "robertluo.clodolt.runtime.loader.pull")))
+
 (defn- answer
   "Compiles namespaces `nses`, and `text`, when there is one, in `ns`, to directory
-  `out`: {:compiled nses :js}, or {:failed}, {:refused} or {:thrown}. `ours` are the
+  `out`: {:compiled nses :js :pull}, or {:failed}, {:refused} or {:thrown}. `ours` are the
   namespaces of the project. With `tests` it compiles those (`tests-compiled`)."
-  [{:keys [nses ns text ours out tests] :as request}]
+  [{:keys [nses ns text pattern ours out tests] :as request}]
   (let [opts (closure/add-implicit-options {:output-dir out :optimizations :none :target :nodejs :source-map true
                                             ;; of libraries only: those in jars
                                             :cache-analysis true :aot-cache true})
-        nses (distinct (concat nses (when text (rules/mentioned ours text))))]
+        nses (distinct (concat nses (when text (rules/mentioned ours (str text " " pattern)))))]
     (env/with-compiler-env (env/default-compiler-env opts)
       (binding [ana/*cljs-warning-handlers* [warn]]
         (if tests
@@ -123,8 +139,8 @@
             (reset! warned [])
             (if (seq failed)
               {:failed failed}
-              (let [r (if text (try (emitted opts (symbol ns) text) (catch Throwable t {:thrown (told t)})) {:js []})]
-                (write-out! opts out (distinct (mapcat :sources done)))
+              (let [r (if text (try (emitted opts (symbol ns) text pattern) (catch Throwable t {:thrown (told t)})) {:js []})]
+                (write-out! opts out (distinct (mapcat :sources (concat done (map (partial compiled opts) (helpers text pattern))))))
                 (or (some-> (first (rules/unresolved [ns] @warned)) (dissoc :ns) (->> (hash-map :thrown)))
                     (assoc r :compiled (mapv (comp str munge) nses)))))))))))
 

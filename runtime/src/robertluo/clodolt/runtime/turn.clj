@@ -16,14 +16,15 @@
         (remove (fn [[k c]] (= c (sent k)))) sources))
 
 (defn asked
-  "What process `p` is asked, to evaluate `text` in `ns`, to load `nses`, or to
+  "What process `p` is asked, to evaluate `text` in `ns`, telling what `pattern` takes
+  of it if there is one, to load `nses`, or to
   run `tests`, of those, each for `limit` ms at most, in
   the code `sources`, of which `now` are the facts: {:request}, or {:restart why
   :p p'} when it takes a new one: `p'` is what it may still serve as, or nil."
-  [p sources now {:keys [nses ns text tests limit]}]
+  [p sources now {:keys [nses ns text pattern tests limit]}]
   (let [{:keys [restart] :as plan} (redo/plan (:held p) now)
         ;; what the text names in full is loaded too
-        all (into (set nses) (filter #(and text (str/includes? text (str % "/")))) (keys (:spaces now)))
+        all (into (set nses) (filter #(and text (str/includes? (str text " " pattern) (str % "/")))) (keys (:spaces now)))
         stranger (redo/stranger (:held p) now all)]
     (if (or restart stranger)
       {:restart (or restart (str stranger " is loaded, which " (or ns "what is asked for") " does not ask for"))
@@ -31,6 +32,7 @@
        :p (when (or stranger (not= (:was p) (:key p))) (assoc p :key (:was p)))}
       {:request (cond-> (assoc plan :code (changed (:sent p) sources) :nses nses :ns ns :text text
                                :needs (update-vals (:spaces now) :needs))
+                  pattern (assoc :pattern pattern)
                   ;; one that does not load is told with its tests, and hinders no other
                   tests (assoc :nses [] :tests (mapv #(select-keys % [:name :examples?]) tests) :limit limit))})))
 

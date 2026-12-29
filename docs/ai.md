@@ -413,6 +413,41 @@ the mod's one `eval` tool, in its agent's change by default. Without code it say
 whether the change loads.
 
 
+### A big answer
+
+An answer is a value, so it is told as one form that reads back, whatever its size:
+no text is cut, and there are no pages. In 20,000 characters at most, what there is
+no room for is left out where it stands, with a mark in its place:
+
+| Mark | Is for |
+|---|---|
+| `[a b #clodolt/more {:from 2 :of 214}]` | the items from the 2nd, counted from 0; `:of` where the count is known without going through them |
+| `{:a #clodolt/more {:of 97}}` | a collection, all of it |
+| `{:a 1, :clodolt/more {:from 1 :of 300}}` | the other entries of a map, in the order it prints |
+| `#{#clodolt/more {:nth 0 :of 9}}` | a big item of a set, or key of a map, whole: which one |
+| `#clodolt/more {:starts "ab" :chars 900}` | a long string, or what else is no collection |
+
+The upper levels come first, as deep as there is room for eight items of each
+collection; then every collection has as many items as fit, a map four times those.
+
+To see more, `eval` takes a **pattern**, lasagna's, in the shape of the value, and
+answers what its variables took. It is matched where the value is, before anything is
+left out, and what it takes is told the same way:
+
+```clojure
+;; {:owners [{:name "sync" :vars [a b #clodolt/more {:from 2 :of 214}]} …]}
+"{:owners [{:vars [(?_ :skip 2) ?more*]} ?_*]}"          ;=> {more (c d …)}
+"{:owners [?_* {:name \"remote\" :vars ?vs} ?_*]}"        ; found by what it holds
+"{:by-id [(?_ :skip 64) (?es* :take 20) ?_*]}"           ; a map, as its entries
+```
+
+- The code is evaluated again for it: nothing is held from one call to the next.
+- Where the value is not as the pattern says, `:unmatched` has the path and what is there.
+- Functions, `(?x :when #(< % 3))`, are of the namespace the code is evaluated in. In
+  ClojureScript they are compiled beside the pattern, as nothing evaluates there.
+- A sequence pattern goes to the end, so an endless sequence is taken from in the code.
+- What code prints is text, and is cut as that.
+
 ### Platforms
 
 Code with reader conditionals is several programs, and a branch that nothing runs is

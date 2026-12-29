@@ -180,6 +180,14 @@
 ;; ---------------------------------------------------------------------------
 ;; Code to evaluate
 
+(defn one-pattern
+  "`forms`, read of the text of a pattern, nil when none is given: there is to be one."
+  {:examples {[nil] nil, ['[{:a ?x}]] '[{:a ?x}], ['[?x ?y]] #(= "A pattern is one form, not 2" (ex-message %))}}
+  [forms]
+  (when-not (contains? #{nil 1} (some-> forms count))
+    (throw (ex-info (str "A pattern is one form, not " (count forms)) {})))
+  forms)
+
 (def ^:private not-here
   "What changes what is defined, past `def`."
   '#{ns in-ns intern alter-var-root ns-unmap ns-unalias remove-ns defmethod remove-method remove-all-methods
@@ -265,6 +273,23 @@
   {:examples {[["a.b" "c"] "(a.b/f 1)"] ["a.b"], [["b"] "(a.b/f)"] []}}
   [ours text]
   (filterv #(re-find (re-pattern (str "(?<![\\w.*+!?<>=-])" (java.util.regex.Pattern/quote %) "/")) text) ours))
+
+(defn pulling
+  "What has `pattern` pull, being given what does and a value: ClojureScript cannot
+  evaluate the functions that a pattern names, of the symbols that are `known?`, or
+  writes, so they stand beside it."
+  {:examples {[#{'odd?} '{:a (?x :when odd?) :b [y (?z :when (fn* [n] (< n 2)))]}]
+              '(fn* [pull value] (pull (quote {:a (?x :when odd?) :b [y (?z :when (fn* [n] (< n 2)))]})
+                                       {:resolve {(quote odd?) odd?} :eval-fn {(quote (fn* [n] (< n 2))) (fn* [n] (< n 2))}}
+                                       value))}}
+  [known? pattern]
+  (let [function? #(and (seq? %) (contains? #{'fn 'fn*} (first %)))
+        parts (tree-seq #(and (coll? %) (not (function? %))) seq pattern)
+        by-form (fn [fs] (into {} (map (fn [f] [(list 'quote f) f])) fs))]
+    (list 'fn* '[pull value]
+          (list 'pull (list 'quote pattern)
+                {:resolve (by-form (filter #(and (symbol? %) (known? %)) parts)) :eval-fn (by-form (filter function? parts))}
+                'value))))
 
 ;; ---------------------------------------------------------------------------
 ;; Tests

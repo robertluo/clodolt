@@ -13,6 +13,7 @@
            [:eval/commit :string]
            [:eval/platform platform]
            (opt :eval/value :string)
+           (opt :eval/unmatched (closed [:eval/message :string] [:eval/path :string] [:eval/found :string]))
            (opt :eval/failed [:vector (closed [:eval/name :string]
                                               (opt :eval/unit :uuid)
                                               (opt :eval/line :int)
@@ -53,6 +54,7 @@
   (closed [:change/id :string]
           (opt :eval/ns [:string {:min 1}])
           (opt :eval/code [:string {:min 1}])
+          (opt :eval/pattern [:string {:min 1}])
           (opt :eval/platform platform)
           (opt :eval/fresh? :boolean)
           (opt :eval/timeout-ms [:int {:min 1 :max 600000}])))
@@ -65,8 +67,8 @@
 
 (defn options
   "The options of `robertluo.clodolt.runtime/eval` that query `q` of `:evals` gives."
-  [{:eval/keys [ns code fresh? timeout-ms platform]}]
-  (cond-> {:ns ns :code code :fresh fresh?} timeout-ms (assoc :timeout-ms timeout-ms) platform (assoc :platform platform)))
+  [{:eval/keys [ns code pattern fresh? timeout-ms platform]}]
+  (cond-> {:ns ns :code code :fresh fresh?} pattern (assoc :pattern pattern) timeout-ms (assoc :timeout-ms timeout-ms) platform (assoc :platform platform)))
 
 (defn- unknown-platform
   "What is wrong with `platform`, when it is none of `platforms`."
@@ -82,8 +84,9 @@
 (defn checked
   "The options `opts` of `eval`, `:platform` said, one of `platforms`; or what is
   wrong with them is thrown."
-  [{:keys [ns code platform] :or {platform :clj} :as opts} platforms]
+  [{:keys [ns code pattern platform] :or {platform :clj} :as opts} platforms]
   (let [wrong (cond (and code (not ns)) "Code is evaluated in a namespace: give :ns"
+                    (and pattern (not code)) "A pattern takes of what code answers: give :code"
                     :else (unknown-platform platform platforms))]
     (when wrong (throw (ex-info wrong {:type :invalid-mutation})))
     (assoc opts :platform platform)))
@@ -94,6 +97,7 @@
   "Answer `r` of `eval` on `change` as `:evals` answers it."
   [{:change/keys [id commit]} r]
   (cond-> (assoc (named r) :eval/change id :eval/commit commit)
+    (:unmatched r) (assoc :eval/unmatched (named (:unmatched r)))
     (:failed r) (assoc :eval/failed (mapv #(select-keys (named %) [:eval/name :eval/unit :eval/line :eval/message :eval/type])
                                           (:failed r)))
     (:thrown r) (assoc :eval/thrown (named (update (:thrown r) :at (partial mapv named))))))

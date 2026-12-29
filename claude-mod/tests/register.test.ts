@@ -296,6 +296,11 @@ test("eval runs code in the session's change", async ($, on) => {
   await $.tool.call({ tool: 'mcp__clodolt__eval', change: 'abc', fresh: true } as never)
   expect(sent.at(-1)).toBe('{:pattern {:projects {:t {:evals {{:change/id "abc" :eval/fresh? true} ?r}}}}}')
 
+  await $.tool.call({ tool: 'mcp__clodolt__eval', change: 'abc', ns: 'a.u', code: '(g)', pattern: '{:a "x" :b ?b}' } as never)
+  expect(sent.at(-1)).toBe('{:pattern {:projects {:t {:evals {{:change/id "abc" :eval/ns "a.u" :eval/code "(g)" :eval/pattern "{:a \\"x\\" :b ?b}"} ?r}}}}}')
+  const alone = await $.tool.call({ tool: 'mcp__clodolt__eval', change: 'abc', pattern: '?x' } as never)
+  expect(JSON.stringify(alone)).toContain('give code')
+
   await $.tool.call({ tool: 'mcp__clodolt__eval', change: 'abc', platform: 'bb' } as never)
   expect(sent.at(-1)).toBe('{:pattern {:projects {:t {:evals {{:change/id "abc" :eval/platform :bb} ?r}}}}}')
 

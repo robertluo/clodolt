@@ -65,10 +65,10 @@
   "Has the code of the change at `rev` of `db` run for `platform`, with options as
   `robertluo.clodolt.runtime.process/evaluate`: `ask`, of what the platform is (see
   `with-code`), is called with what there is and {:ms :request}, for the answer."
-  [platform {:keys [ask] :as with} db rev {:keys [ns timeout-ms] text :code :or {timeout-ms process/default-timeout-ms} :as opts}]
+  [platform {:keys [ask] :as with} db rev {:keys [ns pattern timeout-ms] text :code :or {timeout-ms process/default-timeout-ms} :as opts}]
   (with-code platform with db rev opts
     (fn [{:keys [all] :as there} told]
-      (told (ask (assoc there :ms timeout-ms :request {:nses (if ns [ns] all) :ns ns :text text :ours all}))))))
+      (told (ask (assoc there :ms timeout-ms :request {:nses (if ns [ns] all) :ns ns :text text :pattern pattern :ours all}))))))
 
 (defn version
   "The version `command`, of the PATH, says it is; nil when there is none."

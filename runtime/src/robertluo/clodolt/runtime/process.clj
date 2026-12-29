@@ -44,6 +44,7 @@
   (doseq [[from to] {"robertluo/clodolt/runtime/loader.clj" "main.clj"
                      "robertluo/clodolt/runtime/loader/rules.clj" "main/rules.clj"
                      "robertluo/clodolt/runtime/loader/tell.cljc" "main/tell.cljc"
+                     "robertluo/clodolt/runtime/loader/pull.cljc" "main/pull.cljc"
                      "robertluo/clodolt/runtime/loader/examples.cljc" "main/examples.cljc"
                      "sg/flybot/lasagna/pattern/impl.cljc" "main/lasagna/impl.cljc"
                      "sg/flybot/lasagna/pattern/schema.cljc" "main/lasagna/schema.cljc"
@@ -137,11 +138,11 @@
 
 (defn- turn!
   "Has process `p` do what `q` asks of graph `g`: [answer p'] (`turn/answered`)."
-  [p db rev g {:keys [ns text timeout-ms tests limit]}]
+  [p db rev g {:keys [ns text pattern timeout-ms tests limit]}]
   (let [sources (code/by-path (:roots p) (clodolt/sources db rev (partial code/wanted? :clj (:roots p))))
         all (code/all-in sources ns)
         now (redo/facts g sources)
-        {:keys [request restart] again :p} (turn/asked p sources now {:nses (cond ns [ns] tests (code/spaces-of tests) :else all) :ns ns :text text :tests tests :limit limit})]
+        {:keys [request restart] again :p} (turn/asked p sources now {:nses (cond ns [ns] tests (code/spaces-of tests) :else all) :ns ns :text text :pattern pattern :tests tests :limit limit})]
     (if restart
       [{:restart restart} again]
       (turn/answered p sources now request (ask! p request timeout-ms)))))
@@ -190,8 +191,10 @@
   brought to what it is now. With `fresh` it is a new one, and not kept. It runs in
   the directory `at` of the project, nil for its own. Answers
   {:value :out :loaded :again}, :value printed, `:loaded` the namespaces loaded
-  now, `:again` the definitions evaluated again; in place of :value
+  now, `:again` the definitions evaluated again. With `pattern`, text, :value is what
+  its variables take of the value. In place of :value
 
+    :unmatched {:message :path :found}, where the value is not as `pattern` says
     :failed   [{:name :id :kind :line :message :type}], definitions that do
               not load
     :refused  why `code` is not evaluated: it would define something
@@ -199,5 +202,5 @@
               definitions it was thrown through
 
   and with `:restarted`, why the process kept could not be used."
-  [db rev {:keys [ns at timeout-ms fresh] text :code :or {timeout-ms default-timeout-ms}}]
-  (with-process db rev (clodolt/graph db rev) :evals {:ns ns :at at :text text :timeout-ms timeout-ms :fresh fresh}))
+  [db rev {:keys [ns at pattern timeout-ms fresh] text :code :or {timeout-ms default-timeout-ms}}]
+  (with-process db rev (clodolt/graph db rev) :evals {:ns ns :at at :text text :pattern pattern :timeout-ms timeout-ms :fresh fresh}))

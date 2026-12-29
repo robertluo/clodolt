@@ -1,6 +1,5 @@
 (ns robertluo.clodolt.runtime.loader.rules-test
-  (:require [clojure.string :as str]
-            [clojure.test :refer [are deftest is]]
+  (:require [clojure.test :refer [are deftest is]]
             [robertluo.clodolt.runtime.loader.rules :as rules]
             [robertluo.clodolt.runtime.loader.tell :as tell]))
 
@@ -24,7 +23,7 @@
   (is (= 20 (count (rules/where code (take 50 (cycle [["a/f" 1] ["a/g" 1]]))))))
   (is (= {:message "M" :type "clojure.lang.ExceptionInfo" :at [] :data "{:x 1}"} (rules/thrown code (RuntimeException. "Outer" (ex-info "M" {:x 1})))))
   (is (= "{:x 1}" (:data (rules/thrown code (ex-info "M" {:x 1 ::rules/failure true})))))
-  (is (str/ends-with? (tell/printed (range)) " 199 ...)")))
+  (is (= "{:x (0 1" (subs (:data (rules/thrown code (ex-info "M" {:x (range)}))) 0 8))))
 
 (deftest what-there-is
   (is (= {:code {"/a" 1 "/c" 3} :loaded [] :failed {} :done [] :broken {} :needs {"a" #{}} :vars {1 2}}

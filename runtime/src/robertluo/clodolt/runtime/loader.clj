@@ -196,15 +196,24 @@
 (defn- var-of [sym] (let [v (try (resolve sym) (catch Throwable _ nil))] (when (var? v) (symbol v))))
 (defn- expanded [form] (try (macroexpand-1 form) (catch Throwable _ form)))
 
-(defn- evaluate [ns code]
+(defn- told-of
+  "What is told of `value`: it, printed, or what `pattern`, [form], takes of it."
+  [value [form :as pattern]]
+  (if (seq pattern)
+    ;; loaded only here: evaluating does without
+    ((requiring-resolve 'robertluo.clodolt.runtime.loader.pull/pulled) form {:resolve resolve :eval-fn eval} value)
+    {:value (tell/printed value)}))
+
+(defn- evaluate [ns code pattern]
   (binding [*ns* (find-ns (symbol ns))]
     (let [forms (read-all code)
-          failed (load-all (rules/named-namespaces (:code @state) forms))]
+          pattern (rules/one-pattern (some-> pattern read-all))
+          failed (load-all (rules/named-namespaces (:code @state) (concat forms pattern)))]
       (if (seq failed)
         {:failed failed}
-        (if-let [d (some (partial rules/definition-in var-of expanded) forms)]
+        (if-let [d (some (partial rules/definition-in var-of expanded) (concat forms pattern))]
           (rules/refused d)
-          {:value (keeping-state #(tell/printed (reduce (fn [_ f] (eval f)) nil forms)))})))))
+          (keeping-state #(told-of (reduce (fn [_ f] (eval f)) nil forms) pattern)))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Tests
@@ -264,9 +273,10 @@
   "Does one request: brings the code to `code`, by path, nil where there is none
   any more, evaluates `again` (see there), loads namespaces `nses`, and evaluates
   `text`, when there is one, in namespace `ns`: {:value :out :loaded :done :busy},
+  `:value` what `pattern` takes of it, when there is one, or :unmatched;
   with :failed (definitions that do not load), :refused or :thrown in place of
   :value; or {:restart why}. With `tests` it runs those (`run-tests`)."
-  [{:keys [nses ns text tests limit] :as request}]
+  [{:keys [nses ns text pattern tests limit] :as request}]
   (swap! state rules/asked request)
   (let [out (StringWriter.), before (threads)
         r (binding [*out* out *err* out]
@@ -275,7 +285,7 @@
               (let [failed (load-all nses)]
                 (cond (seq failed) {:failed failed}
                       tests (run-tests tests limit)
-                      text (try (evaluate ns text)
+                      text (try (evaluate ns text pattern)
                                 (catch Throwable t {:thrown (rules/thrown (:code @state) t)}))
                       :else {}))
               (catch Throwable t

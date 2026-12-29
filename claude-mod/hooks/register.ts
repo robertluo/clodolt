@@ -287,13 +287,15 @@ export const register: Register = (on, options) => {
       title: 'CloDolt eval',
       description:
         "Evaluates Clojure code in a namespace of a change, its code loaded from the graph as it is now, and answers, EDN: " +
-        ':eval/value (printed) and :eval/out; or :eval/failed, the definitions that do not load (name, line in its text, message), ' +
+        ':eval/value, printed as one form, and :eval/out. A value too big has marks where something is left out, #clodolt/more {:from 2 :of 214}: ' +
+        'evaluate again with a `pattern` that has a variable there. Or :eval/failed, the definitions that do not load (name, line in its text, message), ' +
         ':eval/thrown, with the definitions it came through, or :eval/refused. Nothing can be defined by it: write that to ' +
         'the graph, then evaluate. No call depends on one before. Without `code` it only loads: does the change compile?',
       inputSchema: {
         type: 'object',
         properties: {
           code: { type: 'string', description: 'The code; private vars and aliases of the namespace are at hand' },
+          pattern: { type: 'string', description: 'What to take of the value, a lasagna pattern shaped as it is; answers a map of its variables. {:owners [{:name "a" :vars [?_ ?_ ?more*]} ?_*]}; in a sequence, or a map as its entries, (?_ :skip 200) (?x* :take 50) ?_*' },
           ns: { type: 'string', description: 'The namespace it is evaluated in; without code, the one to load (all by default)' },
           change: { type: 'string', description: 'The change, by id or a unique prefix; yours by default' },
           platform: { type: 'string', enum: PLATFORMS, description: 'What runs it, taking its branches of reader conditionals: clj, Clojure on the JVM, by default; bb, babashka; or cljs, ClojureScript in Node, which has no page (js/document) and takes some seconds' },
@@ -421,20 +423,22 @@ export const register: Register = (on, options) => {
   }).catch(() => ({ deny: 'The clodolt mod failed answering this call' }))
 
   on('tool.run', { tool: 'mcp__clodolt__eval' }, async ($, e) => {
-    const input = e as unknown as { code?: unknown; ns?: unknown; change?: unknown; platform?: unknown; fresh?: unknown; project?: unknown }
+    const input = e as unknown as { code?: unknown; pattern?: unknown; ns?: unknown; change?: unknown; platform?: unknown; fresh?: unknown; project?: unknown }
     const p = projectFor(input.project)
     if (typeof p !== 'string') return p
     const text = (x: unknown) => (typeof x === 'string' && x.trim() ? x : undefined)
-    const [code, ns] = [text(input.code), text(input.ns)]
+    const [code, pattern, ns] = [text(input.code), text(input.pattern), text(input.ns)]
     const platform = PLATFORMS.find((x) => x === input.platform)
     if (input.platform !== undefined && !platform) return { deny: `platform is one of ${PLATFORMS.join(', ')}` }
     if (code && !ns) return { deny: 'Code is evaluated in a namespace: give ns' }
+    if (pattern && !code) return { deny: 'A pattern takes of what code answers: give code' }
     const change = text(input.change) ?? (await agentChange($, e.agentId))?.[1].id ?? (await current($))?.id
     if (!change) return { deny: 'Name the change whose code to run' }
     const q =
       `{:change/id ${ednString(change)}` +
       (ns ? ` :eval/ns ${ednString(ns)}` : '') +
       (code ? ` :eval/code ${ednString(code)}` : '') +
+      (pattern ? ` :eval/pattern ${ednString(pattern)}` : '') +
       (platform ? ` :eval/platform :${platform}` : '') +
       (input.fresh === true ? ' :eval/fresh? true' : '') +
       '}'

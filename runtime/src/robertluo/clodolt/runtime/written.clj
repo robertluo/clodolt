@@ -96,10 +96,10 @@
 
 (defn for-node
   "The request `loader/node.js` reads, JavaScript: to load what was `compiled`, and
-  evaluate the forms of it."
-  [{:keys [compiled js]} {:keys [ours]}]
+  evaluate the forms of it; `pull` is what then takes of the value."
+  [{:keys [compiled js pull]} {:keys [ours]}]
   (let [strings (fn [xs] (str "[" (str/join "," (map #(binding [*print-length* nil] (pr-str %)) xs)) "]"))]
-    (str "{nses: " (strings compiled) ", ours: " (strings ours) ", js: " (strings js) "}")))
+    (str "{nses: " (strings compiled) ", ours: " (strings ours) ", js: " (strings js) (when pull (str ", pull: " (binding [*print-length* nil] (pr-str pull)))) "}")))
 
 (defn tests-asked
   "What the loader of babashka, or the compiler, is asked, to run `tests` of the code
@@ -148,9 +148,8 @@
 
 (defn in-two
   "The answer when `compiled` is that of compiling: that one, when it says what is
-  wrong, or `(run)`, cut as others are."
+  wrong, or `(run)`, what it printed cut as others' is."
   [compiled run]
   (if (:js compiled)
-    (let [cut #(some-> % (tell/cut 20000)), r (run)]
-      (cond-> r (:value r) (update :value cut) (:out r) (update :out cut)))
+    (let [r (run)] (cond-> r (:out r) (update :out tell/cut 20000)))
     (assoc (or (without-compiler compiled) (dissoc compiled :compiled)) :out "" :loaded [])))

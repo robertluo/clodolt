@@ -448,8 +448,10 @@ Kinds of things of the project's own (data-model.md, Kinds).
 |---|---|---|
 | `:kind/name` | keyword, `:tickets`; not a collection's | key, with `:change/id` |
 | `:kind/attributes` | `{:ticket/title {:type :string :required? true :many? false}}` | in one namespace, the kind's; `:type` is `:string :int :double :boolean :keyword :inst :uuid` or `[:enum keyword …]`; `:merge`, which it may have, is `:union`, `:max`, `:min` or `[:furthest keyword …]` |
+| `:kind/merge` | string, absent for none | a function, `(fn [base ours theirs] …)`, of what both sides of a merge wrote (data-model.md, Kinds) |
 
-Writes: create, update (`:kind/attributes` is then all it has), delete.
+Writes: create, update (`:kind/attributes` is then all it has; `{:kind/merge nil}` takes
+the function out), delete. An effect, in process, may hold the function as a form.
 
 Each kind declared in any change of the project is a collection by its name. An entity has
 the kind's attributes and `:ticket/id`, a UUID; several values are a vector:
@@ -476,6 +478,7 @@ says, and a write that does not fit it is refused.
 | `:conflict/subject` | `{:definition/id}`, `{:var/id}`, `{:decision/id}`, `{:asset/path}`, or, of what the project declares, `{:kind/name :entity/id :entity/attributes}`, without `:entity/id` for the kind itself | |
 | `:conflict/sides` | `{:base :ours :theirs}` | each the side's definition (its full shape) or nil, the side's name, decision, entity or kind |
 | `:conflict/labels` | `{:ours :theirs}` | |
+| `:conflict/error` | string, absent otherwise | why the kind's merge function decided nothing |
 
 Writes: update `{:conflict/take :base|:ours|:theirs}` resolves a unit,
 rename, decision, entity or kind conflict with that side (a side that deleted the definition deletes

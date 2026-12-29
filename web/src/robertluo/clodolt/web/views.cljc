@@ -469,9 +469,10 @@
   (when (seq cs)
     [:section.conflicts
      [:h2 "Conflicts"]
-     (for [{:conflict/keys [id kind subject sides labels]} cs]
+     (for [{:conflict/keys [id kind subject sides labels error]} cs]
        [:div.conflict {:replicant/key (str id)}
         [:h3 [:span.badge.conflict (name kind)] " " (conflict-title ix kind subject sides)]
+        (when error [:p.muted "The kind's merge function: " error])
         [:div.sides
          (for [side [:base :ours :theirs]
                :let [v (get sides side)]]

@@ -12,7 +12,7 @@
             [robertluo.clodolt.platforms :as platforms]
             [sg.flybot.lasagna.pattern.malli :as pm]))
 
-(def version "19")
+(def version "20")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -58,6 +58,10 @@
 (def ^:private change-id :string)
 
 (def ^:private platform "A platform code runs on here." (into [:enum] platforms/names))
+(def ^:private function
+  "A function as data: text, or in process a form too. What it may be is for
+  `functions/made` to say."
+  [:or :string [:fn {:error/message "is a function, (fn [base ours theirs] …)"} seq?]])
 (def ^:private attributes
   "Those of a kind: what each is, is for `kinds/made` to check."
   [:map-of :keyword [:map-of :keyword :any]])
@@ -204,7 +208,7 @@
                                          (opt :violation/file :string)
                                          (opt :violation/with [:vector :string]))]]
                        (opt :violation/error :string))
-   ::kind (in-change [:kind/name :keyword] [:kind/attributes attributes])
+   ::kind (in-change [:kind/name :keyword] [:kind/attributes attributes] (opt :kind/merge :string))
    ;; an entity of a kind of the project's, which says what else it has
    ::own [:map-of :keyword :any]
    ::conflict (in-change [:conflict/id :uuid]
@@ -215,6 +219,7 @@
                                              (closed [:asset/path :string])
                                              (closed [:kind/name :keyword] (opt :entity/id :uuid) [:entity/attributes [:vector :keyword]])]]
                          [:conflict/labels (closed [:ours :string] [:theirs :string])]
+                         (opt :conflict/error :string)
                          (opt :conflict/sides [:map-of :keyword :any]))
    ::diff (closed [:diff/change change-id]
                   [:diff/base [:maybe change-id]]
@@ -375,8 +380,8 @@
                  :create (closed [:change/id change-id] [:platform/name declared] (opt :platform/in [:vector [:string {:min 1}]]))
                  :update (closed [:platform/in [:maybe [:vector [:string {:min 1}]]]])}
      :kinds {:query (q [:kind/name :keyword])
-             :create (closed [:change/id change-id] [:kind/name :keyword] [:kind/attributes attributes])
-             :update (closed [:kind/attributes attributes])}
+             :create (closed [:change/id change-id] [:kind/name :keyword] [:kind/attributes attributes] (opt :kind/merge function))
+             :update (closed (opt :kind/attributes attributes) (opt :kind/merge [:maybe function]))}
      :conflicts {:query (q [:conflict/id :uuid])
                  :update (closed [:conflict/take [:enum :base :ours :theirs]])}}))
 

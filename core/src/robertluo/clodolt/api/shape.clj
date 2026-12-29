@@ -243,8 +243,9 @@
   (cond-> {:change/id change :platform/name name}
     in (assoc :platform/in (vec (sort in)))))
 
-(defn kind-entity [change {:keys [name attributes]}]
-  {:change/id change :kind/name name :kind/attributes attributes})
+(defn kind-entity [change {:keys [name attributes merge]}]
+  (cond-> {:change/id change :kind/name name :kind/attributes attributes}
+    merge (assoc :kind/merge merge)))
 
 (defn own-entity
   "Entity `e` of a kind the project declares: several values are a vector, in order."
@@ -257,7 +258,7 @@
     :extend (extension change g u)
     (definition change g u)))
 
-(defn conflict-entity [change g {:keys [id kind unit var path decision of entity attributes labels detail sides]}]
+(defn conflict-entity [change g {:keys [id kind unit var path decision of entity attributes error labels detail sides]}]
   (cond-> {:change/id change
            :conflict/id id
            :conflict/kind kind
@@ -274,6 +275,7 @@
                                                      [side (when u (unit-entity change g u))])))
     (= :decision kind) (assoc :conflict/sides (update-vals detail #(some->> % (decision-entity change))))
     (= :kind kind) (assoc :conflict/sides (update-vals detail #(some->> % (kind-entity change))))
+    error (assoc :conflict/error error)
     (= :entity kind) (assoc :conflict/sides (update-vals detail #(some->> % (own-entity change))))
     (= :rename kind) (assoc :conflict/sides (select-keys detail [:base :ours :theirs]))
     (= :name-clash kind) (assoc :conflict/sides {:name (:name detail)})))

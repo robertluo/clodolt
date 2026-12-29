@@ -574,9 +574,27 @@ a commit, in every change as it was then.
   - `:max`, `:min`, of an `:int`, `:double` or `:inst`;
   - `[:furthest :open :fixed :closed]`, of keywords: the one that comes last there. One
     not in the list, or taken out on a side, is a conflict.
+- **A kind may have a merge function**, `(fn [base ours theirs] …)`, for what no rule
+  of one attribute says. It is asked for an entity both sides wrote differently, `base`
+  being nil where both made it, several values being sets; it answers a map of the
+  attributes it decides, nil for none:
+
+      (fn [base ours theirs]
+        {:ticket/votes (- (+ (:ticket/votes ours 0) (:ticket/votes theirs 0)) (:ticket/votes base 0))})
+
+  What it does not mention is merged as above, so it may leave a conflict be. Where it
+  fails, or answers what the kind may not have, the entity is merged as without it, and
+  what both sides wrote differently is a conflict that says why.
+- **It can only answer** (`robertluo.clodolt.functions`): whoever may write a change may
+  write one, elsewhere too, and merges run it. It is kept as text and interpreted (SCI),
+  with `clojure.core`'s pure functions, `union`, `intersection`, `difference`,
+  `starts-with?`, `ends-with?`, `includes?`, `blank?`, `lower-case`, `upper-case`,
+  `trim`, and no other: no Java, no files, no clock, no chance, no `for` nor `#()`. What
+  it does is counted, not timed, so it answers alike on every machine, or is stopped.
 - **Kinds are merged too**, `:type`, `:required?`, `:many?` and `:merge` of an attribute
   each by itself, and what both added to an `:enum` is all in it. One of them written
-  differently on both sides is a conflict of the kind, ours standing. What one side took
+  differently on both sides is a conflict of the kind, ours standing; so are two merge
+  functions. What one side took
   out while the other used it stays: a kind, an attribute, a value of an `:enum`. So
   that every entity fits still:
   - what an entity of the other side lacks is not required any more, a conflict of the

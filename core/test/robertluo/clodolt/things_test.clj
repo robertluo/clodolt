@@ -14,7 +14,8 @@
 ;; A database: {entity {attribute value-or-set}}, an entity being its identity
 
 (def ^:private kinds {:tickets {:name :tickets :attributes {:ticket/title {:type :string :required? true} :ticket/labels {:type :string :many? true}
-                                                            :ticket/at {:type :inst} :ticket/cost {:type :double}}}})
+                                                            :ticket/at {:type :inst} :ticket/cost {:type :double}}
+                                 :merge "(fn [b o t]\n  {:ticket/cost 1.0})"}})
 (def ^:private attributes (concat things/schema (things/schema-of kinds)))
 (def ^:private many? (set (for [a attributes :when (= :db.cardinality/many (:db/cardinality a))] (:db/ident a))))
 (def ^:private id? (set (for [a attributes :when (:db/unique a)] (:db/ident a))))

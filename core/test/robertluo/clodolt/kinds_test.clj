@@ -217,3 +217,57 @@
            (of (layout/reread (constantly graphs/known) g))
            (of (:graph (layout/rebuilt graphs/known (assoc files "src/a/new.clj" {:text "(ns a.new)\n"}) g {})))
            (of (views/patched g c1 {} {:vars []}))))))
+
+(def ^:private sum-of-votes
+  ";; both counted\n(fn [base ours theirs]\n  {:ticket/votes (- (+ (:ticket/votes ours 0) (:ticket/votes theirs 0)) (:ticket/votes base 0))})")
+(defn- merges-by [f] (fn [c] [:kinds {:change/id c :kind/name :tickets} {:kind/merge f}]))
+(defn- merge-by
+  "`merge-of` where the kind has merge function `f` before either side."
+  [f a b]
+  (let [[s c] (graphs/change s1 [c1] (merges-by f))
+        [s x] (apply graphs/change s [c] a)
+        [s y] (apply graphs/change s [c] b)]
+    (graphs/change s [x y])))
+
+(deftest a-kind-has-a-merge-function
+  (let [f #(:kind/merge (one % :kinds {:change/id c1 :kind/name :tickets})), s (does s1 c1 (merges-by sum-of-votes))]
+    (is (= sum-of-votes (f s)) "as it is written")
+    (is (= ticket (:kind/attributes (one s :kinds {:change/id c1 :kind/name :tickets}))))
+    (is (= "(fn [b o t] {:ticket/votes 1})" (f (does s c1 (merges-by '(fn [b o t] {:ticket/votes 1}))))) "or a form")
+    (is (= sum-of-votes (f (does s c1 (redeclares :tickets (assoc ticket :ticket/due {:type :inst}))))))
+    (is (= (graphs/at s1 c1) (graphs/at (does s c1 (merges-by nil)) c1)))
+    (is (m/validate (schema/schema ::schema/kind) (one s :kinds {:change/id c1 :kind/name :tickets})))
+    (refused #"Not a function that may be here" (does s1 c1 (merges-by "(fn [b o t] (slurp \"x\"))")))
+    (refused #"Not a function of 3" (does s1 c1 (merges-by "(fn [b] b)")))))
+
+(deftest merged-by-the-kinds-function
+  (let [votes (fn [n & [more]] (writes :tickets id (merge {:ticket/votes n} more)))
+        title #(writes :tickets id {:ticket/title %})
+        [e] (conflicts (merge-by "(fn [b o t] (/ 1 0))" [(votes 2)] [(votes 3 {:ticket/state :closed})]))]
+    (testing "what it says is so, the rest is merged as without it"
+      (let [m (merge-by sum-of-votes [(votes 2 {:ticket/title "a"})] [(votes 3 {:ticket/title "b" :ticket/state :closed})])]
+        (is (= {:ticket/title "a" :ticket/state :closed :ticket/votes 5} (the-ticket m)))
+        (is (= [[:ticket/title]] (map (comp :entity/attributes :conflict/subject) (conflicts m))))))
+    (testing "it may say all, and nil that there is none"
+      (is (= [{:ticket/title "b"} []] ((juxt the-ticket conflicts) (merge-by "(fn [base ours theirs] (assoc theirs :ticket/votes nil :ticket/state nil))" [(title "a")] [(title "b")])))))
+    (testing "not asked where one side alone wrote, or deleted"
+      (is (= {:ticket/title "a" :ticket/state :open} (the-ticket (merge-by "(fn [b o t] {:ticket/votes 9})" [(title "a")] []))))
+      (is (= {:ticket/title "a" :ticket/state :open} (the-ticket (merge-by "(fn [b o t] {:ticket/votes 9})" [(title "a")] [(writes :tickets id nil)])))))
+    (testing "where it fails, what both wrote is a conflict that says why"
+      (is (= ["Divide by zero" [:ticket/votes] #{2 3 nil}] [(:conflict/error e) (:entity/attributes (:conflict/subject e)) (set (map :ticket/votes (vals (:conflict/sides e))))]))
+      (is (m/validate (schema/schema ::schema/conflict) e))
+      (is (= [["Divide by zero" []]] (map (juxt :conflict/error (comp :entity/attributes :conflict/subject)) (conflicts (merge-by "(fn [b o t] (/ 1 0))" [(votes 2)] [(title "b")])))))
+      (doseq [[re f] {#"no map" "(fn [b o t] 1)", #"no attribute of the kind" "(fn [b o t] {:ticket/colour 1})", #"Not a value" "(fn [b o t] {:ticket/votes \"1\"})"
+                      #"which is required" "(fn [b o t] {:ticket/title nil})", #"changes the id" "(fn [b o t] {:ticket/id 1})", #"too much" "(fn [b o t] (loop [] (recur)))"}
+              :let [m (merge-by f [(votes 2)] [(votes 3)])]]
+        (is (= [{:ticket/title "Crash" :ticket/state :open :ticket/votes 2} 1] [(the-ticket m) (count (conflicts m))]))
+        (is (re-find re (:conflict/error (first (conflicts m)))))))
+    (testing "it is merged itself, and in conflict ours stands"
+      (let [[f1 f2] (map #(str "(fn [b o t] {:ticket/votes " % "})") [1 2])
+            [s z :as m] (merge-of [(merges-by f1) (votes 7)] [(merges-by f2) (votes 8)])
+            [c :as cs] (conflicts m)
+            how #(:kind/merge (one % :kinds {:change/id z :kind/name :tickets}))]
+        (is (= [1 f1 1 [:kind/merge]] [(:ticket/votes (the-ticket m)) (how s) (count cs) (:entity/attributes (:conflict/subject c))]))
+        (is (= (:conflicts (graphs/at s z)) (told (graphs/at s z))))
+        (is (= f2 (how (does s z (fn [z] [:conflicts {:change/id z :conflict/id (:conflict/id c)} {:conflict/take :theirs}])))))
+        (is (= f1 (:kind/merge (let [[s z] (merge-of [(merges-by f1)] [(redeclares :tickets (assoc ticket :ticket/due {:type :inst}))])] (one s :kinds {:change/id z :kind/name :tickets})))))))))

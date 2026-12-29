@@ -571,7 +571,8 @@
                      :platform/name (and (keyword? id) (map? x) (= id (:name x)) (every? #{:name :in} (keys x))
                                          (or (nil? (:in x)) (and (set? (:in x)) (seq (:in x)) (every? string? (:in x)))))
                      :asset/path (and (string? id) (map? x) (= id (:path x)) (bytes? (:content x)))
-                     :kind/name (and (keyword? id) (map? x) (= id (:name x)) (= #{:name :attributes} (set (keys x))) (map? (:attributes x)))
+                     :kind/name (and (keyword? id) (map? x) (= id (:name x)) (every? #{:name :attributes :merge} (keys x)) (map? (:attributes x))
+                                     (or (nil? (:merge x)) (string? (:merge x))))
                      (and (kinds/own-id? attr) (uuid? id) (map? x) (= id (get x attr))))
                    (case attr
                      (:ns/id :var/id) (string? (:name x))

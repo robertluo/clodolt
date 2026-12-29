@@ -72,7 +72,7 @@
     where (assoc :where (decisions/rule-of where))
     enforced? (assoc :enforced? true)))
 
-(defn- conflict [side-unit {:conflict/keys [id kind subject labels sides]}]
+(defn- conflict [side-unit {:conflict/keys [id kind subject labels sides error]}]
   (cond-> {:id id :kind kind :labels labels}
     (= :unit kind) (assoc :unit (:definition/id subject)
                           :sides (into {} (for [[s e] sides] [s (when e (side-unit e))])))
@@ -82,7 +82,8 @@
     (= :decision kind) (assoc :decision (:decision/id subject)
                               :detail (update-vals sides #(some-> % decision decisions/as-side)))
     (kinds/conflict? {:kind kind}) (assoc :of (:kind/name subject) :attributes (:entity/attributes subject))
-    (= :kind kind) (assoc :detail (update-vals sides #(when % {:name (:kind/name %) :attributes (:kind/attributes %)})))
+    (= :kind kind) (assoc :detail (update-vals sides #(when % (cond-> {:name (:kind/name %) :attributes (:kind/attributes %)} (:kind/merge %) (assoc :merge (:kind/merge %))))))
+    error (assoc :error error)
     (= :entity kind) (assoc :entity (:entity/id subject)
                             :detail (update-vals sides #(some-> % (dissoc :change/id) (update-vals (fn [v] (if (vector? v) (set v) v))))))
     (= :asset kind) (assoc :path (:asset/path subject))))

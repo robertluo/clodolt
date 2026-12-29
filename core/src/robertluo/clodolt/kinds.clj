@@ -7,11 +7,14 @@
                          :attributes {:ticket/title {:type :string :required? true}
                                       :ticket/state {:type [:enum :open :closed]}
                                       :ticket/labels {:type :string :many? true}}}}
+    ;; and, where it has one, how two sides of an entity are merged, as text:
+    ;; {… :merge \"(fn [base ours theirs] {:ticket/votes …})\"}
     :entities {:tickets {id {:ticket/id id :ticket/title \"…\" :ticket/labels #{\"ui\"}}}}
 
   The attributes of a kind share a namespace, no other kind's; `id` in it is what an
   entity is known by, a UUID made for it. Every entity fits its kind, in every graph."
-  (:require [clojure.string :as str]))
+  (:require [clojure.string :as str]
+            [robertluo.clodolt.functions :as functions]))
 
 (defn- refuse [type & s] (throw (ex-info (apply str s) {:type type})))
 
@@ -125,17 +128,20 @@
   (into {:type (:type spec)} (filter val) (select-keys spec [:required? :many? :merge])))
 
 (defn made
-  "Kind `name` whose entities have `attributes`, checked."
-  {:examples '{[:tickets {:ticket/title {:type :string :required? true :many? false}}]
+  "Kind `name` whose entities have `attributes`, and are merged by `merge`, text or a
+  form, nil for none; checked."
+  {:examples '{[:tickets {:ticket/title {:type :string :required? true :many? false}} nil]
                {:name :tickets :attributes {:ticket/title {:type :string :required? true}}}}}
-  [name attributes]
+  [name attributes merge]
   (when-not (own? name)
     (refuse :invalid-mutation "No name of a kind: " (pr-str name)
             (if (reserved name) ", which is CloDolt's own" "; it is one like :tickets")))
   (when-not (and (map? attributes) (seq attributes)) (refuse :invalid-mutation "Kind " name " has attributes: {:ticket/title {:type :string}}"))
   (let [made (into {} (for [[a spec] attributes] [a (made-attribute a spec)]))]
     (when (next (distinct (map namespace (keys made)))) (refuse :invalid-mutation "The attributes of kind " name " share one namespace"))
-    {:name name :attributes made}))
+    (let [text (if (or (nil? merge) (string? merge)) merge (functions/text merge))]
+      (some-> text (functions/made 3))
+      (cond-> {:name name :attributes made} text (assoc :merge text)))))
 
 (defn stored
   "The attributes a database keeps the entities of `kinds`, by name, in: {attribute
@@ -187,7 +193,7 @@
   [{:keys [kinds entities]} base]
   (when-not (and (identical? kinds (:kinds base)) (identical? entities (:entities base)))
     (doseq [[n k] kinds]
-      (when-not (= k (made n (:attributes k))) (refuse :invalid-mutation "Kind " n " is not as kinds are kept")))
+      (when-not (= k (made n (:attributes k) (:merge k))) (refuse :invalid-mutation "Kind " n " is not as kinds are kept")))
     (when-let [[ns] (first (filter #(< 1 (val %)) (frequencies (map (comp namespace id-key) (vals kinds)))))]
       (refuse :invalid-mutation "Two kinds have their attributes in " ns))
     (doseq [[n es] entities
@@ -215,8 +221,8 @@
   (let [left (into {} (remove (fn [[_ c]] (and (conflict? c) (about? c)))) (:conflicts g))]
     (if (seq left) (assoc g :conflicts left) (dissoc g :conflicts))))
 
-(defn- put-kind [g n attributes]
-  (let [k (made n attributes)]
+(defn- put-kind [g n {:keys [attributes merge]}]
+  (let [k (made n attributes merge)]
     (when-let [other (first (for [[m o] (:kinds g) :when (and (not= m n) (= (id-key o) (id-key k)))] m))]
       (refuse :invalid-mutation "Kind " other " has its attributes in " (namespace (id-key k)) " already"))
     (when-let [es (seq (get-in g [:entities n]))]
@@ -226,12 +232,14 @@
     (assoc-in g [:kinds n] k)))
 
 (defn declared
-  "Graph `g` with kind `n` declared, `create?`, or given the attributes `v` says, which
+  "Graph `g` with kind `n` declared, `create?`, or changed, as `v` says: `:kind/attributes`
   are all it has then; nil `v` takes it out. Refused when an entity would not fit."
   [g create? n v]
   (when (and create? (get-in g [:kinds n])) (refuse :invalid-mutation "Kind " n " is declared"))
   (when-not create? (the-kind g n))
-  (cond (some? v) (put-kind g n (:kind/attributes v))
+  (cond (some? v) (put-kind g n (cond-> (get-in g [:kinds n])
+                                       (contains? v :kind/attributes) (assoc :attributes (:kind/attributes v))
+                                       (contains? v :kind/merge) (assoc :merge (:kind/merge v))))
         (seq (get-in g [:entities n])) (refuse :invalid-mutation "Kind " n " has entities: delete them first")
         :else (with-kinds (settled g #(= n (:of %))) (dissoc (:kinds g) n) (:entities g))))
 
@@ -346,42 +354,79 @@
           attributes (for [e es, [a v] e :when (not (own-id? a))] [a v])))
 
 (defn- made-to-fit
-  "A merge's kind and entities {id [entity clashing]} so that each fits: a value of
+  "A merge's kind and entities {id [entity clashing error]} so that each fits: a value of
   another type than the merged kind says is out of its entity, clashing, and what
   some entity has not is not required any more: {:attributes :clash :entities}."
   [attributes was entities]
   (let [attributes (widened attributes was (map first (vals entities)))
         entities (update-vals entities
-                              (fn [[e clash]]
-                                (reduce-kv (fn [[e clash] a v]
+                              (fn [[e clash error]]
+                                (reduce-kv (fn [[e clash error] a v]
                                              (if (own-id? a)
-                                               [e clash]
-                                               (if-let [[v] (as-kind-keeps a (attributes a) v)] [(assoc e a v) clash] [(dissoc e a) (conj clash a)])))
-                                           [e clash] e)))
+                                               [e clash error]
+                                               (if-let [[v] (as-kind-keeps a (attributes a) v)] [(assoc e a v) clash error] [(dissoc e a) (conj clash a) error])))
+                                           [e clash error] e)))
         lacking (sort (for [[a {:keys [required?]}] attributes
                             :when (and required? (some (fn [[e]] (not (contains? e a))) (vals entities)))]
                         a))]
     {:attributes (reduce #(update %1 %2 dissoc :required?) attributes lacking) :clash lacking :entities entities}))
 
+(defn- decided
+  "What `f`, a kind's merge function, says of an entity whose sides are `b`, `o` and `t`:
+  {:value {attribute value}}, nil for one there is none of, or {:error}, where it fails
+  or what it says is nothing the kind, of `attributes`, may have."
+  [f attributes sides]
+  (let [{:keys [value error]} (apply functions/answer f sides)
+        id (id-in (second sides))
+        fitted (fn []
+                 (when-not (or (nil? value) (map? value)) (refuse :invalid-mutation "It answers no map of attributes: " (pr-str value)))
+                 (when-not (= (get value id (get (second sides) id)) (get (second sides) id)) (refuse :invalid-mutation "It changes the id"))
+                 (into {} (for [[a v] (dissoc value id)
+                                :let [{:keys [required?] :as spec} (or (attributes a) (refuse :invalid-mutation "It answers " (pr-str a) ", which is no attribute of the kind"))
+                                      v (kept a spec v)]]
+                            (if (and required? (nil? v)) (refuse :invalid-mutation "It leaves no " a ", which is required") [a v]))))]
+    (if error {:error error} (try {:value (fitted)} (catch clojure.lang.ExceptionInfo e {:error (ex-message e)})))))
+
+(defn- merged-entity
+  "[entity clashing error] of the sides `b`, `o` and `t` of an entity, nil where there is
+  none, by the kind's `f`, if it has one, and its `attributes`. What `f` says nothing of
+  is merged as without it; all is where it fails, what both sides wrote differently
+  being in conflict then."
+  [f attributes [b o t :as sides]]
+  (let [[e clash] (merged-map (merged-value attributes) b o t)]
+    (if-not (and f o t (not= o t) (not= o b) (not= t b))
+      [e clash]
+      (let [{:keys [value error]} (decided f attributes sides)]
+        (if error
+          [e (vec (sort (for [a (distinct (mapcat keys [o t])) :let [[x y z] (map #(get % a) sides)] :when (and (not= y z) (not= x y) (not= x z))] a))) error]
+          [(reduce-kv (fn [e a v] (if (nil? v) (dissoc e a) (assoc e a v))) e value) (vec (remove #(contains? value %) clash))])))))
+
 (defn- merged-kind
-  "Kind `n` and its entities in a merge of graphs `gs`: {:attributes :clash :entities},
-  entities {id [entity clashing]}; no `:attributes` when it is gone."
+  "Kind `n` and its entities in a merge of graphs `gs`: {:attributes :merge :clash
+  :entities}, entities {id [entity clashing error]}; no `:attributes` when it is gone."
   [gs n]
   (let [of #(get-in % [:kinds n :attributes])
         [attributes clash] (apply merged-map merged-spec (map of gs))
         was (let [[b o t] (map of gs)] (merge b t o))
+        [how how-clash?] (let [[b o t] (map #(get-in % [:kinds n :merge]) gs)
+                               [_ o? t?] (map #(contains? (:kinds %) n) gs)]
+                           (cond (not o?) [t] (not t?) [o] (or (= o t) (= t b)) [o] (= o b) [t] :else [o true]))
+        clash (cond-> (vec clash) how-clash? (conj :kind/merge))
+        ;; one of a kind both sides lost is of no kind
+        f (some-> how (functions/made 3))
         entities (into {} (for [id (sort (distinct (mapcat #(keys (get-in % [:entities n])) gs)))
-                                :let [[e clash] (apply merged-map (merged-value (or attributes was)) (map #(get-in % [:entities n id]) gs))]
+                                :let [[e :as m] (merged-entity f (or attributes was) (map #(get-in % [:entities n id]) gs))]
                                 :when e]
-                            [id [e clash]]))
+                            [id m]))
         ;; one taken out on one side is there while something is of it
         attributes (or attributes (when (seq entities) (some of (rest gs))))
         spaces (distinct (map namespace (concat (keys attributes) (mapcat (comp keys first) (vals entities)))))]
     (when (next spaces)
       (refuse :conflict "Kind " n " has its attributes in " (str/join " on one side, in " spaces) " on the other: that cannot be merged"))
-    (if (every? #(= attributes (of %)) (rest gs))
-      {:attributes attributes :clash clash :entities entities}
-      (update (made-to-fit attributes was entities) :clash #(vec (sort (distinct (concat clash %))))))))
+    (assoc (if (every? #(= attributes (of %)) (rest gs))
+             {:attributes attributes :clash clash :entities entities}
+             (update (made-to-fit attributes was entities) :clash #(vec (sort (distinct (concat clash %))))))
+           :merge how)))
 
 (defn merged
   "What a merge of graphs has of kinds and their entities: {:kinds :entities
@@ -391,29 +436,34 @@
     {:id :kind :entity :of kind :entity id :attributes [a] :labels :detail {:base :ours :theirs}}
     {:id :kind :kind :of kind :attributes [a] :labels :detail {:base :ours :theirs}}
 
-  `:attributes` being those in conflict, `:detail` all of the entity or kind as each
-  side has it."
+  `:attributes` being those in conflict (of a kind, `:kind/merge` too), `:detail` all of
+  the entity or kind as each side has it, and `:error` why the kind's merge function
+  told nothing."
   [base ours theirs labels id-fn]
   (let [gs [base ours theirs]
         sides (fn [path] (zipmap [:base :ours :theirs] (map #(get-in % path) gs)))
         all (into {} (for [n (apply names gs), :let [k (merged-kind gs n)] :when (:attributes k)] [n k]))
         conflict (fn [n attributes path more]
                    (merge {:id (id-fn) :of n :attributes attributes :labels labels :detail (sides path)} more))]
-    {:kinds (into {} (for [[n {:keys [attributes]}] all] [n {:name n :attributes attributes}]))
+    {:kinds (into {} (for [[n {:keys [attributes merge]}] all] [n (cond-> {:name n :attributes attributes} merge (assoc :merge merge))]))
      :entities (into {} (for [[n {:keys [entities]}] all] [n (update-vals entities first)]))
      :conflicts (vec (for [n (sort (keys all))
                            :let [{:keys [clash entities]} (all n)]
                            c (concat (when (seq clash) [(conflict n clash [:kinds n] {:kind :kind})])
-                                     (for [[id [_ clash]] (sort-by key entities) :when (seq clash)]
-                                       (conflict n (vec (sort (distinct clash))) [:entities n id] {:kind :entity :entity id})))]
+                                     (for [[id [_ clash error]] (sort-by key entities) :when (or (seq clash) error)]
+                                       (conflict n (vec (sort (distinct clash))) [:entities n id]
+                                                 (cond-> {:kind :entity :entity id} error (assoc :error error)))))]
                        c))}))
 
 (defn subject
   "What conflict `c` is about, in words."
   {:examples '{[{:kind :kind :of :tickets :attributes [:ticket/a :ticket/b]}] "tickets, :ticket/a :ticket/b"
-               [{:kind :entity :of :tickets :entity #uuid "0000000a-0000-0000-0000-000000000000" :attributes [:ticket/a]}] "tickets 0000000a, :ticket/a"}}
-  [{:keys [of entity attributes]}]
-  (str (name of) (when entity (str " " (subs (str entity) 0 8))) ", " (str/join " " attributes)))
+               [{:kind :entity :of :tickets :entity #uuid "0000000a-0000-0000-0000-000000000000" :attributes [:ticket/a]}] "tickets 0000000a, :ticket/a"
+               [{:kind :kind :of :tickets :attributes []  :error "Why"}] "tickets (Why)"}}
+  [{:keys [of entity attributes error]}]
+  (str (name of) (when entity (str " " (subs (str entity) 0 8)))
+       (when (seq attributes) (str ", " (str/join " " attributes)))
+       (when error (str " (" error ")"))))
 
 (defn take-side
   "Graph `g` with what conflict `c` is about as `side` has it: the attributes in
@@ -423,7 +473,8 @@
   (let [there (get detail side)
         with (fn [m said] (reduce (fn [m a] (if-some [v (get said a)] (assoc m a v) (dissoc m a))) m attributes))]
     (if (= :kind kind)
-      (put-kind g of (with (:attributes (the-kind g of)) (:attributes there)))
+      (let [k (update (the-kind g of) :attributes with (:attributes there))]
+        (put-kind g of (cond-> (update k :attributes dissoc :kind/merge) (some #{:kind/merge} attributes) (assoc :merge (:merge there)))))
       (let [k (the-kind g of)
             now (or (get-in g [:entities of entity]) (:ours detail) (:theirs detail))]
         (assoc-in g [:entities of entity] (fitting k (with now there)))))))

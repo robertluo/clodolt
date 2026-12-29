@@ -66,13 +66,16 @@
   backup restore <dir> <point> <name> [--project <p>]
                        a project as it was, as a new one called <name>. Of a
                        server's point it is project <p>, or the one of that name
-  serve [--port <p>]   serve the API (/api), live editing
+  serve [--port <p>] [--backup <dir>]
+                       serve the API (/api), live editing
                        (/live/<project>/<change>) and, in a CloDolt that has
                        it, the web client (/, built with web-build) on
                        127.0.0.1 (8080), every request from the user (you),
                        the server's admin when it has none; with
                        CLODOLT_DATABASE set, that database becomes a project, the
-                       user its admin
+                       user its admin. With --backup, all of it is backed up
+                       to <dir>, which is to be there, whenever it changed and
+                       a minute went by without more, or an hour
 
   What a command does is signed by the user: --user and --email or, without
   them, the system's user and git's user.email (in a CloDolt that has git
@@ -92,7 +95,8 @@
    "--email" [:email identity]
    "--server" [:server identity]
    "--project" [:project identity]
-   "--remote" [:remote identity]})
+   "--remote" [:remote identity]
+   "--backup" [:backup identity]})
 
 (def ^:private commands
   "How many arguments each command takes."

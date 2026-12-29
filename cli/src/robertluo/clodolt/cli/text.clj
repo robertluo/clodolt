@@ -112,6 +112,12 @@
          (str "  " (point-line backup))
          (when (seq besides) (str "Not in it, being in no project: " (str/join ", " besides) ". Name one to back it up"))))
 
+(defn kept-up
+  "What is said of a backup made while serving, or of one that could not be."
+  {:examples {[{:failed "No"}] "NOT backed up: No"}}
+  [{:keys [failed backup copied]}]
+  (if failed (str "NOT backed up: " failed) (str "Backed up, " copied " files new: " (point-line backup))))
+
 (defn restored-server
   "`projects` are nil to one who is not its admin."
   {:examples {["p" [{:project/name "b"} {:project/name "a"}]] "Restored the server of p: a, b", ["p" nil] "Restored the server of p"}}

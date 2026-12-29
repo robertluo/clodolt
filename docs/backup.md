@@ -1,6 +1,6 @@
 # Backup and restore
 
-Status: agreed 2026-12-29, being built in the order of section 7; steps 1 and 2
+Status: agreed 2026-12-29, being built in the order of section 7; steps 1 to 3
 are there (`robertluo.clodolt.backup`).
 
 ## What is missing
@@ -105,6 +105,14 @@ and the check.
 Existing words are near: `op restore` moves branches back, and a deleted project is
 restored by an admin. Hence `backup restore`, never `restore` alone.
 
+**By itself**: `(backup/keep-up server place {:tell f})`, or `clodolt serve --backup DIR`. Each
+minute it is looked whether the server is as it was at its last point. If not, a point is
+made once a minute went by without a change, and at the latest after an hour, so that
+steady work does not put it off for ever. It sees what other processes write too, since it
+looks at what is stored. The place is to be there, and is never made: a disk that is away
+would be taken for a new place on the one that is there. What fails is told, once, and
+tried again each minute.
+
 ## 5. Elsewhere
 
 A place on another machine is served as a project is: it says which keys it lacks, and
@@ -122,7 +130,7 @@ place can read every project in it, so it is a server admin's.
 
 1. ✔ A project to a directory and back: points, the new id, the check.
 2. ✔ A whole server and back; the `clodolt backup` command.
-3. `clodolt serve --backup DIR`: a point after work has paused, if anything changed.
+3. ✔ `clodolt serve --backup DIR`: a point after work has paused, if anything changed.
 4. A place on another machine.
 
 Old snapshots say the old id in their settings, and open under the new one all the same.

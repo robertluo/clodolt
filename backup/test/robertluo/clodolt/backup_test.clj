@@ -92,3 +92,30 @@
       (let [server (clodolt/connect {:registry reg :user ann :from (backup/source place id)})]
         (is (= before (told server)))
         (is (= :reader (clodolt/role (clodolt/connect {:project "p" :registry server :user max-too}))) "with who may do what")))))
+
+(deftest when-one-is-made
+  (let [run (fn [at-most seen] (second (reduce (fn [[state made] [ms now]]
+                                                 (let [{:keys [due?] :as s} (backup/look state now ms at-most)]
+                                                   (if due? [{:done now} (conj made [ms now])] [s made])))
+                                               [{} []] (map-indexed vector seen))))]
+    (is (= [[1 :a] [5 :c]] (run 60 [:a :a :a :b :c :c :c :c])) "once it pauses, and never twice")
+    (is (= [[3 3] [7 7]] (run 3 (range 9))) "however long work goes on")
+    (is (= [[1 :a]] (run 60 [:a :a :b :a :a])) "as it was at the last one, again")))
+
+(deftest by-itself
+  (let [reg "clodolt_backup_test_kept", _ (run! db/drop! [reg (str reg "_p")])
+        place (str (Files/createTempDirectory "clodolt-backup" (make-array FileAttribute 0)))
+        server (clodolt/connect {:registry reg :founder? true})
+        told (java.util.concurrent.LinkedBlockingQueue.)
+        next-told #(.poll told 20 java.util.concurrent.TimeUnit/SECONDS)
+        _ (is (thrown-with-msg? Exception #"not there" (backup/keep-up server (str place "/nope") {})))
+        end (backup/keep-up server place {:every-ms 50 :tell #(.put told %)})]
+    (try
+      (is (= {} (:backup/projects (:backup (next-told)))))
+      (clodolt/transact server [[:registry nil {:project/name "p" :project/database (str reg "_p")}]])
+      (is (= [(str reg "_p")] (keys (:backup/projects (:backup (next-told))))))
+      (.renameTo (io/file place) (io/file (str place "-away")))
+      (is (re-find #"not there" (:failed (next-told))))
+      (is (not (.exists (io/file place))) "nothing is made in place of a disk that is away")
+      (finally (end)))
+    (is (nil? (.poll told)) "told once")))

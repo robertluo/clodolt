@@ -181,7 +181,12 @@
    (let [{:keys [db-after]} (clodolt/transact @conn (command/remote (:name @conn) (clodolt/remotes @db) name url project))]
      (str name " is project " project " at " (:url (get (clodolt/remotes db-after) name))))))
 
-(defn- serve [{:keys [who connect served]} {:keys [port] :or {port 8080}}]
+(defn- backups
+  "What backs up, as `main` is given it."
+  [{:keys [backups]}]
+  (if backups (backups) (fail "There are no backups in this CloDolt: it has no `backup` component")))
+
+(defn- serve [{:keys [who connect served] :as with} {:keys [port backup] :or {port 8080}}]
   (let [start! (requiring-resolve 'robertluo.clodolt.server/start!)
         port-of (requiring-resolve 'robertluo.clodolt.server/port)
         join (requiring-resolve 'robertluo.clodolt.server/join)
@@ -190,15 +195,11 @@
         project (when-let [database (asked-database)]
                   (or (some #(when (= database (:project/database %)) %) ('ps (clodolt/pull server '{:registry ?ps})))
                       (:registry (clodolt/transact server [[:registry nil {:project/name database :project/admin (:user/name @who)}]]))))
+        _ (when backup ((:keep-up (backups with)) server backup {:tell (comp println text/kept-up)}))
         running (start! server {:port port :web web :user @who})]
     (println (text/serving (port-of running) @who (:project/name project)))
     (join running)
     "Stopped"))
-
-(defn- backups
-  "What backs up, as `main` is given it."
-  [{:keys [backups]}]
-  (if backups (backups) (fail "There are no backups in this CloDolt: it has no `backup` component")))
 
 (defn- server-here [{:keys [who connect]}] (connect {:registry nil :user @who :founder? true}))
 (defn- projects-of [server] ('ps (clodolt/pull server '{:registry ?ps})))
@@ -287,7 +288,8 @@
   "Runs the command `args` and exits. `given` is what there is besides the API:
   {:email-of, a function that tells the user's email, for any command; :formats, one that
   answers what formats files may be in (see `clodolt/connect`); :backups, one that answers
-  what backs up, {:transact :points :point :source}, as `robertluo.clodolt.backup` has them; :served,
+  what backs up, {:transact :points :point :source
+  :keep-up}, as `robertluo.clodolt.backup` has them; :served,
   a function called when a server is started, which answers what that is to
   have: {:collections (see `clodolt/connect`) :web, a Ring handler}}, each
   optional."

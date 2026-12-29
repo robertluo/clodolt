@@ -17,7 +17,8 @@
            (java.nio.file CopyOption Files StandardCopyOption)
            (java.time Instant ZoneOffset)
            (java.time.format DateTimeFormatter)
-           (java.util Date)))
+           (java.util Date)
+           (java.util.concurrent Executors ThreadFactory TimeUnit)))
 
 (defn- refuse [type & s] (throw (ex-info (apply str s) {:type type})))
 
@@ -60,6 +61,26 @@
   [points]
   (vec (sort-by (juxt :backup/at :backup/id) #(compare %2 %1) points)))
 
+(defn- as-it-was "What `point` is of, whenever it was taken." [point] (dissoc point :backup/id :backup/at))
+
+(defn look
+  "What is to be done when a server is found to be `now`, at `ms`, by `state`,
+  what was seen before: {:done, as it was at its last point, :seen, last time,
+  :since, when it was first found to differ}. Answers it as it is then, `:due?`
+  when a point is to be made: work paused, nothing being new since last time, or
+  has gone on for `at-most` ms."
+  {:examples {[{:done 1} 1 0 9] {:done 1}
+              [{:done 1} 2 5 9] {:done 1 :seen 2 :since 5}
+              [{:done 1 :seen 2 :since 5} 3 6 9] {:done 1 :seen 3 :since 5}
+              [{:done 1 :seen 3 :since 5} 3 7 9] {:done 1 :seen 3 :since 5 :due? true}
+              [{:done 1 :seen 3 :since 5} 4 14 9] {:done 1 :seen 4 :since 5 :due? true}
+              [{:done 1 :seen 3 :since 5} 1 7 9] {:done 1}}}
+  [{:keys [done seen since]} now ms at-most]
+  (let [since (or since ms)]
+    (cond-> {:done done}
+      (not= done now) (assoc :seen now :since since)
+      (and (not= done now) (or (= seen now) (<= at-most (- ms since)))) (assoc :due? true))))
+
 (defn wanted
   "`{:backup point :steps}`: what makes `new` a point, `points` being there,
   of files `here`, {store {name size}}, those `there` being copied: [[:copy
@@ -70,9 +91,8 @@
                [[{:backup/id "x" :backup/at 5 :backup/store 1 :backup/commit 2 :backup/name "d"}] {:backup/id "y" :backup/store 1 :backup/commit 2 :backup/name "d"} {1 {"a" 1}} {1 {"a" 1}}]
                {:backup {:backup/id "x" :backup/at 5 :backup/store 1 :backup/commit 2 :backup/name "d"} :steps []}}}
   [points new here there]
-  (let [what #(dissoc % :backup/id :backup/at)
-        last-one (first (in-order (filter #(= (:backup/store new) (:backup/store %)) points)))]
-    (if (and last-one (= (what new) (what last-one)))
+  (let [last-one (first (in-order (filter #(= (:backup/store new) (:backup/store %)) points)))]
+    (if (and last-one (= (as-it-was new) (as-it-was last-one)))
       {:backup last-one :steps []}
       {:backup new :steps (conj (vec (for [[store files] (sort-by (comp str key) here), n (lacking files (get there store {}))] [:copy store n])) [:point new])})))
 
@@ -175,3 +195,47 @@
   that one's of a server's."
   ([place id] (as-stored (point-at place id) (comp files-in (partial store-in place))))
   ([place id project] (as-stored (one-project (point-at place id) project) (comp files-in (partial store-in place)))))
+
+;; ---------------------------------------------------------------------------
+;; By itself
+
+(defn- there!
+  "Throws unless directory `place` is there, with its points if it `had` some: a
+  disk that is not there is not to be taken for a new place."
+  [place had]
+  (when-not (.isDirectory ^File (if had (points-in place) (io/file place)))
+    (refuse :not-found "Backups go to " place ", which is not there")))
+
+(defn- ^:impure look!
+  "One look at `server`; answers the state after it, as `look` has it."
+  [server place at-most tell {:keys [done failed] :as state}]
+  (try
+    (there! place done)
+    (let [now (as-it-was (point nil (clodolt/stored server) (Date.)))
+          {:keys [due?] :as state} (look state now (System/currentTimeMillis) at-most)]
+      (if due?
+        (let [{:keys [backup] :as made} (transact place [[:backups nil {:backup/of server}]])]
+          (tell made)
+          {:done (as-it-was backup)})
+        state))
+    (catch Exception e
+      (let [message (ex-message e)]
+        ;; once, not each time it is tried
+        (when (not= failed message) (tell {:failed message}))
+        (assoc state :failed message)))))
+
+(defn keep-up
+  "Backs up `server`, a connection to one here, to directory `place`, which is
+  to be there, from now on: when it changed, once nothing more did for
+  `:every-ms` (a minute), and at the latest `:at-most-ms` (an hour) after.
+  `:tell` is called with each backup, as `transact` answers it, or {:failed
+  message}; it is tried again. Answers a function that ends it."
+  [server place {:keys [every-ms at-most-ms tell] :or {every-ms 60000 at-most-ms 3600000 tell (constantly nil)}}]
+  (there! place false)
+  (let [{:keys [id]} (clodolt/stored server) ; refused here, when it is not the asker's to have
+        state (atom {:done (some-> (first (filter #(= id (:backup/store %)) (points place))) as-it-was)})
+        timer (Executors/newSingleThreadScheduledExecutor
+               (reify ThreadFactory (newThread [_ r] (doto (Thread. r "clodolt-backup") (.setDaemon true)))))]
+    (.scheduleWithFixedDelay timer (fn [] (reset! state (look! server place at-most-ms tell @state)))
+                             (long every-ms) (long every-ms) TimeUnit/MILLISECONDS)
+    (fn [] (.shutdown timer) (.awaitTermination timer 60 TimeUnit/SECONDS) nil)))

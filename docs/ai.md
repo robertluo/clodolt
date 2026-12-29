@@ -169,8 +169,9 @@ knows nothing of it: a server is given its collections (api.md, section 7).
   would not be there in a new process: another process is taken.
 - Not undone: files written, the state of libraries, atoms inside other values.
   `:fresh true` starts a new one.
-- Three are kept, each for 10 minutes after its last use. One serves any change of
-  its project whose deps.edn, assets and EDN files are the same.
+- Four are kept, each for 10 minutes after its last use. One serves any change of
+  its project whose deps.edn, assets and EDN files are the same, so of several that
+  could serve the same, one is stopped before the only one of its kind.
 
 On CloDolt itself: 23 s for the first call at the gateway, 0.2 s for the next,
 edited or not. Tested by random edits of a small project made of the hard cases,

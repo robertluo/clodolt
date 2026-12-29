@@ -31,7 +31,8 @@
 
 (def ^:private idle-ms "How long a process is kept for what comes next." (* 10 60 1000))
 (def ^:private at-once "Evaluations that run at the same time: more wait for their turn." (Semaphore. 4 true))
-(def ^:private most-idle "How many are kept: each has the project's code in memory." 3)
+(def ^:private most-idle "How many are kept: each has the project's code in memory. As many as run
+  at the same time." 4)
 
 ;; ---------------------------------------------------------------------------
 ;; A process

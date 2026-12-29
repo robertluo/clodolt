@@ -13,7 +13,7 @@
   "The collections a view is made of, and the id key of each."
   {:namespaces :ns/id :vars :var/id :definitions :definition/id :methods :method/id
    :extensions :extension/id :files :file/path :assets :asset/path :decisions :decision/id
-   :platforms :platform/name :conflicts :conflict/id})
+   :platforms :platform/name :kinds :kind/name :entities kinds/entity-link :conflicts :conflict/id})
 
 (defn keyed
   "Entities by collection, as {collection {id entity}}."
@@ -49,30 +49,34 @@
                            (get-in old [:units (:id u)])))
         unit-id (into {} (for [u (vals (:units g))] [(:id u) (or (:id (old-unit u)) (:id u))]))
         kept (fn [k id x] (if (touched? [k id]) x (get-in old [k id] x)))]
-    (cond-> {:namespaces (into {} (for [[id n] (:namespaces g)] [id (kept :namespaces id n)]))
-             :vars (into {} (for [[id v] (:vars g)] [id (kept :vars id v)]))
-             :requires (into {} (for [id (keys (:namespaces g))
-                                      :let [r (if (touched? [:namespaces id]) (get-in g [:requires id]) (get-in old [:requires id]))]
-                                      :when (seq r)]
-                                  [id r]))
-             :units (into {} (for [u (vals (:units g))
-                                   :let [o (old-unit u)]]
-                               (if (and o (not (touched? (unit-key g u))))
-                                 [(:id o) o]
-                                 [(unit-id (:id u)) (assoc u :id (unit-id (:id u)) :file (file-id (:file u)))])))
-             :files (into {} (for [f (vals (:files g))
-                                   :let [fid (file-id (:id f))]]
-                               [fid (if (or (touched? [:files (:path f)]) (not (get-in old [:files fid])))
-                                      (assoc f :id fid :units (mapv unit-id (:units f)))
-                                      (get-in old [:files fid]))]))
-             :assets (:assets g)}
-      (seq (:decisions g)) (assoc :decisions (:decisions g))
-      (seq (:platforms g)) (assoc :platforms (:platforms g))
-      true (kinds/carried old)
-      (seq (:conflicts g)) (assoc :conflicts (into {} (for [[id c] (:conflicts g)]
-                                                        [id (if (touched? [:conflicts id])
-                                                              (update c :sides #(some-> % (update-vals unit-id)))
-                                                              (get-in old [:conflicts id]))]))))))
+    (kinds/pruned
+     (cond-> {:namespaces (into {} (for [[id n] (:namespaces g)] [id (kept :namespaces id n)]))
+              :vars (into {} (for [[id v] (:vars g)] [id (kept :vars id v)]))
+              :requires (into {} (for [id (keys (:namespaces g))
+                                       :let [r (if (touched? [:namespaces id]) (get-in g [:requires id]) (get-in old [:requires id]))]
+                                       :when (seq r)]
+                                   [id r]))
+              :units (into {} (for [u (vals (:units g))
+                                    :let [o (old-unit u)]]
+                                (if (and o (not (touched? (unit-key g u))))
+                                  [(:id o) o]
+                                  [(unit-id (:id u)) (assoc u :id (unit-id (:id u)) :file (file-id (:file u)))])))
+              :files (into {} (for [f (vals (:files g))
+                                    :let [fid (file-id (:id f))]]
+                                [fid (if (or (touched? [:files (:path f)]) (not (get-in old [:files fid])))
+                                       (assoc f :id fid :units (mapv unit-id (:units f)))
+                                       (get-in old [:files fid]))]))
+              :assets (:assets g)}
+       (seq (:decisions g)) (assoc :decisions (:decisions g))
+       (seq (:platforms g)) (assoc :platforms (:platforms g))
+       true (kinds/with-kinds
+             (into {} (for [[n k] (:kinds g)] [n (kept :kinds n k)]))
+             (into {} (for [[n es] (:entities g)]
+                        [n (into {} (for [[id e] es] [id (if (touched? [:entities (kinds/entity-link e)]) e (get-in old [:entities n id] e))]))])))
+       (seq (:conflicts g)) (assoc :conflicts (into {} (for [[id c] (:conflicts g)]
+                                                         [id (if (touched? [:conflicts id])
+                                                               (update c :sides #(some-> % (update-vals unit-id)))
+                                                               (get-in old [:conflicts id]))])))))))
 
 (defn- current
   "The commit of change `change` now."

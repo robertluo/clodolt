@@ -299,12 +299,13 @@
       :decisions (mapv #(decision-entity change %) (vals (:decisions g)))
       :platforms (mapv #(platform-entity change %) (platforms/listed g))
       :kinds (mapv #(kind-entity change (get-in g [:kinds %])) (kinds/names g))
+      :entities (into [] (mapcat #(collection % change g)) (kinds/names g))
       :conflicts (mapv #(conflict-entity change g %) (vals (:conflicts g)))
       (mapv #(own-entity change (val %)) (sort-by key (get-in g [:entities k]))))))
 
 (defn entities
-  "Every entity of graph `g`, the content of `change`, by collection; of the kinds the
-  project declares nothing: no view shows them."
+  "Every entity of graph `g`, the content of `change`, by collection, those of the kinds
+  the project declares together, under :entities."
   [change g]
-  (into {} (for [k [:namespaces :vars :definitions :methods :extensions :files :assets :decisions :platforms :conflicts]]
+  (into {} (for [k [:namespaces :vars :definitions :methods :extensions :files :assets :decisions :platforms :kinds :entities :conflicts]]
              [k (collection k change g)])))

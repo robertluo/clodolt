@@ -1,0 +1,79 @@
+(ns robertluo.clodolt.web.own-test
+  "The pages of what a project declares: whatever its kinds are."
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [robertluo.clodolt.web.own :as own]
+            [robertluo.clodolt.web.route :as route]
+            [robertluo.clodolt.web.state :as state]
+            [robertluo.clodolt.web.views :as views]))
+
+(def ^:private a #uuid "0000000a-0000-0000-0000-000000000000")
+(def ^:private b #uuid "0000000b-0000-0000-0000-000000000000")
+(def ^:private v #uuid "0000000c-0000-0000-0000-000000000000")
+(def ^:private n #uuid "0000000d-0000-0000-0000-000000000000")
+(def ^:private kind
+  {:kind/name :tickets
+   :kind/attributes {:ticket/title {:type :string} :ticket/state {:type [:enum :open :closed]} :ticket/due {:type :inst}
+                     :ticket/labels {:type :string :many? true} :ticket/about {:type [:ref :var/id :ns/id] :many? true} :ticket/after {:type [:ref :ticket/id]}}})
+(def ^:private crash {:change/id "c1" :ticket/id a :ticket/title "Crash" :ticket/state :open :ticket/labels ["bug" "ui"] :ticket/about [{:var/id v} {:ns/id n}]})
+(def ^:private slow {:change/id "c1" :ticket/id b :ticket/title "Slow" :ticket/after {:ticket/id a}})
+(def ^:private answers
+  {:schema {:schema [:map [:projects [:map [:t [:map [:changes [:map-of :any :any]]]]]]]}
+   :log {'changes [] 'branches []}
+   :change {'b {:change/id "c1" :change/parents []}}
+   :code {'ns [{:ns/id n :ns/name "a.b" :ns/external? false}] 'vs [{:var/id v :var/ns n :var/name "f"}] 'fs []}
+   :kinds {'ks [kind]} :own {'es [slow crash]}
+   :mentions {'ms [{:mention/kind :tickets :mention/attributes [:ticket/after] :mention/entity slow}]}
+   :history {'h [{:history/change "c1" :history/base nil :history/entries [{:diff/collection :tickets :diff/status :added :diff/new crash}]}]}
+   :diff {'d {:diff/change "c1" :diff/base nil
+              :diff/entries [{:diff/collection :kinds :diff/status :added :diff/new kind}
+                             {:diff/collection :tickets :diff/status :changed :diff/old (assoc crash :ticket/state :closed) :diff/new crash}
+                             {:diff/collection :tickets :diff/status :removed :diff/old {:ticket/id b :ticket/title "Gone"}}]}}})
+
+(defn- at
+  "The state at `path`, all that its page needs being here."
+  ([path] (at path answers))
+  ([path answers]
+   (loop [s (state/navigate state/initial (route/parse path)), left 10]
+     (let [ks (state/to-fetch s)]
+       (if (or (empty? ks) (zero? left)) s (recur (reduce #(state/arrived %1 %2 (get answers (first %2) {})) s ks) (dec left)))))))
+(defn- parts [s] (tree-seq coll? seq (views/page s)))
+(defn- text [s] (str/join " " (filter string? (parts s))))
+(defn- links [s] (set (keep :href (filter map? (parts s)))))
+
+(deftest what-it-is-called
+  (is (= ["Crash" "0000000a" "b" "N"]
+         [(own/title kind crash) (own/title kind {:ticket/id a}) (own/title {:kind/attributes {:x/z {:type :string} :x/a {:type :string}}} {:x/id a :x/z "z" :x/a "b"})
+          (own/title {:kind/attributes {:x/a {:type :string} :x/name {:type :string}}} {:x/id a :x/a "a" :x/name "N"})])))
+
+(deftest pages-of-a-kind
+  (testing "its kinds are in the left pane, wherever one is"
+    (is (contains? (links (at "/p/t/c/main")) "/p/t/c/main/k/tickets")))
+  (testing "all of it"
+    (let [s (at "/p/t/c/main/k/tickets")]
+      (is (every? (partial str/includes? (text s)) ["Crash" "Slow" "bug" "ui" "open" "a.b/f" "title" "state"]))
+      (is (every? (links s) [(str "/p/t/c/main/k/tickets/" a) "/p/t/c/main/v/a.b/f" "/p/t/c/main/ns/a.b"])))
+    (is (str/includes? (text (at "/p/t/c/main/k/bugs")) "declares no such kind"))
+    (is (str/includes? (text (at "/p/t/c/main/k/tickets" (assoc answers :own {}))) "None yet")))
+  (testing "one, and what refers to it"
+    (let [s (at (str "/p/t/c/main/k/tickets/" a))]
+      (is (contains? (:data s) [:mentions "t" "c1" {:ticket/id a}]))
+      (is (str/includes? (text s) "Referred to by"))
+      (is (every? (links s) [(str "/p/t/c/main/k/tickets/" b) (str "/p/t/c/main/h/k/tickets/" a) "/p/t/c/main/v/a.b/f"])))
+    (is (str/includes? (text (at (str "/p/t/c/main/k/tickets/" v))) "None of")))
+  (testing "from a var too"
+    (is (contains? (links (at "/p/t/c/main/v/a.b/f")) (str "/p/t/c/main/k/tickets/" b))))
+  (testing "its history"
+    (let [s (at (str "/p/t/c/main/h/k/tickets/" a))]
+      (is (contains? (:data s) [:history "t" "c1" {:entity/id a}]))
+      (is (every? (partial str/includes? (text s)) ["History of" "Crash" "added"])))))
+
+(deftest what-a-change-did-to-them
+  (let [t (text (at "/p/t/c/main"))]
+    (is (not (str/includes? t "Nothing.")))
+    (is (every? (partial str/includes? t) ["kind " "Crash" "Gone" "state" "closed" " → " "open"]))))
+
+(deftest a-project-without-kinds-asks-for-no-more
+  (let [s (at "/p/t/c/main/v/a.b/f" (assoc answers :kinds {}))]
+    (is (not-any? (comp #{:own :mentions} first) (keys (:data s))))
+    (is (not (str/includes? (text s) "Kinds")))))

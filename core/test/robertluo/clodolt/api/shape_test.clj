@@ -11,7 +11,8 @@
 (def ^:private shapes
   {:namespaces ::schema/namespace :vars ::schema/var :definitions ::schema/definition
    :methods ::schema/method :extensions ::schema/extension :files ::schema/file
-   :assets ::schema/asset :decisions ::schema/decision :platforms ::schema/platform :conflicts ::schema/conflict})
+   :assets ::schema/asset :decisions ::schema/decision :platforms ::schema/platform :kinds ::schema/kind :entities ::schema/own
+   :conflicts ::schema/conflict})
 
 (defn- invalid
   "The entities of graph `g` that do not fit the schema, with why."

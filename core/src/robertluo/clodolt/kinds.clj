@@ -12,8 +12,11 @@
     :entities {:tickets {id {:ticket/id id :ticket/title \"…\" :ticket/labels #{\"ui\"}}}}
 
   The attributes of a kind share a namespace, no other kind's; `id` in it is what an
-  entity is known by, a UUID made for it. Every entity fits its kind, in every graph."
-  (:require [clojure.string :as str]
+  entity is known by, a UUID made for it. Every entity fits its kind, in every graph.
+  In a directory each kind is a file, with all there is of it (`path`)."
+  (:require [clojure.edn :as edn]
+            [clojure.string :as str]
+            [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.functions :as functions]))
 
 (defn- refuse [type & s] (throw (ex-info (apply str s) {:type type})))
@@ -253,6 +256,8 @@
       (refuse :invalid-mutation "One of " name " has no " a ", which is required: " (get e id)))
     (assoc known id (get e id))))
 
+(defn path "Where kind `n` is in a directory." [n] (str "clodolt/" (name n) ".edn"))
+
 (defn check
   "Throws unless the kinds of graph `g` are kinds, and its entities are kept as
   theirs keeps them. Those graph `base`, known to be right, has too are not read, but
@@ -270,6 +275,8 @@
             :when (not (and same-kind? (identical? e (get-in base [:entities n id]))))]
       (when-not (and (= id (get e (id-key k))) (= e (fitting k e)))
         (refuse :invalid-mutation "One of " n " is not as its kind keeps it: " id))))
+  (when-let [clash (when (seq kinds) (some (into #{} (map path) (keys kinds)) (map :path (vals (:files g)))))]
+    (refuse :invalid-mutation "A file is at " clash ", which is where a directory has the kind of that name"))
   (let [there? (there? g)]
     (doseq [[n as] (referring g), [id e] (get entities n), a as, link (links (get e a))]
       (when-not (there? link) (refuse :invalid-mutation "Dangling reference: " a " of " id " refers to " (pr-str link) ", which is not in the graph")))))
@@ -554,3 +561,123 @@
             now (or (get-in g [:entities of entity]) (:ours detail) (:theirs detail))]
         ;; what a side refers to may be gone since
         (pruned (assoc-in g [:entities of entity] (fitting k (with now there))))))))
+
+;; ---------------------------------------------------------------------------
+;; In a file
+
+(defn entity-link "What entity `e` is known by, as what refers to it says it." [e] (select-keys e [(id-in e)]))
+
+(defn- written
+  "Value `v` of an attribute as a file has it: several in a vector, what is code by its
+  name, which another project has too."
+  [g v]
+  (cond (set? v) (str "[" (str/join " " (sort (map (partial written g) v))) "]")
+        (string? v) (decisions/quoted v)
+        (and (map? v) (:var/id v)) (pr-str (decisions/name-of g [:var (:var/id v)]))
+        (and (map? v) (:ns/id v)) (pr-str (decisions/name-of g [:ns (:ns/id v)]))
+        :else (pr-str v)))
+
+(defn- in-lines
+  "Map `m`, its key `k` first, a line each, `indent` in."
+  [g indent k m]
+  (str "{" (str/join (str "\n" (apply str (repeat (inc indent) " ")))
+                     (for [[a v] (sort-by (fn [[a]] [(if (= a k) 0 1) (str a)]) m)] (str a " " (written g v))))
+       "}"))
+
+(defn- text
+  "The file of kind `n` of graph `g`. `tag-of` names a conflict in it, by its id."
+  [g tag-of n]
+  (let [{:keys [attributes merge] :as k} (get-in g [:kinds n])
+        conflicts (group-by :entity (filter #(and (conflict? %) (= n (:of %))) (vals (:conflicts g))))
+        one-line (fn [x] (pr-str (cond-> x (map? x) (update-vals #(if (set? %) (vec (sort-by str %)) %)))))
+        marks (fn [entity indent]
+                (str/join (for [{:keys [id labels detail attributes error]} (sort-by (comp str :id) (conflicts entity))
+                                :let [there (:theirs detail)]]
+                            (str ";; " (tag-of id) ": " (if (seq attributes) (str (str/join " " attributes) " written on both sides") "written on both sides")
+                                 (when error (str " (" (str/replace error #"\s+" " ") ")")) ", this is as on " (:ours labels) "; on " (:theirs labels) ": "
+                                 (one-line (if entity (select-keys there attributes) there)) "; delete this line once resolved\n" indent))))]
+    (binding [*print-length* nil, *print-level* nil, *print-namespace-maps* false, *print-meta* false]
+      (str ";; The " (name n) " of this project, and what they are: kept by CloDolt with its code\n"
+           ";; (docs/data-model.md, Kinds).\n"
+           (marks nil "")
+           "{:kind/name " n
+           "\n :kind/attributes\n {" (str/join "\n  " (for [[a spec] (sort-by (comp str key) attributes)]
+                                                     (str a " {" (str/join " " (for [f [:type :required? :many? :merge] :when (f spec)] (str f " " (pr-str (f spec))))) "}")))
+           "}"
+           (when merge (str "\n :kind/merge\n " (decisions/quoted merge)))
+           "\n :entities\n ["
+           (str/join "\n\n  " (for [[id e] (sort-by (comp str key) (get-in g [:entities n]))] (let [m (marks id "  ")] (str (when (seq m) "\n  ") m (in-lines g 2 (id-key k) e)))))
+           "]}\n"))))
+
+(defn texts
+  "The files of the kinds of graph `g`: {path text}."
+  [g tag-of]
+  (into {} (for [n (names g)] [(path n) (text g tag-of n)])))
+
+(defn- read-edn [text] (try (edn/read-string text) (catch Exception _ nil)))
+
+(defn file-of
+  "The kind that the file at `path`, holding `text`, of a view of graph `old` is of: one
+  `old` has, or one the file says it is. Nil for none: it is data of the project's."
+  {:examples '{[{} "clodolt/tickets.edn" "{:kind/name :tickets}"] :tickets, [{:kinds {:tickets {}}} "clodolt/tickets.edn" "{"] :tickets
+               [{} "clodolt/tickets.edn" "{:a 1}"] nil, [{} "clodolt/tickets.edn" "{"] nil, [{} "tickets.edn" "{:kind/name :tickets}"] nil
+               [{} "clodolt/decisions.edn" "{:kind/name :decisions}"] nil}}
+  [old path text]
+  (let [n (some-> (re-matches #"clodolt/([^/]+)\.edn" path) second keyword), said (delay (read-edn text))]
+    (when (and n (own? n) (or (get-in old [:kinds n]) (and (map? @said) (contains? @said :kind/name)))) n)))
+
+(defn- parsed
+  "What file `text` of kind `n` says: {:kind :entities}, entities as the file has them."
+  [n text]
+  (let [bad (fn [& s] (apply refuse :invalid-mutation (path n) ": " s))
+        {:kind/keys [attributes merge] :keys [entities] :as m} (try (edn/read-string text) (catch Exception e (bad "does not read: " (ex-message e))))]
+    (when-not (and (map? m) (= n (:kind/name m))) (bad "is a map with :kind/name " n))
+    (when-let [k (first (remove #{:kind/name :kind/attributes :kind/merge :entities} (keys m)))] (bad "no " (pr-str k) " in a kind"))
+    (when-not (and (or (nil? entities) (vector? entities)) (every? map? entities)) (bad ":entities is a vector of maps"))
+    (when-not (or (nil? merge) (string? merge)) (bad ":kind/merge is a string"))
+    {:kind (try (made n attributes merge) (catch clojure.lang.ExceptionInfo e (bad (ex-message e)))) :entities entities}))
+
+(defn same-text?
+  "Whether files holding `a` and `b` say the same, layout aside."
+  [a b]
+  (let [comments (fn [s] (filter #(str/starts-with? % ";") (map str/trim (str/split-lines s))))]
+    (and (= (read-edn a) (read-edn b)) (= (comments a) (comments b)))))
+
+(defn read-back
+  "Graph `g`, made of the files of a view of graph `old`, with the kinds that `files`,
+  {kind text}, are, and no other. What is code is known by its name, or by the name it
+  had: a reference goes along when that was renamed, and is out when it is gone. An
+  entity without an id is a new one."
+  [g old files]
+  (let [read (into {} (for [[n text] files] [n (parsed n text)]))
+        g (with-kinds g (update-vals read :kind) nil)
+        [was now] (map #(delay (decisions/by-name %)) [old g])
+        code? (there? g)
+        link (fn [[what id]] {(case what :var :var/id :ns :ns/id) id})
+        named (fn [n before s]
+                (let [[then here] (map #(some-> (get @% s) link) [was now])]
+                  (cond (and then (contains? before then)) then
+                        (and here (code? here)) here
+                        (and then (code? then)) then
+                        :else (refuse :invalid-mutation (path n) ": one of " n " refers to " s ", which is nothing of the project's"))))
+        entity (fn [{:keys [name attributes] :as k} ids e]
+                 (let [a (id-key k)
+                       there (get-in old [:entities name])
+                       before (into #{} (mapcat links) (for [[r spec] attributes :when (ref? spec)] (get-in there [(get e a) r])))
+                       value (fn [v] (cond (symbol? v) (named name before v) (vector? v) (mapv #(if (symbol? %) (named name before %) %) v) :else v))
+                       e (update-vals e value)
+                       fit (try (fitting k (update e a #(or % (random-uuid))))
+                                (catch clojure.lang.ExceptionInfo x (refuse :invalid-mutation (path name) ": " (ex-message x))))
+                       ;; written by hand, and not laid out anew since
+                       same (when-not (get e a) (some (fn [[id o]] (when (and (not (ids id)) (= (dissoc o a) (dissoc fit a))) o)) there))]
+                   (or same fit)))
+        entities (into {} (for [[n {:keys [kind entities]}] read
+                                :let [a (id-key kind), ids (set (keep a entities)), es (mapv (partial entity kind ids) entities)]]
+                            (do (when-let [[id] (first (filter #(< 1 (val %)) (frequencies (map a es))))]
+                                  (refuse :invalid-mutation (path n) ": two of " n " are " id))
+                                [n (into {} (map (juxt a identity)) es)])))
+        g (with-kinds g (:kinds g) entities)
+        [here? was?] (map there? [g old])]
+    (doseq [[n as] (referring g), e (vals (get entities n)), a as, l (links (get e a))]
+      (when-not (or (here? l) (was? l)) (refuse :invalid-mutation (path n) ": one of " n " refers to " (pr-str l) ", which is not there")))
+    (pruned g)))

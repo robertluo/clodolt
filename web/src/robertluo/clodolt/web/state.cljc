@@ -18,6 +18,7 @@
   stops what these answer and gives back `arrived` or `failed`; it decides
   nothing."
   (:require [robertluo.clodolt.web.code :as code]
+            [robertluo.clodolt.web.own :as own]
             [robertluo.clodolt.web.route :as route]))
 
 (def initial {:route nil :data {} :pending #{} :errors {} :ui {} :toasts [] :next-toast 0 :editor nil})
@@ -101,6 +102,9 @@
     :refs [:sub (in-project p {:references {{:change/id c :var/id x} '?r}})]
     :text [:sub (in-project p {:files/text {{:change/id c :file/path x} '?t}})]
     :assets [:sub (in-project p {:assets/index {{:change/id c} '?ai}})]
+    :kinds [:sub (in-project p {:kinds {{:change/id c} '?ks}})]
+    :own [:sub (in-project p {:entities {{:change/id c} '?es}})]
+    :mentions [:sub (in-project p {:mentions {(assoc x :change/id c) '?ms}})]
     :history [:sub (in-project p {:history {(assoc x :change/id c) '?h}})]
     :asset [:sub (in-project p {:assets {{:change/id c :asset/path x} '?a}})]
     :diff [:sub (in-project p {:diffs {{:change/id c} '?d}})]
@@ -144,21 +148,36 @@
   (when-let [f (get-in (code-of s) [:file-by-path (:ns/file ns)])]
     [:units p c (:file/path f) (:file/order f)]))
 
+(defn own-of
+  "What the project declares, in the route's change, as `own/index` has it: its kinds,
+  and their entities once a page asked for them. Nil while the kinds are not here."
+  [{:keys [route data] :as s}]
+  (let [p (:project route), c (:change/id (change-of s)), kinds (get data [:kinds p c])]
+    (when kinds (own/index kinds (get data [:own p c])))))
+
+(defn entity-of-route
+  "What the entity the route names is known by, {:ticket/id id}, once its kind is here."
+  [{:keys [route] :as s}]
+  (when-let [{:keys [kind-of]} (own-of s)]
+    (when-let [a (some (fn [[a n]] (when (= (:kind route) (name n)) a)) kind-of)]
+      {a (parse-uuid (:id route))})))
+
 (defn history-of
   "What the history page of state `s` is of, as the API looks it up: a var
-  `{:var/id}`, a namespace `{:ns/id}` or another file `{:asset/path}`; nil
-  while that is not known yet."
+  `{:var/id}`, a namespace `{:ns/id}`, another file `{:asset/path}` or an entity of a
+  kind of the project's `{:entity/id}`; nil while that is not known yet."
   [{:keys [route] :as s}]
   (case (:of route)
     :var (some->> (var-of-route s) :var/id (hash-map :var/id))
     :ns (some->> (ns-of-route s) :ns/id (hash-map :ns/id))
     :asset {:asset/path (:path route)}
+    :entity {:entity/id (parse-uuid (:id route))}
     nil))
 
 (defn needs
   "The data the page of state `s` shows: a set of keys. The schema first:
   it says which projects there are."
-  [{:keys [route] :as s}]
+  [{:keys [route data] :as s}]
   (let [ps (projects s)
         p (:project route)
         seen? (contains? ps p)
@@ -169,7 +188,10 @@
       seen? (conj [:log p])
       (and seen? (= :ops page)) (conj [:ops p])
       (and seen? (route/change-route? route)) (conj [:change p (:rev route)])
-      (and seen? c (route/change-route? route)) (conj [:code p c] [:assets p c])
+      (and seen? c (route/change-route? route)) (conj [:code p c] [:assets p c] [:kinds p c])
+      ;; what others are called is known with all of them here
+      (and seen? c (or (#{:kind :entity :change} page) (= [:history :entity] [page (:of route)])) (seq (get data [:kinds p c]))) (conj [:own p c])
+      (and seen? c (= :entity page) (entity-of-route s)) (conj [:mentions p c (entity-of-route s)])
       (and seen? c (= :asset page)) (conj [:asset p c (:path route)])
       (and seen? c (= :history page) (history-of s)) (conj [:history p c (history-of s)])
       (and seen? c (= :change page)) (conj [:diff p c] [:conflicts p c] [:untested p c])
@@ -180,6 +202,7 @@
       (and seen? c (= :var page) (var-of-route s))
       (into (let [v (var-of-route s)]
               (cond-> [[:refs p c (:var/id v)]]
+                (seq (get data [:kinds p c])) (conj [:mentions p c {:var/id (:var/id v)}])
                 (:var/definition v) (conj [:definition p c (:var/definition v)])))))))
 
 (defn to-fetch
@@ -229,6 +252,9 @@
     :refs (or (get body 'r) [])
     :text (get body 't)
     :assets (or (get body 'ai) [])
+    :kinds (or (get body 'ks) [])
+    :own (or (get body 'es) [])
+    :mentions (or (get body 'ms) [])
     :history (or (get body 'h) [])
     :asset (get body 'a)
     :diff (get body 'd)

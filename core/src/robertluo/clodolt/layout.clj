@@ -92,20 +92,22 @@
 (defn texts-beside
   "The files of what graph `g` has beside its code: {path text}."
   [g]
-  (into {} (for [{:keys [path text]} beside :let [t (text g)] :when t] [path t])))
+  (into (kinds/texts g view/conflict-tag) (for [{:keys [path text]} beside :let [t (text g)] :when t] [path t])))
 
 (defn- apart
-  "`sources` ({:path :text}) without those files, and their {path text}."
-  [sources]
-  (let [ours? (comp (set (map :path beside)) :path)]
+  "`sources` ({:path :text}) of a view of graph `old` without those files, and their
+  {path text}."
+  [sources old]
+  (let [paths (set (map :path beside)), ours? (fn [{:keys [path text]}] (or (paths path) (kinds/file-of old path text)))]
     [(vec (remove ours? sources)) (into {} (map (juxt :path :text)) (filter ours? sources))]))
 
 (defn- with-beside
   "Graph `g` with what `texts`, {path text}, of a view of graph `old` say."
   [g old texts]
-  (reduce (fn [g {:keys [key path read]}]
-            (let [x (read (texts path) old g)] (if (seq x) (assoc g key x) (dissoc g key))))
-          g beside))
+  (-> (reduce (fn [g {:keys [key path read]}]
+                (let [x (read (texts path) old g)] (if (seq x) (assoc g key x) (dissoc g key))))
+              g beside)
+      (kinds/read-back old (into {} (for [[path text] texts :let [n (kinds/file-of old path text)] :when n] [n text])))))
 
 ;; ---------------------------------------------------------------------------
 ;; Code to files
@@ -124,7 +126,8 @@
   "The paths of the files and assets of graph `g`."
   [g]
   (-> (into (set (keys (:assets g))) (map :path (vals (:files g))))
-      (into (for [{:keys [key path]} beside :when (seq (key g))] path))))
+      (into (for [{:keys [key path]} beside :when (seq (key g))] path))
+      (into (map kinds/path) (kinds/names g))))
 
 (defn- pieces
   "The top-level forms of `text`, each {:gap :form}, `:gap` being the space and the
@@ -201,9 +204,10 @@
                                      (= (boolean executable?) (boolean (:executable? here)))))]
                  [path {:content content :executable? (boolean executable?)}])
         said (texts-beside g)
-        kept (for [{:keys [path same?]} beside
-                   :let [text (said path), here (:text (disk path))]
-                   :when (and text (not (and here (same? here text))))]
+        same (into {} (map (juxt :path :same?)) beside)
+        kept (for [[path text] said
+                   :let [here (:text (disk path))]
+                   :when (not (and here ((same path kinds/same-text?) here text)))]
                [path {:text text}])
         now (paths-of g)]
     (-> (into {} (for [path (paths-of previous) :when (and (not (now path)) (disk path))] [path nil]))
@@ -250,7 +254,10 @@
   "What was read of a view of graph `old`, with what conflicts are still marked:
   {:sources :assets :open}."
   [{:keys [sources assets]} old]
-  (let [decided (get (second (apart sources)) decisions/path)
+  (let [texts (second (apart sources old))
+        shown (fn [{:keys [kind of id]}]
+                (when-let [text (texts (if (= :decision kind) decisions/path (kinds/path of)))]
+                  (str/includes? text (str (view/conflict-tag id) ":"))))
         stripped (mapv #(strip-conflicts (:text %) (:conflicts old)) sources)
         open-assets (for [c (vals (:conflicts old)) :when (= :asset (:kind c))
                           :let [a (get assets (:path c))]
@@ -260,12 +267,8 @@
     {:sources (mapv (fn [src {:keys [lines]}] (assoc src :text lines)) sources stripped)
      :assets assets
      :open (-> (set open-assets)
-               ;; no file shows them, so none says they are resolved
-               (into (comp (filter kinds/conflict?) (map :id)) (vals (:conflicts old)))
                (into (mapcat :open stripped))
-               (into (for [c (vals (:conflicts old))
-                           :when (and decided (= :decision (:kind c)) (str/includes? decided (str (view/conflict-tag (:id c)) ":")))]
-                       (:id c))))}))
+               (into (for [c (vals (:conflicts old)) :when (and (or (= :decision (:kind c)) (kinds/conflict? c)) (shown c))] (:id c))))}))
 
 (defn expansion-errors
   "What went wrong in `expansion`, in words."
@@ -277,7 +280,7 @@
   :unread}."
   [known disk {:keys [expand?]}]
   (let [{:keys [sources assets]} (sources-and-assets disk)
-        [code texts] (apart sources)
+        [code texts] (apart sources {})
         {:keys [expansion unread] :as k} (known code expand?)
         g (assoc (graph/build code k) :assets assets)]
     {:graph (with-beside g {} texts) :sources sources :assets assets :expansion expansion :unread unread}))
@@ -287,11 +290,11 @@
   `sync/reconcile`'s answer, with :expansion-errors and :unread."
   [known disk old {:keys [expand? re-resolve again?]}]
   (let [{:keys [sources assets open]} (marked (sources-and-assets disk) old)
-        [sources texts] (apart sources)
+        [sources texts] (apart sources old)
         {:keys [expansion unread] :as k} (known sources (boolean (or expand? (expanded? old))))
         new (assoc (graph/build sources k) :assets assets)
         r (sync/reconcile old new {:open open :re-resolve (or re-resolve #{}) :again? again?})]
-    (assoc (update r :graph #(-> % (with-beside old texts) (kinds/carried old)))
+    (assoc (update r :graph #(-> % (with-beside old texts)))
            :expansion-errors (expansion-errors expansion) :unread unread)))
 
 (defn reread
@@ -315,4 +318,4 @@
     (if (empty? ids)
       r
       (let [disk (files-of graph any? view/default-options)]
-        (assoc r :graph (:graph (rebuilt (known-of disk) disk graph {:re-resolve ids})))))))
+        (assoc r :graph (kinds/carried (:graph (rebuilt (known-of disk) disk graph {:re-resolve ids})) graph))))))

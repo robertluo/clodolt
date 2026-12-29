@@ -322,7 +322,9 @@
                                     (opt :files [:vector [:ref ::file]])
                                     (opt :assets [:vector [:ref ::asset]])
                                     (opt :decisions [:vector [:ref ::decision]])
-                                    (opt :platforms [:vector [:ref ::platform]])))
+                                    (opt :platforms [:vector [:ref ::platform]])
+                                    (opt :kinds [:vector [:ref ::kind]])
+                                    (opt :entities [:vector [:ref ::own]])))
           (opt :op/removed (closed (opt :namespaces [:vector :uuid])
                                    (opt :vars [:vector :uuid])
                                    (opt :definitions [:vector :uuid])
@@ -332,6 +334,8 @@
                                    (opt :assets [:vector :string])
                                    (opt :decisions [:vector :uuid])
                                    (opt :platforms [:vector platform])
+                                   (opt :kinds [:vector :keyword])
+                                   (opt :entities [:vector [:map-of :keyword :uuid]])
                                    (opt :conflicts [:vector :uuid])))))
 
 (def ^:private transact
@@ -467,6 +471,7 @@
    [:kinds (code ::kind [[:kind/name :keyword]])]
    [:conflicts (code ::conflict [[:conflict/id :uuid]])]
    [:references [:map-of (closed [:change/id change-id] [:var/id :uuid]) [:vector [:ref ::reference]]]]
+   [:entities [:map-of (closed [:change/id change-id]) [:vector [:ref ::own]]]]
    [:mentions [:map-of own-query [:vector [:ref ::mention]]]]
    [:files/text [:map-of (closed [:change/id change-id] [:file/path :string]) :string]]
    [:diffs [:map-of (closed [:change/id change-id]) [:ref ::diff]]]

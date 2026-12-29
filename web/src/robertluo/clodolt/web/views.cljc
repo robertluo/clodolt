@@ -9,6 +9,7 @@
             [robertluo.clodolt.web.diff :as diff]
             [robertluo.clodolt.web.editor :as editor]
             [robertluo.clodolt.web.graph :as graph]
+            [robertluo.clodolt.web.own :as own]
             [robertluo.clodolt.web.route :as route]
             [robertluo.clodolt.web.state :as state]
             [robertluo.clodolt.web.views.code :as vc]))
@@ -101,6 +102,53 @@
 
 (defn- ns-of-file [ix path]
   (get-in ix [:ns-by-id (:file/ns (get-in ix [:file-by-path path]))]))
+
+;; ---------------------------------------------------------------------------
+;; What the project declares
+
+(defn- entity-link
+  "A link to entity `e` of a kind, by what it is called."
+  [s {:keys [kinds kind-of]} e]
+  (if-let [n (kind-of (own/id-attribute e))]
+    (link (in-change s {:page :entity :kind (name n) :id (str (own/id e))}) (own/title (kinds n) e))
+    (own/title nil e)))
+
+(defn- own-value
+  "Value `v` of an attribute: what it refers to is a link."
+  [s ix o v]
+  (cond
+    (nil? v) [:span.muted "none"]
+    (sequential? v) (interpose ", " (map (partial own-value s ix o) v))
+    (:var/id v) (if-let [x (get-in ix [:var-by-id (:var/id v)])]
+                  (link (in-change s {:page :var :ns (:ns/name (code/ns-of-var ix x)) :name (:var/name x)}) [:code (code/qualified-name ix x)])
+                  [:span.muted "a var that is gone"])
+    (:ns/id v) (if-let [x (get-in ix [:ns-by-id (:ns/id v)])]
+                 (link (in-change s {:page :ns :ns (:ns/name x)}) [:code (:ns/name x)])
+                 [:span.muted "a namespace that is gone"])
+    (and (map? v) (own/id-attribute v)) (entity-link s o (get-in o [:of v] v))
+    (map? v) [:code (pr-str v)]
+    (inst? v) (date v)
+    (keyword? v) [:code (name v)]
+    :else (str v)))
+
+(defn- own-diff
+  "What was done to the kinds of the project and what is of them: diff `entries`."
+  [s ix entries]
+  (let [o (or (state/own-of s) (own/index [] []))]
+    [:div
+     [:h3 "Of the project's kinds"]
+     [:ul.plain
+      (for [{:diff/keys [collection status old new]} entries
+            :let [e (or new old), kind? (= :kinds collection)]]
+        [:li {:replicant/key (str collection (if kind? (:kind/name e) (own/id e)))}
+         [:span {:class ["badge" (name status)]} (name status)] " "
+         (cond kind? (list "kind " [:code (name (:kind/name e))])
+               (= :removed status) (list [:span.muted (name collection) " "] (own/title (get-in o [:kinds collection]) e))
+               :else (list [:span.muted (name collection) " "] (entity-link s o e)))
+         (when (= :changed status)
+           [:ul.plain (for [[a was is] (if kind? (own/changed (:kind/attributes old) (:kind/attributes new)) (own/changed old new))]
+                        [:li (name a) ": " (own-value s ix o was) " → " (own-value s ix o is)])])
+         (when (and kind? (= :changed status) (not= (:kind/merge old) (:kind/merge new))) [:div.muted "its merge function"])])]]))
 
 ;; ---------------------------------------------------------------------------
 ;; Projects
@@ -388,9 +436,10 @@
         namespaces (concat namespaces export-only)
         assets (of :assets)
         decisions (of :decisions)
-        platforms (of :platforms)]
+        platforms (of :platforms)
+        own (remove #(#{:namespaces :files :vars :definitions :methods :extensions :assets :decisions :platforms} (:diff/collection %)) entries)]
     (list
-     (when (every? empty? [units renames namespaces data assets decisions platforms])
+     (when (every? empty? [units renames namespaces data assets decisions platforms own])
        [:p.note "Nothing."])
      (when (seq decisions)
        [:div
@@ -401,6 +450,7 @@
                       (when (and old new (not= (:decision/name old) name)) [:span.muted " (was " (:decision/name old) ")"])
                       (when enforced? [:span.muted " · enforced"])
                       (when (seq why) [:div.muted why])])]])
+     (when (seq own) (own-diff s ix own))
      (when (seq platforms)
        [:div
         [:h3 "Platforms"]
@@ -712,6 +762,16 @@
                 :else "?")]
     [:li label (when (> count 1) [:span.muted " ×" count])]))
 
+(defn- mentioned-in
+  "What of the project's kinds refers to what is shown: `ms`, as `:mentions` answers."
+  [s ms]
+  (when (seq ms)
+    (let [o (state/own-of s)]
+      (list [:h2 "Referred to by"]
+            [:ul.plain (for [{:mention/keys [kind attributes entity]} ms]
+                         [:li {:replicant/key (str (own/id entity))} [:span.muted (name kind) " "] (entity-link s o entity)
+                          [:span.muted " · " (str/join ", " (map name attributes))]])]))))
+
 (defn- var-page [{:keys [data route] :as s}]
   (with-change s
     (fn [c ix]
@@ -739,7 +799,57 @@
              (cond
                (nil? refs) (waiting s [:refs p id (:var/id v)])
                (empty? refs) [:p.note "Nowhere."]
-               :else [:ul.plain (for [r refs] (reference-link s ix r))])]))))))
+               :else [:ul.plain (for [r refs] (reference-link s ix r))])
+             (mentioned-in s (get data [:mentions p id {:var/id (:var/id v)}]))]))))))
+
+(defn- kind-page
+  "What there is of a kind that the project declares."
+  [{:keys [route data] :as s}]
+  (with-change s
+    (fn [c ix]
+      (let [{:keys [kinds by-kind] :as o} (state/own-of s)
+            k (keyword (:kind route)), kind (get kinds k)
+            named (own/naming kind)
+            shown (sort-by str (remove #{named} (keys (:kind/attributes kind))))
+            es (sort-by (juxt (partial own/title kind) (comp str own/id)) (get by-kind k))
+            most (if (get-in s [:ui :all-own]) (count es) 200)
+            asked [:own (:project route) (:change/id c)]]
+        [:section
+         [:h1 (:kind route)]
+         (cond
+           (nil? o) (waiting s [:kinds (:project route) (:change/id c)])
+           (nil? kind) [:p.note "This change declares no such kind."]
+           (not (contains? data asked)) (waiting s asked)
+           (empty? es) [:p.note "None yet."]
+           :else
+           (list
+            [:table.list
+             [:thead [:tr [:th (when named (name named))] (for [a shown] [:th (name a)])]]
+             [:tbody (for [e (take most es)]
+                       [:tr {:replicant/key (str (own/id e))}
+                        [:td (link (in-change s {:page :entity :kind (:kind route) :id (str (own/id e))}) (own/title kind e))]
+                        (for [a shown] [:td (when (some? (get e a)) (own-value s ix o (get e a)))])])]]
+            (when (< most (count es)) [:div.row (button (str "Show all " (count es)) [:ui/set :all-own true])])))]))))
+
+(defn- entity-page
+  "One thing of a kind that the project declares: what it says, and what refers to it."
+  [{:keys [route data] :as s}]
+  (with-change s
+    (fn [c ix]
+      (let [{:keys [kinds of] :as o} (state/own-of s)
+            p (:project route), l (state/entity-of-route s), e (get of l)
+            asked [:own p (:change/id c)]]
+        [:section
+         (cond
+           (nil? o) (waiting s [:kinds p (:change/id c)])
+           (and l (not (contains? data asked))) (waiting s asked)
+           (nil? e) [:p.note "None of " (:kind route) " is this in the change."]
+           :else
+           (list
+            [:h1 (own/title (get kinds (keyword (:kind route))) e) " " (history-link s {:of :entity :kind (:kind route) :id (:id route)})]
+            [:p.muted (link (in-change s {:page :kind :kind (:kind route)}) (:kind route)) " " [:code (:id route)]]
+            [:table.list [:tbody (for [[a v] (own/said e)] [:tr {:replicant/key (str a)} [:th (name a)] [:td.said (own-value s ix o v)]])]]
+            (mentioned-in s (get data [:mentions p (:change/id c) l]))))]))))
 
 (defn- file-page [{:keys [data route] :as s}]
   (with-change s
@@ -782,7 +892,7 @@
                    [:div [:p.note "Not text."] (button "Download" [:asset/download path bs])]))]))))
 
 (defn- history-page
-  "The history of a var, a namespace or another file, as seen from the
+  "The history of a var, a namespace, another file or something of the project's kinds, as seen from the
   route's change: each change that touched it, newest first, with what it
   did to it."
   [{:keys [data route] :as s}]
@@ -793,11 +903,15 @@
             k [:history p (:change/id c) q]
             h (get data k)
             by-id (into {} (map (juxt :change/id identity)) (get-in data [[:log p] :changes]))
-            {:keys [of ns name path]} route
+            {:keys [of ns name path kind id]} route
             [title back] (case of
                            :var [(list [:span.muted ns "/"] name) {:page :var :ns ns :name name}]
                            :ns [ns {:page :ns :ns ns}]
-                           :asset [path {:page :asset :path path}])]
+                           :asset [path {:page :asset :path path}]
+                           :entity [(if-let [e (get-in (state/own-of s) [:of (state/entity-of-route s)])]
+                                      (own/title (get-in (state/own-of s) [:kinds (keyword kind)]) e)
+                                      (str kind " " (subs id 0 8)))
+                                    {:page :entity :kind kind :id id}])]
         [:section.history
          [:div.title-row
           [:h1 [:span.muted "History of "] title]
@@ -865,6 +979,13 @@
            [:div.row
             (text-input s :new-ns "new.namespace" [:ns/create (:change/id c) :ui/value])
             (button "New" [:ns/create (:change/id c)] {:class ["small"]})])
+         (when-let [ks (seq (:kinds (state/own-of s)))]
+           (list
+            [:h3 "Kinds"]
+            [:ul.tree
+             (for [[k] ks :let [nm (clojure.core/name k)]]
+               [:li {:replicant/key nm}
+                (tree-node (and (#{:kind :entity} page) (= nm (:kind route))) [:span.twisty] (link (in-change s {:page :kind :kind nm}) nm))])]))
          (when-let [data (seq (filter data-file? (:files ix)))]
            (list
             [:h3 "Data files"]
@@ -948,6 +1069,8 @@
     :var (var-page s)
     :file (file-page s)
     :asset (asset-page s)
+    :kind (kind-page s)
+    :entity (entity-page s)
     :history (history-page s)
     (not-found-page s)))
 

@@ -2,7 +2,7 @@
   "The web client's routes (docs/web.md, Pages and routes): a path and the
   page it names, both ways. A route is a map: `:page`, and what the page is
   of: `:project`, `:rev` (a change id, a prefix of one, or a branch name),
-  `:ns`, `:name`, `:path`."
+  `:ns`, `:name`, `:path`, or, of what the project declares, `:kind` and `:id`."
   (:require [clojure.string :as str]))
 
 (def ^:private project-name #"[a-z][a-z0-9_-]*")
@@ -39,11 +39,16 @@
       {:page :history :of :ns :project project :rev rev :ns (second more)}
       (and (= "c" b) rev (= "h" c) (= "a" (first more)) (next more))
       {:page :history :of :asset :project project :rev rev :path (str/join "/" (rest more))}
+      (and (= "c" b) rev (= "k" c) (= 1 (count more))) {:page :kind :project project :rev rev :kind (first more)}
+      (and (= "c" b) rev (= "k" c) (= 2 (count more)) (parse-uuid (second more)))
+      {:page :entity :project project :rev rev :kind (first more) :id (second more)}
+      (and (= "c" b) rev (= "h" c) (= "k" (first more)) (= 3 (count more)) (parse-uuid (nth more 2)))
+      {:page :history :of :entity :project project :rev rev :kind (second more) :id (nth more 2)}
       :else {:page :not-found :path p})))
 
 (defn path
   "The path of `route`, as `parse` reads it."
-  [{:keys [page project rev ns name] :as route}]
+  [{:keys [page project rev ns name kind id] :as route}]
   (let [at (str "/p/" project)
         change (str at "/c/" (encode rev))]
     (case page
@@ -55,14 +60,17 @@
       :var (str change "/v/" (encode ns) "/" (encode name))
       :file (str change "/f/" (str/join "/" (map encode (str/split (:path route) #"/"))))
       :asset (str change "/a/" (str/join "/" (map encode (str/split (:path route) #"/"))))
+      :kind (str change "/k/" (encode kind))
+      :entity (str change "/k/" (encode kind) "/" id)
       :history (str change "/h/"
                     (case (:of route)
                       :var (str "v/" (encode ns) "/" (encode name))
                       :ns (str "ns/" (encode ns))
+                      :entity (str "k/" (encode kind) "/" id)
                       :asset (str "a/" (str/join "/" (map encode (str/split (:path route) #"/"))))))
       :not-found (:path route "/"))))
 
 (defn change-route?
   "Whether `route` shows something of one change."
   [{:keys [page]}]
-  (contains? #{:change :ns :var :file :asset :history} page))
+  (contains? #{:change :ns :var :file :asset :kind :entity :history} page))

@@ -257,7 +257,8 @@ holds no graph yet, as one new change, its code sent as entities. An export is
   executable bit) and exported byte for byte, so an export is the whole
   project. Assets have no structure and no edges.
 - **`clodolt/decisions.edn` is the decisions** (Decisions, below), and
-  **`clodolt/platforms.edn` the platforms** the project is for (Platforms), and neither.
+  **`clodolt/platforms.edn` the platforms** the project is for (Platforms), and neither;
+  so is a file of a kind the project declares (Kinds).
 - **Dependencies are analyzed, not stored.** Which library vars are macros
   comes from the project's classpaths, analyzed by clj-kondo at import and sync: of
   each deps.edn in it, a monorepo's parts too, `clojure -Spath` with the aliases that
@@ -617,8 +618,24 @@ a commit, in every change as it was then.
   and in another there, or two kinds both declared in one.
 - **In the database they are attributes like CloDolt's own**, so Datalog joins them
   (Storage).
-- **No file has them yet**: an export, or Git, goes without. Reading a view back keeps
-  them as they are.
+- **In a directory each kind is a file**, `clodolt/tickets.edn`, that says what it is and
+  all there is of it, which goes along with an export, and with Git:
+
+      {:kind/name :tickets
+       :kind/attributes {:ticket/title {:type :string :required? true} …}
+       :entities
+       [{:ticket/id #uuid "…"
+         :ticket/about [a.util/helper]
+         :ticket/title "Crash"}]}
+
+  - A file there that has a `:kind/name` is a kind; another is data of the project's, and
+    may not be where a kind declared has its own.
+  - What is code is told by its name, so another project that reads it finds its own. Read
+    back, a name the code had before is still what it was. A name that is nothing's is
+    refused.
+  - An entity written without an id is a new one. One that is not there any more is
+    deleted, and so is a kind whose file is.
+  - A conflict is a comment before what it is about, resolved by deleting it.
 
 ## Changes and rewriting
 

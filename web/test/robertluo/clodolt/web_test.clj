@@ -11,6 +11,8 @@
             [robertluo.clodolt.web.views :as views]
             [sg.flybot.lasagna.pattern.schema :as pattern-schema]))
 
+(def ^:private def-id #uuid "00000000-0000-0000-0000-000000000003")
+
 (deftest routes
   (testing "a path and its page, both ways"
     (doseq [r [{:page :projects}
@@ -25,8 +27,12 @@
                {:page :asset :project "t" :rev "main" :path ".github/workflows/ci yml"}
                {:page :history :of :var :project "t" :rev "main" :ns "a.core" :name "->x?"}
                {:page :history :of :ns :project "t" :rev "main" :ns "a.core"}
-               {:page :history :of :asset :project "t" :rev "main" :path "docs/a b.md"}]]
+               {:page :history :of :asset :project "t" :rev "main" :path "docs/a b.md"}
+               {:page :kind :project "t" :rev "main" :kind "tickets"}
+               {:page :entity :project "t" :rev "main" :kind "tickets" :id (str def-id)}
+               {:page :history :of :entity :project "t" :rev "main" :kind "tickets" :id (str def-id)}]]
       (is (= r (route/parse (route/path r))) (pr-str r))))
+  (is (= :not-found (:page (route/parse "/p/t/c/main/k/tickets/1"))))
   (is (= {:page :projects} (route/parse "/?x=1#top")))
   (is (= {:page :log :project "t"} (route/parse "/p/t/")))
   (is (= :not-found (:page (route/parse "/p/Bad"))) "a project's name is lowercase")
@@ -47,7 +53,6 @@
 (def ^:private main "kmoqtzuvwlxsabcdefklmnopqrstuvwx")
 (def ^:private ns-id #uuid "00000000-0000-0000-0000-000000000001")
 (def ^:private var-id #uuid "00000000-0000-0000-0000-000000000002")
-(def ^:private def-id #uuid "00000000-0000-0000-0000-000000000003")
 
 (def ^:private definition
   {:definition/id def-id :definition/file "src/a/core.clj" :definition/vars [var-id]
@@ -78,6 +83,7 @@
     :diff [true {'d {:diff/change main :diff/base nil
                      :diff/entries [{:diff/collection :definitions :diff/status :added :diff/new definition}]}}]
     :conflicts [true {'cs []}]
+    :kinds [true {'ks []}]
     :untested [true {'u []}]
     :text [true {'t "(ns a.core)\n"}]
     :assets [true {'ai [{:asset/path "devenv.nix" :asset/size 5 :asset/executable? false}]}]
@@ -134,7 +140,7 @@
   (testing "a change by its branch: its code, what it changed"
     (let [s (page-at "/p/alpha/c/main")
           page (texts (views/page s))]
-      (is (= #{[:schema] [:log "alpha"] [:change "alpha" "main"] [:code "alpha" main] [:assets "alpha" main]
+      (is (= #{[:schema] [:log "alpha"] [:change "alpha" "main"] [:code "alpha" main] [:assets "alpha" main] [:kinds "alpha" main]
                [:diff "alpha" main] [:conflicts "alpha" main] [:untested "alpha" main]}
              (set (keys (:data s))))
           "the change graph of the left pane too")

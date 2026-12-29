@@ -91,7 +91,7 @@
 (defn graph
   "The graph of a change whose entities are `es`, by collection, as
   `api.shape/entities` gives them (with or without :change/id)."
-  [{:keys [namespaces vars definitions methods extensions files assets decisions platforms conflicts]}]
+  [{:keys [namespaces vars definitions methods extensions files assets decisions platforms kinds entities conflicts]}]
   (let [g* (volatile! {:namespaces (into {} (for [{:ns/keys [id name external?]} namespaces]
                                               [id {:id id :name name :external? (boolean external?)}]))
                        :vars (into {} (for [{:var/keys [id ns name macro? external? definition]} vars]
@@ -135,4 +135,12 @@
            (into {} (map (juxt :decision/id decision)) decisions))
           (platforms/with-platforms
            (into {} (for [{:platform/keys [name in]} platforms] [name (platforms/made name in)])))
+          (kinds/with-kinds
+           (into {} (for [{:kind/keys [name attributes merge]} kinds] [name (kinds/made name attributes merge)]))
+           (let [of (into {} (for [{:kind/keys [name attributes merge]} kinds :let [k (kinds/made name attributes merge)]] [(kinds/id-key k) k]))]
+             (reduce (fn [m e]
+                       (let [a (kinds/id-in e)
+                             k (or (of a) (throw (ex-info (str "Of a kind that is not declared: " (pr-str (kinds/entity-link e))) {:type :invalid-mutation})))]
+                         (assoc-in m [(:name k) (get e a)] (kinds/fitting k (dissoc e :change/id)))))
+                     {} entities)))
           (cond-> (seq cs) (assoc :conflicts (into {} (for [c cs] [(:id c) (update c :sides #(some-> % (update-vals :id)))]))))))))

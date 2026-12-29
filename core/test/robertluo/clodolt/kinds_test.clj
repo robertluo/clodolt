@@ -1,7 +1,8 @@
 (ns robertluo.clodolt.kinds-test
   "Kinds of things a project declares, and those things: written, read, compared,
   merged, and kept by all that makes a graph anew."
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
             [malli.core :as m]
             [robertluo.clodolt.api.reads :as reads]
             [robertluo.clodolt.api.schema :as schema]
@@ -362,3 +363,96 @@
     (is (= g (:graph loaded)))
     (is (some #(= :db.type/ref (:db/valueType %)) (filter #(= :ticket/about (:db/ident %)) (apply concat txs))))
     (is (= g (:graph (:loaded (things/unpacked empty-one packed (things/id-of-sum (:sum loaded)))))))))
+
+;; ---------------------------------------------------------------------------
+;; In a directory
+
+(def ^:private tickets-file "clodolt/tickets.edn")
+(defn- file-in [d] (get-in d [:files tickets-file :text]))
+(defn- typing "Directory value `d` with `f` done to the file of the tickets." [d f] (update-in d [:files tickets-file :text] f))
+(defn- without-comments [text] (str/join "\n" (remove #(str/starts-with? (str/triml %) ";;") (str/split-lines text))))
+
+(def ^:private noted
+  "Tickets with all there may be of them."
+  (let [[s c] (graphs/change s2 [c2] (merges-by sum-of-votes)
+                             (redeclares :tickets (assoc linked :ticket/due {:type :inst} :ticket/cost {:type :double}))
+                             (writes :tickets id {:ticket/title "Say \"no\"\nto \\ it" :ticket/due #inst "2027-01-02T03:04:05.678Z" :ticket/cost 2}))]
+    [s c (graphs/shown graphs/empty-directory s c)]))
+
+(deftest a-kind-is-a-file
+  (let [[s c d] noted, g (graphs/at s c), of #(select-keys % [:kinds :entities])]
+    (is (= (str "{:kind/name :tickets\n :kind/attributes\n {:ticket/about {:type [:ref :var/id :ns/id] :many? true}\n  :ticket/title {:type :string :required? true}}\n"
+                " :entities\n [{:ticket/id #uuid \"00000000-0000-0000-0000-000000000001\"\n   :ticket/about [a.util a.util/helper]\n   :ticket/title \"Crash\"}\n\n"
+                "  {:ticket/id #uuid \"00000000-0000-0000-0000-000000000002\"\n   :ticket/title \"First\"}]}")
+           (without-comments (get (kinds/texts (assoc g :kinds {:tickets {:name :tickets :attributes (select-keys linked [:ticket/title :ticket/about])}}
+                                                      :entities {:tickets {id2 {:ticket/id id2 :ticket/title "First"}
+                                                                           id {:ticket/id id :ticket/title "Crash" :ticket/about #{util helper}}}}) str) tickets-file))))
+    (testing "a view is what it shows, however it is laid out"
+      (is (= [] (graphs/typed d) (graphs/typed (typing d #(str/replace % "\n   :ticket/" "   ,\n\n:ticket/")))))
+      (is (contains? (layout/paths-of g) tickets-file)))
+    (testing "in another project it says the same, its code by name"
+      (let [there (:graph (layout/read-in graphs/known (:files d) {}))
+            plain (fn [g] (without-comments (get (kinds/texts g str) tickets-file)))]
+        (is (= (:kinds g) (:kinds there)))
+        (is (= (plain g) (plain there)))
+        (is (nil? (kinds/check there nil)))
+        (is (not= (of g) (of there)) "whose ids are its own")))))
+
+(deftest a-kind-is-edited-as-a-file
+  (let [[s c d] noted
+        synced (fn [d] (first (graphs/does s (graphs/typed d))))
+        the (fn [s id] (ticket-in s c id))
+        edit (fn [a b] (synced (typing d #(let [t (str/replace-first % a b)] (assert (not= t %) a) t))))]
+    (is (= "Second" (:ticket/title (the (edit "\"First\"" "\"Second\"") id2))))
+    (is (= (:ticket/about (the s id)) (:ticket/about (the (edit "\"First\"" "\"Second\"") id))))
+    (testing "one without an id is new, once"
+      (let [s2 (edit ":entities\n [" ":entities\n [{:ticket/title \"By hand\" :ticket/about [a.util/helper]}\n")
+            [new :as all] (remove (comp #{id id2} :ticket/id) (tickets s2 c))
+            g (graphs/at s2 c), text (:text ((layout/files-of g any? {}) tickets-file))
+            again (kinds/read-back (dissoc g :kinds :entities) g {:tickets (str/replace text (re-pattern (str ":ticket/id #uuid \"" (:ticket/id new) "\"")) "")})]
+        (is (= [["By hand" [helper]]] (map (juxt :ticket/title :ticket/about) all)))
+        (is (= (:entities g) (:entities again)))))
+    (testing "deleted there, deleted, and so is what refers to it"
+      (let [s (synced (typing d #(str/replace % #"(?s)\[\{:ticket/id.*?\}\n\n  " "[")))]
+        (is (= [{:ticket/id id2 :ticket/title "First"}] (tickets s c))))
+      (is (= {} (select-keys (graphs/at (synced (update d :files dissoc tickets-file)) c) [:kinds :entities])) "no file, no kind"))
+    (testing "a reference goes along with a rename, of the code or of both"
+      (let [code #(assoc-in % [:files "src/a/util.clj" :text] "(ns a.util)\n\n(defn aid [x] (inc x))\n")]
+        (doseq [d [(code d) (typing (code d) #(str/replace % "a.util/helper" "a.util/aid"))], :let [s (synced d)]]
+          (is (= (graphs/var-id (graphs/at s c) "a.util" "aid") (some :var/id (:ticket/about (the s id)))))))
+      (is (= [util] (:ticket/about (the (synced (assoc-in d [:files "src/a/util.clj" :text] "(ns a.util)\n\n(defn other [y] [y y])\n")) id))) "gone, it is out"))
+    (testing "the kind changes there too"
+      (is (= {:type :int} (get-in (one (edit ":ticket/votes {:type :int}" ":ticket/votes {:type :int}\n :ticket/size {:type :int}") :kinds {:change/id c :kind/name :tickets})
+                                  [:kind/attributes :ticket/size]))))
+    (doseq [[says a b] [[#"does not read" "{:kind/name" "{{:kind/name"] [#"is a map with :kind/name" ":kind/name :tickets" ":kind/name :bugs"] [#"no :all in a kind" ":entities" ":all"]
+                        [#"nothing of the project's" "a.util/helper" "a.util/nothing"] [#"nothing of the project's" "a.util/helper" "clojure.core/inc"]
+                        [#"which is not there" "{:ticket/id #uuid \"00000000-0000-0000-0000-000000000001\"}" "{:ticket/id #uuid \"00000000-0000-0000-0000-000000000007\"}"]
+                        [#"Not a value of :ticket/cost" "2.0" "\"2\""] [#"two of :tickets are" "000000000002" "000000000001"] [#"No type" ":type :int" ":type :many"]]]
+      (is (re-find says (str (refusal #(edit a b)))) (str says)))
+    (testing "what only looks like one is data of the project's"
+      (let [g (graphs/graph {"clodolt/tickets.edn" "{:a 1}\n"})]
+        (is (nil? (:kinds g)))
+        (refused #"where a directory has the kind" (kinds/check (kinds/with-kinds g {:tickets {:name :tickets :attributes ticket}} nil) nil))))))
+
+(deftest conflicts-are-in-the-file
+  (let [title #(writes :tickets id {:ticket/title %})
+        [s z :as m] (merge-of (into [(title "a")] (with-kind (assoc ticket :ticket/votes {:type :string})))
+                              (into [(title "b")] (with-kind (assoc ticket :ticket/votes {:type :double}))))
+        d (graphs/shown graphs/empty-directory s z)
+        resolved (fn [d] (map :conflict/kind (conflicts [(first (graphs/does s (graphs/typed d))) z])))
+        without (fn [re] (typing d (fn [t] (str/join "\n" (remove #(re-find re %) (str/split-lines t))))))]
+    (is (= #{:kind :entity} (set (map :conflict/kind (conflicts m)))))
+    (is (re-find #"(?m)^  ;; .*:ticket/title written on both sides, this is as on .*; on .*: \{:ticket/title \"b\"\}; delete" (file-in d)))
+    (is (= [] (graphs/typed d)))
+    (is (= [:entity] (resolved (without #"^;; .*:ticket/votes written on both"))))
+    (is (= [] (resolved (typing d without-comments))))))
+
+(deftest merged-into-what-the-change-became
+  (let [[s c d] noted
+        s (does s c (writes :tickets id2 {:ticket/votes 3}))
+        s (first (graphs/does s (graphs/typed (typing d #(str/replace % "\"First\"" "\"Second\"")))))]
+    (is (= {:ticket/title "Second" :ticket/votes 3} (select-keys (ticket-in s c id2) [:ticket/title :ticket/votes])))))
+
+(deftest all-of-any-kind
+  (is (= #{id id2} (set (map :ticket/id (one s2 :entities {:change/id c2})))))
+  (is (= [] (one s2 :entities {:change/id (:change (changes/commit s2 (graphs/commit-of s2 "main")))}))))

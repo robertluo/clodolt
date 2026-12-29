@@ -464,6 +464,7 @@
           :commits {:one find-commits}
           :references {:one (of-graph references)}
           :mentions {:one mentions}
+          :entities {:one (fn [r q] (at-change r q #(entities-at r % :entities)))}
           :files/text {:one (of-graph (fn [g {:file/keys [path]}] (some (fn [[id f]] (when (= path (:path f)) (view/render g id))) (:files g))))}
           :files/diffs {:one find-file-diffs}
           :diffs {:one (fn [r q] (at-change r q #(:diff (diff-at r %))))}

@@ -77,7 +77,7 @@ In a project the window is two panes. The left holds the project's
 structure, in two tabs: **Changes**, the change graph (a change clicked
 opens on the right; while rebasing or merging, it is the one picked), and
 **Code**, the tree of the open change: its namespaces, each folding open on
-its vars, then its data files. Operations is a link beside them. The right pane
+its vars, then the kinds the project declares, then its data files. Operations is a link beside them. The right pane
 shows what is chosen, by route; the left keeps its tab and scroll as the
 right changes, and scrolls to what the right shows. The left pane is
 resized by its corner.
@@ -89,10 +89,11 @@ resized by its corner.
 | `/p/<project>/ops` | the operation log, with undo and restore (admin) |
 | `/p/<project>/c/<change>` | a change: description, parents, what can be done to it, conflicts, what its tests come to and a button for those not run yet (where the server runs code), what it changed, decisions among it |
 | `/p/<project>/c/<change>/ns/<ns>` | a namespace: its `ns` form, then its definitions in file order; the editor |
-| `/p/<project>/c/<change>/v/<ns>/<name>` | a var: its definition, where it is used |
+| `/p/<project>/c/<change>/v/<ns>/<name>` | a var: its definition, where it is used, what of the project's kinds refers to it |
 | `/p/<project>/c/<change>/f/<path>` | a namespace's file as exported, or a data file (`:files/text`) |
 | `/p/<project>/c/<change>/a/<path>` | another file: its text, or a download |
-| `/p/<project>/c/<change>/h/v/<ns>/<name>`, `…/h/ns/<ns>`, `…/h/a/<path>` | the history of a var, a namespace or another file (`:history`): each change before this one that touched it, newest first, with what it did to it, drawn as on a change's page |
+| `/p/<project>/c/<change>/k/<kind>`, `…/k/<kind>/<id>` | what the project declares (data-model.md, Kinds), of any kind: all of one, a table of its attributes; or one entity, with what refers to it. To be read, not edited |
+| `/p/<project>/c/<change>/h/v/<ns>/<name>`, `…/h/ns/<ns>`, `…/h/a/<path>`, `…/h/k/<kind>/<id>` | the history of a var, a namespace, another file or an entity (`:history`): each change before this one that touched it, newest first, with what it did to it, drawn as on a change's page |
 
 A change in a route is its id, a prefix of it, or a branch name
 (`/p/clodolt/c/main/…`), which follows the branch. Every reference in

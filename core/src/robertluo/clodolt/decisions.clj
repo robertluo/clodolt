@@ -149,12 +149,18 @@
       (let [{:keys [ns name]} (get-in g [:vars id])] (symbol (ns-name ns) name))
       (symbol (ns-name id)))))
 
+(defn by-name
+  "What the names in graph `g` are of: {symbol link}."
+  [g]
+  (into {} (concat (for [[id] (:vars g)] [(name-of g [:var id]) [:var id]])
+                   (for [[id] (:namespaces g)] [(name-of g [:ns id]) [:ns id]]))))
+
 (defn names
   "What decision `d` of `g` is about, by name."
   [g d]
   (sort-by str (map (partial name-of g) (filter (partial there? g) (:about d)))))
 
-(defn- quoted
+(defn quoted
   "String `s` as EDN, its lines kept."
   [s]
   (str \" (-> s (str/replace "\\" "\\\\") (str/replace "\"" "\\\"")) \"))
@@ -210,16 +216,14 @@
   what a decision is about, by its old name too; what is gone is not."
   [text old g]
   (when text
-    (let [index (fn [g] (into {} (concat (for [[id] (:vars g)] [(name-of g [:var id]) [:var id]])
-                                         (for [[id] (:namespaces g)] [(name-of g [:ns id]) [:ns id]]))))
-          [was now] (map index [old g])
+    (let [[was now] (map by-name [old g])
           ds (parsed text)
-          by-name (into {} (map (juxt :name identity)) (vals (:decisions old)))
+          named (into {} (map (juxt :name identity)) (vals (:decisions old)))
           left (remove (comp (set (map :name ds)) :name) (vals (:decisions old)))
           says (fn [d] [(or (:why d) "") (:where d)])]
       (into {}
             (for [d ds
-                  :let [old-one (or (by-name (:name d))
+                  :let [old-one (or (named (:name d))
                                     (let [like (filter #(= (says d) (says %)) left)] (when (= 1 (count like)) (first like))))
                         link (fn [s]
                                (let [before (was s)]

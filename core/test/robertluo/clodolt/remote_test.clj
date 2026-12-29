@@ -8,7 +8,8 @@
             [robertluo.clodolt.db :as db]
 
             [robertluo.clodolt.history :as history]
-            [robertluo.clodolt.ops :as ops])
+            [robertluo.clodolt.ops :as ops]
+            [robertluo.clodolt.remote :as remote])
 
   (:import (clojure.lang ExceptionInfo)
            (java.nio.file Files)
@@ -110,3 +111,9 @@
     (is (nil? (ops/commit (:conn server) (:commit/id good))) "and none of it is kept")
     (is (true? (api/receive! server good)))
     (is (false? (api/receive! server good)) "twice is once")))
+
+(deftest reached-by-scheme
+  (doseq [[args expected] (:examples (meta #'remote/scheme))]
+    (is (= expected (apply remote/scheme args))))
+  (is (thrown-with-msg? ExceptionInfo #"Nothing on the classpath reaches" (clodolt/connect {:url "http://h" :project "p"}))
+      "core alone knows no HTTP"))

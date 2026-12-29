@@ -30,7 +30,7 @@
   connection to a server here), at `path`
   (\"/sync\" by default): a client connects with lasagna-remote's SSE
   transport and subscribes in `:view` mode. `identity-of` takes a request
-  and answers who it is from, as for `clodolt/handler`; `client-id` derives a
+  and answers who it is from, as for `http/handler`; `client-id` derives a
   client's id from its request (by default, who it is from and its
   `client` query parameter). `interval` is how often (ms) the operation log
   of a project someone subscribed in is read. Answers {:handler

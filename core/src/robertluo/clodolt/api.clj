@@ -8,8 +8,8 @@
     (remote/execute api '{:projects {:alpha {:changes ?cs}}}
                     {:context {:user {:user/name \"ann\" :user/email \"ann@example.com\"}}})
 
-  or `pull`, which does that. `handler` serves it over HTTP, the user then
-  coming from the request. `watch` tells where a project's data changed,
+  or `pull`, which does that. Serving it, over HTTP say, is another component's,
+  the user then coming from the request. `watch` tells where a project's data changed,
   from its operation log, as lasagna-sync's `notify` takes it."
   (:require [malli.core :as m]
             [robertluo.clodolt.api.edits :as edits]
@@ -23,11 +23,10 @@
             [robertluo.clodolt.registry :as registry]
             [robertluo.clodolt.store :as store]
             [robertluo.clodolt.value :as value]
-            [robertluo.clodolt.wire :as wire]
             [robertluo.clodolt.writes :as writes]
             [sg.flybot.lasagna.collection :as coll]
-            [sg.flybot.lasagna.remote :as remote]
-            [sg.flybot.lasagna.remote.format :as format]))
+            ;; for `execute` alone, what runs a pattern: nothing here is over HTTP
+            [sg.flybot.lasagna.remote :as remote]))
 
 ;; ---------------------------------------------------------------------------
 ;; Collections
@@ -298,19 +297,6 @@
   (executed (fn [_] {:data (merge (extra-tree repo role collections) (tree repo))
                      :schema (schema/tree-of role (update-vals collections :schema))})
             pattern {}))
-
-;; ---------------------------------------------------------------------------
-;; Serving
-(defn handler
-  "A Ring handler serving the API of registry `reg` at `path` (\"/api\" by
-  default; the caller's schema at `path`/_schema), lasagna-remote's
-  protocol in transit+json or EDN, which has bytes as `wire/handlers` say. `identity-of` takes a request and answers who it is from,
-  {:user/name :user/email}, or nil: authentication is the application's."
-  [reg {:keys [identity-of path] :or {path "/api"}}]
-  (when-not (fn? identity-of) (throw (ex-info "handler needs :identity-of, request -> {:user/name :user/email}" {})))
-  (let [api (api-fn reg)]
-    (remote/make-handler (fn [request] (api {:user (identity-of request)}))
-                         {:path path :formats [(format/transit-json {:strict? false}) (format/edn {:strict? false :handlers wire/handlers})]})))
 
 ;; ---------------------------------------------------------------------------
 ;; Where data changed

@@ -1,7 +1,7 @@
 (ns robertluo.clodolt.working-copy
   "What a directory view of a change keeps, under .clodolt/: what it is a view
   of (`working-copy.edn`: project, change, commit, branch, server) and the
-  entities it was taken from (`base.transit`); and how an API is reached, a
+  entities it was taken from (`base.transit`); and how an API is asked through a
   pull function: from a pattern to its bindings, or {:errors [...]}.
   `robertluo.clodolt.directory` does the rest."
   (:require [clojure.edn :as edn]
@@ -17,27 +17,6 @@
 
 ;; ---------------------------------------------------------------------------
 ;; The API
-
-(defn remote
-  "A pull function over HTTP: lasagna-remote's protocol to the API at `url`
-  (e.g. http://127.0.0.1:8080/api), each request carrying `headers` (the
-  credentials the server's authentication takes). Errors are answered as
-  data, {:errors [...]}, as `api/local` answers them."
-  ([url] (remote url {}))
-  ([url {:keys [headers]}]
-   (let [client (java.net.http.HttpClient/newHttpClient)
-         media (format/media-type transit)]
-     (fn [pattern]
-       (let [req (-> (java.net.http.HttpRequest/newBuilder (java.net.URI/create url))
-                     (.header "Content-Type" media)
-                     (.header "Accept" media)
-                     (as-> b (reduce-kv (fn [b k v] (.header ^java.net.http.HttpRequest$Builder b (str k) (str v))) b headers))
-                     (.POST (java.net.http.HttpRequest$BodyPublishers/ofString (format/encode transit {:pattern pattern})))
-                     (.build))
-             res (.send client req (java.net.http.HttpResponse$BodyHandlers/ofString))]
-         (try (format/decode transit (.body res))
-              (catch Exception _
-                {:errors [{:code :http :reason (str "HTTP " (.statusCode res) " from " url)}]})))))))
 
 (defn ask
   "The bindings of `pattern`; an ex-info for its first error."

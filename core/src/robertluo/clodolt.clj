@@ -79,7 +79,8 @@
     they reach is not rewritten, and they only move forward;
   - `{:url url :project name}`: elsewhere, which another CloDolt serves,
     `:headers` being the credentials it takes, never stored (one of
-    `remotes` will do).
+    `remotes` will do). Over HTTP that is with the `server` component on the
+    classpath; `:pull`, from a pattern to what the API there answers, is any other way.
 
   A directory, `{:directory path}`, which need not exist yet. Or a server, what
   holds projects: `{:registry name}` here (nil is the configured one), or
@@ -549,18 +550,10 @@
              [k w])))
 
 (defn api
-  "The API of the projects of server `conn` as `user` (an identity) has it, for
-  lasagna-remote and lasagna-sync: {:data :schema}."
+  "The API of the projects of server `conn` as `user` (an identity) has it, for what
+  serves it (`robertluo.clodolt.http/handler`) or lasagna-sync: {:data :schema}."
   [conn user]
   ((api/api-fn (:reg conn)) {:user user}))
-
-(defn handler
-  "A Ring handler serving the API of the projects of server `conn` at `:path`
-  (\"/api\"), in transit+json or EDN. `:identity-of` takes a request and answers
-  who it is from, {:user/name :user/email}, or nil: authentication is the
-  application's."
-  [conn opts]
-  (api/handler (:reg conn) opts))
 
 (defn watch
   "Calls `(f {:op op :changes paths})` for each operation done to project

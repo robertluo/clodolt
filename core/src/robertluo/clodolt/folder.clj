@@ -11,16 +11,9 @@
   Being on the classpath is enough, so that every way into a folder (import,
   link, sync) sees the same files. Without any, a folder's files are those
   that are not hidden."
-  (:require [clojure.edn :as edn]))
+  (:require [robertluo.clodolt.provided :as provided]))
 
-(defn- named
-  "The functions the libraries on the classpath name for `k`."
-  [k]
-  (let [loader (or (.getContextClassLoader (Thread/currentThread)) (ClassLoader/getSystemClassLoader))]
-    (for [url (enumeration-seq (.getResources loader "clodolt/folder.edn"))
-          :let [f (get (edn/read-string (slurp url)) k)]
-          :when f]
-      (requiring-resolve f))))
+(def ^:private named (partial provided/functions "clodolt/folder.edn"))
 
 (defn files
   "The paths under `root` that are the project's, as the first library that

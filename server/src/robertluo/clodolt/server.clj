@@ -1,11 +1,11 @@
 (ns robertluo.clodolt.server
   "Serving the API, subscriptions and live editing over HTTP with Jetty,
   and beside them what is given as `:web`, the web client say. For an application with its own server:
-  `robertluo.clodolt/handler`, `robertluo.clodolt.subscriptions/handler`,
+  `robertluo.clodolt.http/handler`, `robertluo.clodolt.subscriptions/handler`,
   `robertluo.clodolt.live/handler` are the Ring handlers."
   (:require [clojure.string :as str]
             [ring.adapter.jetty :as jetty]
-            [robertluo.clodolt :as clodolt]
+            [robertluo.clodolt.http :as http]
             [robertluo.clodolt.live :as live]
             [robertluo.clodolt.subscriptions :as subscriptions]))
 
@@ -23,7 +23,7 @@
   (let [identity-of (or identity-of
                         (when user (constantly user))
                         (throw (ex-info "start! needs :identity-of, request -> {:user/name :user/email}, or :user" {})))
-        api (clodolt/handler projects {:identity-of identity-of})
+        api (http/handler projects {:identity-of identity-of})
         {live :handler stop-live :stop} (live/handler projects {:identity-of identity-of})
         {subs :handler stop-subs :stop} (subscriptions/handler projects {:identity-of identity-of})
         handler (fn [{:keys [uri] :as request}]

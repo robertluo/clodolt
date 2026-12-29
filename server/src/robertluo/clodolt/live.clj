@@ -131,7 +131,7 @@
   "Live editing of the changes of the projects of `projects` (a connection
   to a server here), at
   `path`/<project>/<change-id> (\"/live\" by default). `identity-of` takes
-  a request and answers who it is from, as for `clodolt/handler`. `client-id`
+  a request and answers who it is from, as for `http/handler`. `client-id`
   derives a client's id from its request (by default, who it is from and
   its `client` query parameter). `interval` is how often (ms) a project's
   operation log is read for other writes, while it has a live change.

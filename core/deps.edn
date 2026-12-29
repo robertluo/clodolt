@@ -1,4 +1,4 @@
-;; The graph, the database, history and the API, its Ring handler included. It
+;; The graph, the database, history and the API, asked in process. It
 ;; needs none of the other components.
 {:paths ["src"]
  :deps {org.clojure/clojure {:mvn/version "1.12.6"}
@@ -11,7 +11,8 @@
         ;; and the exclusion are datahike's, to change with it
         org.replikativ/konserve {:mvn/version "0.9.424"
                                  :exclusions [org.msgpack/msgpack-core]}
-        ;; the API: lasagna-pattern's pull, collections and remote, from one
+        ;; the API: lasagna-pattern's pull, collections and remote (what runs a
+        ;; pattern is there; nothing here is over HTTP), from one
         ;; commit on GitHub until lasagna-sync is released (remote,
         ;; and the pattern it needs, are newer than the published jars)
         sg.flybot/lasagna-remote {:git/url "https://github.com/flybot-sg/lasagna-pattern.git"

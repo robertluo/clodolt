@@ -520,7 +520,8 @@ signatures).
 
 ## 7. Serving and sync
 
-**Over HTTP.** `clodolt/handler` is a Ring handler speaking lasagna-remote's
+**Over HTTP.** This is the `server` component's; core has none of it, and a program that
+embeds CloDolt asks its connection (section 8). `robertluo.clodolt.http/handler` is a Ring handler speaking lasagna-remote's
 protocol (`POST /api` with `{:pattern :params}`, transit or EDN; the
 caller's schema at `GET /api/_schema`). It takes `:identity-of`, request ->
 identity (or nil): authentication is the application's. Refusals carry their

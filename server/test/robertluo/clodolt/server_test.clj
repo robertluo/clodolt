@@ -7,6 +7,7 @@
             [clojure.test :refer [deftest is testing]]
             [robertluo.clodolt :as clodolt]
             [robertluo.clodolt.db :as db]
+            [robertluo.clodolt.http :as http]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.server :as server]
             [sg.flybot.lasagna.remote.client :as client])
@@ -112,7 +113,7 @@
           (is (= 404 (status #(as-member {:projects {:t {:branches {[{:branch/name "nope"} nil] '?branches}}}}))))
           (is (= 403 (status #(as-reader '{:projects {:t {:grants ?gs}}}))) "nor hold grants")
           (is (= 422 (status #(as-member {:projects {:t {:changes {[{:change/id main} {:change/description "No"}] '?changes}}}}))))))
-      (is (thrown? clojure.lang.ExceptionInfo (clodolt/handler server {})) "no identity-of, no handler")
+      (is (thrown? clojure.lang.ExceptionInfo (http/handler server {})) "no identity-of, no handler")
       (finally (server/stop! srv)))))
 
 (defn- said

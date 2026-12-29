@@ -32,10 +32,10 @@ A monorepo: each component has its own directory, `deps.edn`, sources and tests,
 
 | Directory | What it is | Needs |
 |---|---|---|
-| `core/` | the graph, the database, history, clone/fetch/push and the API, its Ring handler included | |
+| `core/` | the graph, the database, history, clone/fetch/push and the API, asked in process: a program embeds it, and nothing in it is over HTTP | |
 | `git-interop/` | working beside git: a clone's files as git has them, views in clones. Core uses it when it is on the classpath, and needs no git | core |
 | `runtime/` | running a project's code: `eval` in a change, and its tests. A server offers them when it is given `robertluo.clodolt.runtime/collections`; `clodolt serve` is | core |
-| `server/` | the API over HTTP with Jetty, subscriptions to it and live editing | core |
+| `server/` | the API over HTTP, both ends: its Ring handler and how a project elsewhere is reached; Jetty, subscriptions and live editing | core |
 | `web/` | the web client (docs/web.md) and the handler serving it | core |
 | `cli/` | the `clodolt` command. With `core/` and `server/` it is a CloDolt that stands alone: it serves the API | core, server |
 | `app/` | CloDolt with all of its components: the command, and a server with the web client that runs its projects' code | all |
@@ -118,8 +118,8 @@ which role in each. A caller's tree, and its schema, hold the projects it has a 
 ;; what runs their code is given to it, or it runs none (runtime/); `clodolt serve` is
 (clodolt/connect {:registry nil :user ann :collections robertluo.clodolt.runtime/collections})
 
-;; over HTTP: a Ring handler, who asks from your authentication
-(clodolt/handler server {:identity-of (fn [request] (:identity (:session request)))})
+;; over HTTP, with server/: a Ring handler, who asks from your authentication
+(robertluo.clodolt.http/handler server {:identity-of (fn [request] (:identity (:session request)))})
 ;; where a project's data changed, for lasagna-sync's notify
 (clodolt/watch server "clodolt" (fn [{:keys [op changes]}] (println (:kind op) changes)))
 ```

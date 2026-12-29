@@ -47,6 +47,12 @@ Nothing public in it ends in !."
           (not (private ?var))]
   :enforced? true}
 
+ {:name "embedded"
+  :why "A CloDolt server can be embedded: asking it does not depend on a remote protocol
+like HTTP. Core has the API as functions; serving it, and reaching one elsewhere, is the
+server component's, found on the classpath by the scheme of the address."
+  :about [robertluo.clodolt robertluo.clodolt/pull robertluo.clodolt.remote robertluo.clodolt.http]}
+
  {:name "eval-is-no-repl"
   :why "The graph is the truth. eval is of a graph value: it loads its code and
 evaluates, and nothing is defined by it. What is to be defined is written to the graph. An

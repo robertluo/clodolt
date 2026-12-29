@@ -155,7 +155,8 @@ Its name finds its roles. What it writes is done on its behalf:
 | file, asset | its path, relative to the project root | `"src/a/core.clj"` |
 
 Dates are `java.util.Date`, which transit and EDN carry natively (`#inst`);
-asset content is bytes, carried by transit (EDN cannot carry it).
+asset content is bytes, which transit carries natively too, and EDN as
+`#clodolt/bytes "…"`, base64, in answers and in what is sent.
 
 ## 4. History
 

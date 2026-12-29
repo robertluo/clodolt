@@ -92,7 +92,20 @@
         (testing "writes, bytes and all"
           (let [x (:change/id ('changes (as-member {:projects {:t {:changes {[nil {:change/parents [main]}] '?changes}}}})))
                 a ('assets (as-member {:projects {:t {:assets {[nil {:change/id x :asset/path "NOTES" :asset/content (.getBytes "hi")}] '?assets}}}}))]
-            (is (= "hi" (String. ^bytes (:asset/content a))))))
+            (is (= "hi" (String. ^bytes (:asset/content a))))
+            (testing "in EDN too"
+              (let [asked (fn [pattern]
+                            (let [r (.send (java.net.http.HttpClient/newHttpClient)
+                                           (.build (doto (java.net.http.HttpRequest/newBuilder
+                                                          (java.net.URI/create (str "http://127.0.0.1:" (server/port srv) "/api?user=max")))
+                                                     (.header "Content-Type" "application/edn") (.header "Accept" "application/edn")
+                                                     (.POST (java.net.http.HttpRequest$BodyPublishers/ofString (str "{:pattern {:projects {:t {:assets " pattern "}}}}")))))
+                                           (java.net.http.HttpResponse$BodyHandlers/ofString))]
+                              [(.statusCode r) (second (re-find #":asset/content (#\S+ \"[^\"]*\")" (.body r)))]))]
+                (is (= [200 "#clodolt/bytes \"aGk=\""] (asked (str "{{:change/id \"" x "\" :asset/path \"NOTES\"} ?a}"))))
+                (is (= [200 "#clodolt/bytes \"eW8=\""]
+                       (asked (str "{[{:change/id \"" x "\" :asset/path \"NOTES\"} {:asset/content #clodolt/bytes \"eW8=\"}] ?a}"))))
+                (is (= 400 (first (asked (str "{[{:change/id \"" x "\" :asset/path \"NOTES\"} {:asset/content #clodolt/bytes \"%\"}] ?a}")))))))))
         (testing "refusals carry their HTTP status"
           (is (= 403 (status #(as-reader {:projects {:t {:changes {[nil {:change/parents [main]}] '?changes}}}})))
               "a reader's collections take no writes")

@@ -13,8 +13,11 @@
 ;; ---------------------------------------------------------------------------
 ;; A database: {entity {attribute value-or-set}}, an entity being its identity
 
-(def ^:private many? (set (for [a things/schema :when (= :db.cardinality/many (:db/cardinality a))] (:db/ident a))))
-(def ^:private id? (set (for [a things/schema :when (:db/unique a)] (:db/ident a))))
+(def ^:private kinds {:tickets {:name :tickets :attributes {:ticket/title {:type :string :required? true} :ticket/labels {:type :string :many? true}
+                                                            :ticket/at {:type :inst} :ticket/cost {:type :double}}}})
+(def ^:private attributes (concat things/schema (things/schema-of kinds)))
+(def ^:private many? (set (for [a attributes :when (= :db.cardinality/many (:db/cardinality a))] (:db/ident a))))
+(def ^:private id? (set (for [a attributes :when (:db/unique a)] (:db/ident a))))
 
 (defn- transacted
   "Database `db` after transaction `tx`, as Datahike would have it."
@@ -42,8 +45,8 @@
   database and that."
   [& graphs]
   (reduce (fn [[db said] g]
-            (let [{:keys [tx blobs]} (things/made said g)
-                  db (transacted db tx)
+            (let [{:keys [txs blobs]} (things/made said g)
+                  db (reduce transacted db (remove (comp :db/ident first) txs))
                   contents (into {} (map (juxt blob/blob-id identity)) (concat blobs (map :content (vals (:assets (:graph said))))))]
               [db (things/read-back contents (datoms db))]))
           [{} nothing] graphs))
@@ -60,6 +63,9 @@
     (-> (:graph (layout/merged (constantly graphs/known) g (side "(f 1)") (side "(f 2)") {}))
         (assoc-in [:assets "bin/run" :executable?] true)
         (assoc-in [:units (graphs/unit-id g "a.b" "g") :macros] #{(graphs/var-id g "x.y" "stuff")})
+        (assoc :kinds kinds :entities (let [[a b] (repeatedly random-uuid)]
+                                        {:tickets {a {:ticket/id a :ticket/title "Crash" :ticket/labels #{"ui" "bug"} :ticket/at #inst "2026-12-29" :ticket/cost 1.5}
+                                                   b {:ticket/id b :ticket/title "Slow"}}}))
         (assoc :platforms {:clj {:name :clj} :cljs {:name :cljs :in #{"web" "site"}}})
         (assoc :decisions (let [id (random-uuid)]
                             {id {:id id :name "d" :why "Why." :about #{[:var (graphs/var-id g "a.b" "f")] [:ns (graphs/ns-id g "x.y")]} :enforced? true
@@ -77,7 +83,7 @@
     (is (= (plain nothing) (plain (said g {}))) "and nothing is left of what is gone")))
 
 (deftest only-what-differs-is-written
-  (let [there (said g), tx (fn [g2] (remove :code/key (:tx (things/made there g2))))]
+  (let [there (said g), tx (fn [g2] (remove :code/key (apply concat (:txs (things/made there g2)))))]
     (is (= [[:db/add [:var/id (graphs/var-id g "a.b" "f")] :var/name "f2"]] (tx (renamed "f2"))) "a rename is one datom")
     (testing "one more in a file: the others keep their order keys"
       (let [new (random-uuid), file (get-in g [:units (unit "f") :file])

@@ -12,6 +12,7 @@
             [rewrite-clj.parser :as rp]
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.merge :as merge]
             [robertluo.clodolt.platforms :as platforms]
             [robertluo.clodolt.sync :as sync]
@@ -288,7 +289,7 @@
         {:keys [expansion unread] :as k} (known sources (boolean (or expand? (expanded? old))))
         new (assoc (graph/build sources k) :assets assets)
         r (sync/reconcile old new {:open open :re-resolve (or re-resolve #{}) :again? again?})]
-    (assoc (update r :graph with-beside old texts)
+    (assoc (update r :graph #(-> % (with-beside old texts) (kinds/carried old)))
            :expansion-errors (expansion-errors expansion) :unread unread)))
 
 (defn reread
@@ -298,7 +299,7 @@
   [known-of g]
   (let [disk (files-of g any? view/default-options)
         ;; what is not read from code stays as it is
-        stays (cons :assets (map :key beside))]
+        stays (concat [:assets :kinds :entities] (map :key beside))]
     (merge (apply dissoc (:graph (rebuilt (known-of disk) disk g {:again? true})) stays)
            (select-keys g stays))))
 

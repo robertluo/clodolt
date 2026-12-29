@@ -9,7 +9,7 @@
             [robertluo.clodolt.writes :as writes]))
 
 (def ^:private at {:url "http://h/api" :project "t"})
-(def ^:private env (assoc (toy/world) :unpack (fn [s _ pack _] [s (edn/read-string (String. ^bytes pack "UTF-8"))]) :project "here" :server-admin? true))
+(def ^:private env (assoc (toy/world) :unpack (fn [s _ pack _] [s {:snapshot (edn/read-string (String. ^bytes pack "UTF-8"))}]) :project "here" :server-admin? true))
 (defn- packed [c] (assoc (exchange/commit-entity c) :commit/pack (.getBytes (pr-str (:snapshot c)) "UTF-8")))
 (defn- end [s]
   (let [heads (exchange/own (changes/heads s))]

@@ -8,6 +8,7 @@
             [clojure.java.io :as io]
             [clojure.set :as set]
             [datahike.blob :as blob]
+            [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.order :as order]
             [robertluo.clodolt.platforms :as platforms]
@@ -20,9 +21,21 @@
 ;; ---------------------------------------------------------------------------
 ;; Schema
 
+(defn- attributes
+  "`[ident type & flags]`, each as Datahike has an attribute."
+  [specs]
+  (for [[ident type & flags] specs
+        :let [flags (set flags)]]
+    (cond-> {:db/ident ident
+             :db/valueType (keyword "db.type" (name type))
+             :db/cardinality (if (flags :many) :db.cardinality/many :db.cardinality/one)}
+      (flags :id) (assoc :db/unique :db.unique/identity)
+      (flags :index) (assoc :db/index true))))
+
 (def schema
-  "The attributes of code. Every entity is known by its first one."
-  (for [[ident type & flags]
+  "The attributes of code. Every entity is known by its first one. Those of the kinds a
+  project declares are beside them (`schema-of`)."
+  (attributes
         [[:ns/id :uuid :id] [:ns/name :string :index] [:ns/external? :boolean]
 
          [:var/id :uuid :id] [:var/ns :ref] [:var/name :string :index] [:var/macro? :boolean]
@@ -58,14 +71,15 @@
 
          [:platform/name :keyword :id] [:platform/in :string :many] ; directories
 
+         [:kind/name :keyword :id] [:kind/item :string] ; a kind the project declares, as EDN
+
          ;; one entity: what all of it adds up to (see `id-of-sum`)
-         [:code/key :keyword :id] [:code/sum :string]]
-        :let [flags (set flags)]]
-    (cond-> {:db/ident ident
-             :db/valueType (keyword "db.type" (name type))
-             :db/cardinality (if (flags :many) :db.cardinality/many :db.cardinality/one)}
-      (flags :id) (assoc :db/unique :db.unique/identity)
-      (flags :index) (assoc :db/index true))))
+         [:code/key :keyword :id] [:code/sum :string]]))
+
+(defn schema-of
+  "The attributes of the entities of `kinds`, by name."
+  [kinds]
+  (attributes (for [[a {:keys [type many? id?]}] (kinds/stored kinds)] (cond-> [a type] many? (conj :many) id? (conj :id)))))
 
 (def ^:private many (set (keep #(when (= :db.cardinality/many (:db/cardinality %)) (:db/ident %)) schema)))
 
@@ -179,7 +193,8 @@
     (doseq [c (vals conflicts), :let [from (str "conflict " (:id c))]]
       (need units (:unit c) "unit" from)
       (need vars (:var c) "var" from)
-      (doseq [u (vals (:sides c))] (need units u "unit" from)))))
+      (doseq [u (vals (:sides c))] (need units u "unit" from)))
+    (kinds/check g base)))
 
 ;; ---------------------------------------------------------------------------
 ;; Graph -> entities
@@ -203,7 +218,7 @@
   {[attr id] thing}, enough to tell what differs between two graphs.
   `existing` holds the order keys stored, {:units {id pos} :requires {id
   pos}}: they are kept where the order allows."
-  [{:keys [namespaces vars files units requires assets conflicts decisions platforms]} existing]
+  [{:keys [namespaces vars files units requires assets conflicts decisions platforms kinds entities]} existing]
   (let [pos (into {} (mapcat (fn [f] (map vector (:units f) (order/keep-or-fill (map (:units existing) (:units f))))))
                   (vals files))]
     (-> {}
@@ -220,6 +235,8 @@
         (into (map (fn [[path x]] [[:asset/path path] x])) assets)
         (into (map (fn [[id x]] [[:decision/id id] x])) decisions)
         (into (map (fn [[name x]] [[:platform/name name] x])) platforms)
+        (into (map (fn [[name x]] [[:kind/name name] x])) kinds)
+        (into (mapcat (fn [[name es]] (let [k (kinds/id-key (get kinds name))] (map (fn [[id x]] [[k id] x]) es)))) entities)
         (into (map (fn [[id x]] [[:conflict/id id] x])) conflicts))))
 
 (defn- same? [a b]
@@ -260,8 +277,11 @@
                     :decision/about (into #{} (map (fn [[kind id]] (->Ref (case kind :var :var/id :ns :ns/id) id))) (:about thing))
                     :decision/where (some-> (:where thing) write-edn) :decision/enforced? (when (:enforced? thing) true)}
       :platform/name {:platform/in (:in thing)}
+      :kind/name {:kind/item (write-edn thing)}
       :conflict/id {:conflict/kind (:kind thing) :conflict/unit (ref-to :unit/id (:unit thing))
-                    :conflict/var (ref-to :var/id (:var thing)) :conflict/item (write-edn thing)})
+                    :conflict/var (ref-to :var/id (:var thing)) :conflict/item (write-edn thing)}
+      ;; an entity of a kind of the project's: it is its attributes
+      thing)
     attr id)))
 
 (defn- entity
@@ -336,7 +356,7 @@
                      (for [a (distinct (concat (keys was) (keys is)))
                            :let [w (was a), i (is a)]
                            :when (not= w i)
-                           op (if (many a)
+                           op (if (or (set? w) (set? i))
                                 (concat (for [v (set/difference (or w #{}) (or i #{}))] [:db/retract k a (value v)])
                                         (for [v (set/difference (or i #{}) (or w #{}))] [:db/add k a (value v)]))
                                 (if (some? i) [[:db/add k a (value i)]] [[:db/retract k a (value w)]]))]
@@ -345,6 +365,19 @@
      ;; last: retracting an entity takes along the references to it, and
      ;; by now no one has any
      (for [k (keys old) :when (not (contains? new k))] [:db/retractEntity k]))))
+
+(defn- kinds-in [things] (into {} (keep (fn [[[a id] x]] (when (= :kind/name a) [id x]))) things))
+
+(defn transactions
+  "The transactions, one after the other, that take what `old` holds to what `new`
+  holds. An attribute of a kind is declared before it is used, and nothing has it when
+  it is declared anew, as something else: Datahike would refuse that."
+  [old new]
+  (let [[was is] (map #(into {} (map (juxt :db/ident identity)) (schema-of (kinds-in %))) [old new])
+        declared (for [[a x] is :when (not= x (was a))] x)
+        anew (filter was (map :db/ident declared))
+        freed (if (empty? anew) old (into {} (for [[[a :as k] x] old] [k (if (kinds/own-id? a) (apply dissoc x anew) x)])))]
+    (filterv seq [(transaction old freed) (vec declared) (transaction freed new)])))
 
 ;; ---------------------------------------------------------------------------
 ;; Entities -> graph
@@ -358,7 +391,10 @@
   "What a database says whose datoms are `datoms`: {:graph :sum :units {id pos}
   :requires {id pos}}. `content` answers the bytes of an asset by their id."
   [content datoms]
-  (let [wanted (disj (set (map :db/ident schema)) :unit/defines :unit/uses :unit/uses-ns :require/refers :require/unless :conflict/units)
+  (let [kinds (into {} (comp (filter #(= :kind/item (:a %))) (map #(edn/read-string (:v %))) (map (juxt :name identity))) datoms)
+        own (kinds/stored kinds)
+        many (into many (keep (fn [[a {:keys [many?]}]] (when many? a))) own)
+        wanted (disj (into (set (map :db/ident schema)) (keys own)) :unit/defines :unit/uses :unit/uses-ns :require/refers :require/unless :conflict/units)
         entities (persistent!
                   (reduce (fn [m datom]
                             (let [a (:a datom)]
@@ -378,13 +414,15 @@
                                    where (assoc :where (edn/read-string where))
                                    enforced? (assoc :enforced? true))]))
         platforms (into {} (for [{:platform/keys [name in]} (having :platform/name)]
-                             [name (cond-> {:name name} in (assoc :in in))]))]
+                             [name (cond-> {:name name} in (assoc :in in))]))
+        of-kinds (into {} (for [[n k] kinds, :let [id (kinds/id-key k)]] [n (into {} (map (juxt id identity)) (having id))]))]
     {:sum (sum-in (:code/sum (first (having :code/key))))
      :units (into {} (map (juxt :unit/id :unit/pos)) (filter :unit/pos (having :unit/id)))
      :requires (into {} (map (juxt :require/id :require/pos)) (having :require/id))
      :graph
      (cond->
-      {:namespaces (into {} (for [{:ns/keys [id name external?]} (having :ns/id)]
+      (kinds/with-kinds
+       {:namespaces (into {} (for [{:ns/keys [id name external?]} (having :ns/id)]
                               [id {:id id :name name :external? external?}]))
        :vars (into {} (for [{:var/keys [id ns name macro? external? unit]} (having :var/id)]
                         [id (cond-> {:id id :ns (ns-id ns) :name name :macro? macro? :external? external?}
@@ -401,6 +439,7 @@
                                var (assoc :var (var-id var))
                                ns (assoc :ns (ns-id ns))
                                macros (assoc :macros (into #{} (map var-id) macros)))]))}
+       kinds of-kinds)
        (seq decisions) (assoc :decisions decisions)
        (seq platforms) (assoc :platforms platforms)
        (seq conflicts) (assoc :conflicts conflicts))}))
@@ -442,7 +481,11 @@
         in-file (update-vals (group-by (comp :file first second) (sort-by (comp second second) (filter (comp second second) units)))
                              #(mapv first %))
         requires (group-by first (sort-by peek (map second (of :require/id))))
-        conflicts (into {} (of :conflict/id))]
+        conflicts (into {} (of :conflict/id))
+        kinds (into {} (of :kind/name))
+        kind-of (into {} (map (fn [[n k]] [(kinds/id-key k) n])) kinds)
+        ;; one of no kind is under nil, which `check` refuses
+        entities (reduce (fn [m [[a id] x]] (if (kinds/own-id? a) (assoc-in m [(kind-of a) id] x) m)) {} things)]
     (cond-> {:namespaces (into {} (of :ns/id))
              :vars (into {} (of :var/id))
              :files (into {} (for [[id f] (of :file/id)] [id (assoc f :units (get in-file id []))]))
@@ -451,6 +494,7 @@
              :assets (into {} (of :asset/path))}
       (seq (of :decision/id)) (assoc :decisions (into {} (of :decision/id)))
       (seq (of :platform/name)) (assoc :platforms (into {} (of :platform/name)))
+      true (kinds/with-kinds kinds entities)
       (seq conflicts) (assoc :conflicts conflicts))))
 
 (defn- new-blobs
@@ -463,22 +507,22 @@
 (defn- made-of
   [{old-graph :graph sum :sum} old new g expected]
   (check g old-graph)
-  (let [tx (transaction old new)
+  (let [txs (transactions old new)
         sum (sum-of sum old new)
         new (reduce (fn [m k] (update m k #(as-read k %))) new (:put (differing old new)))
         g (graph-from new)]
     (when (and expected (not= expected (id-of-sum sum)))
       (throw (ex-info "The code is not what its commit says it is" {:type :invalid-mutation :expected expected})))
-    (when (seq tx)
-      {:tx (conj (vec tx) {:code/key :code :code/sum (.toString ^BigInteger sum 16)})
+    (when (seq txs)
+      {:txs (conj txs [{:code/key :code :code/sum (.toString ^BigInteger sum 16)}])
        :blobs (vec (new-blobs old-graph g))
        :loaded {:sum sum :graph g
                 :units (into {} (keep (fn [[[a id] x]] (when (and (= :unit/id a) (second x)) [id (second x)]))) new)
                 :requires (into {} (keep (fn [[[a id] x]] (when (= :require/id a) [id (peek x)]))) new)}})))
 
 (defn made
-  "What takes a database that says `existing` (`read-back`) to graph `g`: {:tx
-  :blobs :loaded}, a transaction, contents to be there, and what it says then;
+  "What takes a database that says `existing` (`read-back`) to graph `g`: {:txs
+  :blobs :loaded}, transactions, contents to be there, and what it says then;
   nil when it does already. Throws when `g` is not consistent (`check`)."
   [{old :graph :as existing} g]
   (made-of existing (things old existing) (things g existing) g nil))
@@ -527,7 +571,8 @@
                      :platform/name (and (keyword? id) (map? x) (= id (:name x)) (every? #{:name :in} (keys x))
                                          (or (nil? (:in x)) (and (set? (:in x)) (seq (:in x)) (every? string? (:in x)))))
                      :asset/path (and (string? id) (map? x) (= id (:path x)) (bytes? (:content x)))
-                     false)
+                     :kind/name (and (keyword? id) (map? x) (= id (:name x)) (= #{:name :attributes} (set (keys x))) (map? (:attributes x)))
+                     (and (kinds/own-id? attr) (uuid? id) (map? x) (= id (get x attr))))
                    (case attr
                      (:ns/id :var/id) (string? (:name x))
                      :decision/id (and (string? (:name x)) (string? (:why x)) (set? (:about x))

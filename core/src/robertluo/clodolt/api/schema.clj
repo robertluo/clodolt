@@ -8,10 +8,11 @@
   (:refer-clojure :exclude [identity])
   (:require [malli.core :as m]
             [malli.util :as mu]
+            [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.platforms :as platforms]
             [sg.flybot.lasagna.pattern.malli :as pm]))
 
-(def version "17")
+(def version "18")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -57,6 +58,9 @@
 (def ^:private change-id :string)
 
 (def ^:private platform "A platform code runs on here." (into [:enum] platforms/names))
+(def ^:private attributes
+  "Those of a kind: what each is, is for `kinds/made` to check."
+  [:map-of :keyword [:map-of :keyword :any]])
 (def ^:private declared "A platform a project may say it is for: another, too." [:and :keyword [:fn {:error/message "is a name like :clj"} simple-keyword?]])
 
 (def ^:private about "What a decision is about." [:vector [:or (closed [:var/id :uuid]) (closed [:ns/id :uuid])]])
@@ -200,6 +204,9 @@
                                          (opt :violation/file :string)
                                          (opt :violation/with [:vector :string]))]]
                        (opt :violation/error :string))
+   ::kind (in-change [:kind/name :keyword] [:kind/attributes attributes])
+   ;; an entity of a kind of the project's, which says what else it has
+   ::own [:map-of :keyword :any]
    ::conflict (in-change [:conflict/id :uuid]
                          [:conflict/kind [:enum :unit :rename :name-clash :decision :asset]]
                          [:conflict/subject [:or (closed [:definition/id :uuid])
@@ -211,12 +218,14 @@
    ::diff (closed [:diff/change change-id]
                   [:diff/base [:maybe change-id]]
                   [:diff/entries [:vector [:ref ::diff-entry]]])
-   ::diff-entry (closed [:diff/collection [:enum :namespaces :vars :definitions :methods :extensions :files :assets :decisions :platforms]]
+   ::diff-entry (closed [:diff/collection :keyword] ; one of these collections, or a kind of the project's
                         [:diff/status [:enum :added :removed :changed]]
                         (opt :diff/old [:or [:ref ::namespace] [:ref ::var] [:ref ::definition] [:ref ::method]
-                                        [:ref ::extension] [:ref ::file] [:ref ::asset] [:ref ::decision] [:ref ::platform]])
+                                        [:ref ::extension] [:ref ::file] [:ref ::asset] [:ref ::decision] [:ref ::platform]
+                                        [:ref ::kind] [:ref ::own]])
                         (opt :diff/new [:or [:ref ::namespace] [:ref ::var] [:ref ::definition] [:ref ::method]
-                                        [:ref ::extension] [:ref ::file] [:ref ::asset] [:ref ::decision] [:ref ::platform]]))
+                                        [:ref ::extension] [:ref ::file] [:ref ::asset] [:ref ::decision] [:ref ::platform]
+                                        [:ref ::kind] [:ref ::own]]))
    ::reference (closed [:reference/in [:or (closed [:definition/id :uuid]) (closed [:method/id :uuid])
                                        (closed [:extension/id :uuid]) (closed [:ns/id :uuid])
                                        (closed [:file/path :string])]]
@@ -364,6 +373,9 @@
      :platforms {:query (q [:platform/name declared])
                  :create (closed [:change/id change-id] [:platform/name declared] (opt :platform/in [:vector [:string {:min 1}]]))
                  :update (closed [:platform/in [:maybe [:vector [:string {:min 1}]]]])}
+     :kinds {:query (q [:kind/name :keyword])
+             :create (closed [:change/id change-id] [:kind/name :keyword] [:kind/attributes attributes])
+             :update (closed [:kind/attributes attributes])}
      :conflicts {:query (q [:conflict/id :uuid])
                  :update (closed [:conflict/take [:enum :base :ours :theirs]])}}))
 
@@ -442,6 +454,7 @@
    [:assets (code ::asset [[:asset/path :string]])]
    [:decisions (code ::decision [[:decision/id :uuid] [:decision/name :string]])]
    [:platforms (code ::platform [[:platform/name declared]])]
+   [:kinds (code ::kind [[:kind/name :keyword]])]
    [:conflicts (code ::conflict [[:conflict/id :uuid]])]
    [:references [:map-of (closed [:change/id change-id] [:var/id :uuid]) [:vector [:ref ::reference]]]]
    [:files/text [:map-of (closed [:change/id change-id] [:file/path :string]) :string]]
@@ -460,7 +473,8 @@
    [:violations [:map-of (closed [:change/id change-id] (opt :diff/base [:maybe change-id])) [:vector [:ref ::violation]]]]
    [:history [:map-of [:or (closed [:change/id change-id] [:var/id :uuid])
                                            (closed [:change/id change-id] [:ns/id :uuid])
-                                           (closed [:change/id change-id] [:asset/path :string])]
+                                           (closed [:change/id change-id] [:asset/path :string])
+                                           (closed [:change/id change-id] [:entity/id :uuid])]
               [:vector (closed [:history/change change-id]
                                [:history/base [:maybe change-id]]
                                [:history/entries [:vector [:ref ::diff-entry]]])]]]
@@ -480,12 +494,22 @@
                             [k (update-vals (cond-> w (and (:query w) (not= :vars k)) (assoc :delete (:query w)))
                                             #(m/schema % options))])))))
 
+(def ^:private own-query
+  [:and [:map-of :keyword :any] [:fn {:error/message "says of which change: :change/id"} #(string? (:change/id %))]])
+
+(def ^:private own-writes
+  "What entities of a kind the project declares may be written with. What they are is
+  for the kind to say, in the change written (`robertluo.clodolt.kinds`)."
+  (update-vals {:query own-query :delete own-query :create own-query :update [:map-of :keyword :any]}
+               #(m/schema % options)))
+
 (defn writes
   "The writes `role` (:server-admin for the registry) may make on collection
   `k`: its :query :create :update :delete, those there are, as Malli schemas.
   Nil when it takes none."
   [role k]
-  (get-in role-taken [role k]))
+  (or (get-in role-taken [role k])
+      (when (and (kinds/own? k) (#{:member :admin} role)) own-writes)))
 
 (defn- entry
   "Collection entry [k schema], its keys those it is read by and those of the
@@ -501,19 +525,19 @@
 
 (defn- tree
   "A project's tree as `role` sees it, with collections `more`, {name schema},
-  that are only read."
-  [role more]
+  that are only read, and those of `own`, the kinds it declares."
+  [role more own]
   (m/schema (into [:map {:closed true}]
-                  (map #(entry % (writes role (first %))))
-                  (cond-> collections
+                  (map (fn [[k :as c]] (entry c (when-not (contains? more k) (writes role k)))))
+                  (cond-> (into collections (for [k own :when (not (contains? more k))] [k [:map-of own-query [:or [:ref ::own] [:vector [:ref ::own]]]]]))
                     (= :admin role) (conj [:grants [:listed (closed [:grant/user :string]) [:ref ::grant]]])
                     true (into (sort-by key more))))
             options))
 
 (def ^:private role-trees
-  {:reader (tree :reader nil)
-   :member (tree :member nil)
-   :admin (tree :admin nil)})
+  {:reader (tree :reader nil nil)
+   :member (tree :member nil nil)
+   :admin (tree :admin nil nil)})
 
 (def trees
   "A project's tree as each role sees it. A reader's collections take no
@@ -528,9 +552,9 @@
 
 (defn tree-of
   "A project's tree as `role` sees it, `more` being the collections it holds besides, {name
-  schema}, Malli forms."
-  [role more]
-  (if (seq more) (pattern-tree-with role more) (trees role)))
+  schema}, Malli forms, and `own` the kinds it declares."
+  ([role more] (tree-of role more nil))
+  ([role more own] (if (or (seq more) (seq own)) (pattern-tree-with role more own) (trees role))))
 
 (def ^:private registry-entry
   (entry [:registry [:listed (closed [:project/name :string]) [:ref ::registered]]]
@@ -540,12 +564,12 @@
   "A caller's schema: `projects`, {project-name role}, the projects it can
   see, each with its role's tree; and, for a server admin, the registry of
   every project. `more` are the collections a server has besides, {name
-  schema}, Malli forms."
-  ([projects server-admin?] (root projects server-admin? nil))
-  ([projects server-admin? more]
+  schema}, Malli forms; `own` the kinds each project declares, {project-name kinds}."
+  ([projects server-admin?] (root projects server-admin? nil nil))
+  ([projects server-admin? more own]
   (pm/schema
    (m/schema (cond-> [:map {:closed true :version version}
                      [:projects (into [:map {:closed true}]
-                                      (for [[p r] (sort-by key projects)] [(keyword p) (if (seq more) (tree-with r more) (role-trees r))]))]]
+                                      (for [[p r] (sort-by key projects)] [(keyword p) (if (or (seq more) (seq (get own p))) (tree-with r more (get own p)) (role-trees r))]))]]
               server-admin? (conj registry-entry))
             options))))

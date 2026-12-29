@@ -57,7 +57,8 @@
     (d/create-database config)
     (try
       (let [conn (d/connect config)]
-        (try (-> @conn (d/db-with (vec things/schema)) (d/db-with (vec (things/transaction {} (things/things g {:units {} :requires {}})))))
+        (try (-> @conn (d/db-with (vec things/schema))
+                 (as-> db (reduce d/db-with db (map vec (things/transactions {} (things/things g {:units {} :requires {}}))))))
              (finally (d/release conn))))
       (finally (d/delete-database config)))))
 
@@ -100,6 +101,13 @@
                       (:sum (:loaded p))
                       (things/sum-in (:v (first (d/datoms (snapshot-db conn id) :aevt :code/sum)))))))
 
+(defn told
+  "What a commit says of its code, which is in snapshot `id`: {:snapshot :code}, and
+  the :kinds declared in it, where there are any."
+  [conn id]
+  (let [kinds (keys (:kinds (graph-of conn id)))]
+    (cond-> {:snapshot id :code (code-id conn id)} kinds (assoc :kinds (set kinds)))))
+
 ;; ---------------------------------------------------------------------------
 ;; Graph -> snapshot
 
@@ -134,14 +142,14 @@
 (defn- holding
   "[state id]: the state of value `v` with what was `made` (`things/made`) of
   snapshot `base` as a snapshot; `base` itself when that is nothing."
-  [v base {:keys [tx loaded blobs]}]
-  (if-not tx
+  [v base {:keys [txs loaded blobs]}]
+  (if-not txs
     [(value/state-of v) base]
     (let [id (random-uuid)
           ;; made only when asked for: it may never be stored
           db (delay (let [base-db (snapshot-db v base)
                           missing (remove #(contains? (d/schema base-db) (:db/ident %)) things/schema)]
-                      (cond-> base-db (seq missing) (d/db-with (vec missing)) true (d/db-with tx))))]
+                      (reduce d/db-with base-db (cond->> txs (seq missing) (cons (vec missing))))))]
       [(assoc-in (value/state-of v) [:snapshots id] {:base base :db db :blobs blobs :loaded loaded}) id])))
 
 (defn hold

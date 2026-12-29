@@ -6,7 +6,8 @@
   recorded in it), or, when immutable, given a new change on top."
   (:require [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.api.unshape :as unshape]
-            [robertluo.clodolt.changes :as changes]))
+            [robertluo.clodolt.changes :as changes]
+            [robertluo.clodolt.kinds :as kinds]))
 
 (def id-keys
   "The collections a view is made of, and the id key of each."
@@ -67,6 +68,7 @@
              :assets (:assets g)}
       (seq (:decisions g)) (assoc :decisions (:decisions g))
       (seq (:platforms g)) (assoc :platforms (:platforms g))
+      true (kinds/carried old)
       (seq (:conflicts g)) (assoc :conflicts (into {} (for [[id c] (:conflicts g)]
                                                         [id (if (touched? [:conflicts id])
                                                               (update c :sides #(some-> % (update-vals unit-id)))

@@ -18,6 +18,7 @@
         [[:commit/id :string :id]
          [:commit/code :string]          ; its code, by what it says (store/code-id),
          [:commit/snapshot :uuid]        ; and where this database holds it
+         [:commit/kinds :keyword :many]  ; the kinds declared in it (kinds.clj)
          [:commit/parent :ref]           ; its first parent,
          [:commit/merged :ref]           ; and a merge's second
          [:commit/change :string :index] [:commit/description :string]
@@ -49,10 +50,11 @@
   (into {} (for [c (d/q '[:find [(pull ?c [:db/id * {:commit/parent [:commit/id] :commit/merged [:commit/id]}]) ...]
                           :where [?c :commit/id]] db)]
              [(:commit/id c)
-              {:commit (:commit/id c) :at (:db/id c) :code (:commit/code c) :snapshot (:commit/snapshot c)
+              (cond-> {:commit (:commit/id c) :at (:db/id c) :code (:commit/code c) :snapshot (:commit/snapshot c)
                :parents (into [] (keep :commit/id) [(:commit/parent c) (:commit/merged c)])
                :change (:commit/change c) :description (:commit/description c)
-               :author (:commit/author c) :email (:commit/email c) :date (:commit/date c)}])))
+               :author (:commit/author c) :email (:commit/email c) :date (:commit/date c)}
+                (:commit/kinds c) (assoc :kinds (set (:commit/kinds c))))])))
 
 (defn- read-heads [db]
   (into (sorted-map) (d/q '[:find ?n ?h :where [?b :branch/name ?n] [?b :branch/commit ?c] [?c :commit/id ?h]] db)))
@@ -164,9 +166,9 @@
 
 (defn- commit-tx
   "Commit `c` as an entity; `at` answers how another is referred to."
-  [{:keys [commit code snapshot parents change description author email date]} at]
+  [{:keys [commit code snapshot kinds parents change description author email date]} at]
   (known {:db/id (at commit) :commit/id commit :commit/code code :commit/snapshot snapshot
-          :commit/parent (at (first parents)) :commit/merged (at (second parents))
+          :commit/kinds (some-> (seq kinds) vec) :commit/parent (at (first parents)) :commit/merged (at (second parents))
           :commit/change change :commit/description description
           :commit/author author :commit/email email :commit/date date}))
 
@@ -186,6 +188,14 @@
               :op/moves (vec (for [[b from to] (changes/moves before after)]
                                (known {:move/branch b :move/from (at from) :move/to (at to)})))})])))
 
+(defn- lacking "The attributes that `db`, made by an older CloDolt, has not." [db]
+  (vec (remove #(contains? (d/schema db) (:db/ident %)) schema)))
+
+(defn- ^:impure complete!
+  "Gives the database at `conn` the attributes it lacks."
+  [conn]
+  (some->> (not-empty (lacking @conn)) (d/transact conn)))
+
 (defn ^:impure keep-commits!
   "Stores the commits that `(f value state)` adds to the state of the database at
   `conn`, before any branch reaches them: no operation, since no branch moves.
@@ -195,6 +205,7 @@
   (db/with-lock (db/name-of conn)
     #(let [v (value conn)
            s (f @v (value/state-of v))]
+       (complete! conn)
        (doseq [{id :commit :as c} (sort-by :at (vals (:made s)))]
          (d/transact conn {:tx-data [(commit-tx (update c :snapshot (partial store/write-held! conn s))
                                                 (fn [p] (when p (if (= id p) "commit" [:commit/id p]))))]}))
@@ -238,6 +249,7 @@
   (let [{:keys [made heads settings] :as state} (value/state-of after)
         heads (force heads)
         made (update-vals (changes/reached (or made {}) (vals heads)) (fn [c] (update c :snapshot #(store/write-held! conn state %))))]
+    (complete! conn)
     (d/transact conn {:tx-data (vec (concat
                                      (when op
                                        (operation-tx (assoc op :seq (next-seq conn) :time (Date/from (:time op)))

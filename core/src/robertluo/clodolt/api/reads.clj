@@ -20,6 +20,7 @@
             [robertluo.clodolt.changes :as changes]
             [robertluo.clodolt.exchange :as exchange]
             [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.reach :as reach]
             [robertluo.clodolt.view :as view]
@@ -128,6 +129,7 @@
    :assets [:asset/path]
    :decisions [:decision/id :decision/name]
    :platforms [:platform/name]
+   :kinds [:kind/name]
    :conflicts [:conflict/id]})
 
 (defn- entities-at [{:keys [state graph-at remembered]} c k]
@@ -180,6 +182,18 @@
                    (with-code r k (graph-at c)
                      (if (empty? wanted) es (some #(when (fits? %) %) es))))))))
 
+(defn- find-own
+  "A lookup of the entities of kind `k`, which the project declares: the one of an id, or
+  all that have what the lookup says. Nil where the change has no such kind."
+  [k]
+  (fn [{:keys [graph-at] :as r} q]
+    (at-change r q
+               (fn [c]
+                 (when (get-in (graph-at c) [:kinds k])
+                   (let [wanted (dissoc q :change/id)
+                         es (filterv (fn [e] (every? (fn [[a v]] (= v (get e a))) wanted)) (entities-at r c k))]
+                     (if (kinds/id-in q) (first es) es)))))))
+
 (defn code-entities
   "The entities of code collection `k` of the change whose full id is `change`;
   nil when there is no such change."
@@ -191,7 +205,7 @@
 
 (def ^:private diffed
   "The collections a diff compares, in the order it lists them."
-  [:namespaces :files :vars :definitions :methods :extensions :assets :decisions :platforms])
+  [:namespaces :files :vars :definitions :methods :extensions :assets :decisions :platforms :kinds])
 
 (defn- same-entity?
   "Whether entities `a` and `b` (of two changes) are the same, their change
@@ -204,13 +218,13 @@
 (defn- diff-of
   "What commit `c` did to its first parent: per collection, the entities added,
   removed and changed, both sides in their full shape."
-  [{:keys [state] :as r} c]
+  [{:keys [state graph-at] :as r} c]
   (let [{:keys [change] [p] :parents} (changes/commit state c)]
     {:diff/change change
      :diff/base (:change (some->> p (changes/commit state)))
      :diff/entries
-     (vec (for [k diffed
-                :let [by-key #(into {} (map (juxt (writes/code-key k) identity)) %)
+     (vec (for [k (concat diffed (apply kinds/names (map graph-at (remove nil? [c p]))))
+                :let [by-key #(into {} (map (juxt (or (writes/code-key k) (fn [e] (get e (kinds/id-in e)))) identity)) %)
                       now (by-key (entities-at r c k))
                       was (if p (by-key (entities-at r p k)) {})]
                 id (distinct (concat (keys was) (keys now)))
@@ -239,7 +253,7 @@
 (defn- about?
   "Whether diff entry `e` is about the item `q` names: a var (`:var/id`),
   a namespace (`:ns/id`, its files at `paths`) or another file
-  (`:asset/path`)."
+  (`:asset/path`), or one of a kind the project declares (`:entity/id`)."
   [q paths {:diff/keys [collection old new]}]
   (let [sides (remove nil? [old new])
         any? (fn [f] (boolean (some f sides)))]
@@ -261,6 +275,7 @@
                        (any? #(contains? paths (get % file))))
                      false))
       (:asset/path q) (and (= :assets collection) (any? #(= (:asset/path q) (:asset/path %))))
+      (:entity/id q) (and (kinds/own? collection) (any? #(= (:entity/id q) (get % (kinds/id-in %)))))
       :else false)))
 
 (defn- find-history
@@ -448,16 +463,28 @@
                                                         {:asset/path path :asset/size (alength ^bytes content) :asset/executable? (boolean executable?)}))))}}
          (into {} (for [k (keys code-keys)] [k {:one (find-code k)}]))))
 
+(defn kinds-in
+  "The kinds declared in any commit of state `s`, those CloDolt has a collection of the
+  name of aside."
+  [s]
+  (into (sorted-set) (comp (mapcat :kinds) (remove #(contains? collections %))) (vals (changes/commits s))))
+
+(defn collections-with
+  "`collections`, and those of `kinds`, which a project declares."
+  [kinds]
+  (into collections (for [k kinds] [k {:one (find-own k)}])))
+
 (defn written
   "What is answered to write `[k q v]`, whose result is that of `writes/write`:
   the entity as it is now, in `r`."
   [r [k _ v] {:keys [id change branch]}]
-  (let [now (fn [q] ((get-in collections [k :one]) r q))]
+  (let [now (fn [q] ((or (get-in collections [k :one]) (find-own k)) r q))]
     (cond
       (or (nil? v) (= :conflicts k)) true
       (= :changes k) (now {:change/id id})
       (= :branches k) (now {:branch/name branch})
       (= :operations k) (first (list-operations r))
+      (kinds/own? k) (some (fn [e] (when (= id (get e (kinds/id-in e))) e)) (now {:change/id change}))
       :else (now {:change/id change (writes/code-key k) (get v :file/path id)}))))
 
 ;; ---------------------------------------------------------------------------

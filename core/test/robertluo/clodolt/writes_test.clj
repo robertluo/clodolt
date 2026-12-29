@@ -23,7 +23,7 @@
   (let [n (atom 0)]
     (assoc (toy/world (- (count (changes/commits s)) (count (changes/commits start))))
            :edit edit
-           :unpack (fn [s parent pack code] [s [parent pack code]])
+           :unpack (fn [s parent pack code] [s {:snapshot [parent pack code]}])
            :synced (fn [env s v] (changes/amend env s (:change v) #(assoc % :synced (pr-str (:entities v))) nil))
            :reread #(assoc % :again true)
            :new-id #(uuid (swap! n inc))
@@ -121,7 +121,9 @@
                         "never deleted" [:vars {:change/id k :var/id (uuid 1)} nil]
                         "a commit rewritten" [:commits {:commit/id "x"} nil]}]
     (is (= [:invalid-mutation 0] (refusal :admin start effect)) why))
-  (is (= [:forbidden 0] (refusal :admin start [:colours nil {:x 1}])))
+  (is (= [:forbidden 0] (refusal :admin start [:references nil {:x 1}])))
+  (is (= [:invalid-mutation 0] (refusal :admin start [:colours nil {:x 1}])) "one of a kind is in a change")
+  (is (= [:forbidden 0] (refusal :reader start [:colours nil {:change/id "x"}])))
   (is (= [:forbidden 0] (refusal :reader start new-k)) "a reader does nothing")
   (refused #"Effects are a vector" (writes/all-done (world start) start :admin {:x 1}))
   (is (= {:state start :tempids {}} (does start))))

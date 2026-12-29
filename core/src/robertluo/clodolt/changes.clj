@@ -16,7 +16,7 @@
   An operation takes a state and answers {:state :entry :result}, or throws
   and nothing happened. What it needs of the world is `env`, functions mostly:
     :graph-at      (fn [state commit]) the code of a commit
-    :hold          (fn [state commit code]) [state {:snapshot :code}], the
+    :hold          (fn [state commit code]) [state {:snapshot :code :kinds}], the
                    state with `code` in it, made from that of `commit`
     :merge         (fn [base ours theirs opts]) {:graph :report}
     :violations    (fn [state bases commit]) what is against decisions
@@ -256,7 +256,7 @@
   "State `s` with a commit on `parents` holding `:graph`, or the code of commit
   `:same-as`; and its id. Who made it and when are kept when it is rewritten."
   [{:keys [hold now] me :author} s {:keys [parents graph same-as change description author email date]}]
-  (let [[s code] (if graph (hold s (first parents) graph) [s (select-keys (commit s same-as) [:snapshot :code])])]
+  (let [[s code] (if graph (hold s (first parents) graph) [s (select-keys (commit s same-as) [:snapshot :code :kinds])])]
     (with-commit s (merge code {:parents (vec parents) :change change :description (str/trimr (str description))
                                 :author (or author (:name me))
                                 :email (or (when author email) (:email me))

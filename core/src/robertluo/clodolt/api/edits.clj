@@ -3,6 +3,7 @@
   (:require [robertluo.clodolt.api.edit :as edit]
             [robertluo.clodolt.api.move :as move]
             [robertluo.clodolt.decisions :as decisions]
+            [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.platforms :as platforms]))
 
 (def ^:private unit-prefix {:definitions "definition" :methods "method" :extensions "extension"})
@@ -41,4 +42,7 @@
       :platforms (cond create? (platforms/create g id v)
                        delete? (platforms/delete g id)
                        :else (platforms/change g id v))
-      :conflicts (if delete? (edit/resolve-as-is g id) (edit/take-side g id (:conflict/take v))))))
+      :kinds (kinds/declared g create? id v)
+      :conflicts (if delete? (edit/resolve-as-is g id) (edit/take-side g id (:conflict/take v)))
+      ;; of a kind the project declares
+      (kinds/edited g k q (dissoc v ::edit/id) id))))

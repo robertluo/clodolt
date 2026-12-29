@@ -201,3 +201,39 @@
     (is (:errors (send-all [[:grants nil
                              {:grant/user "max" :grant/role :admin}]]))
         "nor is what the registry holds")))
+
+(deftest kinds-a-project-declares-are-connected
+  ;; what they do is tested in `kinds-test`
+  (db/drop! (str dbname "_clone"))
+  (let [conn (setup)
+        attributes {:ticket/title {:type :string :required? true} :ticket/votes {:type :int} :ticket/labels {:type :string}}
+        ask (fn [db pattern] ('x (clodolt/pull db pattern)))
+        {:keys [db-after tempids]}
+        (clodolt/transact conn [[:changes nil {:change/id :c :change/parents ["main"]}]
+                                [:kinds nil {:change/id :c :kind/name :tickets :kind/attributes attributes}]
+                                [:tickets nil {:change/id :c :ticket/id :t :ticket/title "Crash" :ticket/labels "ui"}]])
+        {:keys [c t]} tempids
+        all {:tickets {{:change/id c} '?x}}
+        titles {:tickets {{:change/id c :ticket/id t} {:ticket/title '?x}}}
+        anew (fn [] (reset! @#'store/cache {}) (clodolt/db conn))
+        crash {:change/id c :ticket/id t :ticket/title "Crash" :ticket/labels "ui"}]
+    (is (= [crash] (ask db-after all) (ask (anew) all)))
+    (is (= "Crash" (ask (anew) titles)))
+    (testing "an attribute is another thing once nothing has it"
+      (clodolt/transact conn [[:tickets {:change/id c :ticket/id t} {:ticket/labels nil}]
+                              [:kinds {:change/id c :kind/name :tickets} {:kind/attributes (assoc attributes :ticket/labels {:type :string :many? true} :ticket/votes {:type :double})}]
+                              [:tickets {:change/id c :ticket/id t} {:ticket/labels ["a" "b"] :ticket/votes 2}]])
+      (is (= [(assoc crash :ticket/labels ["a" "b"] :ticket/votes 2.0)] (ask (anew) all))))
+    (testing "Datalog has them as attributes"
+      (is (= #{["Crash" "a"] ["Crash" "b"]}
+             (d/q '[:find ?t ?l :where [?e :ticket/title ?t] [?e :ticket/labels ?l]]
+                  (clodolt/code (anew) c)))))
+    (testing "through the API, as over HTTP, and in another database"
+      (let [there (clodolt/connect {:url "http://in.process" :project dbname :pull (api/local conn)})
+            other (clodolt/connect {:database (str dbname "_clone")})]
+        (is (= "Crash" ('x (clodolt/pull there titles))))
+        (clodolt/transact there [[:tickets {:change/id c :ticket/id t} {:ticket/title "Crash 2"}]])
+        (is (= "Crash 2" (ask (anew) titles)))
+        (clodolt/transact there [[:branches {:branch/name "main"} {:branch/change c}]])
+        (clodolt/transact other (clodolt/incoming (clodolt/db other) (clodolt/db there)))
+        (is (= (ask (anew) all) (ask (clodolt/db other) all)))))))

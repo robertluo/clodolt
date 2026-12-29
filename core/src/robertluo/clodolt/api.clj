@@ -84,10 +84,15 @@
    :violations-in (partial history/violations-in repo)
    :remembered (partial remembered db)})
 
+(defn- own-kinds
+  "The kinds project `repo` declares, in any of its changes."
+  [repo]
+  (reads/kinds-in (ops/state (:conn repo))))
+
 (defn- tree
   "A project's own collections, as they are read: each time as it is then."
   [repo]
-  (update-vals reads/collections
+  (update-vals (reads/collections-with (own-kinds repo))
                (fn [{:keys [all one]}]
                  (let [find #(one (reader repo) %)]
                    (if all (listed #(all (reader repo)) find) (lookup find))))))
@@ -108,8 +113,10 @@
   (assoc (history/env repo db)
          :edit edits/edited
          :unpack (fn [s commit pack code]
-                   (let [v (value/->Value db s)]
-                     (store/unpacked v (history/snapshot-of (assoc repo :conn v) commit) pack code)))
+                   (let [v (value/->Value db s)
+                         [s id] (store/unpacked v (history/snapshot-of (assoc repo :conn v) commit) pack code)]
+                     [s (store/told (value/->Value db s) id)]))
+         :taken (keys (:collections repo))
          :synced views/synced
          :new-id random-uuid
          :project name
@@ -196,7 +203,7 @@
   written by `fs` (by collection) or as code."
   [repo role t fs]
   (reduce (fn [t k] (assoc t k (coll/wrap-mutable (t k) (or (fs k) (writer repo role k)))))
-          t (filter #(and (t %) (schema/writes role %)) (keys t))))
+          t (filter #(and (t %) (schema/writes role %) (not (contains? (:collections repo) %))) (keys t))))
 
 (defn- extra-tree
   "`collections`, those given besides CloDolt's own (`api-fn`), on `repo` as `role`
@@ -213,9 +220,9 @@
   behalf, and those the server was given."
   [reg name role who]
   (let [user (:user/name who)
-        repo (assoc (registry/repo reg name) :author who)]
+        repo (assoc (registry/repo reg name) :author who :collections (:collections reg))]
     (repo-tree repo role
-               (cond-> (assoc (merge (extra-tree repo role (:collections reg)) (tree repo)) :project (project-collection reg name))
+               (cond-> (assoc (merge (tree repo) (extra-tree repo role (:collections reg))) :project (project-collection reg name))
                  (= :admin role) (assoc :grants (project-grants reg name)))
                {:project (stepper reg user
                                   (fn [q v] (projects/project-steps name (registry/server-admin? reg user) q v))
@@ -259,7 +266,8 @@
       {:data (cond-> {:projects (into {} (for [[name role] visible]
                                             [(keyword name) (project-tree reg name role who)]))}
                admin? (assoc :registry (the-registry reg user)))
-       :schema (schema/root visible admin? (update-vals (:collections reg) :schema))})))
+       :schema (schema/root visible admin? (update-vals (:collections reg) :schema)
+                            (into {} (for [[name] visible] [name (own-kinds (registry/repo reg name))])))})))
 
 (defn- executed
   "`pattern` run against `api`: its bindings, with the :errors of the paths
@@ -286,7 +294,7 @@
          repo (assoc repo :author (checked-identity who))
          p (:db repo)
          api (fn [_] {:data {:projects {(keyword p) (repo-tree repo :admin (tree repo) {})}}
-                      :schema (schema/root {p :admin} false)})]
+                      :schema (schema/root {p :admin} false nil {p (own-kinds repo)})})]
      (fn [pattern] (executed api pattern {})))))
 
 (defn pull-project
@@ -294,8 +302,8 @@
   besides (`:collections`), as `role` holds them, reading only: the bindings, or
   {:errors [...]}."
   [{:keys [collections] :as repo} role pattern]
-  (executed (fn [_] {:data (merge (extra-tree repo role collections) (tree repo))
-                     :schema (schema/tree-of role (update-vals collections :schema))})
+  (executed (fn [_] {:data (merge (tree repo) (extra-tree repo role collections))
+                     :schema (schema/tree-of role (update-vals collections :schema) (own-kinds repo))})
             pattern {}))
 
 ;; ---------------------------------------------------------------------------
@@ -319,7 +327,7 @@
                 (try
                   (doseq [op (ops/since (:conn repo) @seen)
                           :let [dag (delay (history/commits (:conn repo)))]]
-                    (f {:op op :changes (reads/changed-paths project op #(:change (@dag %)) (keep (fn [[k c]] (when (:follows-code? c) k)) (:collections reg)))})
+                    (f {:op op :changes (reads/changed-paths project op #(:change (@dag %)) (concat (keep (fn [[k c]] (when (:follows-code? c) k)) (:collections reg)) (own-kinds repo)))})
                     (reset! seen (:id op)))
                   (catch Throwable e (on-error e)))
                 (try (Thread/sleep (long interval)) (catch InterruptedException _))))

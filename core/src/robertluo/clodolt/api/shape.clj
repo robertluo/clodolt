@@ -2,6 +2,7 @@
   "The graph of a change in the shapes of the API's schema (docs/api.md):
   pure functions from the internal graph to entities and nodes."
   (:require [robertluo.clodolt.decisions :as decisions]
+            [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.platforms :as platforms]))
 
 ;; ---------------------------------------------------------------------------
@@ -242,6 +243,14 @@
   (cond-> {:change/id change :platform/name name}
     in (assoc :platform/in (vec (sort in)))))
 
+(defn kind-entity [change {:keys [name attributes]}]
+  {:change/id change :kind/name name :kind/attributes attributes})
+
+(defn own-entity
+  "Entity `e` of a kind the project declares: several values are a vector, in order."
+  [change e]
+  (assoc (update-vals e #(if (set? %) (vec (sort %)) %)) :change/id change))
+
 (defn- unit-entity [change g u]
   (case (:kind u)
     :method (method change g u)
@@ -283,10 +292,13 @@
       :assets (mapv #(asset-entity change %) (vals (:assets g)))
       :decisions (mapv #(decision-entity change %) (vals (:decisions g)))
       :platforms (mapv #(platform-entity change %) (platforms/listed g))
-      :conflicts (mapv #(conflict-entity change g %) (vals (:conflicts g))))))
+      :kinds (mapv #(kind-entity change (get-in g [:kinds %])) (kinds/names g))
+      :conflicts (mapv #(conflict-entity change g %) (vals (:conflicts g)))
+      (mapv #(own-entity change (val %)) (sort-by key (get-in g [:entities k]))))))
 
 (defn entities
-  "Every entity of graph `g`, the content of `change`, by collection."
+  "Every entity of graph `g`, the content of `change`, by collection; of the kinds the
+  project declares nothing: no view shows them."
   [change g]
   (into {} (for [k [:namespaces :vars :definitions :methods :extensions :files :assets :decisions :platforms :conflicts]]
              [k (collection k change g)])))

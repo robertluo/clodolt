@@ -543,6 +543,37 @@ or `:bb`, and the directories it is for when it is not for all. In a directory t
   stays, since none would be all code.
 - What it decides is which tests run where (Tests; platform-tests.md, being built).
 
+## Kinds
+
+A project declares kinds of things of its own (`robertluo.clodolt.kinds`; `:kinds` in
+the API), tickets say, and keeps those things with its code: in the graph, in the id of
+a commit, in every change as it was then.
+
+    {:tickets {:ticket/title  {:type :string :required? true}
+               :ticket/state  {:type [:enum :open :closed]}
+               :ticket/labels {:type :string :many? true}}}
+
+- **A kind is a name and its attributes**, which share a namespace no other kind has,
+  and none of CloDolt's own. A type is `:string`, `:int`, `:double`, `:boolean`,
+  `:keyword`, `:inst`, `:uuid` or `[:enum keyword …]`. An entity is known by `id` in
+  that namespace (`:ticket/id`), a UUID made for it.
+- **Every entity fits its kind**, in every change: that is checked when either is
+  written, after a merge, and when a commit comes from elsewhere. So a kind may be
+  given more attributes, or be changed in any way that leaves what there is of it as
+  it is; else the write is refused. In one transaction the entities may be changed
+  first. A kind with entities is not deleted.
+- **It belongs to a change**, as code does: a branch may have a kind, or an attribute,
+  that another has not. What should not follow the code is kept on a branch of its own.
+- **Merging is attribute by attribute**: of several values, what either side added is
+  there, and what either took out is not. One deleted on one side and changed on the
+  other stays, and so does a kind that something is of. *Not built yet*: a conflict. A
+  merge, or a rebase, where both sides wrote one attribute differently is refused, as is
+  one after which an entity would not fit.
+- **In the database they are attributes like CloDolt's own**, so Datalog joins them
+  (Storage).
+- **No file has them yet**: an export, or Git, goes without. Reading a view back keeps
+  them as they are.
+
 ## Changes and rewriting
 
 CloDolt's history follows jj: work happens in **changes**, which are
@@ -659,6 +690,7 @@ The attributes of code (`things/schema`), each entity known by its first:
 :decision/id  :decision/name :decision/why :decision/about :decision/where
               :decision/enforced?
 :platform/name  :platform/in
+:kind/name    :kind/item                      a kind the project declares, EDN
 :conflict/id  :conflict/kind :conflict/unit> :conflict/var> :conflict/item :conflict/units>>
                                               > a reference, >> many
 ```
@@ -668,6 +700,9 @@ The attributes of code (`things/schema`), each entity known by its first:
   against seconds. So Datalog reaches everything between definitions; what is
   inside a body is asked of the graph in Clojure. The edges are derived from
   the body whenever it is written, never written apart from it.
+- **The entities of a project's kinds** have that kind's attributes, each of its type
+  (`things/schema-of`): `[?t :ticket/state :open]`. A snapshot has those of its own
+  change. One is retyped only once nothing has it.
 - **Edges are checked by CloDolt** before a snapshot is written
   (`things/check`), and names are unique where they must be. Datahike does
   neither: it takes a reference to nothing, and retracting an entity silently

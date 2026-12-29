@@ -5,18 +5,20 @@
 
   `env` is that of `changes`, and
     :edit    (fn [collection code query value id]) the code with a write done
-    :unpack  (fn [state commit pack code]) [state snapshot], the state with what
-             `pack` makes of a commit's code in it
+    :unpack  (fn [state commit pack code]) [state told], the state with what `pack`
+             makes of a commit's code in it, and what a commit says of that, as `:hold`
     :synced  (fn [env state value]) the operation writing a view back
     :reread  (fn [code]) the code with what its files say as they are read now
     :new-id  (fn []) an id of something in the code
+    :taken   the names of the collections the project was given besides CloDolt's own
     :project the project's name, :server-admin? whether who asks is one"
   (:require [clojure.string :as str]
             [clojure.walk :as walk]
             [malli.core :as m]
             [malli.error :as me]
             [robertluo.clodolt.api.schema :as schema]
-            [robertluo.clodolt.changes :as changes]))
+            [robertluo.clodolt.changes :as changes]
+            [robertluo.clodolt.kinds :as kinds]))
 
 (defn- refuse [type message] (throw (ex-info message {:type type})))
 
@@ -30,7 +32,7 @@
   "The id key of each collection of a change's code."
   {:vars :var/id :namespaces :ns/id :definitions :definition/id :methods :method/id
    :extensions :extension/id :files :file/path :assets :asset/path :decisions :decision/id
-   :platforms :platform/name :conflicts :conflict/id})
+   :platforms :platform/name :kinds :kind/name :conflicts :conflict/id})
 
 (def ^:private made-key
   "What a created entity is known by, where its id is made for it."
@@ -107,8 +109,8 @@
     (if-not (changes/received? s c)
       s
       (let [_ (when-not pack (refuse :invalid-mutation (str "Commit " id " comes without its code")))
-            [s snapshot] (unpack s parent pack code)]
-        (assoc (first (changes/with-commit s (assoc c :snapshot snapshot))) :received? true)))))
+            [s told] (unpack s parent pack code)]
+        (assoc (first (changes/with-commit s (merge c told))) :received? true)))))
 
 (defn- operate [env s role {:op/keys [kind change moves remote seen restores] :as v}]
   (case kind
@@ -128,10 +130,11 @@
   "Code effect `[k q v]` with the id of what it is about, made for what it
   creates unless it is given: [k q v id]."
   [{:keys [new-id]} [k q v]]
-  (let [given (get (or q v) (code-key k))]
-    (if (and (nil? q) (made-key k))
-      [k q (dissoc v (made-key k)) (or given (new-id))]
-      [k q v given])))
+  (let [own? (kinds/own? k)
+        given (get (or q v) (if own? (kinds/id-in (or q v)) (code-key k)))]
+    (cond (and (nil? q) own?) [k q v (or given (new-id))]
+          (and (nil? q) (made-key k)) [k q (dissoc v (made-key k)) (or given (new-id))]
+          :else [k q v given])))
 
 (defn- told
   "What `edits` do, in words."
@@ -201,7 +204,7 @@
   [x ids]
   (let [id (fn [v] (if (keyword? v) (or (ids v) (refuse :invalid-mutation (str "Nothing before it creates " v))) v))]
     (walk/postwalk (fn [n]
-                     (if (and (map-entry? n) (naming (key n)))
+                     (if (and (map-entry? n) (or (naming (key n)) (kinds/own-id? (key n))))
                        (let [[k v] n] (clojure.lang.MapEntry/create k (if (vector? v) (mapv id v) (id v))))
                        n))
                    x)))
@@ -224,10 +227,13 @@
 (defn- ready
   "Effect `effect` with nothing temporary in it, checked, and the temporary id it
   gives: [effect temp]."
-  [before role ids effect]
+  [taken before role ids effect]
   (check-shape effect)
+  (let [[k q v] effect]
+    (when (and (= :kinds k) (nil? q) (contains? (set taken) (:kind/name v)))
+      (refuse :invalid-mutation (str "No kind is called " (:kind/name v) ": the project has a collection of that name"))))
   (let [[k q v] effect
-        key (when (nil? q) (made-key k))
+        key (when (nil? q) (if (kinds/own? k) (kinds/id-in v) (made-key k)))
         given (get v key)
         temp (when (keyword? given) given)
         _ (when (contains? ids temp) (refuse :invalid-mutation (str "Two effects create " temp)))
@@ -238,7 +244,7 @@
       (check-write role [k q v]))
     [[k q (cond-> v (uuid? given) (assoc key given))] temp]))
 
-(defn- code? [e] (and (vector? e) (contains? code-key (first e)) (every? #(or (nil? %) (map? %)) (rest e))))
+(defn- code? [e] (and (vector? e) (or (contains? code-key (first e)) (kinds/own? (first e))) (every? #(or (nil? %) (map? %)) (rest e))))
 
 (defn- stretches
   "`effects` as [index [effect]]: those on one change's code that follow each
@@ -283,7 +289,7 @@
   [env before role effects i es ids]
   (reduce (fn [[edits ids] j]
             (located effects (+ i j)
-                     #(let [[effect temp] (ready before role ids (nth es j))
+                     #(let [[effect temp] (ready (:taken env) before role ids (nth es j))
                             [_ _ _ id :as edit] (code-edit env effect)]
                         [(conj edits edit) (cond-> ids temp (assoc temp id))])))
           [[] ids] (range (count es))))
@@ -303,7 +309,7 @@
                 (let [[edits ids] (edits-of env s role effects i es ids)
                       [k q v] (first edits)]
                   (step now (constantly ids) i #(write-code env % (change-of [k q v]) edits)))
-                (let [[effect temp] (located effects i #(ready s role ids (first es)))]
+                (let [[effect temp] (located effects i #(ready (:taken env) s role ids (first es)))]
                   (step now #(cond-> ids temp (assoc temp (or (:id %) (refuse :invalid-mutation (str temp " names nothing")))))
                         i #(write env % role effect)))))
             {:state s :tempids {}} (stretches effects))))

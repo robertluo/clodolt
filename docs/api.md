@@ -58,7 +58,7 @@ data shapes, not operations.
 ```clojure
 {:projects {:alpha {:project … :changes … :branches … :operations …
                     :namespaces … :vars … :definitions … :methods … :extensions …
-                    :files … :assets … :decisions … :platforms … :conflicts … :references … :files/text … :diffs …
+                    :files … :assets … :decisions … :platforms … :kinds … :conflicts … :references … :files/text … :diffs …
                     :assets/index … :history …
                     :grants …}         ; an admin's tree only
             :beta  {…}}
@@ -440,6 +440,33 @@ is the whole list.
 
 Writes: create, update, delete. `{:platform/in nil}` makes it for all code.
 
+### `:kinds`, and what the project declares
+
+Kinds of things of the project's own (data-model.md, Kinds).
+
+| Attribute | Type | |
+|---|---|---|
+| `:kind/name` | keyword, `:tickets`; not a collection's | key, with `:change/id` |
+| `:kind/attributes` | `{:ticket/title {:type :string :required? true :many? false}}` | in one namespace, the kind's; `:type` is `:string :int :double :boolean :keyword :inst :uuid` or `[:enum keyword …]` |
+
+Writes: create, update (`:kind/attributes` is then all it has), delete.
+
+Each kind declared in any change of the project is a collection by its name. An entity has
+the kind's attributes and `:ticket/id`, a UUID; several values are a vector:
+
+```clojure
+[:kinds nil {:change/id c :kind/name :tickets
+             :kind/attributes {:ticket/title {:type :string :required? true} :ticket/state {:type [:enum :open :closed]}}}]
+[:tickets nil {:change/id c :ticket/id :t :ticket/title "Crash" :ticket/state :open}]   ; :t is temporary
+[:tickets {:change/id c :ticket/id :t} {:ticket/state :closed}]                         ; nil takes one out
+{:tickets {{:change/id c} ?all}}
+{:tickets {{:change/id c :ticket/id id} {:ticket/title ?t}}}
+{:tickets {{:change/id c :ticket/state :open} ?open}}                                    ; all that say so
+```
+
+The schema has them as maps of anything: what an entity is, the kind in its change
+says, and a write that does not fit it is refused.
+
 ### `:conflicts`
 
 | Attribute | Type | |
@@ -462,7 +489,7 @@ conflicts are resolved by delete, once their subject is as wanted.
 |---|---|
 | `:references` `{:change/id :var/id}` | where the var is used: `[{:reference/in key :reference/count n}]`, `key` naming a definition, method, extension, namespace (`{:ns/id}`) or file head (`{:file/path}`) |
 | `:files/text` `{:change/id :file/path}` | the file as printed, for display |
-| `:history` `{:change/id :var/id}`, `{:change/id :ns/id}` or `{:change/id :asset/path}` | the item's history as seen from the change: `[{:history/change :history/base :history/entries}]`, newest first, one per change before it (itself included) whose diff touched the item, with those `:diffs` entries about it. A var's are its own and its definition's (a multimethod's methods, a protocol's extensions); a namespace's are its own, its file's, its vars' and the units in its file; another file's are its own. A commit's diff is computed once and kept |
+| `:history` `{:change/id :var/id}`, `{:change/id :ns/id}`, `{:change/id :asset/path}` or `{:change/id :entity/id}` | the item's history as seen from the change: `[{:history/change :history/base :history/entries}]`, newest first, one per change before it (itself included) whose diff touched the item, with those `:diffs` entries about it. A var's are its own and its definition's (a multimethod's methods, a protocol's extensions); a namespace's are its own, its file's, its vars' and the units in its file; another file's are its own; `:entity/id` is the id of one of a kind the project declares. A commit's diff is computed once and kept |
 | `:assets/index` `{:change/id}` | the change's assets without their content, by path: `[{:asset/path :asset/size :asset/executable?}]`, size in bytes |
 | `:evals` `{:change/id}` (of the `runtime` component), with `:eval/ns`, `:eval/code`, `:eval/pattern`, `:eval/platform` (`:clj`, the JVM, by default, `:bb`, babashka, or `:cljs`, ClojureScript in Node), `:eval/fresh?` and `:eval/timeout-ms` (120000 by default) | what `:eval/code` answers in namespace `:eval/ns` of the change, its code running as the graph has it (a member or admin; section 8, Running code): `{:eval/change :eval/commit :eval/platform :eval/value :eval/out :eval/loaded :eval/again :eval/restarted}`, `:eval/value` printed as one form, with marks where something is left out of a big one; with `:eval/pattern`, a lasagna pattern as text, a map of what its variables take of the value (ai.md, section 10); in its place `:eval/unmatched {:eval/message :eval/path :eval/found}`, the value is not as the pattern says, `:eval/failed [{:eval/name :eval/unit :eval/line :eval/message :eval/type}]`, definitions that do not load, `:eval/refused`, when the code would define something, or `:eval/thrown {:eval/message :eval/type :eval/data :eval/at [{:eval/name :eval/unit :eval/line}]}`. Without `:eval/code` the namespace, or all, is loaded only. Four run at a time. Not told by `watch`: asking runs it |
 | `:test-results` `{:change/id}` (of the `runtime` component), with `:result/only` (names), `:result/platform` (`:clj`, `:bb` or `:cljs`; all the project is for, unless said), `:result/run?`, `:result/fresh?` and `:result/limit-ms` (60000 by default) | what the change's tests come to, each `deftest` and the examples of each definition, by the code it reaches: `{:result/change :result/commit :result/passed? :result/counts {:passed :failed :kept :unknown :left} :result/by-platform {:clj {:passed …} …} :result/failed-tests [{:result/in :result/name :result/file :result/kept? :result/failures …}] :result/threw :result/nowhere :result/ignored :result/unpinned}`, a test with its `:result/platform`; `:result/nowhere` are those no platform of the project's takes, `:result/by-platform` is there when they run on several, `:result/ignored` platforms it is for that nothing runs on here. To look runs nothing, and a reader may; with `:result/run? true` those `:unknown` are run (a member or admin). `:left` counts the tests that ask the world, which `:test-runs` is for. A test that passed is only counted; `:result/passed?` is absent while none failed and some are unknown. In place of `:result/failures` a test may have `:result/failed` (a definition does not load), `:result/late` or `:result/ended`. ai.md, section 11 |
@@ -472,7 +499,7 @@ conflicts are resolved by delete, once their subject is as wanted.
 | `:untested` `{:change/id}`, with `:diff/base` (another change, or nil) | the definitions no pure test reaches, new since what the change sits on (or `:diff/base`; with nil, all there are): not there before, doing something else now, or reached before. `[{:untested/in {:definition/id} :untested/name :untested/file :untested/impure? :untested/connected?}]`: `:untested/impure? true` asks the world, or uses what does; `:untested/connected? true` is reached by a test that asks the world. data-model.md, Tests. Nothing is run. Kept per pair of commits |
 | `:stale-uses` `{:change/id}`, or with `:change/with` (another change) | uses in the change written for what the used was before someone else changed it: one side of a merge added a use of what the other changed, or the change was rebased onto other code. `[{:stale/in key :stale/name :stale/file :stale/side change-id :stale/uses [{:affected/in key :affected/name :affected/how}]}]`, `:stale/side` being who added them, `:affected/how` of `:arguments` and `:body`; gone once the user or the used is edited there. With `:change/with`, what merging the two would make |
 | `:violations` `{:change/id}`, with `:diff/base` (another change, or nil) | what the change adds that its decisions are against: what their rules find in it, and by the same rules not in what it sits on (or in `:diff/base`; with nil, all there is). `[{:violation/decision {:decision/id} :violation/name :violation/why :violation/enforced? :violation/found [{:violation/in key :violation/item :violation/file :violation/with}]}]`, `key` as in `:references`, or `{:var/id}`, `:violation/with` naming what else the rule bound; `:violation/error` when a rule does not run |
-| `:diffs` `{:change/id}` | what the change did to its first parent: `{:diff/change :diff/base :diff/entries}`, an entry `{:diff/collection :diff/status :diff/old :diff/new}` per entity added, removed or changed (`:namespaces :files :vars :definitions :methods :extensions :assets :decisions`), both sides in full; `:diff/base` nil for a change with no CloDolt parent |
+| `:diffs` `{:change/id}` | what the change did to its first parent: `{:diff/change :diff/base :diff/entries}`, an entry `{:diff/collection :diff/status :diff/old :diff/new}` per entity added, removed or changed (`:namespaces :files :vars :definitions :methods :extensions :assets :decisions :platforms :kinds`, and each kind the project declares), both sides in full; `:diff/base` nil for a change with no CloDolt parent |
 
 ## 6. Nodes
 

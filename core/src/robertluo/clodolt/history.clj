@@ -70,7 +70,7 @@
     {:graph-at (fn [s c] (graph-at (at s) c))
      :hold (fn [s c g]
              (let [[s id] (store/hold (value/->Value db s) (snapshot-of (at s) c) g)]
-               [s {:snapshot id :code (store/code-id (value/->Value db s) id)}]))
+               [s (store/told (value/->Value db s) id)]))
      :merge (partial layout/merged project/known-of)
      :reread (partial layout/reread project/known-of)
      :units-at (fn [s c ids] (store/units-of (value/->Value db s) (snapshot-of (at s) c) ids))

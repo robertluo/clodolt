@@ -757,7 +757,8 @@ effects, worked out from the values of both and data like any other:
 
 - The project may be elsewhere (below), but for reading one in: `view` reads the
   change there, `edits` answers one effect, done there.
-- `edits` also answers a `:report`: renames inferred, what was ambiguous,
+- `edits` also answers a `:report`: units written, and `:besides` what else, `{:tickets
+  {:changed 1 :added 2}}`, renames inferred, what was ambiguous,
   macros not expanded.
 - **Effects on a directory** are on `:files` (`:file/text`), `:assets` and
   `:view`, what it is a view of. One on a file holds a hash of what the file

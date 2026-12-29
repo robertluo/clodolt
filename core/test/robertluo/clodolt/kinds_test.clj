@@ -10,6 +10,7 @@
             [robertluo.clodolt.api.unshape :as unshape]
             [robertluo.clodolt.api.views :as views]
             [robertluo.clodolt.changes :as changes]
+            [robertluo.clodolt.checkout :as checkout]
             [robertluo.clodolt.graphs :as graphs]
             [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.layout :as layout]
@@ -456,3 +457,13 @@
 (deftest all-of-any-kind
   (is (= #{id id2} (set (map :ticket/id (one s2 :entities {:change/id c2})))))
   (is (= [] (one s2 :entities {:change/id (:change (changes/commit s2 (graphs/commit-of s2 "main")))}))))
+
+(deftest a-sync-tells-what-it-wrote
+  (let [[_ _ d] noted
+        told (fn [d] (:besides (:report (checkout/synced graphs/known d {}))))]
+    (is (= {} (told d)))
+    (is (= {:tickets {:changed 1 :added 1} :kinds {:changed 1} :assets {:added 1}}
+           (told (-> (typing d #(-> % (str/replace "\"First\"" "\"Second\"") (str/replace ":entities\n [" ":entities\n [{:ticket/title \"New\"}\n")
+                                    (str/replace ":ticket/votes {:type :int}" ":ticket/votes {:type :double}")))
+                     (assoc-in [:files "notes"] {:content (.getBytes "x") :executable? false})))))
+    (is (= {:tickets {:removed 2} :kinds {:removed 1}} (told (update d :files dissoc tickets-file))))))

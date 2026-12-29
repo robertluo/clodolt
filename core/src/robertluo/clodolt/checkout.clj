@@ -20,6 +20,7 @@
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.api.unshape :as unshape]
             [robertluo.clodolt.api.views :as views]
+            [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.layout :as layout]))
 
 (defn- refuse
@@ -43,6 +44,22 @@
 ;; ---------------------------------------------------------------------------
 ;; From a directory to a project
 
+(defn- besides
+  "What a view has different from entities `base` that is no code, `entities` and
+  `removed` being its delta: {what {:changed :added :removed}}, what being a collection,
+  or the name of a kind the project declares; none where there is nothing."
+  [base {:keys [entities removed]}]
+  (let [kind-of (into {} (for [{:kind/keys [name attributes]} (concat (:kinds base) (:kinds entities))]
+                           [(kinds/id-key {:attributes attributes}) name]))
+        there (views/keyed base)]
+    (reduce (fn [m [what how]] (update-in m [what how] (fnil inc 0)))
+            {}
+            (for [k [:assets :decisions :platforms :kinds :entities]
+                  :let [id-of (views/id-keys k), what (fn [id] (if (= :entities k) (kind-of (key (first id))) k))]
+                  [id how] (concat (for [e (k entities), :let [id (id-of e)]] [id (if (get-in there [k id]) :changed :added)])
+                                   (for [id (k removed)] [id :removed]))]
+              [(what id) how]))))
+
 (defn synced
   "The effects writing the edits of view `d` into its change."
   [known {:keys [view base] :as d} opts]
@@ -55,7 +72,7 @@
                            :op/removed removed}
                     branch (assoc :op/branch branch))]]
                 [])
-     :report (cond-> (assoc report :expansion-errors expansion-errors) (seq unread) (assoc :libraries-unread unread))}))
+     :report (cond-> (assoc report :expansion-errors expansion-errors :besides (besides base r)) (seq unread) (assoc :libraries-unread unread))}))
 
 (defn imported
   "The effects reading project directory `d` onto `branch` of a project, which

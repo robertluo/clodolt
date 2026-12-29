@@ -82,3 +82,7 @@
 
 (deftest changes-folded
   (is (= ["Squashed 1 change into" "Squashed 2 changes into"] (map text/squashed [1 2]))))
+
+(deftest the-examples-hold
+  (doseq [v (vals (ns-interns 'robertluo.clodolt.cli.text)), [args expected] (:examples (meta v))]
+    (is (= expected (apply @v args)) (str v " " args))))

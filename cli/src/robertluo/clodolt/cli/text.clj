@@ -119,15 +119,26 @@
 (defn checked-out [dir change written]
   (lines (str (viewed dir change) ", " (count written) " files written") (map #(str "  " %) written)))
 
+(defn- what-changed
+  "What a sync wrote, in words: units of code, unless there is only something else."
+  {:examples {[{:changed 0 :added 0 :removed 0} nil] "0 units changed, 0 added, 0 removed"
+              [{:changed 0 :added 0 :removed 0} {:tickets {:changed 1 :added 2} :assets {:removed 1}}] "other files: 1 removed; tickets: 1 changed, 2 added"
+              [{:changed 1 :added 0 :removed 0} {:kinds {:changed 1}}] "1 units changed, 0 added, 0 removed; kinds: 1 changed"}}
+  [{:keys [changed added removed]} besides]
+  (str/join "; " (concat (when (or (empty? besides) (some pos? [changed added removed]))
+                           [(format "%d units changed, %d added, %d removed" changed added removed)])
+                         (sort (for [[what how] besides]
+                                 (str (if (= :assets what) "other files" (name what)) ": "
+                                      (str/join ", " (for [k [:changed :added :removed] :when (how k)] (str (how k) " " (name k))))))))))
+
 (defn synced
   "What bringing a view's edits did: the report of `clodolt/edits`, what became of
   the change, and `:open`, lines."
   [{:keys [change commit renamed namespaces-renamed ambiguous units written expansion-errors libraries-unread
-                          conflicts moved? open]}]
+                          conflicts moved? open besides]}]
   (str/join "\n" (concat
                   [(if commit
-                     (format "Synced into change %s: %d units changed, %d added, %d removed. Commit %s"
-                             (short-change change) (:changed units) (:added units) (:removed units) commit)
+                     (format "Synced into change %s: %s. Commit %s" (short-change change) (what-changed units besides) commit)
                      "Nothing changed")]
                   (for [[a b] (concat namespaces-renamed renamed)] (str "Renamed " a " -> " b))
                   (for [[a b] ambiguous] (str "Not taken as a rename (ambiguous): " a " -> " b))

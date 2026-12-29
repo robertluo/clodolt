@@ -1,0 +1,9 @@
+;; Markdown files as data: a format, given to core (docs/formats.md). It knows no graph
+;; and no file, so it needs nothing of core.
+{:paths ["src"]
+ :deps {org.clojure/clojure {:mvn/version "1.12.6"}}
+ :aliases
+ {:test {:extra-paths ["test"]
+         :extra-deps {io.github.cognitect-labs/test-runner
+                      {:git/tag "v0.5.1" :git/sha "dfb30dd"}}
+         :exec-fn cognitect.test-runner.api/test}}}

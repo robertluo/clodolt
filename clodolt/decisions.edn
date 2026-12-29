@@ -79,7 +79,7 @@ to core affects elsewhere is seen."
   :about [robertluo.clodolt.app robertluo.clodolt.cli]
   :where [(uses-ns ?unit ?ns)
           (or (under ?unit "core/") (under ?unit "server/") (under ?unit "cli/"))
-          (or (under ?ns "git-interop/") (under ?ns "runtime/") (under ?ns "web/") (under ?ns "app/"))]
+          (or (under ?ns "git-interop/") (under ?ns "runtime/") (under ?ns "web/") (under ?ns "app/") (under ?ns "markdown/"))]
   :enforced? true}
 
  {:name "no-git-in-core"

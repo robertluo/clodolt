@@ -43,8 +43,8 @@ Two kinds, declared together:
   file, so no merge can leave a tree that contradicts them.
 - **The file is its sections put together**, so it comes back byte for byte. A heading
   written in another way (underlined, or closed by `#`) is no heading here: it stays
-  in the text it stands in. A file that would not come back exactly stays an asset, and
-  the report says so.
+  in the text it stands in. A file with a fenced block that is never closed stays an asset,
+  as the block would take in what comes to stand after it; the report says so.
 - `#` in a fenced block is no heading. No more of Markdown is parsed than headings,
   fences and code between backticks, so no library is needed.
 
@@ -110,9 +110,10 @@ A map of data and pure functions, given to `connect` as the `:collections` of a 
 
     {:format/name  :markdown
      :format/kinds {:pages {…} :sections {…}}
+     :format/file  {:kind :pages :path :page/path :parts :page/sections} ; one of which is a file
      :format/alike [[:section/title] [:section/text]]  ; section 4, in order
-     :format/read  (fn [path text] …)      ; the entities, in order, or nil: not mine
-     :format/write (fn [page sections] …)} ; the text
+     :format/read  (fn [text] …)       ; its sections, in order, or nil: it is left alone
+     :format/write (fn [sections] …)}  ; the text
 
 - **A format knows no graph.** Names between backticks are for core to find, by one rule
   for every `:text`, a ticket's too, so a format says nothing of them. It touches no file
@@ -131,7 +132,7 @@ A map of data and pure functions, given to `connect` as the `:collections` of a 
 
 1. ✔ Text with links, for any kind: rename, deletion, merge, `clodolt/<kind>.edn`.
 2. ✔ A list whose order counts, and its merge.
-3. The `markdown` component: read and write. Pure, with the trial of section 4 as a test.
+3. ✔ The `markdown` component: read and write. Pure, with the trial of section 4 as a test.
 4. `:kind/format`: import, view, sync, matching, conflicts in the file.
 5. `affected`, names that are nothing's, the web client. Then our own docs, for real.
 

@@ -90,8 +90,13 @@ exactly. Of 3,053 sections that were there before an edit 3,024 were matched by 
 - **The order merges too** (built, `:ordered?` of any kind): what either side added is there, after what it stood after;
   what either took out is not. Two that both added at one place are both there, ours first. One
   section moved to two places is a conflict of the page.
-- A section deleted on one side and edited on the other stays, as any entity does; it must
-  then be in its page too (step 4: the list alone would leave it out).
+- A section deleted on one side and edited on the other stays, in its page, after what it
+  stood after. A page deleted on one side stays whole when the other edited a section of it.
+- **A side where the files were plain is no other case**: they become pages there first, with
+  the ids they have on the side that says so, and then sections merge. Where a side took the
+  kind out, all are plain files, and merge as those.
+- Two pages made at one path are one. Two moved to one path are both kept, theirs under
+  another name, `docs/a-<side>.md`. A section both moved is where ours has it.
 - **In the file a conflict is as in code**, both sides and the base between markers, in
   `<!-- … -->`, resolved once they are gone.
 
@@ -112,6 +117,7 @@ A map of data and pure functions, given to `connect` as the `:collections` of a 
      :format/kinds {:pages {…} :sections {…}}
      :format/file  {:kind :pages :path :page/path :parts :page/sections} ; one of which is a file
      :format/alike [[:section/title] [:section/text]]  ; section 4, in order
+     :format/comment ["<!-- " " -->"]           ; what a marker of a conflict stands between
      :format/read  (fn [text] …)       ; its sections, in order, or nil: it is left alone
      :format/write (fn [sections] …)}  ; the text
 
@@ -133,10 +139,7 @@ A map of data and pure functions, given to `connect` as the `:collections` of a 
 1. ✔ Text with links, for any kind: rename, deletion, merge, `clodolt/<kind>.edn`.
 2. ✔ A list whose order counts, and its merge.
 3. ✔ The `markdown` component: read and write. Pure, with the trial of section 4 as a test.
-4. `:kind/format`:
-   - ✔ declaring it, import, export, and back to plain files;
-   - merging with what was written while the files were plain ones, and pages both sides made
-     at one path; conflicts in the file; what was matched, or not read, in the report.
+4. ✔ `:kind/format`: import, view, sync, matching, merging, conflicts in the file.
 5. `affected`, names that are nothing's, the web client. Then our own docs, for real.
 
 1 and 2 are of use without the rest; 4 is the big one.

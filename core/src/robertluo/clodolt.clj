@@ -301,7 +301,7 @@
   ([db rev] (files db rev any?))
   ([db rev wanted?]
    (here! db "The files of a project elsewhere are not read")
-   (layout/files-of (formats/as-files (:formats db) (graph db rev) wanted?) wanted? view/default-options)))
+   (layout/files-of (formats/as-shown (:formats db) (graph db rev) wanted?) wanted? view/default-options)))
 
 (defn classpath
   "The classpath of the project in directory `path`, as `clojure -Spath` has it

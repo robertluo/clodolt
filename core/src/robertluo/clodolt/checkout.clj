@@ -40,9 +40,11 @@
   `layout/rebuilt`'s answer, with `views/delta`'s."
   [known d change base opts]
   (let [old (unshape/graph base)
-        {:keys [graph] :as r} (update (layout/rebuilt known (:files d) (formats/as-files (:formats d) old) opts)
+        {:keys [files resolved]} (formats/unmarked (:formats d) old (:files d))
+        {:keys [graph] :as r} (update (layout/rebuilt known files (formats/as-files (:formats d) old) (assoc opts :resolved resolved))
                                       :graph #(formats/as-entities (:formats d) old %))]
-    (merge r (views/delta base (shape/entities change graph)))))
+    (-> (merge r (views/delta base (shape/entities change graph)))
+        (update :report merge (formats/report (:formats d) old graph)))))
 
 ;; ---------------------------------------------------------------------------
 ;; From a directory to a project
@@ -95,11 +97,12 @@
                 ;; where its tests run beside
                 admin? (conj [:project {:project/name name} {:project/directory directory}]))
      :tx-meta {:description title}
-     :report (cond-> {:files (count sources)
+     :report (cond-> (into {:files (count sources)
               :assets (count assets)
               :units (count (:units g))
               :nodes (reduce + (map #(count (mapcat (partial tree-seq :children :children) (:items %))) (vals (:units g))))
               :expansion-errors (layout/expansion-errors expansion)}
+                           (formats/report (:formats d) {} g))
                (seq unread) (assoc :libraries-unread unread))}))
 
 ;; ---------------------------------------------------------------------------
@@ -138,7 +141,7 @@
   when at a server, and its code both as entities and as a graph."
   [known {:keys [directory view base files bare?] :as d} {:keys [project server change commit branch entities] g :graph}
    {:keys [edits-taken? options] :as opts}]
-  (let [as-files (partial formats/as-files (:formats d))
+  (let [as-files (partial formats/as-shown (:formats d))
         _ (when (and view (not= project (:project view)))
             (refuse :conflict (str directory " is a view of project " (:project view) ", not of " project)))
         branch (or branch (when edits-taken? (:branch view)))

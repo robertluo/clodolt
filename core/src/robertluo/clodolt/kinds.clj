@@ -559,6 +559,19 @@
           [e (vec (sort (for [a (distinct (mapcat keys [o t])) :let [[x y z] (map #(get % a) sides)] :when (and (not= y z) (not= x y) (not= x z))] a))) error]
           [(reduce-kv (fn [e a v] (if (nil? v) (dissoc e a) (assoc e a v))) e value) (vec (remove #(contains? value %) clash))])))))
 
+(defn merged-format
+  "Where the files of a kind are that `b`, `o` and `t` have as its format: what
+  either side added is there, what either took out is not."
+  {:examples {[{:a ["x" "y"]} {:a ["x" "y" "z"]} {:a ["y"]}] {:a ["y" "z"]}
+              [nil {:a ["x"]} {:a ["y"]}] {:a ["x" "y"]}
+              [nil {:a ["x"]} nil] {:a ["x"]}
+              [{:a ["x"]} {:a ["y"]} {:b ["x"]}] {:a ["y"]}}}
+  [b o t]
+  (if (and o t (= (keys o) (keys t)))
+    (let [[f] (keys o), globs (map #(get % f) [b o t])]
+      {f (vec (or (not-empty (apply of-both globs)) (get o f)))})
+    (or o t)))
+
 (defn- merged-kind
   "Kind `n` and its entities in a merge of graphs `gs`: {:attributes :merge :clash
   :entities}, entities {id [entity clashing error]}; no `:attributes` when it is gone."
@@ -571,10 +584,7 @@
                            (cond (not o?) [t] (not t?) [o] (or (= o t) (= t b)) [o] (= o b) [t] :else [o true]))
         clash (cond-> (vec clash) how-clash? (conj :kind/merge))
         ;; where its files are: what either side added, less what either took out
-        format (let [[b o t :as sides] (map #(get-in % [:kinds n :format]) gs), [f] (keys (or o t))]
-                 (cond (not (and o t)) (if (= b (or o t)) (when (some nil? (rest (map #(get-in % [:kinds n]) gs))) b) (or o t))
-                       (= (keys o) (keys t)) {f (let [globs (map #(get % f) sides)] (or (not-empty (apply of-both globs)) (get o f)))}
-                       :else o))
+        format (apply merged-format (map #(get-in % [:kinds n :format]) gs))
         part-of (some #(get-in % [:kinds n :part-of]) (rest gs))
         ;; one of a kind both sides lost is of no kind
         f (some-> how (functions/made 3))

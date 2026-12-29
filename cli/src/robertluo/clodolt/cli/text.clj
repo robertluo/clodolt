@@ -108,11 +108,18 @@
   (when (seq libraries)
     (cons "Libraries not known (code in calls to them is left as text, which no rename reaches):" (map #(str "  " %) libraries))))
 
-(defn imported [change {:keys [files assets units nodes expansion-errors libraries-unread]}]
+(defn- filed
+  "What a report says of files that are entities: `:parts`, `:left`."
+  {:examples {[{:parts [["a.md: A" "b.md: B"]] :left ["c.md"]}] ["Taken for the same: a.md: A -> b.md: B" "Left as a plain file, for its format does not read it: c.md"], [{}] []}}
+  [{:keys [parts left]}]
+  (concat (for [[a b] parts] (str "Taken for the same: " a " -> " b))
+          (for [p left] (str "Left as a plain file, for its format does not read it: " p))))
+
+(defn imported [change {:keys [files assets units nodes expansion-errors libraries-unread] :as report}]
   (str (format "Imported %d Clojure files (%d units, %d nodes) and %d other files as change %s" files units nodes assets (short-change change))
        (when (seq expansion-errors)
          (str "\nNot expanded (left as the static rules have them):\n  " (str/join "\n  " expansion-errors)))
-       (str/join (map #(str "\n" %) (unread libraries-unread)))))
+       (str/join (map #(str "\n" %) (concat (filed report) (unread libraries-unread))))))
 
 (defn viewed [dir change] (str dir " is a view of change " (short-change change)))
 
@@ -135,13 +142,14 @@
   "What bringing a view's edits did: the report of `clodolt/edits`, what became of
   the change, and `:open`, lines."
   [{:keys [change commit renamed namespaces-renamed ambiguous units written expansion-errors libraries-unread
-                          conflicts moved? open besides]}]
+                          conflicts moved? open besides] :as report}]
   (str/join "\n" (concat
                   [(if commit
                      (format "Synced into change %s: %s. Commit %s" (short-change change) (what-changed units besides) commit)
                      "Nothing changed")]
                   (for [[a b] (concat namespaces-renamed renamed)] (str "Renamed " a " -> " b))
                   (for [[a b] ambiguous] (str "Not taken as a rename (ambiguous): " a " -> " b))
+                  (filed report)
                   (when (pos? (:re-resolved units 0)) [(str (:re-resolved units) " units re-resolved (a macro they use changed)")])
                   (when (pos? (:resolved conflicts 0)) [(str (:resolved conflicts) " conflicts resolved")])
                   (when moved? ["The change was rewritten since export: merged into it"])

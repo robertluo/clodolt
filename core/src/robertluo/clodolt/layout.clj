@@ -252,12 +252,15 @@
 
 (defn- marked
   "What was read of a view of graph `old`, with what conflicts are still marked:
-  {:sources :assets :open}."
-  [{:keys [sources assets]} old]
+  {:sources :assets :open}. Those of files that are entities are in none of
+  these: they are, but for the `resolved`."
+  [{:keys [sources assets]} old resolved]
   (let [texts (second (apart sources old))
         shown (fn [{:keys [kind of id]}]
+                (if (and (= :entity kind) (some #(get-in old [:kinds of %]) [:format :part-of]))
+                  (not (contains? resolved id))
                 (when-let [text (texts (if (= :decision kind) decisions/path (kinds/path of)))]
-                  (str/includes? text (str (view/conflict-tag id) ":"))))
+                  (str/includes? text (str (view/conflict-tag id) ":")))))
         stripped (mapv #(strip-conflicts (:text %) (:conflicts old)) sources)
         open-assets (for [c (vals (:conflicts old)) :when (= :asset (:kind c))
                           :let [a (get assets (:path c))]
@@ -287,9 +290,11 @@
 
 (defn rebuilt
   "Reconciles graph `old` with `disk`, the files of a view of it, edited:
-  `sync/reconcile`'s answer, with :expansion-errors and :unread."
-  [known disk old {:keys [expand? re-resolve again?]}]
-  (let [{:keys [sources assets open]} (marked (sources-and-assets disk) old)
+  `sync/reconcile`'s answer, with :expansion-errors and :unread. `resolved` are
+  the conflicts of files that are entities (`robertluo.clodolt.formats`)
+  marked no more."
+  [known disk old {:keys [expand? re-resolve again? resolved]}]
+  (let [{:keys [sources assets open]} (marked (sources-and-assets disk) old (set resolved))
         [sources texts] (apart sources old)
         {:keys [expansion unread] :as k} (known sources (boolean (or expand? (expanded? old))))
         new (assoc (graph/build sources k) :assets assets)

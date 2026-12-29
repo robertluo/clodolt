@@ -70,6 +70,7 @@
                              :section/title {:type :text}
                              :section/text {:type :text}}}
    :format/file {:kind :pages :path :page/path :parts :page/sections}
+   :format/comment ["<!-- " " -->"]
    :format/alike [[:section/title] [:section/text]]
    :format/read read-text
    :format/write write-text})

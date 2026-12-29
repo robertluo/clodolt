@@ -591,6 +591,12 @@ a commit, in every change as it was then.
   - A file the format does not read, or that is not UTF-8 or may be run, stays an asset. One
     written there later, as an asset, becomes an entity.
   - Deleting the kind makes them assets again, with the text they have then.
+  - In a file brought back from a directory a part is known by its title, its text or its
+    place (formats.md, 4); what was known by other than its title, or in another file, is told.
+  - A conflict of a part is in its file, both sides and the base between markers in
+    comments; one of the file itself, its path say, is a line before it. While they are there
+    it is open, and what is between them is not read; it is resolved when they are gone.
+  - A merge gives each part one file, and each file a path of its own (formats.md, 5).
   - An edit after which the file would not read as the entity says, a heading in the text of
     a section say, is refused.
   - Where a program was not given the format, they are read as any entities are; what

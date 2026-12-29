@@ -5,6 +5,7 @@
   (:require [robertluo.clodolt.changes :as changes]
             [robertluo.clodolt.exchange :as exchange]
             [robertluo.clodolt.findings :as findings]
+            [robertluo.clodolt.formats :as formats]
             [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.project :as project]
@@ -71,7 +72,7 @@
      :hold (fn [s c g]
              (let [[s id] (store/hold (value/->Value db s) (snapshot-of (at s) c) g)]
                [s (store/told (value/->Value db s) id)]))
-     :merge (partial layout/merged project/known-of)
+     :merge (formats/merging (:formats repo) (partial layout/merged project/known-of))
      :reread (partial layout/reread project/known-of)
      :units-at (fn [s c ids] (store/units-of (value/->Value db s) (snapshot-of (at s) c) ids))
      :found (fn [s c where] (rules/found (store/asking (store/snapshot-db (value/->Value db s) (snapshot-of (at s) c))) (graph-at (at s) c) where))

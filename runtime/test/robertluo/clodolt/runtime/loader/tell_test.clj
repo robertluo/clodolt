@@ -71,6 +71,11 @@
   (is (back (tell/bounded (nth (iterate vector 1) 3000) 20000)) "however deep")
   (is (back (tell/bounded (nth (iterate (fn [x] {x x}) 1) 12) 500)) "keys that are big"))
 
+(deftest a-pattern-takes-of-much
+  (let [v {:xs (range 100000)}
+        took (future (map #(:value (pull/pulled % {} v)) '[{:xs [(?_ :skip 5) (?x* :take 3) ?_*]} {:xs [(?_ :skip 99998) ?more*]}]))]
+    (is (= ["{x (5 6 7)}" "{more (99998 99999)}"] (deref took 20000 :late)))))
+
 (deftest examples-hold
-  (doseq [v [#'tell/bounded #'tell/cut #'pull/pulled #'rules/pulling #'rules/one-pattern]]
+  (doseq [v [#'tell/bounded #'tell/cut #'pull/pulled #'pull/to-the-end #'rules/pulling #'rules/one-pattern]]
     (is (= [] (:failures (examples/result @v (fn [t] {:type "" :message (ex-message t)}) (:examples (meta v))))))))

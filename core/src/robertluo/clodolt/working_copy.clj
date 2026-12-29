@@ -6,14 +6,13 @@
   `robertluo.clodolt.directory` does the rest."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
-            [sg.flybot.lasagna.remote.format :as format]))
+            [cognitect.transit :as transit])
+  (:import (java.io ByteArrayInputStream ByteArrayOutputStream)))
 
 (def state-path ".clodolt/working-copy.edn")
 (def ^:private base-path ".clodolt/base.transit")
 
 (def colls [:namespaces :vars :definitions :methods :extensions :files :assets :decisions :platforms :kinds :entities :conflicts])
-
-(def ^:private transit (format/transit-json {:strict? false}))
 
 ;; ---------------------------------------------------------------------------
 ;; The API
@@ -54,9 +53,23 @@
       (throw (ex-info (str "Not a view: no " state-path " (export it again)") {:dir (str dir)})))
     (edn/read-string (slurp f))))
 
+(defn encoded
+  "`x`, data, as text of transit."
+  [x]
+  (let [out (ByteArrayOutputStream.)]
+    (transit/write (transit/writer out :json) x)
+    (.toString out "UTF-8")))
+
+(defn decoded
+  "The data that `text`, `encoded`, is of: a list is a list again."
+  {:examples {["[\"^ \",\"~:a\",[\"~#list\",[1,\"~$b\"]]]"] '{:a (1 b)}}}
+  [^String text]
+  (transit/read (transit/reader (ByteArrayInputStream. (.getBytes text "UTF-8")) :json
+                                {:handlers {"list" (transit/read-handler #(apply list %))}})))
+
 (defn write-base! [dir es]
   (let [f (io/file dir base-path)]
     (io/make-parents f)
-    (spit f (format/encode transit (update-vals es (fn [xs] (mapv #(dissoc % :change/id) xs)))))))
+    (spit f (encoded (update-vals es (fn [xs] (mapv #(dissoc % :change/id) xs)))))))
 
-(defn read-base [dir] (format/decode transit (slurp (io/file dir base-path))))
+(defn read-base [dir] (decoded (slurp (io/file dir base-path))))

@@ -3,6 +3,9 @@
  :deps {org.clojure/clojure {:mvn/version "1.12.6"}
         robertluo/clodolt-core {:local/root "../core"}
         ring/ring-jetty-adapter {:mvn/version "1.15.3"}
+        ;; the handler of the API, and its client
+        sg.flybot/lasagna-remote {:git/url "https://github.com/flybot-sg/lasagna-pattern.git"
+                                  :git/sha "e29e6fb76935de10e2d79e094d1d27fb7b41b73b" :deps/root "remote"}
         ;; subscriptions and live editing
         sg.flybot/lasagna-sync {:git/url "https://github.com/flybot-sg/lasagna-pattern.git"
                                 :git/sha "e29e6fb76935de10e2d79e094d1d27fb7b41b73b" :deps/root "sync"}

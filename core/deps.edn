@@ -15,12 +15,16 @@
                                  :exclusions [org.msgpack/msgpack-core]}
         ;; how it names what it keeps, the version being its own too
         org.replikativ/hasch {:mvn/version "0.4.105"}
-        ;; the API: lasagna-pattern's pull, collections and remote (what runs a
-        ;; pattern is there; nothing here is over HTTP), from one
-        ;; commit on GitHub until lasagna-sync is released (remote,
+        ;; what a view of a change was taken from is written with it; datahike has it too
+        com.cognitect/transit-clj {:mvn/version "1.2.372"}
+        ;; the API: lasagna-pattern's pull and collections, and of remote only
+        ;; `execute`, which runs a pattern: it is beside a Ring handler there, which
+        ;; is the server component's to use, and so are Ring and what a browser needs.
+        ;; From one commit on GitHub until lasagna-sync is released (remote,
         ;; and the pattern it needs, are newer than the published jars)
         sg.flybot/lasagna-remote {:git/url "https://github.com/flybot-sg/lasagna-pattern.git"
-                                  :git/sha "e29e6fb76935de10e2d79e094d1d27fb7b41b73b" :deps/root "remote"}
+                                  :git/sha "e29e6fb76935de10e2d79e094d1d27fb7b41b73b" :deps/root "remote"
+                                  :exclusions [ring/ring-core com.cognitect/transit-cljs]}
         sg.flybot/lasagna-pattern {:git/url "https://github.com/flybot-sg/lasagna-pattern.git"
                                    :git/sha "e29e6fb76935de10e2d79e094d1d27fb7b41b73b" :deps/root "pattern"}
         sg.flybot/lasagna-collection {:git/url "https://github.com/flybot-sg/lasagna-pattern.git"

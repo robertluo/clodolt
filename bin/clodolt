@@ -2,5 +2,5 @@
 # CloDolt with all of its components, in whatever directory it is called.
 bin=$(cd "$(dirname "$0")" && pwd)
 libs=$("$bin/libs") || exit 1
-cp=$(cd "$bin/.." && clojure -Spath) || exit 1
+cp=$("$bin/classpath") || exit 1
 exec java -cp "$libs:$cp" clojure.main -m robertluo.clodolt.app "$@"

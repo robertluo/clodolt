@@ -1,0 +1,16 @@
+#!/bin/sh
+# Prints the classpath of all the components. `clojure` keeps it in a file, which it does
+# not replace at once: one started beside this, after a deps.edn changed, leaves it empty
+# or cut short for a moment. So it is taken when it was read twice the same.
+cd "$(dirname "$0")/.." || exit 1
+last=
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  cp=$(clojure -Spath) || exit 1
+  if [ -n "$cp" ] && [ "$cp" = "$last" ]; then
+    echo "$cp"
+    exit 0
+  fi
+  last=$cp
+done
+echo "The classpath is another each time it is read" >&2
+exit 1

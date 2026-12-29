@@ -22,6 +22,7 @@
             [robertluo.clodolt.runtime.directory :as directory]
             [robertluo.clodolt.runtime.kept :as kept]
             [robertluo.clodolt.runtime.redo :as redo]
+            [robertluo.clodolt.runtime.running :as running]
             [robertluo.clodolt.runtime.turn :as turn])
   (:import (java.io File InputStreamReader OutputStreamWriter PushbackReader)
            (java.util.concurrent Executors ScheduledExecutorService Semaphore ThreadFactory TimeUnit)))
@@ -51,10 +52,8 @@
                      "sg/flybot/lasagna/pattern/util.cljc" "main/lasagna/util.cljc"}]
     (directory/write-loader! dir {"robertluo.clodolt.runtime.loader" loader-ns, "sg.flybot.lasagna.pattern" (str loader-ns ".lasagna")} from to)))
 
-(defn- stop! [{:keys [^Process process dir work]}]
-  (.destroyForcibly process)
-  (.waitFor process 5 TimeUnit/SECONDS)
-  (run! directory/delete! [dir work]))
+(defn- stop! [{:keys [process dir work]}]
+  (running/end! process dir work))
 
 (defn- start!
   "A new process for the change at `rev` of `db`, nothing loaded: `:key` says what it is for
@@ -72,14 +71,14 @@
                                           "clojure.main" "-m" loader-ns])
                         (.directory (directory/in dir at))
                         (.redirectError ^File log)
-                        (.start))]
+                        (running/process!))]
         (assoc turn/start
                :process process :dir dir :work work :log log :home home :base base :at at :key key
                :roots (classpath/roots dir at cp)
                :to (OutputStreamWriter. (.getOutputStream process) "UTF-8")
                :from (PushbackReader. (InputStreamReader. (.getInputStream process) "UTF-8"))))
       (catch Throwable t
-        (run! directory/delete! [dir work])
+        (running/end! dir work)
         (throw t)))))
 
 (defn- ask!
@@ -111,9 +110,8 @@
     (run! stop! (kept/without before after))))
 
 (def ^:private keeper
-  "Stops those not used for long, and at the end all."
+  "Stops those not used for long."
   (delay
-    (.addShutdownHook (Runtime/getRuntime) (Thread. #(let-go! identity)))
     (doto ^ScheduledExecutorService
           (Executors/newSingleThreadScheduledExecutor
            (reify ThreadFactory (newThread [_ r] (doto (Thread. r "clodolt-runtime-keeper") (.setDaemon true)))))

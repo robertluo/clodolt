@@ -14,7 +14,9 @@
             [robertluo.clodolt.runtime.loader.tell :as tell])
   (:import (clojure.lang Compiler LineNumberingPushbackReader)
            (java.io ByteArrayInputStream InputStreamReader OutputStreamWriter PrintStream PushbackReader StringReader StringWriter)
-           (java.util.concurrent ThreadPoolExecutor)))
+           (java.lang ProcessHandle)
+           (java.util.concurrent ThreadPoolExecutor)
+           (java.util.function Consumer)))
 
 (def ^:private state
   "The code by path (\"/a/util\"), {:ns :file :units}; for the request at hand,
@@ -305,6 +307,9 @@
     (alter-var-root #'*out* (constantly log))
     (alter-var-root #'*in* (constantly (LineNumberingPushbackReader. (StringReader. ""))))
     (alter-var-root #'load from-graph)
+    ;; it ends with the server, even one that was killed while code runs here
+    (.ifPresent (.parent (ProcessHandle/current))
+                (reify Consumer (accept [_ server] (.thenRun (.onExit ^ProcessHandle server) #(.halt (Runtime/getRuntime) 1)))))
     (binding [*out* log, *in* *in*]
       (set! *in* (LineNumberingPushbackReader. (StringReader. "")))
       (loop []

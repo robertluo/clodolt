@@ -10,6 +10,7 @@
             [robertluo.clodolt.runtime.code :as code]
             [robertluo.clodolt.runtime.directory :as directory]
             [robertluo.clodolt.runtime.process :as process]
+            [robertluo.clodolt.runtime.running :as running]
             [robertluo.clodolt.runtime.turn :as turn]
             [robertluo.clodolt.runtime.written :as written])
   (:import (java.io File IOException)
@@ -23,10 +24,10 @@
   (let [log (io/file (str to ".log"))
         process (try (-> (ProcessBuilder. ^java.util.List (mapv str command))
                          (.directory dir) (.redirectErrorStream true) (.redirectOutput log) (.redirectInput (io/file "/dev/null"))
-                         (.start))
+                         (running/process!))
                      (catch IOException e
                        (throw (ex-info (str "Is `" (first command) "` on the server's PATH? " (ex-message e)) {:type :not-found} e))))
-        over? (try (.waitFor process ms TimeUnit/MILLISECONDS) (finally (.destroyForcibly process)))]
+        over? (try (.waitFor process ms TimeUnit/MILLISECONDS) (finally (running/end! process)))]
     (cond (not over?) (turn/late ms)
           (.exists to) (edn/read-string {:default tagged-literal} (slurp to))
           :else (turn/ended (slurp log)))))
@@ -59,7 +60,7 @@
         (f {:dir (directory/in dir at) :work work :cp (str/join File/pathSeparator (cons (str work) cp))
             :all (code/all-in (code/by-path roots (filter #(code/wanted? platform roots (:path %)) sources)) ns)}
            (partial written/told (written/under roots places) tops)))
-      (finally (run! directory/delete! [dir work])))))
+      (finally (running/end! dir work)))))
 
 (defn evaluate
   "Has the code of the change at `rev` of `db` run for `platform`, with options as

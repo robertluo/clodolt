@@ -12,7 +12,8 @@
   The run directory is removed once the run is over."
   (:require [robertluo.clodolt :as clodolt]
             [robertluo.clodolt.runtime.directory :as directory]
-            [robertluo.clodolt.runtime.report :as report])
+            [robertluo.clodolt.runtime.report :as report]
+            [robertluo.clodolt.runtime.running :as running])
   (:import (java.io File)
            (java.util.concurrent Semaphore TimeUnit)))
 
@@ -27,9 +28,8 @@
               (.directory dir)
               (.redirectErrorStream true)
               (.redirectOutput out)
-              (.start))
-        done? (.waitFor p timeout-minutes TimeUnit/MINUTES)]
-    (when-not done? (.destroyForcibly p) (.waitFor p))
+              (running/process!))
+        done? (try (.waitFor p timeout-minutes TimeUnit/MINUTES) (finally (running/end! p)))]
     (try {:exit (when done? (.exitValue p)) :output (slurp out)}
          (finally (.delete out)))))
 
@@ -39,7 +39,7 @@
   (let [{:keys [directory test-command]} (clodolt/settings db)
         dir (directory/write! (clodolt/files db rev) directory)]
     (try (report/result (run-command (report/command (or test-command report/default-command) nses) dir) timeout-minutes)
-         (finally (directory/delete! dir)))))
+         (finally (running/end! dir)))))
 
 (def ^:private runs
   "Runs by [database commit namespaces]: {:started :over}, a promise of

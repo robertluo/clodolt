@@ -13,6 +13,8 @@
         ;; and the exclusion are datahike's, to change with it
         org.replikativ/konserve {:mvn/version "0.9.424"
                                  :exclusions [org.msgpack/msgpack-core]}
+        ;; how it names what it keeps, the version being its own too
+        org.replikativ/hasch {:mvn/version "0.4.105"}
         ;; the API: lasagna-pattern's pull, collections and remote (what runs a
         ;; pattern is there; nothing here is over HTTP), from one
         ;; commit on GitHub until lasagna-sync is released (remote,

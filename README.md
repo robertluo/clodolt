@@ -36,6 +36,7 @@ A monorepo: each component has its own directory, `deps.edn`, sources and tests,
 | `git-interop/` | working beside git: a clone's files as git has them, views in clones. Core uses it when it is on the classpath, and needs no git | core |
 | `markdown/` | Markdown files as pages of sections: a format, for `connect` (docs/formats.md); the `clodolt` program has it | |
 | `runtime/` | running a project's code: `eval` in a change, and its tests. A server offers them when it is given `robertluo.clodolt.runtime/collections`; `clodolt serve` is | core |
+| `backup/` | backups of projects: points in time to make one anew from (docs/backup.md) | core |
 | `server/` | the API over HTTP, both ends: its Ring handler and how a project elsewhere is reached; Jetty, subscriptions and live editing | core |
 | `web/` | the web client (docs/web.md) and the handler serving it | core |
 | `cli/` | the `clodolt` command. With `core/` and `server/` it is a CloDolt that stands alone: it serves the API | core, server |

@@ -16,6 +16,7 @@
             [clojure.string :as str]
             [robertluo.clodolt.affected :as affected]
             [robertluo.clodolt.branches :as branches]
+            [robertluo.clodolt.changes :as changes]
             [robertluo.clodolt.api :as api]
             [robertluo.clodolt.api.schema :as schema]
             [robertluo.clodolt.db :as db]
@@ -33,6 +34,7 @@
             [robertluo.clodolt.registry :as registry]
             [robertluo.clodolt.remote :as remote]
             [robertluo.clodolt.store :as store]
+            [robertluo.clodolt.value :as value]
             [robertluo.clodolt.view :as view]
             [robertluo.clodolt.writes :as writes]))
 
@@ -63,8 +65,9 @@
       (throw (ex-info (str "No project " project) {:type :not-found :project project})))
     conn))
 
-(defn- connect-database [db user immutable collections formats]
+(defn- connect-database [db user immutable collections formats from]
   (let [db (or db (db/database-name))]
+    (when from (db/from! db from))
     {:db db :conn (ops/open db) :immutable (set immutable) :collections collections :formats formats
      :name db :author user :server-admin? (constantly true)}))
 
@@ -78,6 +81,8 @@
     holds in it allows;
   - `{:database name}`: the project in that database, made when missing, as
     an admin, no registry asked. `{}` is the configured database.
+    With `:from`, what `stored` answers of a project, it is made as that one
+    was, with all its history, and there must be none of its name.
     `:immutable` names its protected branches, #{\"main\"} by default: what
     they reach is not rewritten, and they only move forward;
   - `{:url url :project name}`: elsewhere, which another CloDolt serves,
@@ -101,7 +106,7 @@
   says so (`:kind/format`; docs/formats.md), `[robertluo.clodolt.markdown/format]` say: of
   a project here, a server's projects, or a directory, which needs those of what it shows."
   ([] (connect {}))
-  ([{:keys [project database user url immutable founder? collections formats] dir :directory :or {immutable #{"main"}} :as to}]
+  ([{:keys [project database user url immutable founder? collections formats from] dir :directory :or {immutable #{"main"}} :as to}]
    (let [who (or user (me))
          formats (formats/by-name formats)
          reg #(cond-> (registry-of (:registry to)) (contains? to :collections) (assoc :collections collections) (contains? to :formats) (assoc :formats formats))]
@@ -110,7 +115,7 @@
        dir {:directory (.getCanonicalPath (io/file dir)) :formats formats}
        project (connect-project (reg) project who)
        (contains? to :registry) (connect-server (reg) who founder?)
-       :else (connect-database database user immutable collections formats)))))
+       :else (connect-database database user immutable collections formats from)))))
 
 (defn- directory? [x] (contains? x :directory))
 
@@ -136,6 +141,29 @@
     (remote/remote? conn) (remote/value conn)
     (:server conn) (throw (ex-info "A server is not a value: pull from its connection" {:type :forbidden}))
     :else (assoc conn :conn (ops/value (:conn conn)) :role-of (constantly (role conn)))))
+
+(defn stored
+  "Where all that the project of value `db` is, with its history, is kept, for a
+  copy of it: {:id :commit :files}, the id of its store, that of the value there,
+  and {name file}. The files never change, and later ones are only added; with
+  `:commit`, they are what `connect` takes as `:from`."
+  [db]
+  (here! db "How a project elsewhere is stored is not told")
+  (when-not (and (value/value? (:conn db)) (value/stored? (:conn db)))
+    (throw (ex-info "Only the value of a project, as `db` answers it, is stored" {:type :forbidden})))
+  (db/kept @(:conn db)))
+
+(defn unsound
+  "What is stored of project `db` and is not there, or is not what its hash says:
+  {:commits [commit-id] :files [asset-id] :log? true}, or nil when all of it is
+  sound. It reads all there is."
+  [db]
+  (here! db "How a project elsewhere is stored is not told")
+  (let [commits (dag db)
+        bad (store/unsound (:conn db) (map :snapshot (vals commits)))
+        cs (sort (for [[id c] commits :when (or (bad (:snapshot c)) (not= id (changes/commit-id c)))] id))
+        files (sort (remove (into #{:log} (map :snapshot) (vals commits)) bad))]
+    (not-empty (cond-> {} (seq cs) (assoc :commits (vec cs)) (seq files) (assoc :files (vec files)) (bad :log) (assoc :log? true)))))
 
 (defn pull
   "What `pattern` (lasagna-pattern) finds in `db`, whose collections are those

@@ -9,9 +9,11 @@
   common: writing one costs what it changes."
   (:require [clojure.java.io :as io]
             [datahike.api :as d]
+            [datahike.audit :as audit]
             [datahike.blob :as blob]
             [datahike.experimental.diff :as diff]
             [datahike.versioning :as versioning]
+            [hasch.core :as hasch]
             [konserve.core :as k]
             [robertluo.clodolt.things :as things]
             [robertluo.clodolt.value :as value]))
@@ -100,6 +102,30 @@
   (things/id-of-sum (if-let [p (pending conn id)]
                       (:sum (:loaded p))
                       (things/sum-in (:v (first (d/datoms (snapshot-db conn id) :aevt :code/sum)))))))
+
+(defn- whole?
+  "Whether all of database value `db`, in `store`, is there and is what its hash says."
+  [store db]
+  (try (and
+        ;; its attributes, which a process that read them once has at hand: the audit
+        ;; does not miss them
+        (let [id (:schema-meta-key (k/get store (versioning/commit-id db) nil {:sync? true}))]
+          (= id (hasch/uuid (k/get store id nil {:sync? true}))))
+        (audit/ok? (audit/verify-chain db nil {:deep? true :limit 1})))
+       (catch Exception _ false)))
+
+(defn unsound
+  "What of `snapshots`, ids, or of the files they hold, is not there or not what its
+  hash says: a set of ids; `:log` for what holds the commits. Reads it all."
+  [conn snapshots]
+  (let [store (:store @conn)
+        db-of (fn [id] (try (versioning/commit-as-db store id) (catch Exception _ nil)))
+        blobs (fn [id] (map :v (some-> (db-of id) (d/datoms :aevt :asset/content))))
+        bad? (fn [id] (not (some->> (db-of id) (whole? store))))
+        bad (into #{} (filter bad?) (distinct snapshots))]
+    (-> (into bad (remove #(try (= % (blob/blob-id (read-blob store %))) (catch Exception _ false)))
+              (distinct (mapcat blobs (remove bad snapshots))))
+        (cond-> (not (whole? store @conn)) (conj :log)))))
 
 (defn told
   "What a commit says of its code, which is in snapshot `id`: {:snapshot :code}, and

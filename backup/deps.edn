@@ -1,0 +1,18 @@
+;; Backups of projects: points in time to go back to, kept in a place of their own
+;; (docs/backup.md). Core knows nothing of it.
+{:paths ["src"]
+ :deps {org.clojure/clojure {:mvn/version "1.12.6"}
+        robertluo/clodolt-core {:local/root "../core"}
+        ;; core's lasagna, from the same commit: remote asks for a published one,
+        ;; and only the project at the top can settle that. Until lasagna-sync
+        ;; is released
+        sg.flybot/lasagna-pattern {:git/url "https://github.com/flybot-sg/lasagna-pattern.git"
+                                   :git/sha "e29e6fb76935de10e2d79e094d1d27fb7b41b73b" :deps/root "pattern"}
+        sg.flybot/lasagna-collection {:git/url "https://github.com/flybot-sg/lasagna-pattern.git"
+                                      :git/sha "e29e6fb76935de10e2d79e094d1d27fb7b41b73b" :deps/root "collection"}}
+ :aliases
+ {:test {:extra-paths ["test"]
+         :jvm-opts ["-Dclodolt.data=target/test-data"]
+         :extra-deps {io.github.cognitect-labs/test-runner
+                      {:git/tag "v0.5.1" :git/sha "dfb30dd"}}
+         :exec-fn cognitect.test-runner.api/test}}}

@@ -21,6 +21,13 @@
   [x]
   (when (value? x) (.-state ^Value x)))
 
+(defn stored?
+  "Whether value `x` is all in the database: one that effects were tried on holds
+  more than what is read from there, which is told late, by delays."
+  [x]
+  (let [state (state-of x)]
+    (and (= #{:heads :commits :ops} (set (keys state))) (every? delay? (vals state)))))
+
 (defn writable!
   "Throws unless `conn` is a connection."
   [conn]

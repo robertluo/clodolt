@@ -1,6 +1,7 @@
 # Backup and restore
 
-Status: a proposal, 2026-12-29. Nothing of it is built.
+Status: agreed 2026-12-29, being built in the order of section 7; step 1 is there
+(`robertluo.clodolt.backup`).
 
 ## What is missing
 
@@ -25,15 +26,19 @@ that say which is the latest. Nothing is ever collected. So:
   on where it was.
 
 Tried on a small project with a writer at work: five backups, four of them opened, each
-commit's code adding up to its hash; the first took 171 ms, the later ones about 72.
+commit's code there to the last value. A project of 69 commits, 53 MB in 5,224 files, took
+1 to 4 s the first time and under 0.1 s the next; restoring it 1.5 s, checking it 7.
 
 ## 2. What a backup is
 
-**A place** holds the backups of many databases: a directory, on another disk say, laid
-out as a store. It is no export: no format of its own, nothing to be read by hand.
+**A place** holds the backups of many databases: a directory, on another disk say, with the
+files of each store as they are, `stores/STORE/`, and a file for each point,
+`points/ID.edn`. It is no export: nothing in it is to be read by hand.
 
-**A point** is a database as it was at one time: its name, the time, and its root. Points
-share what they have in common, so all are kept, and one costs what changed since.
+**A point** is a database as it was at one time: its name, the time, its store's id, and
+the commit (Datahike's) it was at. That is enough for a root, as every commit is kept
+under its hash beside being the latest once. Points share what they have in common, so
+all are kept, and one costs what changed since. When nothing did, there is no new one.
 
 What is backed up is a project, or a whole server: the registry (projects, grants,
 admins) and every project in it, deleted ones too.
@@ -48,20 +53,28 @@ admins) and every project in it, deleted ones too.
 - **It is given an id of its own.** Datahike knows a store by its id: a copy opened in
   the process that has the original open is answered *the original's connection*, and
   what is written to it goes there. A copy with only `clodolt.edn` changed is refused,
-  since the root says the id too. So restoring writes a new id in both.
-- **It is checked**: each commit's code is added up and compared with its hash. The same
-  check can be asked of a point without restoring it.
+  since the root says the id too. So restoring makes a new database, and writes the
+  point's commit as its root with the new one's settings.
+- **It can be checked**: `clodolt/unsound` hashes again all that is stored, values, files'
+  bytes and commits, and names what is not there or not what its hash says. Some
+  two dozen of the 398 files in use in a small project were damaged, and taken away, one
+  at a time: each was told. What only
+  older states of the log had is not looked at, since nothing reads it.
 
 ## 4. As the API has it
 
-A place is one more thing to connect to, and a project's value is what is backed up:
+A project's value is what is backed up, and what a database is made from:
 
 ```clojure
-(def place (connect {:backups "/Volumes/disk/clodolt"}))
-(transact place [[:backups nil {:backup/of (db conn)}]])          ; a project, or a registry
-(pull (db place) '{:backups ?all})      ; [{:backup/id :backup/name :backup/at :backup/size}]
-(transact registry [[:registry nil {:project/name "demo-2" :project/from point}]])
+(def place "/Volumes/disk/clodolt")
+(backup/transact place [[:backups nil {:backup/of (clodolt/db conn)}]])   ; {:backup point :copied n}
+(backup/points place)       ; [{:backup/id :backup/name :backup/at :backup/store :backup/commit}]
+(def again (clodolt/connect {:database "demo-2" :from (backup/source place id)}))
+(clodolt/unsound (clodolt/db again))                                      ; nil
+(clodolt/transact registry [[:registry nil {:project/name "demo-2" :project/database "demo-2"}]])
 ```
+
+To come, with step 2:
 
 ```
 clodolt backup DIR [PROJECT]            all of the server, unless a project is said
@@ -70,8 +83,9 @@ clodolt backup check DIR [POINT]
 clodolt backup restore DIR POINT NAME
 ```
 
-It is a component, `backup/`. Core gives it the little that only core can: the values of
-a store by key, and a database made from them under a new id.
+It is a component, `backup/`. Core gives it the little that only core can: where a value is
+kept (`clodolt/stored`), a database made from that under a new id (`connect` with `:from`),
+and the check.
 
 Existing words are near: `op restore` moves branches back, and a deleted project is
 restored by an admin. Hence `backup restore`, never `restore` alone.
@@ -91,10 +105,9 @@ place can read every project in it, so it is a server admin's.
 
 ## 7. Order of work
 
-1. A project to a directory and back: points, the new id, the check.
+1. ✔ A project to a directory and back: points, the new id, the check.
 2. A whole server and back; the `clodolt backup` command.
 3. `clodolt serve --backup DIR`: a point after work has paused, if anything changed.
 4. A place on another machine.
 
-To settle in step 1: that old snapshots, which say the old id in their settings, open
-under the new one; and that a place refuses what does not match its key.
+Old snapshots say the old id in their settings, and open under the new one all the same.

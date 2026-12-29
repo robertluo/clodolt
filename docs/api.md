@@ -752,6 +752,11 @@ Node (ai.md, section 10).
 Over HTTP it is `:evals` (section 5),
 where a server offers it (section 7).
 
+**Backups** are of a project's value, and a database is made from one: `stored` says where
+a value is kept, `connect` with `:from` makes another of it, `unsound` tells what of a
+project is not there or not what its hash says. The `backup` component keeps points in time
+with them (backup.md).
+
 **Directories** are connected to like projects. What goes between the two is
 effects, worked out from the values of both and data like any other:
 

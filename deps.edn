@@ -7,6 +7,7 @@
         robertluo/clodolt-git-interop {:local/root "git-interop"}
         robertluo/clodolt-runtime {:local/root "runtime"}
         robertluo/clodolt-markdown {:local/root "markdown"}
+        robertluo/clodolt-backup {:local/root "backup"}
         robertluo/clodolt-server {:local/root "server"}
         robertluo/clodolt-web {:local/root "web"}
         robertluo/clodolt-cli {:local/root "cli"}
@@ -20,10 +21,10 @@
                                       :git/sha "e29e6fb76935de10e2d79e094d1d27fb7b41b73b" :deps/root "collection"}}
  :aliases
  {:dev {:extra-paths ["dev"]}
-  :test {:extra-paths ["core/test" "git-interop/test" "runtime/test" "markdown/test" "server/test" "web/test" "cli/test" "app/test"]
+  :test {:extra-paths ["core/test" "git-interop/test" "runtime/test" "markdown/test" "backup/test" "server/test" "web/test" "cli/test" "app/test"]
          ;; databases of their own, away from the ones in use
          :jvm-opts ["-Dclodolt.data=target/test-data"]
          :extra-deps {io.github.cognitect-labs/test-runner
                       {:git/tag "v0.5.1" :git/sha "dfb30dd"}}
          :exec-fn cognitect.test-runner.api/test
-         :exec-args {:dirs ["core/test" "git-interop/test" "runtime/test" "markdown/test" "server/test" "web/test" "cli/test" "app/test"]}}}}
+         :exec-args {:dirs ["core/test" "git-interop/test" "runtime/test" "markdown/test" "backup/test" "server/test" "web/test" "cli/test" "app/test"]}}}}

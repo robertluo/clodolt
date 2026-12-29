@@ -5,8 +5,12 @@
   wrote. See docs/data-model.md, Storage."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
-            [datahike.api :as d])
+            [clojure.string :as str]
+            [datahike.api :as d]
+            [hasch.core :as hasch]
+            [konserve.core :as k])
   (:import (java.io File RandomAccessFile)
+           (java.nio.file CopyOption Files)
            (java.util.concurrent TimeUnit)
            (java.util.concurrent.locks ReentrantLock)))
 
@@ -108,6 +112,55 @@
       (.delete (id-file dbname))
       (delete-store! dbname)
       (.delete (dir-of dbname)))))
+
+(def ^:private roots
+  "The files of a store that change: those of the keys which say what is the latest.
+  Every other is named by a hash of what is in it, or of its key, which is one."
+  (into #{} (map #(str (hasch/uuid %) ".ksv")) [:db :branches :clodolt/snapshot]))
+
+(defn lasting
+  "Those of `files`, {name file}, of a store that never change."
+  {:examples {[{"a.ksv" 1 "a.ksv.new" 2 "0594e3b6-9635-5c99-8142-412accf3023b.ksv" 3}] {"a.ksv" 1}}}
+  [files]
+  (into {} (filter (fn [[n]] (and (str/ends-with? n ".ksv") (not (roots n))))) files))
+
+(defn- files-in [^File dir] (into {} (map (juxt File/.getName identity)) (.listFiles dir)))
+
+(defn kept
+  "Where database value `db` is kept: {:id :commit :files}, its store's id, its own
+  there, and the files that hold it, {name file}, among others. They never change."
+  [db]
+  (let [{:keys [id path]} (:store (:config db))]
+    {:id id :commit (get-in db [:meta :datahike/commit-id]) :files (lasting (files-in (io/file path)))}))
+
+(defn rooted
+  "The root of a database that is as `record`, a commit of another, says, `own`
+  being the root it was made with: how it is stored is its own, its id with it."
+  {:examples {[{:max-tx 9 :config {:store {:id 1}}} {:max-tx 1 :config {:store {:id 2}}}] {:max-tx 9 :config {:store {:id 2}}}}}
+  [record own]
+  (assoc record :config (:config own)))
+
+(defn- ^:impure fill!
+  "Makes the new database at `conn` that of `commit`, which `files` hold."
+  [dbname conn {:keys [commit files]}]
+  (let [store (:store @conn), to (.toPath (io/file (dir-of dbname) "store"))]
+    (doseq [[n file] (lasting files) :let [path (.resolve to ^String n)] :when (not (.exists (.toFile path)))]
+      (Files/copy (.toPath ^File file) path (make-array CopyOption 0)))
+    (k/assoc store :db (rooted (or (k/get store commit nil {:sync? true})
+                                   (throw (ex-info (str "What is to be restored is not there: " commit) {:type :not-found})))
+                               (k/get store :db nil {:sync? true}))
+             {:sync? true})))
+
+(declare ensure!)
+
+(defn from!
+  "The connection to new database `dbname`, made of `source`, what `kept` answers of
+  another. It has an id of its own: one process takes two stores of one id for one."
+  [dbname source]
+  (with-lock dbname
+    (fn []
+      (when (exists? dbname) (throw (ex-info (str "Database " dbname " exists") {:type :conflict :db dbname})))
+      (ensure! dbname #(fill! dbname % source)))))
 
 (defn ensure!
   "The connection to database `dbname`, made when missing: `(init conn)`

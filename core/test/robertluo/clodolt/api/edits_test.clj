@@ -3,7 +3,11 @@
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [robertluo.clodolt.api.code :as code]
+            [malli.core :as m]
             [robertluo.clodolt.api.edits :as edits]
+            [robertluo.clodolt.api.schema :as schema]
+            [robertluo.clodolt.api.shape :as shape]
+            [robertluo.clodolt.api.unshape :as unshape]
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.merge :as merge]
             [robertluo.clodolt.view :as view])
@@ -100,6 +104,35 @@
     (is (= [0 "(+ x 2)"] (of (does merged [:conflicts {} {:conflict/take :theirs} c]))))
     (is (= [0 "(+ x 1)"] (of (does merged [:conflicts {} {:conflict/take :ours} c]))))
     (refused #"Take a side" (does merged [:conflicts {} nil c]))))
+
+(deftest one-moved-to-two-places
+  (let [path "src/a/m.clj"
+        g (graph/build [{:path path :text (str "(ns a.m)\n" (str/join (for [n "abcde"] (str "\n(defn " n " [] 1)\n"))))}])
+        unit #(:unit (var-of g (str %)))
+        ordered (fn [names] (does g [:files {} {:file/order (into [(:id (some #(when (= "a.m" (:name %)) %) (vals (:namespaces g))))] (map unit names))} path]))
+        order (fn [g] (str/join (map second (re-seq #"\(defn (\w)" (text g path)))))
+        merged (fn [ours theirs] (:graph (merge/merge3 g (ordered ours) (ordered theirs) {:labels {:ours "main" :theirs "feature"}})))
+        m (merged "deabc" "adebc")
+        [c & more] (vals (:conflicts m))
+        after (fn [write] ((juxt order (comp count :conflicts)) (does m (conj write (:id c)))))]
+    (is (nil? more) "both that moved are in one")
+    (is (= [:order [(unit \d) (unit \e)] {:base (unit \c) :ours nil :theirs (unit \a)}] ((juxt :kind :units :detail) c)))
+    (is (= ["deabc" 1] [(order m) (count (:conflicts m))]) "ours stands")
+    (is (re-find #";; conflict \w+: moved on both sides with the next 1, first \(main\) and after a \(feature\); delete this line once resolved\n\(defn d" (text m path)))
+    (is (= [["deabc" 0] ["adebc" 0] ["abcde" 0] ["deabc" 0]]
+           (map after [[:conflicts {} {:conflict/take :ours}] [:conflicts {} {:conflict/take :theirs}] [:conflicts {} {:conflict/take :base}] [:conflicts {} nil]])))
+    (testing "what is gone is in no conflict"
+      (let [one (does m [:definitions {} nil (unit \d)])]
+        (is (= [[(unit \e)]] (map :units (vals (:conflicts one)))))
+        (is (not (contains? (does one [:definitions {} nil (unit \e)]) :conflicts))))
+      (refused #"not in its file any more" (does m [:definitions {} nil (unit \a)] [:conflicts {} {:conflict/take :theirs} (:id c)])))
+    (testing "moved to one place, or by one side, there is none"
+      (doseq [[ours theirs] [["deabc" "deabc"] ["deabc" "abcde"] ["abcde" "deabc"] ["eabcd" "bacde"]]]
+        (is (empty? (:conflicts (merged ours theirs))) (str ours " " theirs))))
+    (testing "told by the API, it is what it was"
+      (let [es (shape/entities "c" m), back (unshape/graph es)]
+        (is (every? (partial m/validate (schema/schema ::schema/conflict)) (:conflicts es)))
+        (is (= [(text m path) (dissoc c :sides)] [(text back path) (dissoc (get-in back [:conflicts (:id c)]) :sides)]))))))
 
 (deftest requires-on-platforms
   (let [g (graph/build [{:path "src/a/util.cljc" :text "(ns a.util)\n\n(defn helper [x] x)\n"}

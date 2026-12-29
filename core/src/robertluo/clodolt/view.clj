@@ -202,19 +202,34 @@
                                     theirs ", is " (get-in g [:vars var :name]) " until resolved"))
                  "; delete this line once resolved"))))
 
+(defn called
+  "How unit `id` of `g` is called: what it defines, else its kind."
+  [g id]
+  (let [{:keys [var kind]} (get-in g [:units id])]
+    (or (get-in g [:vars var :name]) (some-> kind name) "what is gone")))
+
+(defn- order-marker [g {:keys [id labels units detail]}]
+  (let [at (fn [side] (if-let [u (detail side)] (str "after " (called g u)) "first"))
+        more (dec (count units))]
+    (marker (str (conflict-tag id) ": moved on both sides" (when (pos? more) (str " with the next " more))
+                 ", " (at :ours) " (" (:ours labels) ") and " (at :theirs) " (" (:theirs labels) ")"
+                 "; delete this line once resolved"))))
+
 (defn- units-to-print
   "The units of a file as the view prints them, conflicts written out."
   [g unit-ids]
   (let [by-unit (into {} (for [c (vals (:conflicts g)) :when (= :unit (:kind c))] [(:unit c) c]))
-        by-var (group-by :var (filter #(#{:rename :name-clash} (:kind %)) (vals (:conflicts g))))]
+        by-var (group-by :var (filter #(#{:rename :name-clash} (:kind %)) (vals (:conflicts g))))
+        by-first (group-by (comp first :units) (filter #(= :order (:kind %)) (vals (:conflicts g))))]
     (for [uid unit-ids
           :let [u (get-in g [:units uid])
                 u (if-let [c (by-unit uid)] (unit-in-conflict g c u) u)
                 defined (keep :target-var (filter #(= :definition (:role %))
                                                   (mapcat (fn [i] (tree-seq :children :children i)) (:items u))))
                 marks (for [v defined, c (by-var v)]
-                        (var-marker g c))]]
-      (update u :items #(concat (distinct marks) %)))))
+                        (var-marker g c))
+                orders (map #(order-marker g %) (by-first uid))]]
+      (update u :items #(concat orders (distinct marks) %)))))
 
 (defn render
   "Renders the file `file-id` of graph `g` as source text."

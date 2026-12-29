@@ -260,13 +260,14 @@
     :extend (extension change g u)
     (definition change g u)))
 
-(defn conflict-entity [change g {:keys [id kind unit var path decision of entity attributes error labels detail sides]}]
+(defn conflict-entity [change g {:keys [id kind unit units var path decision of entity attributes error labels detail sides]}]
   (cond-> {:change/id change
            :conflict/id id
            :conflict/kind kind
            :conflict/subject (case kind
                                :unit {:definition/id unit}
                                (:rename :name-clash) {:var/id var}
+                               :order {:definition/id (first units)}
                                :decision {:decision/id decision}
                                :asset {:asset/path path}
                                :kind {:kind/name of :entity/attributes attributes}
@@ -279,6 +280,8 @@
     (= :kind kind) (assoc :conflict/sides (update-vals detail #(some->> % (kind-entity change))))
     error (assoc :conflict/error error)
     (= :entity kind) (assoc :conflict/sides (update-vals detail #(some->> % (own-entity change (kinds/teller g) of))))
+    (= :order kind) (assoc :conflict/definitions (mapv #(hash-map :definition/id %) units)
+                           :conflict/sides (update-vals detail #(some->> % (hash-map :definition/id))))
     (= :rename kind) (assoc :conflict/sides (select-keys detail [:base :ours :theirs]))
     (= :name-clash kind) (assoc :conflict/sides {:name (:name detail)})))
 

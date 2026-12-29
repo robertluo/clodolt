@@ -316,7 +316,7 @@
    (let [derived (set (for [[ns items] (:requires before), {:keys [edge]} items
                             :when (= :derived (:origin edge))]
                         [ns (requires/edge-key edge)]))
-         g (update (graph/with-origins (kinds/pruned (decisions/pruned after) before)) :requires
+         g (update (graph/with-origins (kinds/pruned (graph/orders-pruned (decisions/pruned after)) before)) :requires
                    (fn [requires]
                      (into {} (for [[ns items] requires
                                     :let [items (filterv (fn [{:keys [edge]}]
@@ -694,6 +694,20 @@
       (update :units #(apply dissoc % (remove nil? (vals sides))))
       (cond-> (empty? (dissoc (:conflicts g) id)) (dissoc :conflicts))))
 
+(defn- put-order
+  "Units `run`, of one file, put one after another after unit `after`, or first, which is
+  after the file's ns form."
+  [g run after]
+  (let [file (get-in g [:units (first run) :file])
+        order (remove (set run) (get-in g [:files file :units]))
+        head (count (take-while #(#{:ns :head} (get-in g [:units % :kind])) order))
+        i (cond (nil? after) head
+                (some #{after} order) (inc (count (take-while #(not= after %) order)))
+                :else (refuse "What it stood after is not in its file any more: place it, and delete the conflict"))
+        [before after] (split-at i order)
+        run (filter #(= file (get-in g [:units % :file])) run)]
+    (assoc-in g [:files file :units] (vec (concat before run after)))))
+
 (defn take-side
   "Resolves conflict `id` with `side` (:base, :ours or :theirs)."
   [g id side]
@@ -713,6 +727,7 @@
                     (as-> g2 (delete-unit g2 (kind-prefix (:kind main)) unit)))))
       :decision (-> g (decisions/take-side c side) (drop-conflict c))
       (:entity :kind) (-> g (kinds/take-side c side) (drop-conflict c))
+      :order (-> g (put-order (:units c) (get detail side)) (drop-conflict c))
       :rename (-> g (assoc-in [:vars var :name] (or (get detail side) (refuse (str "No " (name side) " side"))))
                   (drop-conflict c))
       (refuse (str "A " (name kind) " conflict is resolved by deleting it, once its subject is as wanted")))))

@@ -521,6 +521,7 @@
 
 (defn- conflict-title [ix kind subject sides]
   (case kind
+    :order (if-let [v (get-in ix [:var-by-definition (:definition/id subject)])] (code/qualified-name ix v) "a definition")
     :unit (let [u (some #(when (map? %) %) [(:ours sides) (:theirs sides) (:base sides)])]
             (if u (code/unit-label ix :definitions u) "a definition"))
     :asset (:asset/path subject)
@@ -542,11 +543,12 @@
            [:div.side
             [:div.side-label (name side) (when-let [l (get labels side)] [:span.muted " · " l])]
             (cond
+              (= :order kind) [:p (if v (list "after " (conflict-title ix :order v nil)) "first in the file")]
               (nil? v) [:p.muted "(none: deleted)"]
               (and (map? v) (:definition/id v)) (side-code s ix :definitions v nil nil)
               (map? v) [:pre.code (pr-str (dissoc v :change/id :asset/content))]
               :else [:pre.code (str v)])
-            (when (and (state/writer? s) (#{:unit :rename :decision :entity :kind} kind))
+            (when (and (state/writer? s) (#{:unit :rename :order :decision :entity :kind} kind))
               (button (str "Take " (name side)) [:conflict/take (:change/id c) id side]))])]
         (when (state/writer? s)
           [:div.row (button "Mark resolved as it is now" [:conflict/resolve (:change/id c) id])])])]))

@@ -12,7 +12,7 @@
             [robertluo.clodolt.platforms :as platforms]
             [sg.flybot.lasagna.pattern.malli :as pm]))
 
-(def version "25")
+(def version "26")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -216,7 +216,7 @@
    ;; an entity of a kind of the project's, which says what else it has
    ::own [:map-of :keyword :any]
    ::conflict (in-change [:conflict/id :uuid]
-                         [:conflict/kind [:enum :unit :rename :name-clash :decision :asset :entity :kind]]
+                         [:conflict/kind [:enum :unit :rename :name-clash :order :decision :asset :entity :kind]]
                          [:conflict/subject [:or (closed [:definition/id :uuid])
                                              (closed [:var/id :uuid])
                                              (closed [:decision/id :uuid])
@@ -224,6 +224,7 @@
                                              (closed [:kind/name :keyword] (opt :entity/id :uuid) [:entity/attributes [:vector :keyword]])]]
                          [:conflict/labels (closed [:ours :string] [:theirs :string])]
                          (opt :conflict/error :string)
+                         (opt :conflict/definitions [:vector (closed [:definition/id :uuid])])
                          (opt :conflict/sides [:map-of :keyword :any]))
    ::diff (closed [:diff/change change-id]
                   [:diff/base [:maybe change-id]]

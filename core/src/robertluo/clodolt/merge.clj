@@ -10,6 +10,9 @@
     :unit        :unit, the unit in conflict (no items of its own), and
                  :sides {:base :ours :theirs}, a unit id each, nil if deleted
     :rename      :var renamed on both sides; :detail {:base :ours :theirs}
+    :order       :units, a run of them in one file, moved on both sides to
+                 different places, ours standing; :detail {:base :ours
+                 :theirs}, the unit each has them after, nil for the first
     :name-clash  :var added on both sides under one name; it is renamed until
                  resolved; :detail {:name}
     :entity      one of a kind the project declares, and
@@ -79,6 +82,26 @@
                         res
                         (map-indexed vector xs)))]
     (-> (filterv keep? (first (apply lists/merged (map (comp vec distinct) [b o t])))) (place o) (place t) (place b))))
+
+(defn- stands-after
+  "What `x` stands after in `xs`, of those that are `there?`; nil for the first."
+  {:examples {[[1 2 3] #{1 3} 3] 1, [[1 2 3] #{3} 3] nil}}
+  [xs there? x]
+  (last (filter there? (take-while #(not= x %) xs))))
+
+(defn- order-conflicts
+  "The conflicts of file `f`, as merged, whose units `b`, `o` and `t` have in these
+  orders. `code?` are the units that may be moved: no ns form is."
+  {:examples {[(constantly 0) :l {:units [4 1 2 3]} [1 2 3 4] [4 1 2 3] [1 4 2 3] any?]
+              [{:id 0 :kind :order :units [4] :labels :l :detail {:base 3 :ours nil :theirs 1}}]
+              [(constantly 0) :l {:units [1 2]} [1 2] [2 1] [1 2] any?] []}}
+  [id-fn labels {:keys [units]} b o t code?]
+  (let [there? (set (filter code? units))]
+    (vec (for [run (lists/moved-apart (distinct b) (distinct o) (distinct t))
+               :let [run (filterv there? run), x (first run)]
+               :when x]
+           {:id (id-fn) :kind :order :units run :labels labels
+            :detail {:base (stands-after b there? x) :ours (stands-after units there? x) :theirs (stands-after t there? x)}}))))
 
 (defn- short-id [id] (subs (str id) 0 8))
 
@@ -211,6 +234,10 @@
                          [fid {:id fid :path (attr :path) :dialect (attr :dialect) :ns (attr :ns)
                                :units (merge-order (get-in base [:files fid :units]) (get-in ours [:files fid :units])
                                                    (get-in theirs [:files fid :units]) mine)}]))
+        orders (for [[fid f] (sort-by (comp :path val) files)
+                     c (apply order-conflicts id-fn labels f
+                              (conj (mapv #(get-in % [:files fid :units]) gs) #(#{:def :method :extend} (:kind (units %)))))]
+                 c)
         ;; what each namespace requires counts while it has a file
         with-file (into #{} (keep :ns) (vals files))
         requiring (filter with-file (set (mapcat (comp keys :requires) [ours theirs])))
@@ -327,16 +354,17 @@
         {:keys [kinds entities] kind-conflicts :conflicts} (kinds/merged base ours theirs labels id-fn)
         conflicts (merge carried
                          (into {} (for [m (vals made)] [(:id (:conflict m)) (:conflict m)]))
-                         (into {} (map (juxt :id identity)) (concat renames clashes @asset-conflicts decision-conflicts kind-conflicts)))
+                         (into {} (map (juxt :id identity)) (concat renames clashes @asset-conflicts decision-conflicts kind-conflicts orders)))
         result (graph/with-origins
                  (kinds/pruned
+                 (graph/orders-pruned
                  (decisions/pruned
                  (cond-> {:namespaces namespaces :vars vars :requires requires :files files :units units
                           :assets assets}
                    (seq decisions) (assoc :decisions decisions)
                    (seq declared) (assoc :platforms declared)
                    true (kinds/with-kinds kinds entities)
-                   (seq conflicts) (assoc :conflicts conflicts)))
+                   (seq conflicts) (assoc :conflicts conflicts))))
                  ours theirs base))
         ;; units resolved against what the other side changed
         from (into {} (for [d decided :when (#{:same :ours :theirs} (:how d)) :when (:unit d)]
@@ -353,12 +381,13 @@
                                         (some #(changed-macro? g %) (:macros u)))]
                           uid))]
     {:graph result
-     :report {:conflicts (vec (for [c (vals conflicts)]
+     :report {:conflicts (vec (for [c (vals (:conflicts result))]
                                 {:id (:id c) :kind (:kind c)
                                  :subject (case (:kind c)
                                             :unit (let [u (units (:unit c))]
                                                     (str (get-in files [(:file u) :path]) " "
                                                          (or (some-> (:var u) vars :name) (name (:kind u)))))
+                                            :order (view/called result (first (:units c)))
                                             (:rename :name-clash) (let [v (or (vars (:var c)) {})]
                                                                     (str (get-in namespaces [(:ns v) :name]) "/"
                                                                          (or (get-in c [:detail :name]) (get-in c [:detail :base]))))

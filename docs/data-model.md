@@ -357,6 +357,10 @@ later commit. Every commit stays a valid graph.
   - *rename*: both sides renamed a var, differently;
   - *name clash*: both sides added a var of the same name to a namespace (two
     vars: the second is renamed with a marker until resolved);
+  - *order*: both sides moved a definition within its file, to different places. It
+    stands where ours has it; the conflict says what each side has it after.
+    Definitions moved together are one conflict. Moved to two files it is a *unit*
+    conflict;
   - *asset*: both sides changed a text file (git-style markers in it); a
     binary file keeps the target's version, reported;
   - *decision*, *entity*, *kind*: both sides wrote one thing of it (Decisions, Kinds).

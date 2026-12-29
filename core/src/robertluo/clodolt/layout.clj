@@ -243,7 +243,7 @@
                         (throw (ex-info (str "The markers of " tag " are broken: no end marker") {})))
                       {:lines (vec (concat (subvec lines 0 i) (subvec lines (inc j)))) :open (conj open (:id c))})
                     acc)
-            (:rename :name-clash) (let [kept (vec (remove #(starts? % (str ";; " tag ":")) lines))]
+            (:rename :name-clash :order) (let [kept (vec (remove #(starts? % (str ";; " tag ":")) lines))]
                                     (if (= (count kept) (count lines)) acc {:lines kept :open (conj open (:id c))}))
             acc)))
       {:lines (vec (str/split-lines text)) :open #{}}
@@ -312,7 +312,7 @@
         stays (concat [:assets :kinds :entities] (map :key beside))]
     (-> (merge (apply dissoc (:graph (rebuilt (known-of disk) disk g {:again? true})) stays)
                (select-keys g stays))
-        (kinds/pruned g)
+        (kinds/pruned (graph/orders-pruned g))
         kinds/relinked)))
 
 (defn merged

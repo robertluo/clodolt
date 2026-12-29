@@ -73,11 +73,12 @@
     where (assoc :where (decisions/rule-of where))
     enforced? (assoc :enforced? true)))
 
-(defn- conflict [side-unit spec-of {:conflict/keys [id kind subject labels sides error]}]
+(defn- conflict [side-unit spec-of {:conflict/keys [id kind subject labels sides error definitions]}]
   (cond-> {:id id :kind kind :labels labels}
     (= :unit kind) (assoc :unit (:definition/id subject)
                           :sides (into {} (for [[s e] sides] [s (when e (side-unit e))])))
     (#{:rename :name-clash} kind) (assoc :var (:var/id subject))
+    (= :order kind) (assoc :units (mapv :definition/id definitions) :detail (update-vals sides :definition/id))
     (= :rename kind) (assoc :detail (select-keys sides [:base :ours :theirs]))
     (= :name-clash kind) (assoc :detail {:name (:name sides)})
     (= :decision kind) (assoc :decision (:decision/id subject)

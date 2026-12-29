@@ -35,6 +35,26 @@
         [first-ones rest-ones] (split-with ours? after)]
     (vec (concat before first-ones [x] rest-ones))))
 
+(defn moved-apart
+  "What both sides of list `b` moved, to stand after different items: runs of items, one
+  that both have right after another being in its run."
+  {:examples {[[1 2 3 4] [4 1 2 3] [1 4 2 3]] [[4]]
+              [[1 2 3 4] [4 1 2 3] [4 1 2 3]] []
+              [[1 2 3 4] [4 1 2 3] [1 3 2 4]] []
+              [[1 2 3 4 5 6 7] [6 7 1 2 3 4 5] [1 2 6 7 3 4 5]] [[6 7]]
+              [nil [1 2] [2 1]] []}}
+  [b o t]
+  (let [[b? o? t?] (map set [b o t])
+        [b* o* t*] (map (fn [xs] (filterv #(and (b? %) (o? %) (t? %)) xs)) [b o t])
+        [o-moved t-moved] (map (partial moved b*) [o* t*])
+        [o-after t-after] (map before-each [o* t*])]
+    (reduce (fn [runs x]
+              (cond (not (and (o-moved x) (t-moved x))) runs
+                    (not= (o-after x) (t-after x)) (conj runs [x])
+                    (and (seq runs) (= (o-after x) (peek (peek runs)))) (conj (pop runs) (conj (peek runs) x))
+                    :else runs))
+            [] o*)))
+
 (defn merged
   "What two sides made of list `b`: [list clash?]. What either added is there, after what
   it stands after, `o`'s before `t`'s; what either took out is not; what one moved is
@@ -53,8 +73,6 @@
         of-all (fn [xs] (filterv #(and (b? %) (o? %) (t? %)) xs))
         [b* o* t*] (map of-all [b o t])
         [o-moved t-moved] (map (partial moved b*) [o* t*])
-        [o-after t-after] (map before-each [o* t*])
-        both (filter t-moved o-moved)
         ;; what both sides have is placed by `o`, unless only `t` moved it
         by-t? (fn [x] (if (b? x) (and (t-moved x) (not (o-moved x))) (not (o? x))))
         ours? (complement t?)
@@ -64,4 +82,4 @@
                             (by-t? x) [(put-after xs ours? x item) x]
                             :else [xs x]))
                     [there nil] t))
-     (boolean (some #(not= (o-after %) (t-after %)) both))]))
+     (boolean (seq (moved-apart b o t)))]))

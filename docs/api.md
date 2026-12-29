@@ -500,14 +500,15 @@ says, and a write that does not fit it is refused.
 | Attribute | Type | |
 |---|---|---|
 | `:conflict/id` | UUID | key, with `:change/id` |
-| `:conflict/kind` | `:unit :rename :name-clash :decision :asset :entity :kind` | |
+| `:conflict/kind` | `:unit :rename :name-clash :order :decision :asset :entity :kind` | |
 | `:conflict/subject` | `{:definition/id}`, `{:var/id}`, `{:decision/id}`, `{:asset/path}`, or, of what the project declares, `{:kind/name :entity/id :entity/attributes}`, without `:entity/id` for the kind itself | |
 | `:conflict/sides` | `{:base :ours :theirs}` | each the side's definition (its full shape) or nil, the side's name, decision, entity or kind |
+| `:conflict/definitions` | `[{:definition/id}]`, of `:order` only | what both sides moved, together; each of `:conflict/sides` is what the first stands after there, `{:definition/id}`, nil when it is the first |
 | `:conflict/labels` | `{:ours :theirs}` | |
 | `:conflict/error` | string, absent otherwise | why the kind's merge function decided nothing |
 
 Writes: update `{:conflict/take :base|:ours|:theirs}` resolves a unit,
-rename, decision, entity or kind conflict with that side (a side that deleted the definition deletes
+rename, order, decision, entity or kind conflict with that side (a side that deleted the definition deletes
 it); delete resolves with the subject as it is now (write it first: a unit
 conflict whose definition has no form yet is refused). Name clashes and asset
 conflicts are resolved by delete, once their subject is as wanted.

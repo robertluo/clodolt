@@ -154,6 +154,17 @@
           (is (two? (again m))))
         (is (two? (:graph (layout/merged (constantly known) old named (again old) {}))))))))
 
+(deftest a-place-in-conflict-in-a-view
+  (let [path "src/a/util.clj", whole (fn [& names] (str "(ns a.util)\n" (str/join (for [n names] (str "\n(defn " n "\n  [x]\n  x)\n")))))
+        g (build {path {:text (whole "one" "two" "three" "four")}})
+        moved (fn [& names] (:graph (edited g path (constantly (apply whole names)))))
+        m (:graph (layout/merged (constantly known) g (moved "four" "one" "two" "three") (moved "one" "four" "two" "three") {}))
+        open (fn [f] (let [{:keys [graph report]} (edited m path f)] [(count (:conflicts graph)) (:conflicts report)]))]
+    (is (= [:order] (map :kind (vals (:conflicts m)))))
+    (is (= [1 {:resolved 0 :open 1}] (open (replacing "(defn two\n  [x]\n  x)" "(defn two\n  [x]\n  [x])"))))
+    (is (= [0 {:resolved 1 :open 0}] (open #(str/replace % #";; conflict .*\n" ""))))
+    (is (= [0 {:resolved 1 :open 0}] (open #(str/replace % #"(?s);; conflict .*?\n\(defn four.*?x\)\n" ""))) "it is gone")))
+
 (deftest conflicts-in-a-view
   (let [side #(:graph (edited g "src/a/util.clj" (replacing "(inc x)" %)))
         m (:graph (layout/merged (constantly known) g (side "(+ x 1)") (side "(+ x 2)") {}))

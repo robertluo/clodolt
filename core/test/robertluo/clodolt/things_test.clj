@@ -64,6 +64,8 @@
   (let [g (graphs/graph files), side #(:graph (layout/rebuilt graphs/known (update-in (layout/files-of g any? {}) ["src/a/b.clj" :text] str/replace "(f)" %) g {}))]
     (-> (:graph (layout/merged (constantly graphs/known) g (side "(f 1)") (side "(f 2)") {}))
         (assoc-in [:assets "bin/run" :executable?] true)
+        (update :conflicts (fn [cs] (let [id (random-uuid), [f g*] (map #(graphs/unit-id g "a.b" %) ["f" "g"])]
+                                      (assoc cs id {:id id :kind :order :units [g*] :labels {:ours "a" :theirs "b"} :detail {:base f :ours nil :theirs f}}))))
         (assoc-in [:units (graphs/unit-id g "a.b" "g") :macros] #{(graphs/var-id g "x.y" "stuff")})
         (assoc :kinds kinds :entities (let [[a b] (repeatedly random-uuid)]
                                         {:tickets {a {:ticket/id a :ticket/title "Crash" :ticket/labels #{"ui" "bug"} :ticket/at #inst "2026-12-29" :ticket/cost 1.5}

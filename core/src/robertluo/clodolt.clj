@@ -550,6 +550,7 @@
                                (str (get-in g [:files (:file u) :path]) " "
                                     (or (get-in g [:vars (:var u) :name]) (name (:kind u)))))
                        (:rename :name-clash) (get-in g [:vars (:var c) :name])
+                       :order (view/called g (first (:units c)))
                        :decision (get-in g [:decisions (:decision c) :name])
                        :asset (:path c)
                        (:entity :kind) (kinds/subject c))}))))

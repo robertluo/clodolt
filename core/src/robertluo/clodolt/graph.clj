@@ -803,6 +803,19 @@
     (cond-> (assoc edge :target (ns-id! env (first (keys-of env file platform target))))
       refers (assoc :refers (mapv #(or (var-in var-id env file platform target %) %) refers)))))
 
+(defn orders-pruned
+  "Graph `g` without what its `:order` conflicts say of units that are gone."
+  {:examples {[{:units {1 {}} :conflicts {:a {:kind :order :units [1 2]} :b {:kind :order :units [2]} :c {:kind :rename}}}]
+              {:units {1 {}} :conflicts {:a {:kind :order :units [1]} :c {:kind :rename}}}
+              [{:units {} :conflicts {:b {:kind :order :units [2]}}}] {:units {}}
+              [{:units {}}] {:units {}}}}
+  [{:keys [units conflicts] :as g}]
+  (let [left (into {} (for [[id c] conflicts
+                            :let [c (cond-> c (= :order (:kind c)) (update :units #(filterv units %)))]
+                            :when (or (not= :order (:kind c)) (seq (:units c)))]
+                        [id c]))]
+    (if (seq left) (assoc g :conflicts left) (dissoc g :conflicts))))
+
 (defn with-origins
   "Graph `g` with the origin of each require edge worked out from its code: a
   require is :derived when the namespace's code reaches the target through

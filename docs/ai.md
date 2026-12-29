@@ -1,78 +1,13 @@
-# CloDolt for AI: a Claude Code mod
+# CloDolt for AI
 
-**Status:** design. Milestone 2 of the roadmap (data-model.md).
+What CloDolt has for agents that work on code: definitions read and written as
+Clojure text, code evaluated in a change, and its tests run with their results kept.
+All of it is the API (api.md), the same for every client.
 
-Agents work on code best when what they read is exact, what they write is
-checked, and their work stays theirs until someone accepts it. CloDolt
-already has those: references are edges, a write is refused with its
-reasons, and work is a change (jj-style, undone through the operation log,
-reviewed in the web interface). This milestone puts them in an agent's hands,
-in Claude Code, through a mod: a plugin of function hooks that registers the
-model's tools, hooks Claude Code's version control events, and draws a pane
-beside the chat.
-
-The API (api.md) stays the product. The mod holds no logic the API lacks: its
-tools are the API's verbs, its pane a client like the web interface. What an
-agent needs that the API cannot answer, the API grows (section 7), for every
-client.
-
-## 1. Decisions
-
-- **A Claude Code mod, not MCP.** The mod registers tools the model calls
-  directly, reaches `clodolt serve` through the host (`$.http.fetch`), and
-  hooks Claude Code itself: version control (`vcs.*`), the system prompt, the
-  status line, slash commands, a pane. Other agents use the HTTP API as it is.
-- **Graph tools only.** An agent reads and writes code through the API, never
-  through files: no view, no sync, nothing to drift.
-- **The API's verbs.** `schema`, `pull` (a pattern) and `write`
-  (`{coll {[query value] ?x}}`), as EDN. Nothing special, the same API the web
-  interface uses; a section of the system prompt teaches the patterns.
-- **Code as Clojure.** An agent reads and writes a definition as Clojure
-  source, resolved as Clojure resolves it in its namespace, never by
-  guessing (section 4).
-- **In scope:** a change per agent, a pane beside the chat, `/diff` and
-  slash commands, running a change's tests.
-
-## 2. Shape of the mod
-
-```
-claude-mod/                    ; the mod, in this repository
-  .claude-plugin/plugin.json   ; name clodolt; userConfig: server URL, project
-  hooks/hooks.json             ; { "modules": ["./register.tsx"] }
-  hooks/register.tsx           ; tools, vcs hooks, commands, status, pane
-  types/index.d.ts             ; its $.state contract
-```
-
-Developed with `claude --plugin-dir claude-mod` (hot reloaded), type-checked
-with `tsc -p claude-mod`, tested with `claude plugin test claude-mod`; shared
-later as a plugin others install. The module runs sandboxed in Claude Code
-(TypeScript, no Node): everything outside it goes through `$`, the server
-through `$.http.fetch` (4 MiB a response). It needs `clodolt serve` running;
-`/clodolt serve` starts it (`$.process.spawn`) where it does not answer.
-
-## 3. The tools
-
-| Tool | Input | Answers |
-|---|---|---|
-| `schema` | | the caller's schema, as EDN (`GET /api/_schema`) |
-| `pull` | an EDN pattern inside the project, `{:changes ?cs}` | the bindings, as EDN |
-| `write` | `effects`, an EDN vector of `[coll query value]`, and `why`; or one write, `{coll {[query value] ?x}}` | the operation, or the entity written; or the refusal and what to fix |
-| `eval` | code and a namespace, or neither | what it answers in the change, run from the graph (section 10) |
-| `test` | a change, optionally namespaces | the change's test results (section 6) |
-
-**Built** (`claude-mod/`, step 2 of section 8). Patterns and writes are
-written inside the session's project (userConfig `project`, or the server's
-only one); `project` names another. Registered not deferred, so the model
-has them from the start. Answers are
-EDN text: the API's own shapes, `#uuid`, `#inst`, `#clodolt/bytes` as written.
-Each call is one request; each write is one operation, undone like any other. A step
-of work is one write, of all its effects: written one definition at a time, a
-change took 153 operations, each a line of the log and 0.3 MB.
-
-A section of the system prompt (`prompt.compose`) says what the model needs to
-start: the project and the change it works in, the tree's collections, how a
-pattern binds and looks up, the write shapes, code as text (section 4), and
-that a refusal names what to fix. The schema answers the rest.
+A Claude Code mod in this repository, `claude-mod/`, was the first client made for
+agents. It was taken out on 2026-12-29: Mitosis, a project of its own that uses CloDolt,
+takes its place. The mod and its design, sections 1 to 3, 5, 7 and 8 of this document,
+are in the history before that; the other sections keep their numbers.
 
 ## 4. Code as text
 
@@ -136,120 +71,6 @@ exact:
   a local shadows a var's name elsewhere in the form, so the var is written
   qualified (`(let [vals (if … vals identity)] …)`): still the same var.
 
-## 5. Changes, agents and review
-
-- **The session's change.** Built. The mod keeps one change the session
-  works in (`$.state`, through reloads), shown in the status line
-  (`clodolt · <project> · <change> <description>`) and named in the system
-  prompt. At start it is a new change on the base branch (userConfig `base`,
-  `main`), described "Claude Code session"; one the session made and left
-  empty is abandoned at its end. `/clodolt` says what it holds (the files it
-  changes, lines added and removed); `/clodolt use <change or branch>`
-  switches (an immutable one is refused), `/clodolt new [description]`
-  starts one on it, `/clodolt describe <text>`, `/clodolt undo` (the
-  project's last operation), `/clodolt diff [base]` prints its patches. A
-  switch and an undo leave the model a note.
-- **A change per agent.** Built. A subagent run with worktree isolation,
-  in a folder the mod claims (`vcs.detect`), gets a change of its own in
-  place of a Git worktree: `vcs.isolate` makes it, described "Agent
-  <name>", and answers the session's folder (the agent is isolated in
-  place: no files are made) with the change as its revision and branch.
-  The change starts where the setting `worktree.baseRef` says: `fresh`
-  (Claude Code's default) on the base branch, `head` on the session's
-  change, or on the parent agent's for a nested one. Before its first
-  request the agent is told which change is its own (`$.session.append`),
-  and a write of its that names the session's change is refused with its
-  own to use. `vcs.status` lists the files its change changed; one holding
-  work is kept for review, and `vcs.release` abandons an empty one, or a
-  discarded one (`/clodolt undo` brings it back). Parallel agents leave
-  parallel changes, merged with first-class conflicts. Agent changes are
-  kept by isolation name in `$.state`, so a resumed agent gets its own
-  back.
-- **`/diff`.** Built. `vcs.detect` names the `clodolt` system for the
-  session's folder at its change (the change's short id as the branch the
-  model is told), and `vcs.diff` answers the change's files against its
-  parent (`head`) or the base branch (`default`), as unified patches of the
-  printed files, from the API's `:files/diffs`. Claiming a folder drops
-  Git's status block and commit steps there, so by default (userConfig
-  `vcs`: `outside-git`) the mod claims only a folder no Git checkout holds;
-  `always` and `never` the rest. `/clodolt diff` shows the same anywhere.
-- **Review.** Built. The pane (beside the chat; `/clodolt pane` opens it,
-  and it opens by itself where Claude Code docks panes, until the person
-  closes it) shows the session's change and the agents' changes, each with
-  its description and files (lines added and removed; a file pressed shows
-  its patch), its conflicts with a button per side (`:conflict/take`), its stale uses
-  (`:stale-uses`), what it adds that a decision is against (`:violations`), and
-  the operation log with undo. It reads them again after every write the
-  mod makes and every 15 s while open, so edits from the web interface or
-  another session show too (polling: a mod's fetch answers once, so it
-  cannot follow `/sync`). A person accepts an agent's change: folded into
-  the session's when it was made on it (squash), else merged with it in a
-  new change the session moves to (two parents, conflicts recorded); or
-  works in it, or abandons it. Each press that changes the session's change
-  or undoes leaves the model a note. Sending a change back to its agent is
-  left for later.
-
-### Working in a folder
-
-Built after the six steps, so a person works on a project of their own,
-new or brought in, with nothing to set up but the mod. Claude Code runs in
-the project's folder, and CloDolt is its version control: the work is
-done in changes, kept and undone as operations, and delivered by moving
-`main`. The folder is a view of a change, for what reads files. Git is
-not needed; where the folder is also a Git clone, git is one more thing
-that reads the files: what is exported can be committed and pushed, and
-a `git pull` synced in.
-
-- **The server.** The mod starts it when it is not running, detached, and shares it
-  between sessions: `clodolt serve` (8180; the API, `/sync`, the web
-  client; data in `~/.clodolt/data`), through devenv in the CloDolt checkout (userConfig `home`, the folder
-  above the mod by default), with no project of its own (`serve` makes
-  `CLODOLT_DATABASE` a project only when it is set). In a Clojure folder or a
-  linked one it starts with the session, in the background; `/clodolt
-  start` and `stop` otherwise. Its log is `~/.clodolt/server.log`.
-- **`/clodolt init [name]`** makes the folder a project: the project made
-  in the registry (named after the folder), what the folder holds read
-  onto its `main` (an empty folder starts an empty project), the folder
-  recorded as `:project/directory` (the registry lists it, so a later
-  session in the folder finds its project by it), and linked to the
-  session's change. Any folder but `/` and the home folder.
-- **Version control.** A linked folder is CloDolt's for Claude Code
-  (`vcs.detect`), a Git clone or not: `/diff`, worktree isolation and the
-  status line speak of the session's change. The guide tells the model a
-  change is the unit of work, described as a commit is, and delivered by
-  moving `main` to it once the person agrees, a new change on top for the
-  next piece of work.
-- **A linked folder** (`clodolt link`, `clodolt/view`) is a view of a
-  change made of a directory the project lives in: refused unless its
-  files say what the change says; `.clodolt/` (its records) kept out of
-  Git through `.git/info/exclude` when there is a Git repository (the
-  git-interop component). What is
-  written into it keeps its own layout (`layout/view-writes`): a
-  file whose code says what the change says is left as it is, in
-  whatever way it says it (an ns form may be written in several); another
-  is printed as CloDolt prints it, but for the top-level forms it held
-  already, which keep their text and the space around them.
-- **`export`** (a tool, and `/clodolt export`; `clodolt checkout <rev>
-  <dir>`) writes the session's change into the folder's files, only those
-  it made differ, when something needs them (a build, an editor, git);
-  refused while the folder holds edits not synced.
-- **`sync`** (a tool, and `/clodolt sync`; `clodolt sync <dir>`) reads
-  what was done in the folder (an edit, a `git pull`) into the change the
-  folder is a view of, renames inferred.
-- **Guard.** In a linked folder an `Edit` or `Write` of a Clojure file is
-  refused, naming the `write` tool: the code is CloDolt's.
-
-Tried headless:
-- In an empty folder, no Git in it, `/clodolt init` started both servers
-  and an empty project. A session wrote a `deps.edn`, a namespace and its
-  test, ran the tests (passing), described the change and moved `main` to
-  it, all in CloDolt, writing no file into the folder.
-- In a new Git repo, `/clodolt init` imported and linked it; a session
-  added a function and its test, ran the tests, exported and committed,
-  and the commit added the two definitions and touched nothing else; a
-  commit made in the clone by hand was synced into the change, the clone
-  left as Git had it.
-
 ## 6. Running a change's tests
 
 Built (`robertluo.clodolt.runtime.test-run`, of the `runtime` component). `:test-runs {:change/id c}` is a
@@ -275,61 +96,6 @@ and line those of the printed file.
 - **Kept.** By database, commit and namespaces, while the server runs: a
   commit is not run twice. Two runs at a time; a run stops after 30
   minutes.
-- **The `test` tool**, given `command` or `namespaces` (section 11 is what it does
-  without), asks for the run of its agent's change (or the
-  session's, or one it names) and waits for it, asking again while a run
-  outlasts one request (a fetch waits ten minutes at most).
-
-## 7. What the API and server grow
-
-1. **Code as text** in reads and writes (section 4): `api.code`, a reader
-   and printer between nodes and text. Done.
-2. **A project's directory**: `:project/directory` (where it was imported
-   from), so a run can resolve its deps.edn. Done for test runs; an export
-   elsewhere could rewrite relative `:local/root` deps against it the same
-   way (`runtime.run-files/rewrite-deps`), which the file workflow does not yet.
-3. **Test runs** (section 6). Done.
-4. **Faster answers** for agents' many small reads: a change's graph kept
-   warm between requests, beyond today's few.
-5. **Text diffs** of a change's files: `:files/diffs` (api.md), for `/diff`
-   and any client. Done.
-
-## 8. Order of work
-
-1. **Code as text** in the API: reader, printer, `:definition/code` reads
-   and writes. Property over the corpus: `form → code → form`; every refusal
-   names its symbol. Done.
-2. **The mod's tools**: `schema`, `pull`, `write` against `clodolt serve`;
-   the system prompt section; the status line; a server that does not answer
-   says so. Done: validated, type-checked, tested with the server stubbed
-   (`claude plugin test claude-mod`), and tried in a headless session with
-   file tools taken away, which made a change, added a definition as code,
-   read it back and found it in the diff, with no refused call.
-3. **Changes and commands**: the session's change, `/clodolt …`, `/diff`.
-   Done: tested with the server stubbed, and tried headless: a session
-   renamed a var used across three files in its change, described it, and
-   found the three files through `:files/diffs`; a session that wrote
-   nothing left no change behind.
-4. **A change per agent**: `vcs.isolate`, `vcs.status`, `vcs.release`.
-   Done: tested with the server stubbed, and tried headless: a subagent
-   with worktree isolation added a var in a change of its own, described
-   it, and the change was kept; the session's change, still empty, was
-   abandoned at its end.
-5. **The pane**: changes, diffs, conflicts, the operation log, live.
-   Done: tested with the server stubbed on every surface, and tried in an
-   interactive session: the pane showed the session's change and the
-   log, followed a definition written from outside within one refresh,
-   and showed its patch when pressed.
-6. **Tests**: `:project/directory`, `:test-runs`, the `test` tool.
-   Done: a real run in the API's tests (a failing test read back with its
-   line), the mod's tool and pane tested with the server stubbed, and
-   tried headless: a session added a function and its deftest in its
-   change, ran the test namespace with `test` (4 tests, 190 assertions,
-   all passing, in 6 s) and reported it.
-
-Reached when Claude Code, with the mod, finds, reads and changes a project's
-code in its own change, checks it with its tests, and parallel subagents
-each leave a change a person reviews and merges, with no file in between.
 
 ## 9. Open questions
 
@@ -342,7 +108,6 @@ each leave a change a person reviews and merges, with no file in between.
 - **Compact reads.** A namespace's outline (vars, arities, first docstring
   lines) is a pattern over `:vars` and `:definitions` today; if agents spend
   too much on it, a derived lookup.
-- **The `vcs.*` hooks are experimental** in Claude Code and may change.
 - **Test runs**: kept in memory only, so a restarted server runs a commit
   again; a test command that is not clojure.test's is answered by its exit
   status and output alone; runs share the machine with the server, with no
@@ -408,9 +173,8 @@ On CloDolt itself: 23 s for the first call at the gateway, 0.2 s for the next,
 edited or not. Tested by random edits of a small project made of the hard cases,
 each compared with a new process.
 
-**For agents**: `:evals` where the server offers it, for members and admins, four at a time, and
-the mod's one `eval` tool, in its agent's change by default. Without code it says
-whether the change loads.
+**For agents**: `:evals` where the server offers it, for members and admins, four at a
+time. Without code it says whether the change loads.
 
 
 ### A big answer
@@ -524,6 +288,5 @@ is the files; `loader.examples` matches.
 **Offered** as `:test-results` where a server runs code (api.md, section 5). To look
 runs nothing. The tests that ask the world are not run through it: no `:jvm-opts`
 hold there, so one would find the databases in use, not those for tests. The
-mod's `test` tool asks for this by default, and with `command` for a run of the
-project's test command (section 6); the pane, and the web client on a change's page,
-show what is known, with a button for the rest.
+web client shows what is known on a change's page, with a button for the rest. A run of
+the project's test command is section 6.

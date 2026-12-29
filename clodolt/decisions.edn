@@ -2,8 +2,8 @@
 ;; kept by CloDolt with its code (docs/data-model.md, Decisions).
 [{:name "api-first"
   :why "The product is an API for programs; the command is a thin layer over it.
-A feature is designed as data in and data out of the gateway first. The command, the web
-client and the mod add nothing the API lacks."
+A feature is designed as data in and data out of the gateway first. The command and the web
+client add nothing the API lacks."
   :about [robertluo.clodolt robertluo.clodolt.cli]}
 
  {:name "core-internals"

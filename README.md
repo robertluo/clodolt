@@ -26,28 +26,6 @@ CloDolt is an application:
 
 
 
-## Using it from Claude Code
-
-The mod in `claude-mod/` (docs/ai.md) lets Claude Code work on a Clojure
-project in CloDolt, which is its version control. In the project's folder,
-an empty one for a new project:
-
-```sh
-mkdir -p ~/work/hello && cd ~/work/hello
-claude --plugin-dir ~/workspace/clodolt/claude-mod
-```
-
-then `/clodolt init` once: it starts `clodolt serve` (shared,
-detached, data in `~/.clodolt`), makes the folder a project and links it.
-Ask for changes as usual: the model makes them in a change of its own,
-runs the tests, and delivers by moving `main` when you agree. `export`
-writes a change into the folder's files when something needs them, and
-`/clodolt sync` reads edits made there back in. Where the folder is also a
-Git clone, that is how its work reaches GitHub: export, then commit and
-push; sync after a `git pull`. `/clodolt` lists the rest; `/clodolt stop`
-stops the server. It needs this checkout's devenv (`devenv`, `nix`) on
-the PATH.
-
 ## Components
 
 A monorepo: each component has its own directory, `deps.edn`, sources and tests, and is developed there.
@@ -62,7 +40,7 @@ A monorepo: each component has its own directory, `deps.edn`, sources and tests,
 | `cli/` | the `clodolt` command. With `core/` and `server/` it is a CloDolt that stands alone: it serves the API | core, server |
 | `app/` | CloDolt with all of its components: the command, and a server with the web client that runs its projects' code | all |
 
-`claude-mod/` is the Claude Code mod (docs/ai.md). The `deps.edn` at the root puts every component on one
+The `deps.edn` at the root puts every component on one
 classpath, for the command and a REPL over all of them.
 
 `bin/clodolt` is that command. Its first start compiles the libraries into `target/libs` (`bin/libs`, half a minute),
@@ -83,7 +61,7 @@ cd core && clojure -X:test :nses '[robertluo.clodolt.store-test]'
 
 ## Development
 
-The dev environment is managed by [devenv](https://devenv.sh) (`devenv.nix`). It provides JDK 21, the Clojure CLI, clojure-lsp, clj-kondo, babashka, git, jj, TypeScript (to type-check the mod) and Node (to run ClojureScript): nothing else is to be installed.
+The dev environment is managed by [devenv](https://devenv.sh) (`devenv.nix`). It provides JDK 21, the Clojure CLI, clojure-lsp, clj-kondo, babashka, git, jj and Node (to run ClojureScript): nothing else is to be installed.
 
 ```sh
 devenv shell        # enter the environment (databases in .devenv/state/clodolt)

@@ -808,22 +808,10 @@ through a served API. What it lacks is next (web.md, section 10).
 
 ### Milestone 2: for AI
 
-Design in ai.md. A Claude Code mod (not MCP): the model's tools are the API's
-verbs (`schema`, `pull`, `write`), code is written and read as Clojure text,
-each agent works in a change of its own, and a pane beside the chat shows the
-changes for review:
-
-1. **Done:** code as text in the API (`:definition/code`, `api.code`);
-   `form → code → form` is the identity over this project's code, and over
-   the corpus but for a reference kept qualified where a local shadows its
-   name (3 of 4,377 units).
-2. **Done:** the mod's tools against `clodolt serve` (`claude-mod/`), the
-   system prompt section, the status line.
-3. **Done:** the session's change, `/clodolt` commands, `/diff` (with the
-   API's `:files/diffs`).
-4. **Done:** a change per agent (`vcs.isolate`, `vcs.status`, `vcs.release`).
-5. **Done:** the pane: changes, diffs, conflicts, the operation log, live.
-6. **Done:** a change's tests (`:test-runs`, `:project/directory`, the `test` tool).
+Done 2026-12-10, as a Claude Code mod over the API; the mod was taken out on
+2026-12-29, as Mitosis, a project of its own, takes its place. What the API has from it stays (ai.md):
+code as text (`:definition/code`), a change's patches (`:files/diffs`) and its tests
+(`:test-runs`, `:project/directory`).
 
 ## Known gaps
 

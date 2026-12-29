@@ -124,8 +124,8 @@ Measured on a project of two tests, with nothing kept from before but libraries:
 
 - The API: `:platforms`, read and written like `:decisions`; `:result/platform` on each
   result, and as a question.
-- The mod's `test` tool, its pane and the web page of a change group by platform when
-  there is more than one, and are as they are when there is not.
+- The web page of a change groups by platform when there is more than one, and is as it
+  is when there is not.
 - `untested` counts ClojureScript where it is declared. A pure test on any of the
   project's platforms is enough for a definition.
 - `eval` stays on the JVM unless told. Without a namespace it loads what is there for
@@ -141,7 +141,7 @@ Measured on a project of two tests, with nothing kept from before but libraries:
    ClojureScript. *Done 2026-12-28.*
 4. **Running on babashka**, *done 2026-12-28 (ai.md, section 11)*, then
 5. **on ClojureScript**, *done 2026-12-28 (ai.md, section 11)*.
-6. **Showing it**: mod, web, `untested`, and CloDolt declaring its own platforms.
+6. **Showing it**: web, `untested`, and CloDolt declaring its own platforms.
    *Done 2026-12-28.*
 
 1 to 3 are pure logic, with unit tests alone. 4 and 5 have one connected test each. Each

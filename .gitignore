@@ -23,6 +23,3 @@ target
 # the compiled web client
 web/resources/public/js
 .shadow-cljs
-
-# written by Claude Code when it loads the mod
-claude-mod/.claude-plugin/types/

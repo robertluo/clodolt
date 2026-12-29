@@ -26,16 +26,16 @@
 (defn- project-at
   "What the view that `d`, a directory's value, is belongs to: the project
   where it was taken from, or the one at `conn` (a delay)."
-  [{:keys [view directory]} conn]
+  [connect {:keys [view directory]} conn]
   (cond (nil? view) (fail (str directory " is not a view: export or link it first"))
-        (:server view) (clodolt/connect {:url (:server view) :project (:project view)})
+        (:server view) (connect {:url (:server view) :project (:project view)})
         :else @conn))
 
 (defn- show
   "Makes directory `path` show the change at `rev` of the project at `conn`.
   Answers what `transact` does."
-  [path conn rev opts]
-  (let [dir (clodolt/connect {:directory path})]
+  [connect path conn rev opts]
+  (let [dir (connect {:directory path})]
     (clodolt/transact dir (clodolt/view (clodolt/db dir) (clodolt/db conn) rev opts))))
 
 (defn- elsewhere
@@ -63,23 +63,23 @@
   (let [{:keys [db-after] {id :new} :tempids} (clodolt/transact @conn effects)]
     (text/done verb (clodolt/change db-after id) (text/open-lines (open-in db-after id)))))
 
-(defn- import-dir [{:keys [conn db]} {:keys [branch expand?]} dir]
-  (let [effects (clodolt/edits (clodolt/db (clodolt/connect {:directory dir})) @db
+(defn- import-dir [{:keys [connect conn db]} {:keys [branch expand?]} dir]
+  (let [effects (clodolt/edits (clodolt/db (connect {:directory dir})) @db
                                (cond-> {:expand? expand?} branch (assoc :branch branch)))
         {:keys [tempids]} (clodolt/transact @conn effects)]
     (text/imported (:import tempids) (:report effects))))
 
-(defn- export [{:keys [source]} _ rev dir]
+(defn- export [{:keys [connect source]} _ rev dir]
   (when (seq (.list (io/file dir))) (fail (str "Export needs an empty or new directory: " dir)))
-  (format "Exported %d files to %s" (count (:written (show dir @source rev {}))) dir))
+  (format "Exported %d files to %s" (count (:written (show connect dir @source rev {}))) dir))
 
 (defn- sync-dir
   "Brings the edits of view `path` to its change, and what they changed
   elsewhere to the view."
-  [{:keys [conn]} {:keys [expand?]} path]
-  (let [dir (clodolt/connect {:directory path})
+  [{:keys [connect conn]} {:keys [expand?]} path]
+  (let [dir (connect {:directory path})
         {:keys [view] :as d} (clodolt/db dir)
-        conn (project-at d conn)
+        conn (project-at connect d conn)
         {:keys [report tx-data] :as effects} (clodolt/edits d (clodolt/db conn) {:expand? expand?})]
     (if (empty? tx-data)
       (text/synced report)
@@ -95,15 +95,15 @@
                        (concat (text/open-lines (open-in db-after change))
                                (text/rebased-lines (clodolt/stale-uses db-before) (clodolt/stale-uses db-after) change)))))))))
 
-(defn- check [_ _ dir]
+(defn- check [{:keys [connect]} _ dir]
   (when-not (.isDirectory (io/file dir)) (fail (str "No directory " dir)))
-  (text/checked (clodolt/violations (clodolt/db (clodolt/connect {:directory dir})))))
+  (text/checked (clodolt/violations (clodolt/db (connect {:directory dir})))))
 
-(defn- link [{:keys [source]} _ dir rev]
-  (text/viewed dir (get-in (show dir @source rev {:linked? true}) [:db-after :view :change])))
+(defn- link [{:keys [connect source]} _ dir rev]
+  (text/viewed dir (get-in (show connect dir @source rev {:linked? true}) [:db-after :view :change])))
 
-(defn- checkout [{:keys [conn]} _ rev dir]
-  (let [{:keys [written db-after]} (show dir (project-at (clodolt/db (clodolt/connect {:directory dir})) conn) rev {})]
+(defn- checkout [{:keys [connect conn]} _ rev dir]
+  (let [{:keys [written db-after]} (show connect dir (project-at connect (clodolt/db (connect {:directory dir})) conn) rev {})]
     (text/checked-out dir (:change (:view db-after)) written)))
 
 (defn- abandon [{:keys [conn db]} _ rev]
@@ -146,11 +146,11 @@
     (if operation (undone "Restored to" r) "Nothing changed: the branches are there already")))
 
 (defn- clone
-  [{:keys [who]} _ url project]
+  [{:keys [who connect]} _ url project]
   (let [dbname (or (asked-database) project)
         ;; read first: when it is not to be had, no database is made
-        there (clodolt/db (clodolt/connect {:url url :project project}))
-        conn (clodolt/connect {:database dbname :user @who})
+        there (clodolt/db (connect {:url url :project project}))
+        conn (connect {:database dbname :user @who})
         db (clodolt/db conn)
         _ (when (or (seq (clodolt/remotes db)) (next (clodolt/log db)))
             (fail
@@ -180,12 +180,12 @@
    (let [{:keys [db-after]} (clodolt/transact @conn (command/remote (:name @conn) (clodolt/remotes @db) name url project))]
      (str name " is project " project " at " (:url (get (clodolt/remotes db-after) name))))))
 
-(defn- serve [{:keys [who served]} {:keys [port] :or {port 8080}}]
+(defn- serve [{:keys [who connect served]} {:keys [port] :or {port 8080}}]
   (let [start! (requiring-resolve 'robertluo.clodolt.server/start!)
         port-of (requiring-resolve 'robertluo.clodolt.server/port)
         join (requiring-resolve 'robertluo.clodolt.server/join)
         {:keys [collections web]} (when served (served))
-        server (clodolt/connect {:registry nil :user @who :founder? true :collections collections})
+        server (connect {:registry nil :user @who :founder? true :collections collections})
         project (when-let [database (asked-database)]
                   (or (some #(when (= database (:project/database %)) %) ('ps (clodolt/pull server '{:registry ?ps})))
                       (:registry (clodolt/transact server [[:registry nil {:project/name database :project/admin (:user/name @who)}]]))))
@@ -223,15 +223,18 @@
 (defn run
   "Runs a command; answers [exit-code message]. `given` is as for `main`."
   ([args] (run args {}))
-  ([args {:keys [email-of served]}]
+  ([args {:keys [email-of served formats]}]
    (let [{:keys [usage command args] {:keys [server project] :as opts} :opts} (command/asked args)
          who (delay (command/identity-of opts (System/getProperty "user.name") email-of))
-         conn (delay (clodolt/connect {:user @who}))
+         ;; formats are of what is here
+         connect #(clodolt/connect (cond-> % (and formats (not (:url %))) (assoc :formats (formats))))
+         conn (delay (connect {:user @who}))
          with {:who who
+               :connect connect
                :conn conn
                :db (delay (clodolt/db @conn))
                ;; the project a view is made of: the one at --server, or here
-               :source (delay (if server (clodolt/connect {:url server :project project}) @conn))
+               :source (delay (if server (connect {:url server :project project}) @conn))
                :served served}]
      (if usage
        [2 usage]
@@ -240,7 +243,8 @@
 
 (defn main
   "Runs the command `args` and exits. `given` is what there is besides the API:
-  {:email-of, a function that tells the user's email, for any command; :served,
+  {:email-of, a function that tells the user's email, for any command; :formats, one that
+  answers what formats files may be in (see `clodolt/connect`); :served,
   a function called when a server is started, which answers what that is to
   have: {:collections (see `clodolt/connect`) :web, a Ring handler}}, each
   optional."

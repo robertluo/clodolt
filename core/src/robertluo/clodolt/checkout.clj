@@ -20,6 +20,7 @@
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.api.unshape :as unshape]
             [robertluo.clodolt.api.views :as views]
+            [robertluo.clodolt.formats :as formats]
             [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.layout :as layout]))
 
@@ -38,7 +39,9 @@
   "What the files of directory value `d` say that entities `base` do not:
   `layout/rebuilt`'s answer, with `views/delta`'s."
   [known d change base opts]
-  (let [{:keys [graph] :as r} (layout/rebuilt known (:files d) (unshape/graph base) opts)]
+  (let [old (unshape/graph base)
+        {:keys [graph] :as r} (update (layout/rebuilt known (:files d) (formats/as-files (:formats d) old) opts)
+                                      :graph #(formats/as-entities (:formats d) old %))]
     (merge r (views/delta base (shape/entities change graph)))))
 
 ;; ---------------------------------------------------------------------------
@@ -82,7 +85,8 @@
   (let [tip (or (get heads branch) (refuse :not-found (str "No branch " branch)))
         _ (when (seq (:files (graph-at tip)))
             (refuse :invalid-mutation "The branch already holds a graph; import needs an empty one"))
-        {g :graph :keys [sources assets expansion unread]} (layout/read-in known (:files d) opts)
+        {read :graph :keys [sources assets expansion unread]} (layout/read-in known (:files d) opts)
+        g (formats/as-entities (:formats d) {} read)
         title (str "Import " (peek (str/split directory #"[/\\\\]")))
         entities (into {} (for [[k es] (shape/entities :import g) :when (seq es)] [k (vec es)]))]
     {:tx-data (cond-> [[:changes nil {:change/id :import :change/parents [branch] :change/description title}]
@@ -109,7 +113,7 @@
   (let [hidden? (fn [path] (some #(str/starts-with? % ".") (str/split path #"/")))]
     (if (or view bare?)
       #{}
-      (into #{} (comp (filter hidden?) (remove files)) (concat (map :path (vals (:files g))) (keys (:assets g)))))))
+      (into #{} (comp (filter hidden?) (remove files)) (concat (map :path (vals (:files g))) (keys (:assets g)) (kinds/file-paths g))))))
 
 (defn- file-effect
   "The effect making the file at `path`, `here` now, be `file`."
@@ -134,16 +138,17 @@
   when at a server, and its code both as entities and as a graph."
   [known {:keys [directory view base files bare?] :as d} {:keys [project server change commit branch entities] g :graph}
    {:keys [edits-taken? options] :as opts}]
-  (let [_ (when (and view (not= project (:project view)))
+  (let [as-files (partial formats/as-files (:formats d))
+        _ (when (and view (not= project (:project view)))
             (refuse :conflict (str directory " is a view of project " (:project view) ", not of " project)))
         branch (or branch (when edits-taken? (:branch view)))
         linked? (if view (:linked? view) (or (:linked? opts) (not bare?)))
         writes (cond
                  view (do (when-not edits-taken? (check-synced known d))
-                          (layout/view-writes files (unshape/graph base) g
+                          (layout/view-writes files (as-files (unshape/graph base)) (as-files g)
                                               ;; by itself, not as edits of the base: a rename there is in files yet to follow it
                                               {:keep-layout? linked? :says #(:graph (layout/read-in known % {}))}))
-                 bare? (layout/view-writes {} {} g (if options {:options options} {}))
+                 bare? (layout/view-writes {} {} (as-files g) (if options {:options options} {}))
                  ;; the project lives here already
                  :else (let [r (compared known d change entities {})]
                          (when (edited? r)

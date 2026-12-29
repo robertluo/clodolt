@@ -127,7 +127,7 @@
   [g]
   (-> (into (set (keys (:assets g))) (map :path (vals (:files g))))
       (into (for [{:keys [key path]} beside :when (seq (key g))] path))
-      (into (map kinds/path) (kinds/names g))))
+      (into (map kinds/path) (kinds/in-files g))))
 
 (defn- pieces
   "The top-level forms of `text`, each {:gap :form}, `:gap` being the space and the

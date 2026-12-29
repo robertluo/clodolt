@@ -449,6 +449,8 @@ Kinds of things of the project's own (data-model.md, Kinds).
 | `:kind/name` | keyword, `:tickets`; not a collection's | key, with `:change/id` |
 | `:kind/attributes` | `{:ticket/title {:type :string :required? true :many? false :ordered? false}}` | in one namespace, the kind's; `:type` is `:string :text :int :double :boolean :keyword :inst :uuid`, `[:enum keyword …]` or `[:ref :var/id :ns/id :ticket/id …]`, a reference to what is known by one of these; `:merge`, which it may have, is `:union`, `:max`, `:min` or `[:furthest keyword …]` |
 | `:kind/merge` | string, absent for none | a function, `(fn [base ours theirs] …)`, of what both sides of a merge wrote (data-model.md, Kinds) |
+| `:kind/format` | `{:markdown ["README.md" "docs/*.md"]}`, absent for most | its entities are the files there, of that format, with the attributes it has: written without `:kind/attributes` and `:kind/merge` (data-model.md, Kinds) |
+| `:kind/part-of` | `:pages`, absent for most | read only: what those of that kind, which are files, are made of; declared and deleted with it |
 
 Writes: create, update (`:kind/attributes` is then all it has; `{:kind/merge nil}` takes
 the function out), delete. An effect, in process, may hold the function as a form.
@@ -599,6 +601,9 @@ hold besides, wherever it is served:
 A project connected to in process has them too: those of the server it is connected through
 (`{:project "alpha" :registry server}`), or its own `:collections`, for a program that embeds
 CloDolt and serves nothing.
+
+**Formats are given in the same way**: `:formats [robertluo.clodolt.markdown/format]`, for
+a server, a project or a directory, are what the files of a `:kind/format` may be in.
 
 They are looked up, never written, and are in the served schema. `:evals`,
 `:test-results` and `:test-runs` come this way: a server not given them runs no code, and says so by

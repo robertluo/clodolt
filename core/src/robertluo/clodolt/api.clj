@@ -18,6 +18,7 @@
             [robertluo.clodolt.api.schema :as schema]
             [robertluo.clodolt.api.views :as views]
             [robertluo.clodolt.db :as db]
+            [robertluo.clodolt.formats :as formats]
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.registry :as registry]
@@ -111,7 +112,7 @@
   "What `writes` needs of the world, for `repo`, whose database is `db`."
   [{:keys [name server-admin?] :as repo} db]
   (assoc (history/env repo db)
-         :edit edits/edited
+         :edit (formats/editing (:formats repo) edits/edited)
          :unpack (fn [s commit pack code]
                    (let [v (value/->Value db s)
                          [s id] (store/unpacked v (history/snapshot-of (assoc repo :conn v) commit) pack code)]
@@ -220,7 +221,7 @@
   behalf, and those the server was given."
   [reg name role who]
   (let [user (:user/name who)
-        repo (assoc (registry/repo reg name) :author who :collections (:collections reg))]
+        repo (assoc (registry/repo reg name) :author who :collections (:collections reg) :formats (:formats reg))]
     (repo-tree repo role
                (cond-> (assoc (merge (tree repo) (extra-tree repo role (:collections reg))) :project (project-collection reg name))
                  (= :admin role) (assoc :grants (project-grants reg name)))

@@ -583,6 +583,18 @@ a commit, in every change as it was then.
     found when the text is written again, or by a `:reread`.
   - In the graph, and to a merge function, it is a vector of strings and links; two texts
     written on both sides are a conflict, whole.
+- **Files may be the entities** (`robertluo.clodolt.formats`; formats.md). A kind with a
+  `:kind/format`, `{:markdown ["README.md" "docs/*.md"]}`, has the files there, of that
+  format, each an entity with its parts, of a second kind, `:kind/part-of` the first. Both
+  have the attributes the format says. In a glob `*` is within one name, `**/` any directories.
+  - In a directory each is its file, byte for byte; `clodolt/pages.edn` says the kind only.
+  - A file the format does not read, or that is not UTF-8 or may be run, stays an asset. One
+    written there later, as an asset, becomes an entity.
+  - Deleting the kind makes them assets again, with the text they have then.
+  - An edit after which the file would not read as the entity says, a heading in the text of
+    a section say, is refused.
+  - Where a program was not given the format, they are read as any entities are; what
+    needs the files, or would write such an entity, is refused.
 - **Several values are a set, or in order**: with `:many? true`, `:ordered? true` says that
   their order counts, of a list of references too. Each is there once.
 - **It belongs to a change**, as code does: a branch may have a kind, or an attribute,

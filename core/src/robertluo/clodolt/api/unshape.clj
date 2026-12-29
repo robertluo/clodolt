@@ -83,7 +83,7 @@
     (= :decision kind) (assoc :decision (:decision/id subject)
                               :detail (update-vals sides #(some-> % decision decisions/as-side)))
     (kinds/conflict? {:kind kind}) (assoc :of (:kind/name subject) :attributes (:entity/attributes subject))
-    (= :kind kind) (assoc :detail (update-vals sides #(when % (cond-> {:name (:kind/name %) :attributes (:kind/attributes %)} (:kind/merge %) (assoc :merge (:kind/merge %))))))
+    (= :kind kind) (assoc :detail (update-vals sides #(some-> % kinds/of-api)))
     error (assoc :error error)
     (= :entity kind) (assoc :entity (:entity/id subject)
                             :detail (update-vals sides #(some-> % (dissoc :change/id) (->> (into {} (map (fn [[a v]] [a (cond (= :text (:type (spec-of a))) (cond-> v (prose/text? v) prose/made) (:ordered? (spec-of a)) v (vector? v) (set v) :else v)])))))))
@@ -138,8 +138,8 @@
           (platforms/with-platforms
            (into {} (for [{:platform/keys [name in]} platforms] [name (platforms/made name in)])))
           (kinds/with-kinds
-           (into {} (for [{:kind/keys [name attributes merge]} kinds] [name (kinds/made name attributes merge)]))
-           (let [of (into {} (for [{:kind/keys [name attributes merge]} kinds :let [k (kinds/made name attributes merge)]] [(kinds/id-key k) k]))]
+           (into {} (map (juxt :kind/name kinds/of-api)) kinds)
+           (let [of (into {} (comp (map kinds/of-api) (map (juxt kinds/id-key identity))) kinds)]
              (reduce (fn [m e]
                        (let [a (kinds/id-in e)
                              k (or (of a) (throw (ex-info (str "Of a kind that is not declared: " (pr-str (kinds/entity-link e))) {:type :invalid-mutation})))]

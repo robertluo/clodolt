@@ -243,9 +243,11 @@
   (cond-> {:change/id change :platform/name name}
     in (assoc :platform/in (vec (sort in)))))
 
-(defn kind-entity [change {:keys [name attributes merge]}]
+(defn kind-entity [change {:keys [name attributes merge format part-of]}]
   (cond-> {:change/id change :kind/name name :kind/attributes attributes}
-    merge (assoc :kind/merge merge)))
+    merge (assoc :kind/merge merge)
+    format (assoc :kind/format format)
+    part-of (assoc :kind/part-of part-of)))
 
 (defn own-entity
   "Entity `e` of `kind`, which the project declares, as `tell` (`kinds/teller`) has it."

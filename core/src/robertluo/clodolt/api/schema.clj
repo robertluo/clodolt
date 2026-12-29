@@ -12,7 +12,7 @@
             [robertluo.clodolt.platforms :as platforms]
             [sg.flybot.lasagna.pattern.malli :as pm]))
 
-(def version "23")
+(def version "24")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -67,6 +67,7 @@
 (def ^:private attributes
   "Those of a kind: what each is, is for `kinds/made` to check."
   [:map-of :keyword [:map-of :keyword :any]])
+(def ^:private files "Of which format files are, and where: {:markdown [\"docs/*.md\"]}." [:map-of {:min 1 :max 1} :keyword [:vector {:min 1} [:string {:min 1}]]])
 (def ^:private declared "A platform a project may say it is for: another, too." [:and :keyword [:fn {:error/message "is a name like :clj"} simple-keyword?]])
 
 (def ^:private about "What a decision is about." [:vector [:or (closed [:var/id :uuid]) (closed [:ns/id :uuid])]])
@@ -210,7 +211,7 @@
                                          (opt :violation/file :string)
                                          (opt :violation/with [:vector :string]))]]
                        (opt :violation/error :string))
-   ::kind (in-change [:kind/name :keyword] [:kind/attributes attributes] (opt :kind/merge :string))
+   ::kind (in-change [:kind/name :keyword] [:kind/attributes attributes] (opt :kind/merge :string) (opt :kind/format files) (opt :kind/part-of :keyword))
    ;; an entity of a kind of the project's, which says what else it has
    ::own [:map-of :keyword :any]
    ::conflict (in-change [:conflict/id :uuid]
@@ -388,8 +389,8 @@
                  :create (closed [:change/id change-id] [:platform/name declared] (opt :platform/in [:vector [:string {:min 1}]]))
                  :update (closed [:platform/in [:maybe [:vector [:string {:min 1}]]]])}
      :kinds {:query (q [:kind/name :keyword])
-             :create (closed [:change/id change-id] [:kind/name :keyword] [:kind/attributes attributes] (opt :kind/merge function))
-             :update (closed (opt :kind/attributes attributes) (opt :kind/merge [:maybe function]))}
+             :create (closed [:change/id change-id] [:kind/name :keyword] (opt :kind/attributes attributes) (opt :kind/merge function) (opt :kind/format files))
+             :update (closed (opt :kind/attributes attributes) (opt :kind/merge [:maybe function]) (opt :kind/format files))}
      :conflicts {:query (q [:conflict/id :uuid])
                  :update (closed [:conflict/take [:enum :base :ours :theirs]])}}))
 

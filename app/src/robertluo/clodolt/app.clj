@@ -9,6 +9,7 @@
   "What the command has here besides the API (see `cli/main`): each loaded when
   it is called for, not for every command."
   {:email-of (fn [] ((requiring-resolve 'robertluo.clodolt.git/email)))
+   :formats (fn [] [@(requiring-resolve 'robertluo.clodolt.markdown/format)])
    :served (fn []
              {:collections @(requiring-resolve
                               'robertluo.clodolt.runtime/collections)

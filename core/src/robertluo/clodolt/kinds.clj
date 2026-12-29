@@ -13,7 +13,10 @@
 
   The attributes of a kind share a namespace, no other kind's; `id` in it is what an
   entity is known by, a UUID made for it. Every entity fits its kind, in every graph.
-  In a directory each kind is a file, with all there is of it (`path`)."
+  In a directory each kind is a file, with all there is of it (`path`).
+
+  A kind whose entities are files themselves has `:format {:markdown [\"docs/*.md\"]}`, and
+  one of what those are made of `:part-of :pages` (`robertluo.clodolt.formats`)."
   (:require [clojure.edn :as edn]
             [clojure.string :as str]
             [robertluo.clodolt.decisions :as decisions]
@@ -171,6 +174,17 @@
       (some-> text (functions/made 3))
       (cond-> {:name name :attributes made} text (assoc :merge text)))))
 
+(defn format?
+  "Whether `x` says of which format files are, and where: globs."
+  {:examples {[{:markdown ["docs/*.md"]}] true, [{:markdown []}] false, [{:markdown "a"}] false, [{}] false, [nil] false, [{:a ["b"] :c ["d"]}] false}}
+  [x]
+  (boolean (and (map? x) (= 1 (count x)) (let [[f globs] (first x)] (and (simple-keyword? f) (vector? globs) (seq globs) (every? #(and (string? %) (seq %)) globs))))))
+
+(defn of-api
+  "The kind that entity `e` of the API is."
+  [{:kind/keys [name attributes merge format part-of]}]
+  (cond-> (made name attributes merge) format (assoc :format format) part-of (assoc :part-of part-of)))
+
 (defn stored
   "The attributes a database keeps the entities of `kinds`, by name, in: {attribute
   {:type :many? :id? :edn?}}, `:edn?` where that is text to be read."
@@ -204,7 +218,7 @@
   "`(fn [link])`: whether graph `g` has what `link` refers to. What is a library's is
   not the project's to refer to: it is there only while code uses it."
   [{:keys [vars namespaces kinds entities]}]
-  (let [kind-of (into {} (map (fn [[n k]] [(id-key k) n])) kinds)]
+  (let [kind-of (into {} (for [[n k] kinds :when (:attributes k)] [(id-key k) n]))]
     (fn [link]
       (let [[a id] (first link)]
         (case a
@@ -297,6 +311,23 @@
 
 (defn path "Where kind `n` is in a directory." [n] (str "clodolt/" (name n) ".edn"))
 
+(defn path-key
+  "The attribute that says where one of kind `k`, which is files, is." [k] (keyword (namespace (id-key k)) "path"))
+
+(defn file-paths "Where the entities of graph `g` that are files are." [g]
+  (for [[n k] (:kinds g) :when (and (:format k) (:attributes k)), e (vals (get-in g [:entities n]))] (get e (path-key k))))
+
+(defn paths-told
+  "`file-paths` of a graph told as entities of the API."
+  {:examples '{[{:kinds [{:kind/name :pages :kind/attributes {:page/path {}} :kind/format {:a ["*"]}} {:kind/name :b :kind/attributes {:b/path {}}}]
+                 :entities [{:page/id 1 :page/path "a"} {:b/id 2 :b/path "b"}]}] ["a"]}}
+  [{:keys [kinds entities]}]
+  (let [at (for [{:kind/keys [attributes format]} kinds :when format] (path-key {:attributes attributes}))]
+    (vec (for [e entities, a at :when (contains? e a)] (get e a)))))
+
+(defn in-files
+  "The kinds of graph `g` that a directory has a file of, in order." [g] (remove #(get-in g [:kinds % :part-of]) (names g)))
+
 (defn check
   "Throws unless the kinds of graph `g` are kinds, and its entities are kept as
   theirs keeps them. Those graph `base`, known to be right, has too are not read, but
@@ -304,7 +335,9 @@
   [{:keys [kinds entities] :as g} base]
   (when-not (and (identical? kinds (:kinds base)) (identical? entities (:entities base)))
     (doseq [[n k] kinds]
-      (when-not (= k (made n (:attributes k) (:merge k))) (refuse :invalid-mutation "Kind " n " is not as kinds are kept")))
+      (when-not (and (= (dissoc k :format :part-of) (made n (:attributes k) (:merge k)))
+                     (or (nil? (:format k)) (format? (:format k)))
+                     (or (nil? (:part-of k)) (get-in kinds [(:part-of k) :format]))) (refuse :invalid-mutation "Kind " n " is not as kinds are kept")))
     (when-let [[ns] (first (filter #(< 1 (val %)) (frequencies (map (comp namespace id-key) (vals kinds)))))]
       (refuse :invalid-mutation "Two kinds have their attributes in " ns))
     (doseq [[n es] entities
@@ -314,7 +347,7 @@
             :when (not (and same-kind? (identical? e (get-in base [:entities n id]))))]
       (when-not (and (= id (get e (id-key k))) (= e (fitting k e)))
         (refuse :invalid-mutation "One of " n " is not as its kind keeps it: " id))))
-  (when-let [clash (when (seq kinds) (some (into #{} (map path) (keys kinds)) (map :path (vals (:files g)))))]
+  (when-let [clash (when (seq kinds) (some (into #{} (map path) (in-files g)) (map :path (vals (:files g)))))]
     (refuse :invalid-mutation "A file is at " clash ", which is where a directory has the kind of that name"))
   (let [there? (there? g)]
     (doseq [[n as] (referring g), [id e] (get entities n), a as, link (links (get e a))]
@@ -330,15 +363,15 @@
 
 (defn- the-kind [g n] (or (get-in g [:kinds n]) (refuse :not-found "No kind " n " is declared in this change")))
 
-(defn- settled
+(defn settled
   "Graph `g` without those conflicts of kinds that `about?` answers for: what they are
   about is deleted."
   [g about?]
   (let [left (into {} (remove (fn [[_ c]] (and (conflict? c) (about? c)))) (:conflicts g))]
     (if (seq left) (assoc g :conflicts left) (dissoc g :conflicts))))
 
-(defn- put-kind [g n {:keys [attributes merge]}]
-  (let [k (made n attributes merge)]
+(defn- put-kind [g n {:keys [attributes merge] :as kind}]
+  (let [k (into (made n attributes merge) (select-keys kind [:format :part-of]))]
     (when-let [other (first (for [[m o] (:kinds g) :when (and (not= m n) (= (id-key o) (id-key k)))] m))]
       (refuse :invalid-mutation "Kind " other " has its attributes in " (namespace (id-key k)) " already"))
     (when-let [es (seq (get-in g [:entities n]))]
@@ -537,6 +570,12 @@
                                [_ o? t?] (map #(contains? (:kinds %) n) gs)]
                            (cond (not o?) [t] (not t?) [o] (or (= o t) (= t b)) [o] (= o b) [t] :else [o true]))
         clash (cond-> (vec clash) how-clash? (conj :kind/merge))
+        ;; where its files are: what either side added, less what either took out
+        format (let [[b o t :as sides] (map #(get-in % [:kinds n :format]) gs), [f] (keys (or o t))]
+                 (cond (not (and o t)) (if (= b (or o t)) (when (some nil? (rest (map #(get-in % [:kinds n]) gs))) b) (or o t))
+                       (= (keys o) (keys t)) {f (let [globs (map #(get % f) sides)] (or (not-empty (apply of-both globs)) (get o f)))}
+                       :else o))
+        part-of (some #(get-in % [:kinds n :part-of]) (rest gs))
         ;; one of a kind both sides lost is of no kind
         f (some-> how (functions/made 3))
         entities (into {} (for [id (sort (distinct (mapcat #(keys (get-in % [:entities n])) gs)))
@@ -551,7 +590,7 @@
     (assoc (if (every? #(= attributes (of %)) (rest gs))
              {:attributes attributes :clash clash :entities entities}
              (update (made-to-fit attributes was entities) :clash #(vec (sort (distinct (concat clash %))))))
-           :merge how)))
+           :merge how :format format :part-of part-of)))
 
 (defn merged
   "What a merge of graphs has of kinds and their entities: {:kinds :entities
@@ -570,7 +609,8 @@
         all (into {} (for [n (apply names gs), :let [k (merged-kind gs n)] :when (:attributes k)] [n k]))
         conflict (fn [n attributes path more]
                    (merge {:id (id-fn) :of n :attributes attributes :labels labels :detail (sides path)} more))]
-    {:kinds (into {} (for [[n {:keys [attributes merge]}] all] [n (cond-> {:name n :attributes attributes} merge (assoc :merge merge))]))
+    {:kinds (into {} (for [[n {:keys [attributes merge format part-of]}] all]
+                         [n (cond-> {:name n :attributes attributes} merge (assoc :merge merge) format (assoc :format format) part-of (assoc :part-of part-of))]))
      :entities (into {} (for [[n {:keys [entities]}] all] [n (update-vals entities first)]))
      :conflicts (vec (for [n (sort (keys all))
                            :let [{:keys [clash entities]} (all n)]
@@ -633,7 +673,7 @@
 (defn- text
   "The file of kind `n` of graph `g`. `tag-of` names a conflict in it, by its id."
   [g tag-of n]
-  (let [{:keys [attributes merge] :as k} (get-in g [:kinds n])
+  (let [{:keys [attributes merge format] :as k} (get-in g [:kinds n])
         conflicts (group-by :entity (filter #(and (conflict? %) (= n (:of %))) (vals (:conflicts g))))
         name-of (prose/namer g)
         one-line (fn [x] (pr-str (if (map? x) (into {} (for [[a v] x] [a (cond (set? v) (vec (sort-by str v)) (and (vector? v) (text? (attributes a))) (prose/spelled name-of v) :else v)])) x)))
@@ -648,18 +688,21 @@
            ";; (docs/data-model.md, Kinds).\n"
            (marks nil "")
            "{:kind/name " n
+           (if format
+             (str "\n :kind/format " (pr-str format) "}\n")
+             (str
            "\n :kind/attributes\n {" (str/join "\n  " (for [[a spec] (sort-by (comp str key) attributes)]
                                                      (str a " {" (str/join " " (for [f [:type :required? :many? :ordered? :merge] :when (f spec)] (str f " " (pr-str (f spec))))) "}")))
            "}"
            (when merge (str "\n :kind/merge\n " (decisions/quoted merge)))
            "\n :entities\n ["
            (str/join "\n\n  " (for [[id e] (sort-by (comp str key) (get-in g [:entities n]))] (let [m (marks id "  ")] (str (when (seq m) "\n  ") m (in-lines g name-of attributes 2 (id-key k) e)))))
-           "]}\n"))))
+           "]}\n"))))))
 
 (defn texts
   "The files of the kinds of graph `g`: {path text}."
   [g tag-of]
-  (into {} (for [n (names g)] [(path n) (text g tag-of n)])))
+  (into {} (for [n (in-files g)] [(path n) (text g tag-of n)])))
 
 (defn- read-edn [text] (try (edn/read-string text) (catch Exception _ nil)))
 
@@ -671,18 +714,20 @@
                [{} "clodolt/decisions.edn" "{:kind/name :decisions}"] nil}}
   [old path text]
   (let [n (some-> (re-matches #"clodolt/([^/]+)\.edn" path) second keyword), said (delay (read-edn text))]
-    (when (and n (own? n) (or (get-in old [:kinds n]) (and (map? @said) (contains? @said :kind/name)))) n)))
+    (when (and n (own? n) (not (get-in old [:kinds n :part-of])) (or (get-in old [:kinds n]) (and (map? @said) (contains? @said :kind/name)))) n)))
 
 (defn- parsed
-  "What file `text` of kind `n` says: {:kind :entities}, entities as the file has them."
+  "What file `text` of kind `n` says: {:kind :entities}, entities as the file has them. One
+  that is files has no attributes yet: they are its format's."
   [n text]
   (let [bad (fn [& s] (apply refuse :invalid-mutation (path n) ": " s))
-        {:kind/keys [attributes merge] :keys [entities] :as m} (try (edn/read-string text) (catch Exception e (bad "does not read: " (ex-message e))))]
+        {:kind/keys [attributes merge format] :keys [entities] :as m} (try (edn/read-string text) (catch Exception e (bad "does not read: " (ex-message e))))]
     (when-not (and (map? m) (= n (:kind/name m))) (bad "is a map with :kind/name " n))
-    (when-let [k (first (remove #{:kind/name :kind/attributes :kind/merge :entities} (keys m)))] (bad "no " (pr-str k) " in a kind"))
+    (when-let [k (first (remove (if format #{:kind/name :kind/format} #{:kind/name :kind/attributes :kind/merge :entities}) (keys m)))] (bad "no " (pr-str k) " in a kind"))
     (when-not (and (or (nil? entities) (vector? entities)) (every? map? entities)) (bad ":entities is a vector of maps"))
     (when-not (or (nil? merge) (string? merge)) (bad ":kind/merge is a string"))
-    {:kind (try (made n attributes merge) (catch clojure.lang.ExceptionInfo e (bad (ex-message e)))) :entities entities}))
+    (when-not (or (nil? format) (format? format)) (bad ":kind/format is one format and where its files are, {:markdown [\"docs/*.md\"]}"))
+    {:kind (if format {:name n :format format} (try (made n attributes merge) (catch clojure.lang.ExceptionInfo e (bad (ex-message e))))) :entities entities}))
 
 (defn same-text?
   "Whether files holding `a` and `b` say the same, layout aside."
@@ -690,14 +735,33 @@
   (let [comments (fn [s] (filter #(str/starts-with? % ";") (map str/trim (str/split-lines s))))]
     (and (= (read-edn a) (read-edn b)) (= (comments a) (comments b)))))
 
+(defn text-reader
+  "`(fn [before text])`: what string `text` is in graph `g`, made of the files
+  of a view of graph `old`, where `before` is the text it was there, nil for
+  none: that, when it was not edited; a name is what it was, or what is
+  called so now."
+  [old g]
+  (let [here? (comp (there? g) #(dissoc % :short)), wrote (prose/namer old)
+        [found finds] (map prose/finder [old g])]
+    (fn [before s]
+      (if (= s (some->> before (prose/spelled wrote)))
+        before
+        (let [linked (into {} (for [l (remove string? before)] [(wrote l) l]))
+              still (fn [l] (when (and l (here? l)) l))]
+          (prose/linked #(or (still (linked %)) (finds %) (still (found %))) s))))))
+
 (defn read-back
-  "Graph `g`, made of the files of a view of graph `old`, with the kinds that `files`,
-  {kind text}, are, and no other. What is code is known by its name, or by the name it
-  had: a reference goes along when that was renamed, and is out when it is gone. A text
-  that was not edited is what it was; in another a name that is nothing's is text. An
-  entity without an id is a new one."
+  "Graph `g`, made of the files of a view of graph `old`, with the kinds that
+  `files`, {kind text}, are, and no other. What is code is known by its
+  name, or by the name it had: a reference goes along when that was renamed,
+  and is out when it is gone. A text that was not edited is what it was; in
+  another a name that is nothing's is text. An entity without an id is a new
+  one. Those that are files are as in `old`."
   [g old files]
-  (let [read (into {} (for [[n text] files] [n (parsed n text)]))
+  (let [all (into {} (for [[n text] files] [n (parsed n text)]))
+        read (into {} (remove (comp :format :kind val)) all)
+        filed (into {} (for [[n {k :kind}] all :when (:format k)] [n (merge (when (get-in old [:kinds n :format]) (get-in old [:kinds n])) k)]))
+        filed (into filed (filter (fn [[_ k]] (filed (:part-of k)))) (:kinds old))
         g (with-kinds g (update-vals read :kind) nil)
         [was now] (map #(delay (decisions/by-name %)) [old g])
         code? (there? g)
@@ -708,14 +772,7 @@
                         (and here (code? here)) here
                         (and then (code? then)) then
                         :else (refuse :invalid-mutation (path n) ": one of " n " refers to " s ", which is nothing of the project's"))))
-        wrote (prose/namer old)
-        [found finds] (map prose/finder [old g])
-        text (fn [before s]
-               (if (= s (some->> before (prose/spelled wrote)))
-                 before
-                 (let [linked (into {} (for [l (remove string? before)] [(wrote l) l]))
-                       here? (fn [l] (code? (dissoc l :short)))]
-                   (prose/linked #(or (let [l (linked %)] (when (and l (here? l)) l)) (finds %) (let [l (found %)] (when (and l (here? l)) l))) s))))
+        text (text-reader old g)
         entity (fn [{:keys [name attributes] :as k} ids e]
                  (let [a (id-key k)
                        there (get-in old [:entities name])
@@ -733,7 +790,7 @@
                             (do (when-let [[id] (first (filter #(< 1 (val %)) (frequencies (map a es))))]
                                   (refuse :invalid-mutation (path n) ": two of " n " are " id))
                                 [n (into {} (map (juxt a identity)) es)])))
-        g (with-kinds g (:kinds g) entities)
+        g (with-kinds g (into (or (:kinds g) {}) filed) (into entities (select-keys (:entities old) (keys filed))))
         [here? was?] (map there? [g old])]
     (doseq [[n as] (referring g), e (vals (get entities n)), a as, l (links (get e a))]
       (when-not (or (here? l) (was? l)) (refuse :invalid-mutation (path n) ": one of " n " refers to " (pr-str l) ", which is not there")))

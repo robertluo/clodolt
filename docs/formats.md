@@ -133,7 +133,10 @@ A map of data and pure functions, given to `connect` as the `:collections` of a 
 1. ✔ Text with links, for any kind: rename, deletion, merge, `clodolt/<kind>.edn`.
 2. ✔ A list whose order counts, and its merge.
 3. ✔ The `markdown` component: read and write. Pure, with the trial of section 4 as a test.
-4. `:kind/format`: import, view, sync, matching, conflicts in the file.
+4. `:kind/format`:
+   - ✔ declaring it, import, export, and back to plain files;
+   - merging with what was written while the files were plain ones, and pages both sides made
+     at one path; conflicts in the file; what was matched, or not read, in the report.
 5. `affected`, names that are nothing's, the web client. Then our own docs, for real.
 
 1 and 2 are of use without the rest; 4 is the big one.

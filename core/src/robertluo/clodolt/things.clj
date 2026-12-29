@@ -157,6 +157,15 @@
       (when (layout/outside? path) (fail (str "Not a path in a project: " (pr-str path)) {:path path})))
     (doseq [{:keys [name in]} (vals platforms), dir (:in (platforms/made name in))]
       (when (layout/outside? dir) (fail (str "Not a directory in a project: " (pr-str dir)) {:path dir})))
+    ;; what a directory has them as (`robertluo.clodolt.formats`)
+    (doseq [{:keys [name format]} (vals (:kinds g)) :when format
+            :let [at (kinds/path-key (get-in g [:kinds name])), paths (keep at (vals (get-in g [:entities name])))]]
+      (distinct! (str (clojure.core/name name) " at one path") paths)
+      ;; what is in one file is in no other, and there once
+      (distinct! (str "place of one of what " (clojure.core/name name) " are made of") (mapcat (fn [e] (mapcat #(when (vector? %) %) (vals e))) (vals (get-in g [:entities name]))))
+      (doseq [path paths]
+        (when (or (layout/outside? path) (layout/graph-file? path)) (fail (str "Not a path of one of " name ": " (pr-str path)) {:path path}))
+        (when (get-in g [:assets path]) (fail (str path " is one of " name ", and a file beside them") {:path path}))))
     ;; several of one name are told apart by their files
     (let [homes (twins/homes g)]
       (distinct! "namespaces" (for [[nm ns] (group-by :name (vals namespaces)) :when (some (comp nil? homes :id) ns), _ ns] nm)))
@@ -579,7 +588,7 @@
                      :platform/name (and (keyword? id) (map? x) (= id (:name x)) (every? #{:name :in} (keys x))
                                          (or (nil? (:in x)) (and (set? (:in x)) (seq (:in x)) (every? string? (:in x)))))
                      :asset/path (and (string? id) (map? x) (= id (:path x)) (bytes? (:content x)))
-                     :kind/name (and (keyword? id) (map? x) (= id (:name x)) (every? #{:name :attributes :merge} (keys x)) (map? (:attributes x))
+                     :kind/name (and (keyword? id) (map? x) (= id (:name x)) (every? #{:name :attributes :merge :format :part-of} (keys x)) (map? (:attributes x))
                                      (or (nil? (:merge x)) (string? (:merge x))))
                      (and (kinds/own-id? attr) (uuid? id) (map? x) (= id (get x attr))))
                    (case attr

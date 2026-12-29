@@ -4,6 +4,7 @@
         robertluo/clodolt-core {:local/root "../core"}
         robertluo/clodolt-git-interop {:local/root "../git-interop"}
         robertluo/clodolt-runtime {:local/root "../runtime"}
+        robertluo/clodolt-markdown {:local/root "../markdown"}
         robertluo/clodolt-cli {:local/root "../cli"}
         robertluo/clodolt-server {:local/root "../server"}
         robertluo/clodolt-web {:local/root "../web"}

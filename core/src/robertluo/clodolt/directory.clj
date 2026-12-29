@@ -13,7 +13,9 @@
             [robertluo.clodolt.checkout :as checkout]
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.folder :as folder]
+            [robertluo.clodolt.formats :as formats]
             [robertluo.clodolt.history :as history]
+            [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.project :as project]
@@ -24,21 +26,24 @@
 (defn- refuse [type message] (throw (ex-info message {:type type})))
 
 (defn value
-  "What directory `dir` holds now: {:directory :files {path {:text} or
+  "What directory `dir` holds now, some of its files being in `formats`, by name
+  (`robertluo.clodolt.formats`): {:directory :formats :files {path {:text} or
   {:content :executable?}} :view :base :bare?}. `:view` is what it is a view
   of, `:base` the entities that showed, both nil when it is none; `:bare?`
   whether there is nothing in it, or no directory yet."
-  [dir]
+  [dir formats]
   (let [d (.getCanonicalFile (io/file dir))
         _ (when (and (.exists d) (not (.isDirectory d))) (refuse :invalid-mutation (str "Not a directory: " d)))
         view (when (.isFile (io/file d wc/state-path)) (wc/read-state d))
         base (when view (wc/read-base d))]
     {:directory (str d)
+     :formats formats
      :view view
      :base base
      :bare? (empty? (.list d))
      :files (if (.exists d)
-              (project/read-files d (project/project-files d (set (concat (map :file/path (:files base)) (map :asset/path (:assets base))))))
+              (project/read-files d (project/project-files d (set (concat (map :file/path (:files base)) (map :asset/path (:assets base))
+                                                                 (kinds/paths-told base)))))
               {})}))
 
 (defn violations
@@ -47,7 +52,7 @@
   [d]
   ;; reading code takes a while: not for nothing
   (if (get-in d [:files decisions/path])
-    (history/graph-violations (:graph (layout/read-in (project/known (:directory d)) (:files d) {})))
+    (history/graph-violations (formats/as-entities (:formats d) {} (:graph (layout/read-in (project/known (:directory d)) (:files d) {}))))
     []))
 
 (defn edits
@@ -114,10 +119,10 @@
   "Does `effects` to directory `dir`: all are checked against what it holds
   first; then its files are written, one after the other, and last what it
   shows. Should that be cut short, the files written are edits of the view."
-  [dir effects]
+  [dir formats effects]
   (let [lock (lock-of dir)]
    (locking lock
-    (let [before (value dir)
+    (let [before (value dir formats)
           d (io/file (:directory before))
           r (checkout/applied before effects)]
       (checkout/check-unread r (project/read-files d (checkout/unread r)))

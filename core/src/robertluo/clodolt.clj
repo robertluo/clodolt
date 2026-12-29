@@ -21,6 +21,7 @@
             [robertluo.clodolt.db :as db]
             [robertluo.clodolt.directory :as directory]
             [robertluo.clodolt.effects :as effects]
+            [robertluo.clodolt.formats :as formats]
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.kinds :as kinds]
@@ -53,7 +54,7 @@
 
 (defn- connect-project [reg project user]
   (let [known (registry/repo reg project)
-        conn (assoc known :name project :author user :collections (:collections reg)
+        conn (assoc known :name project :author user :collections (:collections reg) :formats (:formats reg)
                     :server-admin? #(registry/server-admin? reg (:user/name user))
                     :role-of #(registry/role-of reg (:user/name user) project)
                     :root #(api/pull reg user %))]
@@ -61,9 +62,9 @@
       (throw (ex-info (str "No project " project) {:type :not-found :project project})))
     conn))
 
-(defn- connect-database [db user immutable collections]
+(defn- connect-database [db user immutable collections formats]
   (let [db (or db (db/database-name))]
-    {:db db :conn (ops/open db) :immutable (set immutable) :collections collections
+    {:db db :conn (ops/open db) :immutable (set immutable) :collections collections :formats formats
      :name db :author user :server-admin? (constantly true)}))
 
 (defn connect
@@ -93,17 +94,22 @@
 
     {:evals {:schema [:map-of query answer]   ; Malli forms
              :read (fn [db query] answer)     ; the project's value, for the asker's role
-             :follows-code? false}}           ; told by `watch` when a change's code is another"
+             :follows-code? false}}           ; told by `watch` when a change's code is another
+
+  `:formats`, a list, are those files may be in that become entities where a project
+  says so (`:kind/format`; docs/formats.md), `[robertluo.clodolt.markdown/format]` say: of
+  a project here, a server's projects, or a directory, which needs those of what it shows."
   ([] (connect {}))
-  ([{:keys [project database user url immutable founder? collections] dir :directory :or {immutable #{"main"}} :as to}]
+  ([{:keys [project database user url immutable founder? collections formats] dir :directory :or {immutable #{"main"}} :as to}]
    (let [who (or user (me))
-         reg #(cond-> (registry-of (:registry to)) (contains? to :collections) (assoc :collections collections))]
+         formats (formats/by-name formats)
+         reg #(cond-> (registry-of (:registry to)) (contains? to :collections) (assoc :collections collections) (contains? to :formats) (assoc :formats formats))]
      (cond
        (or url (:pull to)) (remote/connection-to to)
-       dir {:directory (.getCanonicalPath (io/file dir))}
+       dir {:directory (.getCanonicalPath (io/file dir)) :formats formats}
        project (connect-project (reg) project who)
        (contains? to :registry) (connect-server (reg) who founder?)
-       :else (connect-database database user immutable collections)))))
+       :else (connect-database database user immutable collections formats)))))
 
 (defn- directory? [x] (contains? x :directory))
 
@@ -125,7 +131,7 @@
   `outgoing`."
   [conn]
   (cond
-    (directory? conn) (directory/value (:directory conn))
+    (directory? conn) (directory/value (:directory conn) (:formats conn))
     (remote/remote? conn) (remote/value conn)
     (:server conn) (throw (ex-info "A server is not a value: pull from its connection" {:type :forbidden}))
     :else (assoc conn :conn (ops/value (:conn conn)) :role-of (constantly (role conn)))))
@@ -198,7 +204,7 @@
   (when (or (:files conn) (:branches conn))
     (throw (ex-info "A value does not change: transact effects to its connection" {:type :forbidden})))
   (cond
-    (directory? conn) (directory/transact (:directory conn) effects)
+    (directory? conn) (directory/transact (:directory conn) (:formats conn) effects)
     (remote/remote? conn) (remote/transact conn effects)
     (:server conn) (remote/transact-server conn effects)
     :else (effects/transact conn (role conn) effects)))
@@ -295,7 +301,7 @@
   ([db rev] (files db rev any?))
   ([db rev wanted?]
    (here! db "The files of a project elsewhere are not read")
-   (layout/files-of (graph db rev) wanted? view/default-options)))
+   (layout/files-of (formats/as-files (:formats db) (graph db rev) wanted?) wanted? view/default-options)))
 
 (defn classpath
   "The classpath of the project in directory `path`, as `clojure -Spath` has it

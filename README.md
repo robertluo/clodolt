@@ -65,6 +65,9 @@ A monorepo: each component has its own directory, `deps.edn`, sources and tests,
 `claude-mod/` is the Claude Code mod (docs/ai.md). The `deps.edn` at the root puts every component on one
 classpath, for the command and a REPL over all of them.
 
+`bin/clodolt` is that command. Its first start compiles the libraries into `target/libs` (`bin/libs`, half a minute),
+as it does again when their versions change; the next ones take some 4 s in place of 19.
+
 `core/`, `server/` and `cli/` need none of the others, not even beside them:
 
 ```sh

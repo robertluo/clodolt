@@ -33,7 +33,7 @@
 
   # https://devenv.sh/scripts/
   # the components together, in whatever directory it is called
-  scripts.clodolt.exec = ''exec java -cp "$(cd "$DEVENV_ROOT" && clojure -Spath)" clojure.main -m robertluo.clodolt.app "$@"'';
+  scripts.clodolt.exec = ''exec "$DEVENV_ROOT/bin/clodolt" "$@"'';
   scripts.repl.exec = ''exec clojure -M:dev:test "$@"'';
   scripts.web-build.exec = ''cd "$DEVENV_ROOT" && exec bb web-build "$@"'';
   scripts.web-dev.exec = ''cd "$DEVENV_ROOT" && exec bb web-dev "$@"'';

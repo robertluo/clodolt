@@ -1,0 +1,30 @@
+#!/bin/sh
+# Prints the path of a jar of CloDolt's libraries, compiled: Clojure compiles what it
+# loads, which for these takes some 15 s each time. It is made when there is none for
+# the libraries there are now. CloDolt's own code is not in it, as that changes.
+set -e
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+cp=$(clojure -Spath)
+java=$(java -version 2>&1)
+key=$(printf '%s\n%s' "$java" "$(printf '%s' "$cp" | tr ':' '\n' | grep -v "^$root/" | grep '^/')" | cksum | tr ' ' '-')
+jar="$root/target/libs/$key.jar"
+if [ ! -f "$jar" ]; then
+  echo "Compiling CloDolt's libraries, once: about half a minute" >&2
+  mkdir -p "$root/target/libs"
+  work=$(mktemp -d "$root/target/libs/work.XXXXXX")
+  trap 'rm -rf "$work"' EXIT
+  mkdir "$work/classes"
+  java -cp "$work/classes:$cp" clojure.main - "$work/classes" >"$work/log" 2>&1 <<'CLJ' || { cat "$work/log" >&2; exit 1; }
+(binding [*compile-path* (first *command-line-args*)]
+  (run! compile '[robertluo.clodolt.app robertluo.clodolt.git robertluo.clodolt.runtime
+                  robertluo.clodolt.server robertluo.clodolt.web]))
+(shutdown-agents)
+CLJ
+  rm -rf "$work/classes/robertluo"
+  jar cf0 "$work/libs.jar" -C "$work/classes" .
+  # those of other versions; who runs with one has it open
+  rm -f "$root"/target/libs/*.jar
+  mv "$work/libs.jar" "$jar"
+fi
+echo "$jar"

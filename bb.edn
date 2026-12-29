@@ -17,11 +17,14 @@
   test
   {:doc "Run tests, each component in its directory: bb test [component]"
    :depends [-components]
-   :task (let [asked (first *command-line-args*)
+   ;; with the libraries compiled, as `clodolt` has them: loading them takes longer than most tests
+   :task (let [libs (str/trim (:out (shell {:out :string} "bin/libs")))
+               deps (pr-str {:aliases {:libs {:extra-deps {'clodolt/libs {:local/root libs}}}}})
+               asked (first *command-line-args*)
                failed (doall
                        (for [c (if asked [asked] -components)
                              :let [_ (println (str "\n=== " c " ==="))
-                                   {:keys [exit]} (clojure {:dir c :continue true} "-X:test")]
+                                   {:keys [exit]} (clojure {:dir c :continue true} "-Sdeps" deps "-X:test:libs")]
                              :when (not (zero? exit))]
                          c))]
            (when (seq failed)
@@ -42,7 +45,7 @@
 
   check
   {:doc "What is in the code that clodolt/decisions.edn is against"
-   :task (clojure "-M" "-m" "robertluo.clodolt.cli" "check" ".")}
+   :task (shell "bin/clodolt" "check" ".")}
 
   web-build
   {:doc "Compile the web client into web/resources/public/js"

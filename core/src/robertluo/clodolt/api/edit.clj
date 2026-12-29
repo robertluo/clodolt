@@ -316,7 +316,7 @@
    (let [derived (set (for [[ns items] (:requires before), {:keys [edge]} items
                             :when (= :derived (:origin edge))]
                         [ns (requires/edge-key edge)]))
-         g (update (graph/with-origins (decisions/pruned after)) :requires
+         g (update (graph/with-origins (kinds/pruned (decisions/pruned after))) :requires
                    (fn [requires]
                      (into {} (for [[ns items] requires
                                     :let [items (filterv (fn [{:keys [edge]}]

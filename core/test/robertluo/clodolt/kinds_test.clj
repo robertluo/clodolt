@@ -272,3 +272,93 @@
         (is (= (:conflicts (graphs/at s z)) (told (graphs/at s z))))
         (is (= f2 (how (does s z (fn [z] [:conflicts {:change/id z :conflict/id (:conflict/id c)} {:conflict/take :theirs}])))))
         (is (= f1 (:kind/merge (let [[s z] (merge-of [(merges-by f1)] [(redeclares :tickets (assoc ticket :ticket/due {:type :inst}))])] (one s :kinds {:change/id z :kind/name :tickets})))))))))
+
+;; ---------------------------------------------------------------------------
+;; References
+
+(def ^:private helper {:var/id (graphs/var-id g0 "a.util" "helper")})
+(def ^:private util {:ns/id (graphs/ns-id g0 "a.util")})
+(def ^:private linked
+  (assoc ticket :ticket/about {:type [:ref :var/id :ns/id] :many? true} :ticket/blocks {:type [:ref :ticket/id]}))
+(def ^:private linking
+  "A ticket about code, and one that blocks it."
+  (let [[s c] (graphs/change s1 [c1] (redeclares :tickets linked) (writes :tickets id {:ticket/about [util helper]})
+                             (creates :tickets {:ticket/id id2 :ticket/title "First" :ticket/blocks {:ticket/id id}}))]
+    [s c]))
+(def ^:private s2 (first linking))
+(def ^:private c2 (second linking))
+(defn- ticket-in [s c id] (one s :tickets {:change/id c :ticket/id id}))
+(defn- mentioned [s c q] (some->> (one s :mentions (assoc q :change/id c)) (map (juxt :mention/kind :mention/attributes (comp :ticket/title :mention/entity)))))
+(defn- deletes-helper [c] [:definitions {:change/id c :definition/id (graphs/unit-id g0 "a.util" "helper")} nil])
+
+(deftest an-entity-refers
+  (is (= #{helper util} (set (:ticket/about (ticket-in s2 c2 id)))))
+  (is (= {:ticket/id id} (:ticket/blocks (ticket-in s2 c2 id2))))
+  (testing "and is found from the other end"
+    (is (= [[:tickets [:ticket/about] "Crash"]] (mentioned s2 c2 helper) (mentioned s2 c2 util)))
+    (is (= [[:tickets [:ticket/blocks] "First"]] (mentioned s2 c2 {:ticket/id id})))
+    (is (= [] (mentioned s2 c2 {:ticket/id id2})))
+    (is (nil? (mentioned s2 c2 {:var/id id})) "nothing is known by that")
+    (is (nil? (mentioned s2 c2 {})))
+    (is (= c2 (:change/id (:mention/entity (first (one s2 :mentions (assoc helper :change/id c2)))))))
+    (is (every? #(m/validate (schema/schema ::schema/mention) %) (one s2 :mentions (assoc helper :change/id c2))))
+    (is (= [[id] [id2] [id]] (for [q [{:ticket/about helper} {:ticket/blocks {:ticket/id id}} {:ticket/labels "ui"}]]
+                               (map :ticket/id (one s2 :tickets (assoc q :change/id c2)))))))
+  (testing "a temporary id does"
+    (let [[s ids] (graphs/does s2 [[:tickets nil {:change/id c2 :ticket/id :a :ticket/title "A"}]
+                                   [:tickets nil {:change/id c2 :ticket/id :b :ticket/title "B" :ticket/blocks {:ticket/id :a}}]])]
+      (is (= {:ticket/id (:a ids)} (:ticket/blocks (ticket-in s c2 (:b ids)))))))
+  (testing "to the thing, whatever it is called"
+    (is (= (ticket-in s2 c2 id) (ticket-in (does s2 c2 (fn [c] [:vars (assoc helper :change/id c) {:var/name "aid"}])) c2 id)))))
+
+(deftest what-is-referred-to-is-there
+  (doseq [[re edit] [[#"to refer to" (writes :tickets id {:ticket/about [{:var/id id}]})]
+                     [#"to refer to" (writes :tickets id {:ticket/blocks {:ticket/id #uuid "00000000-0000-0000-0000-000000000009"}})]
+                     [#"to refer to" (writes :tickets id {:ticket/about [{:var/id (graphs/var-id g0 "clojure.core" "inc")}]})]
+                     [#"Not a value of :ticket/blocks" (writes :tickets id {:ticket/blocks helper})]
+                     [#"Not a value of :ticket/blocks" (writes :tickets id {:ticket/blocks id2})]
+                     [#"cannot be required" (redeclares :tickets (assoc-in linked [:ticket/blocks :required?] true))]
+                     [#"No type" (redeclares :tickets (assoc-in linked [:ticket/blocks :type] [:ref]))]
+                     [#"No type" (redeclares :tickets (assoc-in linked [:ticket/blocks :type] [:ref :file/path]))]
+                     [#"Not a way to merge" (redeclares :tickets (assoc-in linked [:ticket/blocks :merge] [:furthest :ticket/id]))]]]
+    (is (re-find re (str (refusal #(does s2 c2 edit)))) (str re)))
+  (testing "deleted, it falls out, and the diff says so"
+    (let [[s c] (graphs/change s2 [c2] deletes-helper)]
+      (is (= [util] (:ticket/about (ticket-in s c id))))
+      (is (= #{[:vars :removed] [:definitions :removed] [:tickets :changed]}
+             (set (map (juxt :diff/collection :diff/status) (remove (comp #{:namespaces :files} :diff/collection) (:diff/entries (one s :diffs {:change/id c})))))))
+      (is (= [util helper] (sort-by (comp str first) (:ticket/about (ticket-in s c2 id)))) "but not where it was"))
+    (let [s (does s2 c2 (writes :tickets id nil))]
+      (is (= {:change/id c2 :ticket/id id2 :ticket/title "First"} (ticket-in s c2 id2)))))
+  (testing "none dangles in what comes from elsewhere"
+    (let [g (graphs/at s2 c2)]
+      (is (nil? (kinds/check g nil)))
+      (refused #"Dangling reference" (kinds/check (update g :vars dissoc (:var/id helper)) g)))))
+
+(deftest references-are-merged
+  (let [merge2 (fn [a b] (let [[s x] (apply graphs/change s2 [c2] a), [s y] (apply graphs/change s [c2] b)] (graphs/change s [x y])))
+        about (fn [[s z] id] (set (:ticket/about (ticket-in s z id))))]
+    (is (= #{helper util} (about (merge2 [(writes :tickets id2 {:ticket/about [helper]})] [(writes :tickets id2 {:ticket/about [util]})]) id2)))
+    (testing "what one side deleted, the other referring to it"
+      (let [[s z :as m] (merge2 [deletes-helper] [(writes :tickets id2 {:ticket/about [helper util]})])]
+        (is (= [#{util} #{util} []] [(about m id) (about m id2) (conflicts m)]))
+        (is (nil? (kinds/check (graphs/at s z) nil)))))
+    (testing "written differently, a conflict, whose side may be gone"
+      (let [third (creates :tickets {:ticket/id :c :ticket/title "Third"})
+            [s z :as m] (merge2 [(writes :tickets id2 {:ticket/blocks nil :ticket/title "x"}) third] [(writes :tickets id2 {:ticket/title "y"}) (writes :tickets id nil)])
+            [c] (conflicts m)
+            s (does s z (fn [z] [:conflicts {:change/id z :conflict/id (:conflict/id c)} {:conflict/take :base}]))]
+        (is (= "First" (:ticket/title (ticket-in s z id2))))
+        (is (nil? (kinds/check (graphs/at s z) nil)))))
+    (testing "what each side lets it refer to"
+      (let [with #(redeclares :tickets (assoc-in linked [:ticket/blocks :type] (into [:ref :ticket/id] %)))
+            [s z] (merge2 [(with [:var/id])] [(with [:ns/id])])]
+        (is (= [:ref :ticket/id :var/id :ns/id] (get-in (one s :kinds {:change/id z :kind/name :tickets}) [:kind/attributes :ticket/blocks :type])))))))
+
+(deftest references-are-stored-and-sent
+  (let [g (graphs/at s2 c2), empty-one (things/read-back nil [])
+        {:keys [loaded txs]} (things/made empty-one g)
+        packed (things/pack empty-one loaded)]
+    (is (= g (:graph loaded)))
+    (is (some #(= :db.type/ref (:db/valueType %)) (filter #(= :ticket/about (:db/ident %)) (apply concat txs))))
+    (is (= g (:graph (:loaded (things/unpacked empty-one packed (things/id-of-sum (:sum loaded)))))))))

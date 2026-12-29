@@ -184,15 +184,27 @@
 
 (defn- find-own
   "A lookup of the entities of kind `k`, which the project declares: the one of an id, or
-  all that have what the lookup says. Nil where the change has no such kind."
+  all that have what the lookup says, among several values too. Nil where the change has no such kind."
   [k]
   (fn [{:keys [graph-at] :as r} q]
     (at-change r q
                (fn [c]
                  (when (get-in (graph-at c) [:kinds k])
                    (let [wanted (dissoc q :change/id)
-                         es (filterv (fn [e] (every? (fn [[a v]] (= v (get e a))) wanted)) (entities-at r c k))]
+                         has? (fn [e [a v]] (let [w (get e a)] (or (= v w) (and (vector? w) (some #{v} w)))))
+                         es (filterv (fn [e] (every? (partial has? e) wanted)) (entities-at r c k))]
                      (if (kinds/id-in q) (first es) es)))))))
+
+(defn- mentions
+  "What of the project's own kinds refers to what lookup `q` names."
+  [{:keys [graph-at state] :as r} q]
+  (at-change r q
+             (fn [c]
+               (let [link (dissoc q :change/id), {:keys [change]} (changes/commit state c)]
+                 (when (= 1 (count link))
+                   (some->> (kinds/mentions (graph-at c) link)
+                            (mapv (fn [[kind attributes e]]
+                                    {:mention/kind kind :mention/attributes attributes :mention/entity (shape/own-entity change e)}))))))))
 
 (defn code-entities
   "The entities of code collection `k` of the change whose full id is `change`;
@@ -451,6 +463,7 @@
           :operations {:all list-operations :one (by :op/id list-operations)}
           :commits {:one find-commits}
           :references {:one (of-graph references)}
+          :mentions {:one mentions}
           :files/text {:one (of-graph (fn [g {:file/keys [path]}] (some (fn [[id f]] (when (= path (:path f)) (view/render g id))) (:files g))))}
           :files/diffs {:one find-file-diffs}
           :diffs {:one (fn [r q] (at-change r q #(:diff (diff-at r %))))}

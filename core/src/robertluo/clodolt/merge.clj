@@ -324,13 +324,14 @@
                          (into {} (for [m (vals made)] [(:id (:conflict m)) (:conflict m)]))
                          (into {} (map (juxt :id identity)) (concat renames clashes @asset-conflicts decision-conflicts kind-conflicts)))
         result (graph/with-origins
+                 (kinds/pruned
                  (decisions/pruned
                  (cond-> {:namespaces namespaces :vars vars :requires requires :files files :units units
                           :assets assets}
                    (seq decisions) (assoc :decisions decisions)
                    (seq declared) (assoc :platforms declared)
                    true (kinds/with-kinds kinds entities)
-                   (seq conflicts) (assoc :conflicts conflicts))))
+                   (seq conflicts) (assoc :conflicts conflicts)))))
         ;; units resolved against what the other side changed
         from (into {} (for [d decided :when (#{:same :ours :theirs} (:how d)) :when (:unit d)]
                         [(:id d) (if (= :theirs (:how d)) theirs ours)]))

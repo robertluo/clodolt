@@ -12,7 +12,7 @@
             [robertluo.clodolt.platforms :as platforms]
             [sg.flybot.lasagna.pattern.malli :as pm]))
 
-(def version "20")
+(def version "21")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -62,6 +62,8 @@
   "A function as data: text, or in process a form too. What it may be is for
   `functions/made` to say."
   [:or :string [:fn {:error/message "is a function, (fn [base ours theirs] …)"} seq?]])
+(def ^:private own-query
+  [:and [:map-of :keyword :any] [:fn {:error/message "says of which change: :change/id"} #(string? (:change/id %))]])
 (def ^:private attributes
   "Those of a kind: what each is, is for `kinds/made` to check."
   [:map-of :keyword [:map-of :keyword :any]])
@@ -236,6 +238,8 @@
                                        (closed [:extension/id :uuid]) (closed [:ns/id :uuid])
                                        (closed [:file/path :string])]]
                        [:reference/count :int])
+   ;; one of a kind of the project's that refers to something
+   ::mention (closed [:mention/kind :keyword] [:mention/attributes [:vector :keyword]] [:mention/entity [:ref ::own]])
    ::stale-use (let [in [:or (closed [:definition/id :uuid]) (closed [:method/id :uuid])
                          (closed [:extension/id :uuid]) (closed [:ns/id :uuid]) (closed [:file/path :string])]]
                  (closed [:stale/in in] [:stale/name :string] [:stale/file :string] [:stale/side change-id]
@@ -463,6 +467,7 @@
    [:kinds (code ::kind [[:kind/name :keyword]])]
    [:conflicts (code ::conflict [[:conflict/id :uuid]])]
    [:references [:map-of (closed [:change/id change-id] [:var/id :uuid]) [:vector [:ref ::reference]]]]
+   [:mentions [:map-of own-query [:vector [:ref ::mention]]]]
    [:files/text [:map-of (closed [:change/id change-id] [:file/path :string]) :string]]
    [:diffs [:map-of (closed [:change/id change-id]) [:ref ::diff]]]
    [:files/diffs [:map-of (closed [:change/id change-id] (opt :diff/base change-id) (opt :file/path :string))
@@ -499,9 +504,6 @@
                  (into {} (for [[k w] writes]
                             [k (update-vals (cond-> w (and (:query w) (not= :vars k)) (assoc :delete (:query w)))
                                             #(m/schema % options))])))))
-
-(def ^:private own-query
-  [:and [:map-of :keyword :any] [:fn {:error/message "says of which change: :change/id"} #(string? (:change/id %))]])
 
 (def ^:private own-writes
   "What entities of a kind the project declares may be written with. What they are is

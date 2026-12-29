@@ -250,7 +250,7 @@
 (defn own-entity
   "Entity `e` of a kind the project declares: several values are a vector, in order."
   [change e]
-  (assoc (update-vals e #(if (set? %) (vec (sort %)) %)) :change/id change))
+  (assoc (update-vals e #(if (set? %) (vec (if (map? (first %)) (sort-by (comp str first) %) (sort %))) %)) :change/id change))
 
 (defn- unit-entity [change g u]
   (case (:kind u)

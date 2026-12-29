@@ -22,13 +22,13 @@
   "What the API calls its own: no kind has such a name."
   #{:project :registry :grants :changes :branches :commits :operations :kinds :entities
     :namespaces :vars :definitions :methods :extensions :files :assets :decisions :platforms :conflicts
-    :references :diffs :affected :stale-uses :untested :violations :history})
+    :references :mentions :diffs :affected :stale-uses :untested :violations :history})
 
 (def reserved-namespaces
   "Those of CloDolt's own attributes: no kind has its attributes in one."
   #{"affected" "asset" "author" "boolean" "branch" "change" "code" "comment" "commit" "conditional" "conflict" "db"
     "decision" "definition" "diff" "doc" "entity" "eval" "extension" "file" "grant" "history" "keyword" "kind" "literal"
-    "map" "meta" "method" "move" "name" "node" "ns" "op" "platform" "project" "ref" "reference" "require" "result"
+    "map" "mention" "meta" "method" "move" "name" "node" "ns" "op" "platform" "project" "ref" "reference" "require" "result"
     "setting" "stale" "symbol" "tagged" "text" "unit" "untested" "user" "var" "violation"})
 
 (defn own?
@@ -58,6 +58,14 @@
 ;; ---------------------------------------------------------------------------
 ;; Values
 
+(defn- link?
+  "Whether `v` says what is referred to as the API does, by its id, known by one of the
+  attributes `ks`."
+  {:examples {[#{:ticket/id} {:ticket/id #uuid "0000000a-0000-0000-0000-000000000000"}] true, [#{:ticket/id} {:var/id #uuid "0000000a-0000-0000-0000-000000000000"}] false
+              [#{:ticket/id} {:ticket/id "a"}] false, [#{:ticket/id} {}] false, [#{:ticket/id} nil] false}}
+  [ks v]
+  (boolean (and (map? v) (= 1 (count v)) (ks (key (first v))) (uuid? (val (first v))))))
+
 (def ^:private types
   "Per type of an attribute: what stores it, whether a value is of it, and that
   value as it is kept."
@@ -72,9 +80,16 @@
 (defn- type-of
   "What is known of type `t`, nil when it is none."
   [t]
-  (if (and (vector? t) (= :enum (first t)))
-    (when (and (next t) (every? keyword? t) (apply distinct? (rest t))) {:stored :keyword :is? (set (rest t))})
+  (if (vector? t)
+    (let [[what & of] t]
+      (when (and of (apply distinct? of))
+        (case what
+          :enum (when (every? keyword? of) {:stored :keyword :is? (set of)})
+          :ref (when (every? #(or (#{:var/id :ns/id} %) (own-id? %)) of) {:stored :ref :is? (partial link? (set of))})
+          nil)))
     (types t)))
+
+(defn- ref? [{:keys [type]}] (and (vector? type) (= :ref (first type))))
 
 (defn- kept
   "Value `v` as an entity keeps it in attribute `a`, which is as `spec` says; nil
@@ -109,7 +124,7 @@
          many? false
          (#{:max :min} merge) (#{:int :double :inst} type)
          (and (vector? merge) (= :furthest (first merge)) (next merge) (apply distinct? (rest merge)))
-         (every? (cond (= :keyword type) keyword? (vector? type) (set (rest type)) :else (constantly false)) (rest merge)))))
+         (every? (cond (= :keyword type) keyword? (and (vector? type) (= :enum (first type))) (set (rest type)) :else (constantly false)) (rest merge)))))
 
 (defn- made-attribute [a spec]
   (when-not (and (qualified-keyword? a) (not= "id" (name a)))
@@ -119,7 +134,9 @@
   (when-let [k (first (remove #{:type :required? :many? :merge} (keys spec)))]
     (refuse :invalid-mutation "Nothing known as " (pr-str k) " of attribute " a ": there are :type, :required?, :many? and :merge"))
   (when-not (type-of (:type spec))
-    (refuse :invalid-mutation "No type " (pr-str (:type spec)) " for " a ": there are " (str/join ", " (sort (keys types))) " and [:enum keyword …]"))
+    (refuse :invalid-mutation "No type " (pr-str (:type spec)) " for " a ": there are " (str/join ", " (sort (keys types))) ", [:enum keyword …] and [:ref :var/id :ns/id :ticket/id …]"))
+  (when (and (ref? spec) (:required? spec))
+    (refuse :invalid-mutation a " cannot be required: what it refers to may be deleted"))
   (doseq [k [:required? :many?]]
     (when-not (contains? #{nil true false} (k spec)) (refuse :invalid-mutation k " of " a " is true or false")))
   (when-not (rule? spec)
@@ -162,10 +179,59 @@
       (seq kinds) (assoc :kinds kinds)
       (seq entities) (assoc :entities entities))))
 
+;; ---------------------------------------------------------------------------
+;; References
+
+(defn- links
+  "What value `v` of an attribute refers to."
+  [v]
+  (if (set? v) v (when v [v])))
+
+(defn- there?
+  "`(fn [link])`: whether graph `g` has what `link` refers to. What is a library's is
+  not the project's to refer to: it is there only while code uses it."
+  [{:keys [vars namespaces kinds entities]}]
+  (let [kind-of (into {} (map (fn [[n k]] [(id-key k) n])) kinds)]
+    (fn [link]
+      (let [[a id] (first link)]
+        (case a
+          :var/id (boolean (some-> (get vars id) :external? not))
+          :ns/id (boolean (some-> (get namespaces id) :external? not))
+          (contains? (get entities (kind-of a)) id))))))
+
+(defn- referring
+  "The kinds of graph `g` that have references: {name [attribute]}."
+  [g]
+  (into {} (for [[n {:keys [attributes]}] (:kinds g), :let [as (sort (for [[a spec] attributes :when (ref? spec)] a))] :when (seq as)] [n as])))
+
+(defn pruned
+  "Graph `g` with no entity referring to what is not in it any more."
+  [g]
+  (let [there? (there? g)
+        kept (fn [e a]
+               (let [v (get e a)]
+                 (cond (every? there? (links v)) e
+                       (set? v) (if-let [left (not-empty (into #{} (filter there?) v))] (assoc e a left) (dissoc e a))
+                       :else (dissoc e a))))]
+    (reduce (fn [g [n as]]
+              (cond-> g (get-in g [:entities n]) (update-in [:entities n] update-vals #(reduce kept % as))))
+            g (referring g))))
+
+(defn mentions
+  "The entities of graph `g` that refer to what `link` says, {:var/id id} say, kind by
+  kind: [[kind attributes entity]]; nil when that is not there."
+  [g link]
+  (when ((there? g) link)
+    (for [[n as] (sort-by key (referring g))
+          [_ e] (sort-by key (get-in g [:entities n]))
+          :let [by (filterv #(some #{link} (links (get e %))) as)]
+          :when (seq by)]
+      [n by e])))
+
 (defn carried
   "Graph `g`, made of the files of a view of graph `old`, with what they do not say."
   [g old]
-  (with-kinds g (:kinds old) (:entities old)))
+  (pruned (with-kinds g (:kinds old) (:entities old))))
 
 (defn names "The kinds of graphs `gs`, in order." [& gs] (sort (distinct (mapcat (comp keys :kinds) gs))))
 
@@ -189,8 +255,9 @@
 
 (defn check
   "Throws unless the kinds of graph `g` are kinds, and its entities are kept as
-  theirs keeps them. Those graph `base`, known to be right, has too are not read."
-  [{:keys [kinds entities]} base]
+  theirs keeps them. Those graph `base`, known to be right, has too are not read, but
+  for what they refer to."
+  [{:keys [kinds entities] :as g} base]
   (when-not (and (identical? kinds (:kinds base)) (identical? entities (:entities base)))
     (doseq [[n k] kinds]
       (when-not (= k (made n (:attributes k) (:merge k))) (refuse :invalid-mutation "Kind " n " is not as kinds are kept")))
@@ -202,7 +269,10 @@
             [id e] es
             :when (not (and same-kind? (identical? e (get-in base [:entities n id]))))]
       (when-not (and (= id (get e (id-key k))) (= e (fitting k e)))
-        (refuse :invalid-mutation "One of " n " is not as its kind keeps it: " id)))))
+        (refuse :invalid-mutation "One of " n " is not as its kind keeps it: " id))))
+  (let [there? (there? g)]
+    (doseq [[n as] (referring g), [id e] (get entities n), a as, link (links (get e a))]
+      (when-not (there? link) (refuse :invalid-mutation "Dangling reference: " a " of " id " refers to " (pr-str link) ", which is not in the graph")))))
 
 ;; ---------------------------------------------------------------------------
 ;; Writing
@@ -256,8 +326,12 @@
     (when (and (nil? q) there) (refuse :invalid-mutation "One of " n " is " id " already"))
     (when (and q (contains? stated (id-key k))) (refuse :invalid-mutation "The id of an entity stays"))
     (if (nil? v)
-      (with-kinds (settled g #(= id (:entity %))) (:kinds g) (update (:entities g) n dissoc id))
-      (assoc-in g [:entities n id] (fitting k (assoc (merge there stated) (id-key k) id))))))
+      (pruned (with-kinds (settled g #(= id (:entity %))) (:kinds g) (update (:entities g) n dissoc id)))
+      (let [e (fitting k (assoc (merge there stated) (id-key k) id))
+            g (assoc-in g [:entities n id] e)]
+        (when-let [link (first (remove (there? g) (for [[a spec] (:attributes k) :when (and (ref? spec) (contains? stated a)), link (links (get e a))] link)))]
+          (refuse :not-found "Nothing of the project is " (pr-str link) ", to refer to"))
+        g))))
 
 ;; ---------------------------------------------------------------------------
 ;; Merging
@@ -307,7 +381,7 @@
                 (let [[x y z] (map k [b o t])]
                   (cond (or (= y z) (= z x)) [y]
                         (= y x) [z]
-                        (or (listing? k :enum) (listing? k :furthest)) [(into [(first y)] (of-both (when (vector? x) (rest x)) (rest y) (rest z)))])))
+                        (or (listing? k :enum) (listing? k :ref) (listing? k :furthest)) [(into [(first y)] (of-both (when (vector? x) (rest x)) (rest y) (rest z)))])))
           fields (into {} (map (juxt identity one)) [:type :required? :many? :merge])
           spec (when (every? some? (vals fields)) (attempt #(made-attribute a (into {} (filter (comp some? val)) (update-vals fields first)))))]
       ;; each side's may be right, and the two together nothing
@@ -343,14 +417,15 @@
 
 (defn- widened
   "`attributes` with what entities `es` have that one side took out while the other
-  used it: an attribute, as `was` has it, or a value of an `:enum`."
+  used it: an attribute, as `was` has it, a value of an `:enum`, what a `:ref` may be to."
   [attributes was es]
   (reduce (fn [attributes [a v]]
             (let [{:keys [type] :as spec} (or (attributes a) (was a))
-                  vs (if (set? v) v #{v})]
-              (assoc attributes a
-                     (cond-> spec
-                       (and (vector? type) (every? keyword? vs)) (assoc :type (into type (sort (remove (set (rest type)) vs))))))))
+                  vs (if (set? v) v #{v})
+                  used (cond (not (vector? type)) nil
+                             (and (= :enum (first type)) (every? keyword? vs)) vs
+                             (and (ref? spec) (every? map? vs)) (distinct (mapcat keys vs)))]
+              (assoc attributes a (cond-> spec used (assoc :type (into type (sort (remove (set (rest type)) used))))))))
           attributes (for [e es, [a v] e :when (not (own-id? a))] [a v])))
 
 (defn- made-to-fit
@@ -477,4 +552,5 @@
         (put-kind g of (cond-> (update k :attributes dissoc :kind/merge) (some #{:kind/merge} attributes) (assoc :merge (:merge there)))))
       (let [k (the-kind g of)
             now (or (get-in g [:entities of entity]) (:ours detail) (:theirs detail))]
-        (assoc-in g [:entities of entity] (fitting k (with now there)))))))
+        ;; what a side refers to may be gone since
+        (pruned (assoc-in g [:entities of entity] (fitting k (with now there))))))))

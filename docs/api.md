@@ -1,6 +1,6 @@
 # CloDolt API: the schema
 
-**Status:** schema version 17, built: projects and grants (`registry`),
+**Status:** schema version 21, built: projects and grants (`registry`),
 reads, writes on history and on code, diffs, serving over HTTP, and change
 paths for sync (`robertluo.clodolt.api`; shapes in `api.shape`, writes on
 code in `api.edit`, code as text in `api.code`, the Malli schemas, read and write, in `api.schema`,
@@ -447,7 +447,7 @@ Kinds of things of the project's own (data-model.md, Kinds).
 | Attribute | Type | |
 |---|---|---|
 | `:kind/name` | keyword, `:tickets`; not a collection's | key, with `:change/id` |
-| `:kind/attributes` | `{:ticket/title {:type :string :required? true :many? false}}` | in one namespace, the kind's; `:type` is `:string :int :double :boolean :keyword :inst :uuid` or `[:enum keyword …]`; `:merge`, which it may have, is `:union`, `:max`, `:min` or `[:furthest keyword …]` |
+| `:kind/attributes` | `{:ticket/title {:type :string :required? true :many? false}}` | in one namespace, the kind's; `:type` is `:string :int :double :boolean :keyword :inst :uuid`, `[:enum keyword …]` or `[:ref :var/id :ns/id :ticket/id …]`, a reference to what is known by one of these; `:merge`, which it may have, is `:union`, `:max`, `:min` or `[:furthest keyword …]` |
 | `:kind/merge` | string, absent for none | a function, `(fn [base ours theirs] …)`, of what both sides of a merge wrote (data-model.md, Kinds) |
 
 Writes: create, update (`:kind/attributes` is then all it has; `{:kind/merge nil}` takes
@@ -464,6 +464,16 @@ the kind's attributes and `:ticket/id`, a UUID; several values are a vector:
 {:tickets {{:change/id c} ?all}}
 {:tickets {{:change/id c :ticket/id id} {:ticket/title ?t}}}
 {:tickets {{:change/id c :ticket/state :open} ?open}}                                    ; all that say so
+{:tickets {{:change/id c :ticket/labels "ui"} ?ui}}                                      ; among several, too
+```
+
+What is referred to is told by its id, `{:var/id id}`, `{:ns/id id}` or `{:ticket/id id}`,
+and found from either end:
+
+```clojure
+[:tickets {:change/id c :ticket/id id} {:ticket/about [{:var/id v}] :ticket/blocks [{:ticket/id other}]}]
+{:tickets {{:change/id c :ticket/about {:var/id v}} ?tickets}}                           ; by that attribute
+{:mentions {{:change/id c :var/id v} ?all}}                                              ; of any kind, by any
 ```
 
 The schema has them as maps of anything: what an entity is, the kind in its change
@@ -498,6 +508,7 @@ conflicts are resolved by delete, once their subject is as wanted.
 | `:test-results` `{:change/id}` (of the `runtime` component), with `:result/only` (names), `:result/platform` (`:clj`, `:bb` or `:cljs`; all the project is for, unless said), `:result/run?`, `:result/fresh?` and `:result/limit-ms` (60000 by default) | what the change's tests come to, each `deftest` and the examples of each definition, by the code it reaches: `{:result/change :result/commit :result/passed? :result/counts {:passed :failed :kept :unknown :left} :result/by-platform {:clj {:passed …} …} :result/failed-tests [{:result/in :result/name :result/file :result/kept? :result/failures …}] :result/threw :result/nowhere :result/ignored :result/unpinned}`, a test with its `:result/platform`; `:result/nowhere` are those no platform of the project's takes, `:result/by-platform` is there when they run on several, `:result/ignored` platforms it is for that nothing runs on here. To look runs nothing, and a reader may; with `:result/run? true` those `:unknown` are run (a member or admin). `:left` counts the tests that ask the world, which `:test-runs` is for. A test that passed is only counted; `:result/passed?` is absent while none failed and some are unknown. In place of `:result/failures` a test may have `:result/failed` (a definition does not load), `:result/late` or `:result/ended`. ai.md, section 11 |
 | `:test-runs` `{:change/id}` (of the `runtime` component), with `:test/namespaces`, `:test/run?` and `:test/wait-ms` | the run of the change's tests kept for its commit and namespaces, or nil: `{:test/change :test/commit :test/namespaces :test/state :test/started :test/finished :test/passed? :test/exit :test/counts {:tests :assertions :failures :errors} :test/failures [{:test/var :test/kind :test/file :test/line :test/message :test/expected :test/actual}] :test/output}`, or `:test/error` when it could not run. `:test/run? true` starts one when none is kept (a member or admin; `:not-found` when the project has no directory); `:test/wait-ms` waits that long at most for it. The project's test command runs in a directory holding the commit's files, its deps.edn resolving as in the project's directory; failures are read from what clojure.test printed, in the printed files' lines |
 | `:files/diffs` `{:change/id}`, with `:diff/base` (another change) and `:file/path` (one file) | the files whose text the change changed from its first parent (or from `:diff/base`), by path: `[{:file/path :diff/status :text/old :text/new}]`, a text absent on the side without the file; another file's bytes that are no UTF-8 text are `:file/binary? true` instead. Only files whose file, units or requires changed, or that print a renamed var or namespace, are printed to be compared; kept per pair of commits |
+| `:mentions` `{:change/id}` with `:var/id`, `:ns/id` or a declared kind's id, `:ticket/id` | what of the project's own kinds refers to it: `[{:mention/kind :tickets :mention/attributes [:ticket/about] :mention/entity entity}]`; nil when it is not there |
 | `:affected` `{:change/id}`, with `:diff/base` (another change) | what the change has different from its first parent (or from `:diff/base`), and what in it depends on that: `{:affected/changed :affected/direct :affected/reached :affected/tests :affected/decisions}`, the first three `[{:affected/in key :affected/name :affected/file}]`, `key` as in `:references`, or `{:asset/path}`. `:affected/changed` says `:affected/how` (`:added :removed :renamed :arguments :body :examples :requires :text`), `:affected/direct` which of the changed it `:affected/uses`; `:affected/tests` names test namespaces, those with a test for a platform the project is for, as `:test-runs` takes them in `:test/namespaces`; `:affected/decisions`, `[{:affected/in :affected/name :affected/why :affected/about}]`, those about something whose doing changed or that is gone, to be read again. At least these: data-model.md, What a change affects. Kept per pair of commits |
 | `:untested` `{:change/id}`, with `:diff/base` (another change, or nil) | the definitions no pure test reaches, new since what the change sits on (or `:diff/base`; with nil, all there are): not there before, doing something else now, or reached before. `[{:untested/in {:definition/id} :untested/name :untested/file :untested/impure? :untested/connected?}]`: `:untested/impure? true` asks the world, or uses what does; `:untested/connected? true` is reached by a test that asks the world. data-model.md, Tests. Nothing is run. Kept per pair of commits |
 | `:stale-uses` `{:change/id}`, or with `:change/with` (another change) | uses in the change written for what the used was before someone else changed it: one side of a merge added a use of what the other changed, or the change was rebased onto other code. `[{:stale/in key :stale/name :stale/file :stale/side change-id :stale/uses [{:affected/in key :affected/name :affected/how}]}]`, `:stale/side` being who added them, `:affected/how` of `:arguments` and `:body`; gone once the user or the used is edited there. With `:change/with`, what merging the two would make |

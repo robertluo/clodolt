@@ -14,7 +14,8 @@
 ;; A database: {entity {attribute value-or-set}}, an entity being its identity
 
 (def ^:private kinds {:tickets {:name :tickets :attributes {:ticket/title {:type :string :required? true} :ticket/labels {:type :string :many? true}
-                                                            :ticket/at {:type :inst} :ticket/cost {:type :double}}
+                                                            :ticket/at {:type :inst} :ticket/cost {:type :double}
+                                                            :ticket/about {:type [:ref :var/id :ns/id] :many? true} :ticket/after {:type [:ref :ticket/id]}}
                                  :merge "(fn [b o t]\n  {:ticket/cost 1.0})"}})
 (def ^:private attributes (concat things/schema (things/schema-of kinds)))
 (def ^:private many? (set (for [a attributes :when (= :db.cardinality/many (:db/cardinality a))] (:db/ident a))))
@@ -25,7 +26,7 @@
   [db tx]
   (let [names (into {} (for [e tx :when (:db/id e)] [(:db/id e) (first (filter (comp id? key) e))]))
         entity (fn [x] (let [e (or (names x) x)] (vec e)))
-        value (fn [a v] (if (= :db.type/ref (:db/valueType (first (filter #(= a (:db/ident %)) things/schema)))) (entity v) v))
+        value (fn [a v] (if (= :db.type/ref (:db/valueType (first (filter #(= a (:db/ident %)) attributes)))) (entity v) v))
         add (fn [e a v] (if (many? a) (update e a (fnil conj #{}) (value a v)) (assoc e a (value a v))))]
     (reduce (fn [db op]
               (if (map? op)
@@ -66,7 +67,8 @@
         (assoc-in [:units (graphs/unit-id g "a.b" "g") :macros] #{(graphs/var-id g "x.y" "stuff")})
         (assoc :kinds kinds :entities (let [[a b] (repeatedly random-uuid)]
                                         {:tickets {a {:ticket/id a :ticket/title "Crash" :ticket/labels #{"ui" "bug"} :ticket/at #inst "2026-12-29" :ticket/cost 1.5}
-                                                   b {:ticket/id b :ticket/title "Slow"}}}))
+                                                   b {:ticket/id b :ticket/title "Slow" :ticket/after {:ticket/id a}
+                                                      :ticket/about #{{:var/id (graphs/var-id g "a.b" "f")} {:ns/id (graphs/ns-id g "x.y")}}}}}))
         (assoc :platforms {:clj {:name :clj} :cljs {:name :cljs :in #{"web" "site"}}})
         (assoc :decisions (let [id (random-uuid)]
                             {id {:id id :name "d" :why "Why." :about #{[:var (graphs/var-id g "a.b" "f")] [:ns (graphs/ns-id g "x.y")]} :enforced? true

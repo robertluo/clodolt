@@ -228,6 +228,24 @@
       (is (= #{["Crash" "a"] ["Crash" "b"]}
              (d/q '[:find ?t ?l :where [?e :ticket/title ?t] [?e :ticket/labels ?l]]
                   (clodolt/code (anew) c)))))
+    (testing "a reference is Datahike's own, and gone with what it is to"
+      (let [v (ask (anew) {:vars {{:change/id c :var/ns "a.util" :var/name "helper"} {:var/id '?x}}})
+            {{:keys [r u]} :tempids}
+            (clodolt/transact conn [[:changes nil {:change/id :r :change/parents [c]}]
+                                    [:kinds {:change/id :r :kind/name :tickets}
+                                     {:kind/attributes {:ticket/title {:type :string} :ticket/labels {:type :string :many? true} :ticket/votes {:type :double}
+                                                        :ticket/about {:type [:ref :var/id] :many? true} :ticket/after {:type [:ref :ticket/id]}}}]
+                                    [:tickets nil {:change/id :r :ticket/id :u :ticket/title "Slow" :ticket/after {:ticket/id t} :ticket/about [{:var/id v}]}]])
+            slow (fn [] (dissoc (ask (anew) {:tickets {{:change/id r :ticket/id u} '?x}}) :change/id))]
+        (is (= {:ticket/id u :ticket/title "Slow" :ticket/after {:ticket/id t} :ticket/about [{:var/id v}]} (slow)))
+        (is (= #{["Slow" "helper" "Crash"]}
+               (d/q '[:find ?t ?n ?o :where [?e :ticket/title ?t] [?e :ticket/about ?v] [?v :var/name ?n] [?e :ticket/after ?a] [?a :ticket/title ?o]]
+                    (clodolt/code (anew) r))))
+        (is (= [["Slow" [:ticket/about]]]
+               (map (juxt (comp :ticket/title :mention/entity) :mention/attributes) (ask (anew) {:mentions {{:change/id r :var/id v} '?x}}))))
+        (is (= [u] (map :ticket/id (ask (anew) {:tickets {{:change/id r :ticket/about {:var/id v}} '?x}}))))
+        (clodolt/transact conn [[:tickets {:change/id r :ticket/id t} nil]])
+        (is (= {:ticket/id u :ticket/title "Slow" :ticket/about [{:var/id v}]} (slow)))))
     (testing "a conflict is stored"
       (let [title (fn [x s] [[:changes nil {:change/id x :change/parents [c]}] [:tickets {:change/id x :ticket/id t} {:ticket/title s}]])
             {{:keys [z]} :tempids} (clodolt/transact conn (concat (title :x "a") (title :y "b") [[:changes nil {:change/id :z :change/parents [:x :y]}]]))

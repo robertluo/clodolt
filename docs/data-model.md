@@ -556,13 +556,21 @@ a commit, in every change as it was then.
 
 - **A kind is a name and its attributes**, which share a namespace no other kind has,
   and none of CloDolt's own. A type is `:string`, `:int`, `:double`, `:boolean`,
-  `:keyword`, `:inst`, `:uuid` or `[:enum keyword …]`. An entity is known by `id` in
+  `:keyword`, `:inst`, `:uuid`, `[:enum keyword …]` or `[:ref …]`. An entity is known by `id` in
   that namespace (`:ticket/id`), a UUID made for it.
 - **Every entity fits its kind**, in every change: that is checked when either is
   written, after a merge, and when a commit comes from elsewhere. So a kind may be
   given more attributes, or be changed in any way that leaves what there is of it as
   it is; else the write is refused. In one transaction the entities may be changed
   first. A kind with entities is not deleted.
+- **An entity may refer to code and to other entities.** `[:ref :var/id :ticket/id]` is
+  a reference to a var or a ticket, `{:var/id id}` say; there are `:var/id`, `:ns/id` and
+  the id of any kind, the entity's own too. It is to the thing, not to its name, so it
+  follows a rename or a move, and is found from either end (`:mentions`).
+  - What is referred to is there, in every change. Deleting it takes the reference out,
+    which the diff of that change says; so no reference is `:required?`, and none keeps
+    code from being deleted.
+  - It is the project's own: a library's vars are in the graph only while code uses them.
 - **It belongs to a change**, as code does: a branch may have a kind, or an attribute,
   that another has not. What should not follow the code is kept on a branch of its own.
 - **Merging is attribute by attribute.** An entity deleted on one side and changed on
@@ -595,7 +603,8 @@ a commit, in every change as it was then.
   each by itself, and what both added to an `:enum` is all in it. One of them written
   differently on both sides is a conflict of the kind, ours standing; so are two merge
   functions. What one side took
-  out while the other used it stays: a kind, an attribute, a value of an `:enum`. So
+  out while the other used it stays: a kind, an attribute, a value of an `:enum`,
+  what a `:ref` may be to. So
   that every entity fits still:
   - what an entity of the other side lacks is not required any more, a conflict of the
     kind;
@@ -738,7 +747,8 @@ The attributes of code (`things/schema`), each entity known by its first:
   inside a body is asked of the graph in Clojure. The edges are derived from
   the body whenever it is written, never written apart from it.
 - **The entities of a project's kinds** have that kind's attributes, each of its type
-  (`things/schema-of`): `[?t :ticket/state :open]`. A snapshot has those of its own
+  (`things/schema-of`): `[?t :ticket/state :open]`, a reference being one of Datahike's,
+  `[?t :ticket/about ?v] [?v :var/name "parse"]`. A snapshot has those of its own
   change. One is retyped only once nothing has it.
 - **Edges are checked by CloDolt** before a snapshot is written
   (`things/check`), and names are unique where they must be. Datahike does

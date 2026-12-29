@@ -302,8 +302,8 @@
   (let [disk (files-of g any? view/default-options)
         ;; what is not read from code stays as it is
         stays (concat [:assets :kinds :entities] (map :key beside))]
-    (merge (apply dissoc (:graph (rebuilt (known-of disk) disk g {:again? true})) stays)
-           (select-keys g stays))))
+    (kinds/pruned (merge (apply dissoc (:graph (rebuilt (known-of disk) disk g {:again? true})) stays)
+                         (select-keys g stays)))))
 
 (defn merged
   "Three-way merge of graphs, with units resolved again from their own view where

@@ -45,7 +45,7 @@
         [""])))
 
 (defn links "What text `t` links to: {:var/id id} or {:ns/id id} each." [t]
-  (into [] (comp (remove string?) (map #(dissoc % :short :name)) (distinct)) t))
+  (into [] (comp (filter map?) (map #(dissoc % :short :name)) (distinct)) t))
 
 ;; ---------------------------------------------------------------------------
 ;; Names

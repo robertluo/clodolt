@@ -563,3 +563,66 @@
     (testing "in another project it names that one's code"
       (let [there (:graph (layout/read-in graphs/known (:files d) {})), var-id (graphs/var-id there "a.util" "helper")]
         (is (= [{:var/id var-id :short 1} {:var/id var-id}] (filter :var/id (get-in there [:entities :tickets id :ticket/text]))))))))
+
+;; ---------------------------------------------------------------------------
+;; Values whose order counts
+
+(def ^:private id3 #uuid "00000000-0000-0000-0000-000000000003")
+(def ^:private listing
+  "A ticket with steps, and one that says which come first."
+  (let [[s c] (graphs/change s2 [c2] (redeclares :tickets (assoc linked :ticket/steps {:type :string :many? true :ordered? true}
+                                                                        :ticket/order {:type [:ref :ticket/id :var/id] :many? true :ordered? true}))
+                             (creates :tickets {:ticket/id id3 :ticket/title "Third"})
+                             (writes :tickets id {:ticket/steps ["wake" "eat" "code"] :ticket/order [{:ticket/id id3} helper {:ticket/id id2}]}))]
+    [s c (graphs/shown graphs/empty-directory s c)]))
+(def ^:private s4 (first listing))
+(def ^:private c4 (second listing))
+(defn- steps [s c] (:ticket/steps (ticket-in s c id)))
+
+(deftest values-in-order
+  (is (= ["wake" "eat" "code"] (steps s4 c4)))
+  (is (= [{:ticket/id id3} helper {:ticket/id id2}] (:ticket/order (ticket-in s4 c4 id))))
+  (is (= ["code" "eat"] (steps (does s4 c4 (writes :tickets id {:ticket/steps ["code" "eat" "code"]})) c4)) "each once")
+  (is (nil? (steps (does s4 c4 (writes :tickets id {:ticket/steps []})) c4)))
+  (is (= [id] (map :ticket/id (one s4 :tickets {:change/id c4 :ticket/steps "eat"}))))
+  (is (= [[:tickets [:ticket/order] "Crash"]] (mentioned s4 c4 {:ticket/id id3})))
+  (testing "one that is gone is out, the others stay as they were"
+    (is (= [helper {:ticket/id id2}] (:ticket/order (ticket-in (does s4 c4 (writes :tickets id3 nil)) c4 id))))
+    (is (= [{:ticket/id id3} {:ticket/id id2}] (:ticket/order (ticket-in (does s4 c4 deletes-helper) c4 id)))))
+  (testing "kept, sent, and told"
+    (let [g (graphs/at s4 c4), {:keys [loaded]} (things/made (things/read-back nil []) g)]
+      (is (= g (:graph loaded)))
+      (is (= (:entities g) (:entities (unshape/graph (shape/entities c4 g)))))))
+  (doseq [[re edit] [[#":ordered\? is of :many\?" (redeclares :tickets (assoc linked :ticket/steps {:type :string :ordered? true}))]
+                     [#"would not be as it is" (redeclares :tickets (assoc-in linked [:ticket/labels :ordered?] true))]
+                     [#"to refer to" (writes :tickets id {:ticket/order [{:ticket/id #uuid "00000000-0000-0000-0000-000000000009"}]})]]]
+    (is (re-find re (str (refusal #(does s2 c2 edit) ) (refusal #(does s4 c4 edit)))) (str re))))
+
+(deftest values-in-order-are-merged
+  (let [says #(writes :tickets id {:ticket/steps %})
+        merge4 (fn [a b] (let [[s x] (graphs/change s4 [c4] (says a)), [s y] (graphs/change s [c4] (says b))] (graphs/change s [x y])))]
+    (let [[s z :as m] (merge4 ["wake" "wash" "eat" "code"] ["code" "wake" "eat" "sleep"])]
+      (is (= [["code" "wake" "wash" "eat" "sleep"] []] [(steps s z) (conflicts m)])))
+    (testing "one moved to two places"
+      (let [[s z :as m] (merge4 ["code" "wake" "eat"] ["wake" "code" "eat" "sleep"])
+            [c :as cs] (conflicts m), g (graphs/at s z)]
+        (is (= [["code" "wake" "eat" "sleep"] [[:ticket/steps]]] [(steps s z) (map (comp :entity/attributes :conflict/subject) cs)]))
+        (is (= (map :detail (vals (:conflicts g))) (map :detail (vals (:conflicts (unshape/graph (shape/entities z g)))))))
+        (is (re-find #"on .*: \{:ticket/steps \[\"wake\" \"code\" \"eat\" \"sleep\"\]\}; delete" (file-in (graphs/shown graphs/empty-directory s z))))
+        (is (= ["wake" "code" "eat" "sleep"] (steps (does s z (fn [z] [:conflicts {:change/id z :conflict/id (:conflict/id c)} {:conflict/take :theirs}])) z)))))
+    (testing "in order on one side only, or no list there"
+      (let [with #(redeclares :tickets (assoc linked :ticket/steps %))
+            [s0* c0*] (graphs/change s2 [c2] (with {:type :string :many? true}) (says ["b" "a"]))
+            [s x] (graphs/change s0* [c0*] (says nil) (with {:type :string :many? true :ordered? true}) (says ["b" "a"]))
+            [s y] (graphs/change s [c0*] (writes :tickets id2 {:ticket/steps ["d" "c"]}))
+            [s z] (graphs/change s [x y])]
+        (is (= [["b" "a"] ["c" "d"]] [(steps s z) (:ticket/steps (ticket-in s z id2))]))
+        (is (nil? (kinds/check (graphs/at s z) nil)))))))
+
+(deftest values-in-order-are-in-the-file
+  (let [[s c d] listing
+        synced (fn [d] (first (graphs/does s (graphs/typed d))))]
+    (is (str/includes? (file-in d) ":ticket/steps {:type :string :many? true :ordered? true}"))
+    (is (str/includes? (file-in d) (str ":ticket/order [{:ticket/id #uuid \"" id3 "\"} a.util/helper {:ticket/id #uuid \"" id2 "\"}]")))
+    (is (= [] (graphs/typed d)))
+    (is (= ["eat" "wake" "code"] (steps (synced (typing d #(str/replace % "\"wake\" \"eat\"" "\"eat\" \"wake\""))) c)))))

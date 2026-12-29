@@ -583,6 +583,8 @@ a commit, in every change as it was then.
     found when the text is written again, or by a `:reread`.
   - In the graph, and to a merge function, it is a vector of strings and links; two texts
     written on both sides are a conflict, whole.
+- **Several values are a set, or in order**: with `:many? true`, `:ordered? true` says that
+  their order counts, of a list of references too. Each is there once.
 - **It belongs to a change**, as code does: a branch may have a kind, or an attribute,
   that another has not. What should not follow the code is kept on a branch of its own.
 - **Merging is attribute by attribute.** An entity deleted on one side and changed on
@@ -591,6 +593,10 @@ a commit, in every change as it was then.
   side takes the attributes in conflict, and leaves the others:
   - `:union`, which `:many?` values are merged by anyway: what either side added is
     there, what either took out is not;
+  - `:ordered?` ones too, and their order (`robertluo.clodolt.lists`): what one side added
+    is after what it stood after there, ours first where both added at one place, and
+    what one side moved is where it moved it. One that both moved, to different places, is
+    a conflict, ours standing with all else merged;
   - `:max`, `:min`, of an `:int`, `:double` or `:inst`;
   - `[:furthest :open :fixed :closed]`, of keywords: the one that comes last there. One
     not in the list, or taken out on a side, is a conflict.

@@ -447,14 +447,14 @@ Kinds of things of the project's own (data-model.md, Kinds).
 | Attribute | Type | |
 |---|---|---|
 | `:kind/name` | keyword, `:tickets`; not a collection's | key, with `:change/id` |
-| `:kind/attributes` | `{:ticket/title {:type :string :required? true :many? false}}` | in one namespace, the kind's; `:type` is `:string :text :int :double :boolean :keyword :inst :uuid`, `[:enum keyword …]` or `[:ref :var/id :ns/id :ticket/id …]`, a reference to what is known by one of these; `:merge`, which it may have, is `:union`, `:max`, `:min` or `[:furthest keyword …]` |
+| `:kind/attributes` | `{:ticket/title {:type :string :required? true :many? false :ordered? false}}` | in one namespace, the kind's; `:type` is `:string :text :int :double :boolean :keyword :inst :uuid`, `[:enum keyword …]` or `[:ref :var/id :ns/id :ticket/id …]`, a reference to what is known by one of these; `:merge`, which it may have, is `:union`, `:max`, `:min` or `[:furthest keyword …]` |
 | `:kind/merge` | string, absent for none | a function, `(fn [base ours theirs] …)`, of what both sides of a merge wrote (data-model.md, Kinds) |
 
 Writes: create, update (`:kind/attributes` is then all it has; `{:kind/merge nil}` takes
 the function out), delete. An effect, in process, may hold the function as a form.
 
 Each kind declared in any change of the project is a collection by its name. An entity has
-the kind's attributes and `:ticket/id`, a UUID; several values are a vector:
+the kind's attributes and `:ticket/id`, a UUID; several values are a vector, sorted unless they are `:ordered?`:
 
 ```clojure
 [:kinds nil {:change/id c :kind/name :tickets

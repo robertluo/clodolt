@@ -21,7 +21,6 @@
             [robertluo.clodolt.exchange :as exchange]
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.kinds :as kinds]
-            [robertluo.clodolt.prose :as prose]
             [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.reach :as reach]
             [robertluo.clodolt.view :as view]
@@ -205,7 +204,7 @@
                  (when (= 1 (count link))
                    (some->> (kinds/mentions (graph-at c) link)
                             (mapv (fn [[kind attributes e]]
-                                    {:mention/kind kind :mention/attributes attributes :mention/entity (shape/own-entity change (prose/namer (graph-at c)) e)}))))))))
+                                    {:mention/kind kind :mention/attributes attributes :mention/entity (shape/own-entity change (kinds/teller (graph-at c)) kind e)}))))))))
 
 (defn code-entities
   "The entities of code collection `k` of the change whose full id is `change`;

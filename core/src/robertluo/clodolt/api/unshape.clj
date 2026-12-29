@@ -73,7 +73,7 @@
     where (assoc :where (decisions/rule-of where))
     enforced? (assoc :enforced? true)))
 
-(defn- conflict [side-unit text? {:conflict/keys [id kind subject labels sides error]}]
+(defn- conflict [side-unit spec-of {:conflict/keys [id kind subject labels sides error]}]
   (cond-> {:id id :kind kind :labels labels}
     (= :unit kind) (assoc :unit (:definition/id subject)
                           :sides (into {} (for [[s e] sides] [s (when e (side-unit e))])))
@@ -86,7 +86,7 @@
     (= :kind kind) (assoc :detail (update-vals sides #(when % (cond-> {:name (:kind/name %) :attributes (:kind/attributes %)} (:kind/merge %) (assoc :merge (:kind/merge %))))))
     error (assoc :error error)
     (= :entity kind) (assoc :entity (:entity/id subject)
-                            :detail (update-vals sides #(some-> % (dissoc :change/id) (->> (into {} (map (fn [[a v]] [a (cond (text? a) (cond-> v (prose/text? v) prose/made) (vector? v) (set v) :else v)])))))))
+                            :detail (update-vals sides #(some-> % (dissoc :change/id) (->> (into {} (map (fn [[a v]] [a (cond (= :text (:type (spec-of a))) (cond-> v (prose/text? v) prose/made) (:ordered? (spec-of a)) v (vector? v) (set v) :else v)])))))))
     (= :asset kind) (assoc :path (:asset/path subject))))
 
 (defn graph
@@ -121,8 +121,8 @@
           side-unit (fn [e] (let [k (some #(when (contains? e (keyword (second (unit-kinds %)) "id")) %) (keys unit-kinds))
                                   path (get e (keyword (second (unit-kinds k)) "file"))]
                               (unit g* k (file-ids path) (ns-of path) e)))
-          text? (into #{} (for [k kinds, [a {:keys [type]}] (:kind/attributes k) :when (= :text type)] a))
-          cs (mapv #(conflict side-unit text? %) conflicts)
+          spec-of (into {} (map :kind/attributes) kinds)
+          cs (mapv #(conflict side-unit spec-of %) conflicts)
           sides (for [c cs, [_ u] (:sides c) :when u] u)]
       (-> @g*
           (assoc :units (merge by-id (into {} (map (juxt :id identity)) sides)))

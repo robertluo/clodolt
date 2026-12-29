@@ -18,6 +18,7 @@
             [clojure.string :as str]
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.functions :as functions]
+            [robertluo.clodolt.lists :as lists]
             [robertluo.clodolt.prose :as prose]))
 
 (defn- refuse [type & s] (throw (ex-info (apply str s) {:type type})))
@@ -99,18 +100,20 @@
 
 (defn- kept
   "Value `v` as an entity keeps it in attribute `a`, which is as `spec` says; nil
-  for none."
+  for none. Several values are a set, or a vector where their order counts."
   {:examples {[:t/x {:type :int} 3] 3
+              [:t/x {:type :string :many? true :ordered? true} ["b" "a" "b"]] ["b" "a"]
+              [:t/x {:type :string :many? true :ordered? true} #{"b" "a"}] ["a" "b"]
               [:t/x {:type :double} 3] 3.0
               [:t/x {:type :string :many? true} ["b" "a" "b"]] #{"a" "b"}
               [:t/x {:type :string :many? true} []] nil
               [:t/x {:type :string} nil] nil}}
-  [a {:keys [type many?]} v]
+  [a {:keys [type many? ordered?]} v]
   (let [{:keys [is? as] :or {as identity}} (type-of type)
         one (fn [x] (if (is? x) (as x) (refuse :invalid-mutation "Not a value of " a ", " (pr-str type) ": " (pr-str x))))]
     (cond (nil? v) nil
           (not many?) (one v)
-          (or (set? v) (sequential? v)) (not-empty (into #{} (map one) v))
+          (or (set? v) (sequential? v)) (not-empty (if ordered? (into [] (comp (map one) (distinct)) (cond->> v (set? v) (sort-by pr-str))) (into #{} (map one) v)))
           :else (refuse :invalid-mutation a " takes several values, a vector of them: " (pr-str v)))))
 
 ;; ---------------------------------------------------------------------------
@@ -137,19 +140,20 @@
     (refuse :invalid-mutation "Not an attribute of a kind: " (pr-str a) "; it is one like :ticket/title"))
   (when (reserved-namespaces (namespace a)) (refuse :invalid-mutation "Attributes in " (namespace a) " are CloDolt's own: " a))
   (when-not (map? spec) (refuse :invalid-mutation a " is described by a map, {:type :string}"))
-  (when-let [k (first (remove #{:type :required? :many? :merge} (keys spec)))]
-    (refuse :invalid-mutation "Nothing known as " (pr-str k) " of attribute " a ": there are :type, :required?, :many? and :merge"))
+  (when-let [k (first (remove #{:type :required? :many? :ordered? :merge} (keys spec)))]
+    (refuse :invalid-mutation "Nothing known as " (pr-str k) " of attribute " a ": there are :type, :required?, :many?, :ordered? and :merge"))
   (when-not (type-of (:type spec))
     (refuse :invalid-mutation "No type " (pr-str (:type spec)) " for " a ": there are " (str/join ", " (sort (keys types))) ", [:enum keyword …] and [:ref :var/id :ns/id :ticket/id …]"))
   (when (and (ref? spec) (:required? spec))
     (refuse :invalid-mutation a " cannot be required: what it refers to may be deleted"))
   (when (and (text? spec) (:many? spec)) (refuse :invalid-mutation a " is one text: :many? is of other types"))
-  (doseq [k [:required? :many?]]
+  (when (and (:ordered? spec) (not (:many? spec))) (refuse :invalid-mutation a " is one value: :ordered? is of :many?"))
+  (doseq [k [:required? :many? :ordered?]]
     (when-not (contains? #{nil true false} (k spec)) (refuse :invalid-mutation k " of " a " is true or false")))
   (when-not (rule? spec)
     (refuse :invalid-mutation "Not a way to merge " a ", " (pr-str (dissoc spec :merge)) ": " (pr-str (:merge spec))
             "; there are :union, of :many? values, :max and :min, of an :int, :double or :inst, and [:furthest keyword …], of keywords or an :enum's"))
-  (into {:type (:type spec)} (filter val) (select-keys spec [:required? :many? :merge])))
+  (into {:type (:type spec)} (filter val) (select-keys spec [:required? :many? :ordered? :merge])))
 
 (defn made
   "Kind `name` whose entities have `attributes`, and are merged by `merge`, text or a
@@ -175,7 +179,8 @@
   [kinds]
   (into {} (mapcat (fn [k]
                      (cons [(id-key k) {:type :uuid :id? true}]
-                           (for [[a {:keys [type many?]}] (:attributes k)] [a (cond-> {:type (:stored (type-of type)) :many? (boolean many?)} (= :text type) (assoc :edn? true))]))))
+                           (for [[a {:keys [type many? ordered?]}] (:attributes k)]
+                             [a (if (or ordered? (= :text type)) {:type :string :many? false :edn? true} {:type (:stored (type-of type)) :many? (boolean many?)})]))))
         (vals kinds)))
 
 (defn with-kinds
@@ -190,8 +195,8 @@
 ;; References
 
 (defn- links
-  "What value `v` of an attribute refers to; a text is a vector."
-  {:examples '{[#{{:var/id 1}}] #{{:var/id 1}}, [{:var/id 1}] [{:var/id 1}], [nil] nil, [["`" {:var/id 1 :short 1} "`"]] [{:var/id 1}]}}
+  "What value `v` of an attribute refers to; a text is a vector, and so are values in order."
+  {:examples '{[#{{:var/id 1}}] #{{:var/id 1}}, [{:var/id 1}] [{:var/id 1}], [nil] nil, [[:a {:b/id 1}]] [{:b/id 1}], [["`" {:var/id 1 :short 1} "`"]] [{:var/id 1}]}}
   [v]
   (cond (set? v) v (vector? v) (prose/links v) v [v]))
 
@@ -218,18 +223,30 @@
   [g & befores]
   (let [there? (there? g)
         name-of (apply prose/namer g befores)
-        kept (fn [e a]
+        spec-of (fn [n a] (get-in g [:kinds n :attributes a]))
+        kept (fn [n e a]
                (let [v (get e a)]
                  (cond (every? there? (links v)) e
-                       (vector? v) (assoc e a (prose/pruned there? name-of v))
-                       (set? v) (if-let [left (not-empty (into #{} (filter there?) v))] (assoc e a left) (dissoc e a))
+                       (text? (spec-of n a)) (assoc e a (prose/pruned there? name-of v))
+                       (or (set? v) (vector? v)) (if-let [left (not-empty (into (empty v) (filter there?) v))] (assoc e a left) (dissoc e a))
                        :else (dissoc e a))))
         ;; a side of a conflict may be taken when no graph there is has the name
-        told (fn [e] (reduce (fn [e [a v]] (cond-> e (vector? v) (kept a))) e e))]
+        told (fn [n e] (reduce (fn [e [a v]] (cond->> e (and (vector? v) (text? (spec-of n a))) (#(kept n % a)))) e e))]
     (cond-> (reduce (fn [g [n as]]
-                      (cond-> g (get-in g [:entities n]) (update-in [:entities n] update-vals #(reduce kept % as))))
+                      (cond-> g (get-in g [:entities n]) (update-in [:entities n] update-vals #(reduce (partial kept n) % as))))
                     g (referring g))
-      (:conflicts g) (update :conflicts update-vals (fn [c] (cond-> c (= :entity (:kind c)) (update :detail update-vals #(some-> % told))))))))
+      (:conflicts g) (update :conflicts update-vals (fn [c] (cond-> c (= :entity (:kind c)) (update :detail update-vals #(some->> % (told (:of c))))))))))
+
+(defn teller
+  "`(fn [kind entity])`: an entity of graph `g` as the API tells it, several values being a
+  vector, and a text's links having their names."
+  [g]
+  (let [name-of (prose/namer g)]
+    (fn [n e]
+      (into {} (for [[a v] e]
+                 [a (cond (set? v) (vec (if (map? (first v)) (sort-by (comp str first) v) (sort v)))
+                          (and (vector? v) (text? (get-in g [:kinds n :attributes a]))) (prose/told name-of v)
+                          :else v)])))))
 
 (defn relinked
   "Graph `g` with the names in its texts looked up again."
@@ -413,7 +430,7 @@
                   (cond (or (= y z) (= z x)) [y]
                         (= y x) [z]
                         (or (listing? k :enum) (listing? k :ref) (listing? k :furthest)) [(into [(first y)] (of-both (when (vector? x) (rest x)) (rest y) (rest z)))])))
-          fields (into {} (map (juxt identity one)) [:type :required? :many? :merge])
+          fields (into {} (map (juxt identity one)) [:type :required? :many? :ordered? :merge])
           spec (when (every? some? (vals fields)) (attempt #(made-attribute a (into {} (filter (comp some? val)) (update-vals fields first)))))]
       ;; each side's may be right, and the two together nothing
       (if spec [(first spec) false] [o true]))))
@@ -435,14 +452,16 @@
   (fn [a b o t]
     (cond (or (= o t) (= t b)) [o false]
           (= o b) [t false]
+          (:ordered? (attributes a)) (let [[v clash?] (lists/merged b o t)] [(not-empty v) clash?])
           :else (if-let [[v] (by-rule (attributes a) b o t)] [v false] [o true]))))
 
 (defn- as-kind-keeps
   "Value `v` of attribute `a` as `spec` keeps it, one value for several or several for
   one where that says the same: [value], nil when it does not fit."
   [a {:keys [many?] :as spec} v]
-  (let [v (cond (and many? (not (set? v))) #{v}
-                (and (not many?) (set? v) (= 1 (count v))) (first v)
+  (let [several? (or (set? v) (and (vector? v) (not (text? spec))))
+        v (cond (and many? (not several?)) #{v}
+                (and (not many?) several? (= 1 (count v))) (first v)
                 :else v)]
     (attempt #(kept a spec v))))
 
@@ -452,7 +471,7 @@
   [attributes was es]
   (reduce (fn [attributes [a v]]
             (let [{:keys [type] :as spec} (or (attributes a) (was a))
-                  vs (if (set? v) v #{v})
+                  vs (cond (set? v) v (vector? v) (set v) :else #{v})
                   used (cond (not (vector? type)) nil
                              (and (= :enum (first type)) (every? keyword? vs)) vs
                              (and (ref? spec) (every? map? vs)) (distinct (mapcat keys vs)))]
@@ -593,20 +612,22 @@
 
 (defn- written
   "Value `v` of an attribute as a file has it: several in a vector, what is code by its
-  name, which another project has too, `name-of` writing it in a text."
-  [g name-of v]
-  (cond (set? v) (str "[" (str/join " " (sort (map (partial written g name-of) v))) "]")
+  name, which another project has too, `name-of` writing it in a text, which `spec` may
+  say it is."
+  [g name-of spec v]
+  (cond (set? v) (str "[" (str/join " " (sort (map (partial written g name-of nil) v))) "]")
         (string? v) (decisions/quoted v)
-        (vector? v) (decisions/quoted (prose/spelled name-of v))
+        (text? spec) (decisions/quoted (prose/spelled name-of v))
+        (vector? v) (str "[" (str/join " " (map (partial written g name-of nil) v)) "]")
         (and (map? v) (:var/id v)) (pr-str (decisions/name-of g [:var (:var/id v)]))
         (and (map? v) (:ns/id v)) (pr-str (decisions/name-of g [:ns (:ns/id v)]))
         :else (pr-str v)))
 
 (defn- in-lines
-  "Map `m`, its key `k` first, a line each, `indent` in."
-  [g name-of indent k m]
+  "Entity `m` of a kind of `attributes`, its key `k` first, a line each, `indent` in."
+  [g name-of attributes indent k m]
   (str "{" (str/join (str "\n" (apply str (repeat (inc indent) " ")))
-                     (for [[a v] (sort-by (fn [[a]] [(if (= a k) 0 1) (str a)]) m)] (str a " " (written g name-of v))))
+                     (for [[a v] (sort-by (fn [[a]] [(if (= a k) 0 1) (str a)]) m)] (str a " " (written g name-of (attributes a) v))))
        "}"))
 
 (defn- text
@@ -615,7 +636,7 @@
   (let [{:keys [attributes merge] :as k} (get-in g [:kinds n])
         conflicts (group-by :entity (filter #(and (conflict? %) (= n (:of %))) (vals (:conflicts g))))
         name-of (prose/namer g)
-        one-line (fn [x] (pr-str (cond-> x (map? x) (update-vals #(cond (set? %) (vec (sort-by str %)) (vector? %) (prose/spelled name-of %) :else %)))))
+        one-line (fn [x] (pr-str (if (map? x) (into {} (for [[a v] x] [a (cond (set? v) (vec (sort-by str v)) (and (vector? v) (text? (attributes a))) (prose/spelled name-of v) :else v)])) x)))
         marks (fn [entity indent]
                 (str/join (for [{:keys [id labels detail attributes error]} (sort-by (comp str :id) (conflicts entity))
                                 :let [there (:theirs detail)]]
@@ -628,11 +649,11 @@
            (marks nil "")
            "{:kind/name " n
            "\n :kind/attributes\n {" (str/join "\n  " (for [[a spec] (sort-by (comp str key) attributes)]
-                                                     (str a " {" (str/join " " (for [f [:type :required? :many? :merge] :when (f spec)] (str f " " (pr-str (f spec))))) "}")))
+                                                     (str a " {" (str/join " " (for [f [:type :required? :many? :ordered? :merge] :when (f spec)] (str f " " (pr-str (f spec))))) "}")))
            "}"
            (when merge (str "\n :kind/merge\n " (decisions/quoted merge)))
            "\n :entities\n ["
-           (str/join "\n\n  " (for [[id e] (sort-by (comp str key) (get-in g [:entities n]))] (let [m (marks id "  ")] (str (when (seq m) "\n  ") m (in-lines g name-of 2 (id-key k) e)))))
+           (str/join "\n\n  " (for [[id e] (sort-by (comp str key) (get-in g [:entities n]))] (let [m (marks id "  ")] (str (when (seq m) "\n  ") m (in-lines g name-of attributes 2 (id-key k) e)))))
            "]}\n"))))
 
 (defn texts

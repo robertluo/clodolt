@@ -10,6 +10,11 @@
   it is called for, not for every command."
   {:email-of (fn [] ((requiring-resolve 'robertluo.clodolt.git/email)))
    :formats (fn [] [@(requiring-resolve 'robertluo.clodolt.markdown/format)])
+   :backups (fn []
+              {:transact (requiring-resolve 'robertluo.clodolt.backup/transact)
+               :points (requiring-resolve 'robertluo.clodolt.backup/points)
+               :point (requiring-resolve 'robertluo.clodolt.backup/point-at)
+               :source (requiring-resolve 'robertluo.clodolt.backup/source)})
    :served (fn []
              {:collections @(requiring-resolve
                               'robertluo.clodolt.runtime/collections)

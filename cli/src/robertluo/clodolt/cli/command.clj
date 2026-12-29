@@ -52,6 +52,20 @@
   remote               the remotes
   remote <name> <url> --project <p>
                        name a project served elsewhere
+  backup <dir> [<project>]
+                       add a point to go back to in <dir>, on another disk say:
+                       of the server here, with all its projects, or of one
+                       project. What is there already is not copied again, and
+                       the server may be running
+  backup list <dir>    the points there, newest first. A <point> is its id or
+                       the start of it, or the newest of `server` or a project
+  backup check <dir> [<point>]
+                       whether all of a point (the newest) is there and as it was
+  backup restore <dir> <point>
+                       the server as it was, where there is none (CLODOLT_DATA)
+  backup restore <dir> <point> <name> [--project <p>]
+                       a project as it was, as a new one called <name>. Of a
+                       server's point it is project <p>, or the one of that name
   serve [--port <p>]   serve the API (/api), live editing
                        (/live/<project>/<change>) and, in a CloDolt that has
                        it, the web client (/, built with web-build) on
@@ -84,7 +98,8 @@
   "How many arguments each command takes."
   {"import" #{1} "export" #{2} "sync" #{1} "check" #{1} "link" #{2} "checkout" #{2} "log" #{0} "new" #{1 2}
    "describe" #{1} "abandon" #{1} "squash" #{1} "reread" #{1} "rebase" #{2} "branch" #{2} "merge" #{1} "status" #{1}
-   "op log" #{0} "op restore" #{1} "undo" #{0} "clone" #{2} "fetch" #{0} "push" #{0} "remote" #{0 2} "serve" #{0}})
+   "op log" #{0} "op restore" #{1} "undo" #{0} "clone" #{2} "fetch" #{0} "push" #{0} "remote" #{0 2} "serve" #{0}
+   "backup" #{1 2} "backup list" #{1} "backup check" #{1 2} "backup restore" #{2 3}})
 
 (defn line-of
   "The revisions [from to] that `<from>..<to>` names; nil for one revision."
@@ -105,7 +120,7 @@
   {:usage text}, what to say when they ask for nothing there is."
   [args]
   (let [{[a & more :as all] :positional :keys [error message server project] :as opts} (parse args)
-        [command args] (if (= "op" a) [(str/join " " (take 2 all)) (vec (rest more))] [a (vec more)])
+        [command args] (if (or (= "op" a) (and (= "backup" a) (#{"list" "check" "restore"} (first more)))) [(str/join " " (take 2 all)) (vec (rest more))] [a (vec more)])
         wrong (fn [why] {:usage (str why "\n\n" usage)})]
     (cond
       error (wrong error)
@@ -114,6 +129,27 @@
       (and (= "remote" command) (seq args) (not project)) (wrong "remote needs --project")
       (and (= "describe" command) (not message)) {:usage usage}
       :else {:command command :args args :opts (dissoc opts :positional)})))
+
+(defn backed-up
+  "What `backup <dir> <name>` is of: the database of the project of that
+  name, `projects` being a registry's, or the one of that name among
+  `besides`, in no project."
+  {:examples {["p" [{:project/name "p" :project/database "d"}] ["p"]] "d", ["x" [] ["x"]] "x"}}
+  [name projects besides]
+  (or (some #(when (= name (:project/name %)) (:project/database %)) projects)
+      (some #{name} besides)
+      (throw (ex-info (str "No project " name) {}))))
+
+(defn restored-from
+  "The project of `point` that `backup restore … <name> [--project <p>]` is
+  to make `name` of, nil for all a project's point is; `projects` are those
+  there."
+  {:examples {[{:backup/projects {}} "a" "p" []] "p", [{:backup/projects {}} "a" nil []] "a", [{} "a" nil [{:project/name "b"}]] nil}}
+  [point name project projects]
+  (cond (not (re-matches #"[a-z][a-z0-9_-]{0,47}" name)) (throw (ex-info (str "Not a project name: " name) {}))
+        (some #{name} (map :project/name projects)) (throw (ex-info (str "Project " name " exists: nothing is restored over one") {}))
+        (:backup/projects point) (or project name)
+        :else project))
 
 (defn identity-of
   "Who a command acts as: the user the options give, or `system`, with the email

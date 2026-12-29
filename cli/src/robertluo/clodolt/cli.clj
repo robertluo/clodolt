@@ -195,6 +195,42 @@
     (join running)
     "Stopped"))
 
+(defn- backups
+  "What backs up, as `main` is given it."
+  [{:keys [backups]}]
+  (if backups (backups) (fail "There are no backups in this CloDolt: it has no `backup` component")))
+
+(defn- server-here [{:keys [who connect]}] (connect {:registry nil :user @who :founder? true}))
+(defn- projects-of [server] ('ps (clodolt/pull server '{:registry ?ps})))
+
+(defn- backup
+  ([with _ dir]
+   (let [{:keys [transact]} (backups with), server (server-here with)]
+     (text/backed-up (transact dir [[:backups nil {:backup/of server}]]) (:besides (clodolt/stored server)))))
+  ([{:keys [connect] :as with} _ dir name]
+   (let [{:keys [transact]} (backups with), server (server-here with)
+         database (command/backed-up name (projects-of server) (:besides (clodolt/stored server)))]
+     (text/backed-up (transact dir [[:backups nil {:backup/of (assoc (clodolt/db (connect {:database database})) :name name)}]]) nil))))
+
+(defn- backup-check
+  ([with opts dir] (backup-check with opts dir (or (:backup/id (first ((:points (backups with)) dir))) (fail (str "No backups in " dir)))))
+  ([with _ dir id]
+   (let [{:keys [source point]} (backups with), id (:backup/id (point dir id))]
+     (text/sound id (clodolt/unsound (source dir id))))))
+
+(defn- backup-restore
+  ([{:keys [connect who] :as with} _ dir id]
+   (let [{:keys [source point]} (backups with), {:backup/keys [id projects]} (point dir id)
+         _ (when-not projects (fail (str id " is of a project: say what the new one is to be called")))
+         server (connect {:registry nil :user @who :from (source dir id)})]
+     (text/restored-server id (projects-of server))))
+  ([{:keys [connect who] :as with} {:keys [project]} dir id name]
+   (let [{:keys [source point]} (backups with), server (server-here with)
+         of (command/restored-from (point dir id) name project (projects-of server))]
+     (connect {:database name :user @who :from (if of (source dir id of) (source dir id))})
+     (clodolt/transact server [[:registry nil {:project/name name :project/admin (:user/name @who)}]])
+     (str "Restored as project " name ", database " name))))
+
 (def ^:private commands
   {"import" import-dir
    "export" export
@@ -219,12 +255,16 @@
    "fetch" fetch
    "push" push
    "remote" remote
+   "backup" backup
+   "backup list" (fn [with _ dir] (text/points ((:points (backups with)) dir)))
+   "backup check" backup-check
+   "backup restore" backup-restore
    "serve" serve})
 
 (defn run
   "Runs a command; answers [exit-code message]. `given` is as for `main`."
   ([args] (run args {}))
-  ([args {:keys [email-of served formats]}]
+  ([args {:keys [email-of served formats backups]}]
    (let [{:keys [usage command args] {:keys [server project] :as opts} :opts} (command/asked args)
          who (delay (command/identity-of opts (System/getProperty "user.name") email-of))
          ;; formats are of what is here
@@ -236,7 +276,8 @@
                :db (delay (clodolt/db @conn))
                ;; the project a view is made of: the one at --server, or here
                :source (delay (if server (connect {:url server :project project}) @conn))
-               :served served}]
+               :served served
+               :backups backups}]
      (if usage
        [2 usage]
        (let [said (apply (commands command) with opts args)]
@@ -245,7 +286,8 @@
 (defn main
   "Runs the command `args` and exits. `given` is what there is besides the API:
   {:email-of, a function that tells the user's email, for any command; :formats, one that
-  answers what formats files may be in (see `clodolt/connect`); :served,
+  answers what formats files may be in (see `clodolt/connect`); :backups, one that answers
+  what backs up, {:transact :points :point :source}, as `robertluo.clodolt.backup` has them; :served,
   a function called when a server is started, which answers what that is to
   have: {:collections (see `clodolt/connect`) :web, a Ring handler}}, each
   optional."

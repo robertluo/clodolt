@@ -27,13 +27,16 @@
     (cond-> {:db/ident ident :db/valueType (keyword "db.type" (name type)) :db/cardinality :db.cardinality/one}
       unique? (assoc :db/unique :db.unique/identity))))
 
+(defn database "The configured registry's: CLODOLT_REGISTRY, or clodolt_registry." []
+  (or (System/getenv "CLODOLT_REGISTRY") "clodolt_registry"))
+
 (defn open
   "A handle on the registry in database `:db` (CLODOLT_REGISTRY, or
   clodolt_registry), made if missing. `:immutable` is given to every
   project's repo (see `robertluo.clodolt/repo`)."
   ([] (open {}))
   ([{:keys [db immutable] :or {immutable #{"main"}}}]
-   (let [db (or db (System/getenv "CLODOLT_REGISTRY") "clodolt_registry")]
+   (let [db (or db (database))]
      {:conn (db/ensure! db #(d/transact % (vec schema)))
       :db db :immutable (set immutable)})))
 
@@ -88,6 +91,26 @@
   "Who holds a role in project `name`: [{:user :role}], by user."
   [reg name]
   (roles/grants-in (value reg) name))
+
+(defn stored
+  "Where the registry and all its projects, deleted ones too, are kept:
+  `db/kept` of the registry with its `:database`, `:projects` {database
+  kept}, each with the `:project` it is, and `:besides`, the databases there
+  are that no project is in."
+  [{:keys [conn db] :as reg}]
+  (let [now (db/kept @conn), ps (projects reg)] ; first: a project made meanwhile is not in it
+    (assoc now :database db
+           :projects (into (sorted-map) (for [p ps] [(:db p) (assoc (db/kept @(db/connect (:db p))) :project (:name p))]))
+           :besides (vec (remove (into #{db} (map :db) ps) (db/databases))))))
+
+(defn parts
+  "[[database source]]: what a server is restored as, `source` being what
+  `stored` answers of one, its registry in database `db`. That is last: it
+  says what is there."
+  {:examples {["r" {:id 1 :projects {"a" {:id 2}}}] [["a" {:id 2}] ["r" {:id 1 :projects {"a" {:id 2}}}]]}}
+  [db {:keys [projects] :as source}]
+  (when-not projects (throw (ex-info "What is to be restored is a project, not a server" {:type :invalid-mutation})))
+  (conj (vec projects) [db source]))
 
 (defn repo
   "The repo of live project `name` (as `robertluo.clodolt/repo` makes

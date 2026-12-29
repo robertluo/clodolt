@@ -50,10 +50,17 @@
   [x]
   (cond (:reg x) (:reg x) x (registry/open {:db x}) :else (registry/open)))
 
+(defn- from!
+  "Makes the databases of `parts`, [[name source]]."
+  [parts]
+  (doseq [[_ {:keys [commit files]}] parts]
+    (when-not (and commit files) (throw (ex-info ":from is what `stored` answers" {:type :invalid-mutation}))))
+  (db/from! parts))
+
 (defn- connect-server [reg user founder?]
   (when (and founder? (empty? (registry/server-admins reg)))
     (registry/add-server-admin! reg (:user/name user)))
-  {:server {:registry (:db reg)} :reg reg :pull #(api/pull reg user %)})
+  {:server {:registry (:db reg)} :reg reg :author user :pull #(api/pull reg user %)})
 
 (defn- connect-project [reg project user]
   (let [known (registry/repo reg project)
@@ -67,7 +74,7 @@
 
 (defn- connect-database [db user immutable collections formats from]
   (let [db (or db (db/database-name))]
-    (when from (db/from! db from))
+    (when from (from! [[db from]]))
     {:db db :conn (ops/open db) :immutable (set immutable) :collections collections :formats formats
      :name db :author user :server-admin? (constantly true)}))
 
@@ -93,7 +100,8 @@
   A directory, `{:directory path}`, which need not exist yet. Or a server, what
   holds projects: `{:registry name}` here (nil is the configured one), or
   `{:url url}` elsewhere. With `:founder? true`, `:user` becomes the server's
-  admin when it has none. `:collections` are what the projects of a server here
+  admin when it has none. A server here is made with `:from` too, what `stored` answers of
+  one, all its projects with it: none of its databases may be there. `:collections` are what the projects of a server here
   hold besides what is told in docs/api.md, asked in process or wherever it is
   served. A project here has those of the server that is its `:registry`, or is given
   its own:
@@ -107,6 +115,8 @@
   a project here, a server's projects, or a directory, which needs those of what it shows."
   ([] (connect {}))
   ([{:keys [project database user url immutable founder? collections formats from] dir :directory :or {immutable #{"main"}} :as to}]
+   (when (and from (contains? to :registry))
+     (from! (registry/parts (or (:registry to) (registry/database)) from)))
    (let [who (or user (me))
          formats (formats/by-name formats)
          reg #(cond-> (registry-of (:registry to)) (contains? to :collections) (assoc :collections collections) (contains? to :formats) (assoc :formats formats))]
@@ -142,28 +152,61 @@
     (:server conn) (throw (ex-info "A server is not a value: pull from its connection" {:type :forbidden}))
     :else (assoc conn :conn (ops/value (:conn conn)) :role-of (constantly (role conn)))))
 
-(defn stored
-  "Where all that the project of value `db` is, with its history, is kept, for a
-  copy of it: {:id :commit :files}, the id of its store, that of the value there,
-  and {name file}. The files never change, and later ones are only added; with
-  `:commit`, they are what `connect` takes as `:from`."
-  [db]
-  (here! db "How a project elsewhere is stored is not told")
+(defn- project-stored [db]
   (when-not (and (value/value? (:conn db)) (value/stored? (:conn db)))
     (throw (ex-info "Only the value of a project, as `db` answers it, is stored" {:type :forbidden})))
   (db/kept @(:conn db)))
 
-(defn unsound
-  "What is stored of project `db` and is not there, or is not what its hash says:
-  {:commits [commit-id] :files [asset-id] :log? true}, or nil when all of it is
-  sound. It reads all there is."
-  [db]
-  (here! db "How a project elsewhere is stored is not told")
-  (let [commits (dag db)
-        bad (store/unsound (:conn db) (map :snapshot (vals commits)))
+(defn- admin-stored [{:keys [reg author]}]
+  (when-not (and reg (registry/server-admin? reg (:user/name author)))
+    (throw (ex-info "How a server is stored is its admin's to know" {:type :forbidden})))
+  (registry/stored reg))
+
+(defn- unsound-in [conn]
+  (let [;; those that can be read: what keeps them may be what is not there
+        commits (try (when (ops/project-database? conn) (let [cs (history/commits conn)] (run! val cs) cs))
+                     (catch Exception _ nil))
+        bad (store/unsound conn (map :snapshot (vals commits)))
         cs (sort (for [[id c] commits :when (or (bad (:snapshot c)) (not= id (changes/commit-id c)))] id))
         files (sort (remove (into #{:log} (map :snapshot) (vals commits)) bad))]
     (not-empty (cond-> {} (seq cs) (assoc :commits (vec cs)) (seq files) (assoc :files (vec files)) (bad :log) (assoc :log? true)))))
+
+(defn stored
+  "Where all that the project of value `db` is, with its history, is kept, for a
+  copy of it: {:id :commit :files}, the id of its store, that of the value there,
+  and {name file}. The files never change, and later ones are only added; with
+  `:commit`, they are what `connect` takes as `:from`.
+
+  Of the connection to a server here, for its admin, it is that of its registry, its
+  `:database`, and `:projects`, {database stored}, each with the `:project` it is;
+  `:besides` are databases that no project of it is in."
+  [db]
+  (here! db "How a project elsewhere is stored is not told")
+  (if (:server db)
+    (admin-stored db)
+    (project-stored db)))
+
+(defn- of-parts
+  "`(f source)` of what `stored` answered: of a server {database answer}, for those
+  that have one."
+  [f {:keys [projects database] :as source}]
+  (if projects
+    (not-empty (into {} (keep (fn [[db part]] (when-let [x (f part)] [db x]))) (registry/parts (or database "registry") source)))
+    (f source)))
+
+(defn unsound
+  "What is stored of project `db` and is not there, or is not what its hash says:
+  {:commits [commit-id] :files [asset-id] :log? true}, or nil when all of it is
+  sound. It reads all there is. Of what `stored` answers, it is that of what would be
+  made of it, which is made for that and dropped; of a server's, {database unsound}."
+  [db]
+  (here! db "How a project elsewhere is stored is not told")
+  (if (:conn db)
+    (unsound-in (:conn db))
+    (of-parts #(try (db/trying % unsound-in)
+                    ;; not even what it is made from
+                    (catch clojure.lang.ExceptionInfo e (if (= :not-found (:type (ex-data e))) {:log? true} (throw e))))
+              (if (:server db) (stored db) db))))
 
 (defn pull
   "What `pattern` (lasagna-pattern) finds in `db`, whose collections are those

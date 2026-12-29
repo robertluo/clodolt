@@ -104,7 +104,8 @@
                       (things/sum-in (:v (first (d/datoms (snapshot-db conn id) :aevt :code/sum)))))))
 
 (defn- whole?
-  "Whether all of database value `db`, in `store`, is there and is what its hash says."
+  "Whether all of database value `db`, in `store`, is there and is what its
+  hash says."
   [store db]
   (try (and
         ;; its attributes, which a process that read them once has at hand: the audit
@@ -115,8 +116,9 @@
        (catch Exception _ false)))
 
 (defn unsound
-  "What of `snapshots`, ids, or of the files they hold, is not there or not what its
-  hash says: a set of ids; `:log` for what holds the commits. Reads it all."
+  "What of `snapshots`, ids, or of the files they hold, is not there or not
+  what its hash says: a set of ids; `:log` for what holds the commits. Reads
+  it all."
   [conn snapshots]
   (let [store (:store @conn)
         db-of (fn [id] (try (versioning/commit-as-db store id) (catch Exception _ nil)))
@@ -128,8 +130,8 @@
         (cond-> (not (whole? store @conn)) (conj :log)))))
 
 (defn told
-  "What a commit says of its code, which is in snapshot `id`: {:snapshot :code}, and
-  the :kinds declared in it, where there are any."
+  "What a commit says of its code, which is in snapshot `id`: {:snapshot
+  :code}, and the :kinds declared in it, where there are any."
   [conn id]
   (let [kinds (keys (:kinds (graph-of conn id)))]
     (cond-> {:snapshot id :code (code-id conn id)} kinds (assoc :kinds (set kinds)))))
@@ -202,7 +204,8 @@
 
 (defn changes
   "How snapshot `b` differs from snapshot `a`: {attribute {:added n :removed
-  n}}, their sums aside. A value replaced counts on both sides. Reads only what differs."
+  n}}, their sums aside. A value replaced counts on both sides. Reads only
+  what differs."
   [conn a b]
   (let [{:keys [added removed]} (update-vals (diff/diff (snapshot-db conn a) (snapshot-db conn b))
                                               (fn [datoms] (remove #(contains? #{:code/key :code/sum} (:a %)) datoms)))

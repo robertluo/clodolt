@@ -38,8 +38,9 @@
   (lines (when (empty? conflicts) "No conflicts") (open-lines open)))
 
 (defn checked
-  "The exit code and text for what a directory's decisions are against, and what its
-  docs name that is not there (`clodolt/dead-names`), which fails nothing."
+  "The exit code and text for what a directory's decisions are against, and
+  what its docs name that is not there (`clodolt/dead-names`), which fails
+  nothing."
   {:examples {[[] []] [0 "Nothing is against what is decided"]
               [[] [{:name "a.md: A" :names ["u/f" "u/g"]}]] [0 "Nothing is against what is decided\nNot there, named in a.md: A: u/f, u/g"]}}
   [violations dead]
@@ -98,6 +99,37 @@
                    (str/join "\n" (concat [(str (subs id 0 8) "  " (local-time time) "  " user "\n  " description)]
                                           (map #(str "  " %) (moved-lines changes)))))))
 
+(defn- point-line [{:backup/keys [id name at projects]}]
+  (str id "  " (local-time (.toInstant ^java.util.Date at)) "  "
+       (if projects (str "server: " (if (seq projects) (str/join ", " (sort (map :backup/name (vals projects)))) "no projects")) (str "project " name))))
+
+(defn points [ps] (if (seq ps) (str/join "\n" (map point-line ps)) "No backups"))
+
+(defn backed-up
+  "What `backup` did, `besides` being the databases no project is in."
+  [{:keys [backup copied]} besides]
+  (lines (if (pos? copied) (str "Backed up, " copied " files new:") "Nothing changed since:")
+         (str "  " (point-line backup))
+         (when (seq besides) (str "Not in it, being in no project: " (str/join ", " besides) ". Name one to back it up"))))
+
+(defn restored-server
+  "`projects` are nil to one who is not its admin."
+  {:examples {["p" [{:project/name "b"} {:project/name "a"}]] "Restored the server of p: a, b", ["p" nil] "Restored the server of p"}}
+  [id projects]
+  (str "Restored the server of " id (when (seq projects) (str ": " (str/join ", " (sort (map :project/name projects)))))))
+
+(defn sound
+  "The exit code and text for what of a point is `unsound`."
+  {:examples {["p" nil] [0 "All of p is there, as it was"]
+              ["p" {:log? true}] [1 "Damaged in p:\n  its history"]
+              ["p" {"d" {:commits ["c1"] :files ["f"]}}] [1 "Damaged in p:\n  database d: 1 commits, 1 files"]}}
+  [id unsound]
+  (let [said (fn [{:keys [commits files log?]}]
+               (str/join ", " (remove nil? [(when log? "its history") (when commits (str (count commits) " commits")) (when files (str (count files) " files"))])))]
+    (cond (nil? unsound) [0 (str "All of " id " is there, as it was")]
+          (some string? (keys unsound)) [1 (lines (str "Damaged in " id ":") (for [[d u] unsound] (str "  database " d ": " (said u))))]
+          :else [1 (lines (str "Damaged in " id ":") (str "  " (said unsound)))])))
+
 (defn undone
   "What the undo or restore that is the first of `ops` did: `verb` says it of the
   operation it was about."
@@ -131,7 +163,8 @@
   (lines (str (viewed dir change) ", " (count written) " files written") (map #(str "  " %) written)))
 
 (defn- what-changed
-  "What a sync wrote, in words: units of code, unless there is only something else."
+  "What a sync wrote, in words: units of code, unless there is only something
+  else."
   {:examples {[{:changed 0 :added 0 :removed 0} nil] "0 units changed, 0 added, 0 removed"
               [{:changed 0 :added 0 :removed 0} {:tickets {:changed 1 :added 2} :assets {:removed 1}}] "other files: 1 removed; tickets: 1 changed, 2 added"
               [{:changed 1 :added 0 :removed 0} {:kinds {:changed 1}}] "1 units changed, 0 added, 0 removed; kinds: 1 changed"}}
@@ -143,8 +176,8 @@
                                       (str/join ", " (for [k [:changed :added :removed] :when (how k)] (str (how k) " " (name k))))))))))
 
 (defn synced
-  "What bringing a view's edits did: the report of `clodolt/edits`, what became of
-  the change, and `:open`, lines."
+  "What bringing a view's edits did: the report of `clodolt/edits`, what
+  became of the change, and `:open`, lines."
   [{:keys [change commit renamed namespaces-renamed ambiguous units written expansion-errors libraries-unread
                           conflicts moved? open besides] :as report}]
   (str/join "\n" (concat

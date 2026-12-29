@@ -75,6 +75,7 @@ clodolt log         # changes; new, describe, abandon, squash (REV, or FROM..TO)
 clodolt op log      # every operation; clodolt undo, clodolt op restore OP
 clodolt clone URL P # get project P another CloDolt serves, into a new database
 clodolt fetch       # what is new there: main moves along, or merge main@origin; clodolt push sends main
+clodolt backup DIR  # a point to go back to, of all the projects here; backup list, check, restore (docs/backup.md)
 clodolt serve       # the API over HTTP, and the web client, on 127.0.0.1:8080
 web-build           # compile the web client (docs/web.md) into web/resources/public/js
 web-dev             # watch it, hot reloaded, at http://localhost:8280 (with `clodolt serve` running)

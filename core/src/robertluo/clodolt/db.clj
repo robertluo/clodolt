@@ -127,15 +127,17 @@
 (defn- files-in [^File dir] (into {} (map (juxt File/.getName identity)) (.listFiles dir)))
 
 (defn kept
-  "Where database value `db` is kept: {:id :commit :files}, its store's id, its own
-  there, and the files that hold it, {name file}, among others. They never change."
+  "Where database value `db` is kept: {:id :commit :files}, its store's id,
+  its own there, and the files that hold it, {name file}, among others. They
+  never change."
   [db]
   (let [{:keys [id path]} (:store (:config db))]
     {:id id :commit (get-in db [:meta :datahike/commit-id]) :files (lasting (files-in (io/file path)))}))
 
 (defn rooted
-  "The root of a database that is as `record`, a commit of another, says, `own`
-  being the root it was made with: how it is stored is its own, its id with it."
+  "The root of a database that is as `record`, a commit of another, says,
+  `own` being the root it was made with: how it is stored is its own, its id
+  with it."
   {:examples {[{:max-tx 9 :config {:store {:id 1}}} {:max-tx 1 :config {:store {:id 2}}}] {:max-tx 9 :config {:store {:id 2}}}}}
   [record own]
   (assoc record :config (:config own)))
@@ -153,14 +155,41 @@
 
 (declare ensure!)
 
+(defn databases
+  "The names of the databases there are, in order."
+  []
+  (sort (filter exists? (filter #(re-matches #"[A-Za-z0-9][A-Za-z0-9_-]*" %) (keys (files-in (io/file (data-dir))))))))
+
+(defn free
+  "Throws when one of databases `names` is among those there are, `taken`."
+  {:examples {[["a"] ["b"]] nil}}
+  [names taken]
+  (when-let [there (seq (filter (set taken) names))]
+    (throw (ex-info (str "There " (if (next there) "are databases " "is a database ") (str/join ", " there) " already: nothing is restored over one")
+                    {:type :conflict}))))
+
 (defn from!
-  "The connection to new database `dbname`, made of `source`, what `kept` answers of
-  another. It has an id of its own: one process takes two stores of one id for one."
-  [dbname source]
-  (with-lock dbname
-    (fn []
-      (when (exists? dbname) (throw (ex-info (str "Database " dbname " exists") {:type :conflict :db dbname})))
-      (ensure! dbname #(fill! dbname % source)))))
+  "Makes new databases, `parts` being [[name source]], a source what `kept`
+  answers of another: all, or none when one is there or cannot be made. Each
+  has an id of its own: one process takes two stores of one id for one."
+  [parts]
+  (free (map first parts) (databases))
+  (let [made (atom [])]
+    (try
+      (doseq [[dbname source] parts]
+        (with-lock dbname
+          (fn []
+            (free [dbname] (databases))
+            (swap! made conj dbname)
+            (ensure! dbname #(fill! dbname % source)))))
+      (catch Throwable e (run! drop! @made) (throw e)))))
+
+(defn ^:impure trying
+  "`(f conn)` of a database made of `source` for that, and dropped after."
+  [source f]
+  (let [dbname (str "check-" (random-uuid))]
+    (from! [[dbname source]])
+    (try (f (connect dbname)) (finally (drop! dbname)))))
 
 (defn ensure!
   "The connection to database `dbname`, made when missing: `(init conn)`

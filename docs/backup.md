@@ -1,7 +1,7 @@
 # Backup and restore
 
-Status: agreed 2026-12-29, being built in the order of section 7; step 1 is there
-(`robertluo.clodolt.backup`).
+Status: agreed 2026-12-29, being built in the order of section 7; steps 1 and 2
+are there (`robertluo.clodolt.backup`).
 
 ## What is missing
 
@@ -41,13 +41,18 @@ under its hash beside being the latest once. Points share what they have in comm
 all are kept, and one costs what changed since. When nothing did, there is no new one.
 
 What is backed up is a project, or a whole server: the registry (projects, grants,
-admins) and every project in it, deleted ones too.
+admins) and every project in it, deleted ones too. A server is one point, with the commit
+of each project. The registry is read first, so a project made meanwhile is not in it.
+Databases that no project is in are not in it either: they are told of
+(`:besides`), to be backed up by name.
 
 ## 3. Restoring
 
 - **Never over what is there.** A point is restored as a project of a name that is free.
   To go back in place, restore beside, look, then delete the old one.
-- **A server** is restored into a data directory that is empty.
+- **A server** is restored where none of its databases are: all of them, or none. Its
+  registry is made last, so one cut short is no server. One project of it can be
+  restored alone.
 - **All of it comes back**: every change, the operation log (so `undo` works on), settings,
   and for a server its grants. A project restored alone has the restoring user as admin.
 - **It is given an id of its own.** Datahike knows a store by its id: a copy opened in
@@ -74,13 +79,23 @@ A project's value is what is backed up, and what a database is made from:
 (clodolt/transact registry [[:registry nil {:project/name "demo-2" :project/database "demo-2"}]])
 ```
 
-To come, with step 2:
+A server is told by its connection, for its admin:
+
+```clojure
+(backup/transact place [[:backups nil {:backup/of server}]])
+(clodolt/connect {:registry nil :from (backup/source place id)})          ; where there is none
+(clodolt/connect {:database "demo-2" :from (backup/source place id "demo")})   ; one project of it
+(clodolt/unsound (backup/source place id))                                ; checked, not restored
+```
+
+`clodolt/unsound` of a point makes the databases of it in the data directory, and drops them.
 
 ```
 clodolt backup DIR [PROJECT]            all of the server, unless a project is said
 clodolt backup list DIR
 clodolt backup check DIR [POINT]
-clodolt backup restore DIR POINT NAME
+clodolt backup restore DIR POINT            the server
+clodolt backup restore DIR POINT NAME       a project, as a new one
 ```
 
 It is a component, `backup/`. Core gives it the little that only core can: where a value is
@@ -106,7 +121,7 @@ place can read every project in it, so it is a server admin's.
 ## 7. Order of work
 
 1. ✔ A project to a directory and back: points, the new id, the check.
-2. A whole server and back; the `clodolt backup` command.
+2. ✔ A whole server and back; the `clodolt backup` command.
 3. `clodolt serve --backup DIR`: a point after work has paused, if anything changed.
 4. A place on another machine.
 

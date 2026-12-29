@@ -22,14 +22,13 @@
   [command {:keys [^File dir ^File to ms]}]
   (.delete to) ; what one before answered
   (let [log (io/file (str to ".log"))
-        process (try (-> (ProcessBuilder. ^java.util.List (mapv str command))
-                         (.directory dir) (.redirectErrorStream true) (.redirectOutput log) (.redirectInput (io/file "/dev/null"))
-                         (running/process!))
-                     (catch IOException e
-                       (throw (ex-info (str "Is `" (first command) "` on the server's PATH? " (ex-message e)) {:type :not-found} e))))
+        process (-> (ProcessBuilder. ^java.util.List (running/bound command))
+                    (.directory dir) (.redirectErrorStream true) (.redirectOutput log)
+                    (running/process!))
         over? (try (.waitFor process ms TimeUnit/MILLISECONDS) (finally (running/end! process)))]
     (cond (not over?) (turn/late ms)
           (.exists to) (edn/read-string {:default tagged-literal} (slurp to))
+          (= 127 (.exitValue process)) (throw (ex-info (str "Is `" (first command) "` on the server's PATH?") {:type :not-found}))
           :else (turn/ended (slurp log)))))
 
 (def ^:private names

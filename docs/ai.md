@@ -143,6 +143,9 @@ knows nothing of it: a server is given its collections (api.md, section 7).
   `(io/resource "a/util.clj")` is nil.
 - Failures are told by definition, the innermost, once: name, id, and line in its text.
   So are the frames of an exception.
+- What runs ends with the server, busy or not, and even when that is killed
+  (`runtime.running`): evaluation, on each platform, and the test command with all it
+  started.
 - `:jvm-opts` of the project's aliases are not used. ClojureScript is not run.
 
 **A process that is kept** is brought from the graph it ran to the next one:

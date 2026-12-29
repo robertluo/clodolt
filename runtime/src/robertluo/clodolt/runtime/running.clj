@@ -51,5 +51,30 @@
   (.destroyForcibly process)
   (.waitFor process 5 TimeUnit/SECONDS))
 
+(def ^:private bound-script
+  "Runs its arguments as a command, with nothing to read, and ends as it does. What it
+  reads itself is the server's to close: that ends when the server does, killed or not,
+  and then the command and all it started is killed, as one group. (A shell without job
+  control, there being no terminal, has no group: then only the command is.)"
+  "command -v -- \"$1\" >/dev/null || { echo \"$1 is not on the server's PATH\"; exit 127; }
+exec 3<&0
+set -m 2>/dev/null
+\"$@\" </dev/null 3<&- &
+p=$!
+exec >/dev/null 2>&1
+{ read -r _ <&3 || kill -9 -- \"-$p\" || kill -9 \"$p\"; } &
+w=$!
+wait \"$p\"
+s=$?
+kill -9 \"$w\"
+exit \"$s\"")
+
+(defn bound
+  "`command` as one that ends when what started it does, even killed. It is given nothing
+  to read; the exit status is its own, 127 when there is no such command."
+  {:examples {[["node" "a b.js"]] ["sh" "-c" (fn [script] (string? script)) "sh" "node" "a b.js"]}}
+  [command]
+  (into ["sh" "-c" bound-script "sh"] (map str) command))
+
 (defn process! "The process of `builder`, started." ^Process [^ProcessBuilder builder]
   (begin! (.start builder) kill!))

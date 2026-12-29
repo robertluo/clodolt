@@ -24,7 +24,7 @@
   it was stopped."
   [argv ^File dir]
   (let [out (File/createTempFile "clodolt-run-" ".log")
-        p (-> (ProcessBuilder. ^java.util.List argv)
+        p (-> (ProcessBuilder. ^java.util.List (running/bound argv))
               (.directory dir)
               (.redirectErrorStream true)
               (.redirectOutput out)

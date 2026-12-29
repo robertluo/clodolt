@@ -45,15 +45,14 @@
   [x]
   (cond (:reg x) (:reg x) x (registry/open {:db x}) :else (registry/open)))
 
-(defn- connect-server [reg user founder? collections]
+(defn- connect-server [reg user founder?]
   (when (and founder? (empty? (registry/server-admins reg)))
     (registry/add-server-admin! reg (:user/name user)))
-  (let [reg (assoc reg :collections collections)]
-    {:server {:registry (:db reg)} :reg reg :pull #(api/pull reg user %)}))
+  {:server {:registry (:db reg)} :reg reg :pull #(api/pull reg user %)})
 
 (defn- connect-project [reg project user]
   (let [known (registry/repo reg project)
-        conn (assoc known :name project :author user
+        conn (assoc known :name project :author user :collections (:collections reg)
                     :server-admin? #(registry/server-admin? reg (:user/name user))
                     :role-of #(registry/role-of reg (:user/name user) project)
                     :root #(api/pull reg user %))]
@@ -61,9 +60,9 @@
       (throw (ex-info (str "No project " project) {:type :not-found :project project})))
     conn))
 
-(defn- connect-database [db user immutable]
+(defn- connect-database [db user immutable collections]
   (let [db (or db (db/database-name))]
-    {:db db :conn (ops/open db) :immutable (set immutable)
+    {:db db :conn (ops/open db) :immutable (set immutable) :collections collections
      :name db :author user :server-admin? (constantly true)}))
 
 (defn connect
@@ -86,20 +85,23 @@
   holds projects: `{:registry name}` here (nil is the configured one), or
   `{:url url}` elsewhere. With `:founder? true`, `:user` becomes the server's
   admin when it has none. `:collections` are what the projects of a server here
-  hold besides what is told in docs/api.md, wherever it is served:
+  hold besides what is told in docs/api.md, asked in process or wherever it is
+  served. A project here has those of the server that is its `:registry`, or is given
+  its own:
 
     {:evals {:schema [:map-of query answer]   ; Malli forms
              :read (fn [db query] answer)     ; the project's value, for the asker's role
              :follows-code? false}}           ; told by `watch` when a change's code is another"
   ([] (connect {}))
   ([{:keys [project database user url immutable founder? collections] dir :directory :or {immutable #{"main"}} :as to}]
-   (let [who (or user (me))]
+   (let [who (or user (me))
+         reg #(cond-> (registry-of (:registry to)) (contains? to :collections) (assoc :collections collections))]
      (cond
        (or url (:pull to)) (remote/connection-to to)
        dir {:directory (.getCanonicalPath (io/file dir))}
-       project (connect-project (registry-of (:registry to)) project who)
-       (contains? to :registry) (connect-server (registry-of (:registry to)) who founder? collections)
-       :else (connect-database database user immutable)))))
+       project (connect-project (reg) project who)
+       (contains? to :registry) (connect-server (reg) who founder?)
+       :else (connect-database database user immutable collections)))))
 
 (defn- directory? [x] (contains? x :directory))
 

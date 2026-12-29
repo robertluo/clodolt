@@ -545,6 +545,10 @@ hold besides, wherever it is served:
 ;;          :follows-code? true when what changes a change's code changes the answer}}
 ```
 
+A project connected to in process has them too: those of the server it is connected through
+(`{:project "alpha" :registry server}`), or its own `:collections`, for a program that embeds
+CloDolt and serves nothing.
+
 They are looked up, never written, and are in the served schema. `:evals`,
 `:test-results` and `:test-runs` come this way: a server not given them runs no code, and says so by
 not having them.

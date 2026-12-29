@@ -323,6 +323,8 @@
           r ('r (pull {:member {:evals {ev '?r}}}))]
       (is (m/validate runtime/evaluation r))
       (is (= ["2" main] ((juxt :eval/value :eval/change) r)))
+      (is (= "2" (:eval/value ('r (clodolt/pull (clodolt/db (clodolt/connect {:registry ((:as repo) "max") :project "t" :user (who "max")})) {:evals {ev '?r}}))))
+          "in process too, of the project itself")
       (is (= ["2" :bb] ((juxt :eval/value :eval/platform) ('r (pull {:member {:evals {(assoc ev :eval/platform :bb) '?r}}})))))
       (is (m/validate runtime/tests-run @tests))
       (is (= [:done false 1 {:tests 2 :assertions 2 :failures 1 :errors 0} ["a.util-test/helper-fails"]]

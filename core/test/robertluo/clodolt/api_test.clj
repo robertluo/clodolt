@@ -154,7 +154,17 @@
     (is (= '{r {:n 3 :role :reader}} (pull reg "rita" {:n 1})) "asked as the caller's role")
     (is (= :not-found (code-of (pull reg "max" {:n 0}))) "a refusal is an error of its type")
     (is (:errors (pull reg "max" {:m 1})) "by its schema")
-    (is (:errors (pull (:reg repo) "max" {:n 1})) "and only there")))
+    (is (:errors (pull (:reg repo) "max" {:n 1})) "and only there")
+    (testing "a project of it has them, no server asked"
+      (let [server (clodolt/connect {:registry {:reg (:reg repo)} :user (who "ann") :collections (:collections reg)})
+            db (fn [user to] (clodolt/db (clodolt/connect (merge {:project "t" :user (who user)} to))))
+            counted (fn [db q] (clodolt/pull db {:counts {q '?r}}))]
+        (is (= '{r {:n 3 :role :reader}} (counted (db "rita" {:registry server}) {:n 1})))
+        (is (= '{r {:n 3 :role :member}} (counted (db "max" {:registry {:reg (:reg repo)} :collections (:collections reg)}) {:n 1})) "or is given them itself")
+        (is (= :not-found (code-of (counted (db "max" {:registry server}) {:n 0}))))
+        (is (:errors (counted (db "max" {:registry server}) {:m 1})))
+        (is (= #{'r 'bs} (set (keys (clodolt/pull (db "max" {:registry server}) '{:counts {{:n 1} ?r} :branches ?bs})))) "beside its own")
+        (is (:errors (counted (db "max" {:registry {:reg (:reg repo)}}) {:n 1})) "one of a server without them has none")))))
 
 (defn- roles-are-schemas [repo]
   (let [{:keys [reg]} repo

@@ -200,10 +200,10 @@
           t (filter #(and (t %) (schema/writes role %)) (keys t))))
 
 (defn- extra-tree
-  "The collections the server was given besides its own (`api-fn`), on `repo`
-  as `role` holds it."
-  [reg repo role]
-  (update-vals (:collections reg)
+  "`collections`, those given besides CloDolt's own (`api-fn`), on `repo` as `role`
+  holds it."
+  [repo role collections]
+  (update-vals collections
                (fn [{:keys [read]}]
                  (lookup (fn [q]
                            (guarded #(read (assoc repo :conn (ops/value (:conn repo)) :role-of (constantly role)) q)))))))
@@ -216,7 +216,7 @@
   (let [user (:user/name who)
         repo (assoc (registry/repo reg name) :author who)]
     (repo-tree repo role
-               (cond-> (assoc (merge (extra-tree reg repo role) (tree repo)) :project (project-collection reg name))
+               (cond-> (assoc (merge (extra-tree repo role (:collections reg)) (tree repo)) :project (project-collection reg name))
                  (= :admin role) (assoc :grants (project-grants reg name)))
                {:project (stepper reg user
                                   (fn [q v] (projects/project-steps name (registry/server-admin? reg user) q v))
@@ -291,10 +291,13 @@
      (fn [pattern] (executed api pattern {})))))
 
 (defn pull-project
-  "Runs `pattern` on `repo`'s own collections as `role` holds them, reading
-  only: the bindings, or {:errors [...]}."
-  [repo role pattern]
-  (executed (fn [_] {:data (tree repo) :schema (schema/trees role)}) pattern {}))
+  "Runs `pattern` on the collections of `repo`, its own and those it was given
+  besides (`:collections`), as `role` holds them, reading only: the bindings, or
+  {:errors [...]}."
+  [{:keys [collections] :as repo} role pattern]
+  (executed (fn [_] {:data (merge (extra-tree repo role collections) (tree repo))
+                     :schema (schema/tree-of role (update-vals collections :schema))})
+            pattern {}))
 
 ;; ---------------------------------------------------------------------------
 ;; Serving

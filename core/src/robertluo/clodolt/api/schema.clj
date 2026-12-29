@@ -524,6 +524,14 @@
 
 (def ^:private tree-with "Kept: a server's collections are few, and always the same." (memoize tree))
 
+(def ^:private pattern-tree-with (memoize (comp pm/schema tree)))
+
+(defn tree-of
+  "A project's tree as `role` sees it, `more` being the collections it holds besides, {name
+  schema}, Malli forms."
+  [role more]
+  (if (seq more) (pattern-tree-with role more) (trees role)))
+
 (def ^:private registry-entry
   (entry [:registry [:listed (closed [:project/name :string]) [:ref ::registered]]]
          (writes :server-admin :registry)))

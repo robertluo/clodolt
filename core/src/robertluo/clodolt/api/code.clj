@@ -10,7 +10,8 @@
   namespace. A qualified one names a var through an alias or a namespace's
   name; a bare one, unless a form around it binds it (a parameter, a let),
   names the namespace's own var, a refer, or the language's core; else it
-  is a symbol. `#clj/sym x` keeps as a symbol one that would resolve (in
+  is a symbol. So is one through an alias that code makes as it runs, a comment's
+  own `(require '[a.b :as x])`. `#clj/sym x` keeps as a symbol one that would resolve (in
   a macro the analyzer does not know), `#clj/def x` marks a definition's
   name outside the usual name position, `#clj/ns my.ns` a reference to a
   namespace.
@@ -142,6 +143,41 @@
     ;; an alias only elsewhere is none here
     (some #(= q (:alias (:edge %))) (:items cx)) nil
     (library-like? q) [:library q]))
+
+(defn made-aliases
+  "The aliases that code among `nodes` makes as it runs, in a comment say:
+  `(require '[a.b :as x])`, `(alias 'x 'a.b)`. `(name-of node)`: the bare name of
+  the symbol at a call's head."
+  [name-of nodes]
+  (let [symbol-name #(when (= :symbol (:tag %)) (:name %))
+        made (fn [n]
+               (let [[head & args] (when (= :list (:tag n)) (syntax/code-children n))]
+                 (case (when (= :symbol (:tag head)) (name-of head))
+                   ("require" "require-macros" "use")
+                   (for [arg args, spec (tree-seq :children :children arg) :when (= :vector (:tag spec))
+                         [k v] (partition 2 1 (syntax/code-children spec))
+                         :when (and (= :keyword (:tag k)) (#{":as" ":as-alias"} (:value k)))]
+                     (symbol-name v))
+                   "alias" (when (= :quote (:tag (first args))) [(symbol-name (first (:children (first args))))])
+                   nil)))]
+    (into #{} (comp (mapcat #(tree-seq :children :children %)) (mapcat made) (remove nil?)) nodes)))
+
+(defn- made?
+  "Whether qualifier `q` is an alias that code makes, and none of the namespace:
+  code in the text read (:made cx), or beside it (:made-beside cx), a delay, where
+  no namespace required has that name."
+  [cx q]
+  (and (not (contains? (:aliases cx) q))
+       (or (contains? (:made cx) q)
+           (and (:made-beside cx)
+                (not-any? #(= q (ns-name-of cx (:target %))) (:edges cx))
+                (contains? @(:made-beside cx) q)))))
+
+(defn- beside
+  "The aliases that code in the namespace of `cx` makes."
+  [{:keys [g ns]}]
+  (made-aliases #(or (:name %) (get-in g [:vars (:target-var %) :name]))
+                (for [f (vals (:files g)) :when (= ns (:ns f)), u (:units f), i (get-in g [:units u :items])] i)))
 
 (defn- project-ns? [cx id] (some #(= id (:ns %)) (vals (get-in cx [:g :files]))))
 
@@ -312,7 +348,7 @@
   [cx ctx {:keys [ns name] :as n}]
   (cond
     (= :quote (:mode ctx)) {:kind :literal}
-    ns (if-let [q (qualifier cx ns)]
+    ns (if-let [q (when-not (made? cx ns) (qualifier cx ns))]
          (let [{:keys [missing] :as r} (reference cx q name)]
            (if missing {:kind :missing :name missing} (assoc r :kind :ref)))
          {:kind :literal})
@@ -345,7 +381,8 @@
   "`items` with each symbol and string annotated as `decide-symbol` and the
   positions say: ::decision on symbols, ::doc? on docstrings."
   [cx items]
-  (let [decide (fn [ctx n] (decide-symbol cx ctx n))
+  (let [cx (assoc cx :made (made-aliases :name items))
+        decide (fn [ctx n] (decide-symbol cx ctx n))
         walk (fn walk [ctx n]
                (cond
                  (tag-of n) n
@@ -512,6 +549,7 @@
   that is not there, or unreadable text."
   [g ns-id text]
   (let [cx (context g ns-id)
+        cx (assoc cx :made-beside (delay (beside cx)))
         nodes (try (syntax/parse text)
                    (catch Exception e (refuse (str "Not readable as Clojure: " (ex-message e)))))
         problems (volatile! {})

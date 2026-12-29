@@ -129,6 +129,28 @@
                                             {:definition/code "(defn run [x] x)"
                                              :definition/after []})))))))
 
+(deftest an-alias-that-code-makes-is-not-a-library
+  (let [comment-text "(comment\n  (require '[a.lww :as lww])\n  (lww/replica 1))"
+        g (build {"src/a/lww.clj" "(ns a.lww)\n\n(defn replica [x] x)\n"
+                  "src/a/s.clj" (str "(ns a.s)\n\n(defn start [x] x)\n\n^:rct/test\n" comment-text "\n\n(defn stop [x] x)\n")})
+        start (unit-of g "a.s" "start")
+        ns-id (get-in g [:files (:file start) :ns])
+        put (fn [text] (edit/put-unit g "definition" (:id start) {:definition/code text}))
+        required (fn [g] (mapv #(get-in g [:namespaces (:target (:edge %)) :name]) (get-in g [:requires ns-id])))]
+    (testing "a comment's own require, in the text written"
+      (doseq [made ["(require '[a.lww :as lww])" "(require '[a [lww :as lww]])" "(require '[a.lww :as-alias lww])" "(alias 'lww 'a.lww)"]
+              :let [g2 (put (str "(defn start [x]  x)\n\n^:rct/test\n(comment " made " (lww/replica 1))"))]]
+        (is (= [] (required g2)) made)
+        (is (str/includes? (get (texts g2) "src/a/s.clj") "(lww/replica 1)"))))
+    (testing "in the code beside it"
+      (is (= [] (required (edit/put-unit g "definition" (:id (unit-of g "a.s" "stop"))
+                                         {:definition/code "(defn stop [x] x)\n(comment (lww/replica 2))"})))))
+    (testing "without one it is a library, and by its full name a var"
+      (is (= ["set"] (required (put "(defn start [x] (set/union x))"))))
+      (is (= ["a.lww"] (required (put "(defn start [x] (a.lww/replica x))")))))
+    (testing "what is printed reads back"
+      (is (= (parts start) (round-trip g start))))))
+
 (deftest a-method-is-written
   (let
     [g (graph/build

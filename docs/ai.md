@@ -37,7 +37,7 @@ exact:
 
 | Written | Is |
 |---|---|
-| `str/upper-case`, `clojure.string/upper-case` | a reference through an alias of the namespace (first) or a namespace's name. A project namespace's var must exist; a library's is added, and its namespace required |
+| `str/upper-case`, `clojure.string/upper-case` | a reference through an alias of the namespace (first) or a namespace's name. A project namespace's var must exist; a library's is added, and its namespace required. One through an alias that code makes as it runs, a comment's own `(require '[a.b :as x])`, is a symbol, and requires nothing |
 | `str`, `greet`, `join` (referred) | a reference to what the bare name names: the namespace's own var, a refer, the language's core (`cljs.core` in a `:cljs` branch) |
 | `name` above, `x` in `(let [x …] …)` | a local: bound by the form around it (below); also special forms, and names that name nothing |
 | `greet` after `defn` | the definition's name: the second item of `def`, of the language's definers, of another macro named `def…`; each argument of `declare` but a var defined elsewhere; a protocol's method names |

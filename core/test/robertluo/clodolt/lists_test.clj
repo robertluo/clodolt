@@ -1,10 +1,11 @@
 (ns robertluo.clodolt.lists-test
   "Lists whose order counts, merged."
   (:require [clojure.test :refer [deftest is]]
-            [robertluo.clodolt.lists :as lists]))
+            [robertluo.clodolt.lists :as lists]
+            [robertluo.clodolt.merge]))
 
 (deftest the-examples-hold
-  (doseq [v (vals (ns-interns 'robertluo.clodolt.lists)), [args expected] (:examples (meta v))]
+  (doseq [n '[robertluo.clodolt.lists robertluo.clodolt.merge], v (vals (ns-interns n)), [args expected] (:examples (meta v))]
     (is (= expected (apply @v args)) (str v " " args))))
 
 (defn- pick [^java.util.Random r n] (.nextInt r (int n)))

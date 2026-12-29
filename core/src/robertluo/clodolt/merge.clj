@@ -22,6 +22,7 @@
             [clojure.walk :as walk]
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.kinds :as kinds]
+            [robertluo.clodolt.lists :as lists]
             [robertluo.clodolt.platforms :as platforms]
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.requires :as requires]
@@ -61,8 +62,12 @@
                (:macros unit))))
 
 (defn- merge-order
-  "Ours' order, with what only theirs (then only the base) has placed after
-  its nearest predecessor there. Only the items `keep?` accepts."
+  "The order of both sides, as `lists/merged` has it: what one moved is where it
+  moved it, ours standing where both did. What a side took out, and is kept all
+  the same, is after its nearest predecessor on ours, theirs, or the base. Only
+  the items `keep?` accepts."
+  {:examples {[[1 2] [1 2] [2 3 1] any?] [2 3 1], [[1 2] [1 2 4] [2 3 1] any?] [2 3 1 4]
+              [[1 2 3] [1 3] [1 2 3] any?] [1 2 3], [[1 2 3] [1 3] [1 2 3] odd?] [1 3], [nil [1 1] nil any?] [1]}}
   [b o t keep?]
   (let [place (fn [res xs]
                 (reduce (fn [res [i x]]
@@ -73,7 +78,7 @@
                               (vec (concat (subvec res 0 at) [x] (subvec res at))))))
                         res
                         (map-indexed vector xs)))]
-    (-> (vec (distinct (filter keep? o))) (place t) (place b))))
+    (-> (filterv keep? (first (apply lists/merged (map (comp vec distinct) [b o t])))) (place o) (place t) (place b))))
 
 (defn- short-id [id] (subs (str id) 0 8))
 

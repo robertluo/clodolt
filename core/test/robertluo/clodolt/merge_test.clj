@@ -45,6 +45,21 @@
       (is (empty? (:conflicts report)))
       (is (re-find #"(?s)defn helper.*defn mine.*defn other.*defn yours" (text "src/a/util.clj"))))))
 
+(deftest a-definition-one-side-moved-is-where-it-moved-it
+  (let [other "(defn other [x] (helper x))\n", path "src/a/util.clj"
+        ;; `helper` uses what is added after it, so it stands after that
+        moves (fn [files] (assoc files path (str "(ns a.util)\n\n" other "\n(defn added [] 1)\n\n(defn helper [x] (+ x (added)))\n")))
+        order (fn [{:keys [text]}] (map second (re-seq #"\(defn (\S+)" (text path))))]
+    (doseq [[what stays] {"another file" (change "src/a/core.clj" "(u/helper x)" "(u/other x)")
+                          "nothing" identity}]
+      (is (= ["other" "added" "helper"] (order (merged stays moves)) (order (merged moves stays))) what))
+    (testing "the other side adding to the file"
+      (let [adds (change path other (str other "\n(defn mine [] 2)\n"))]
+        (doseq [m [(merged adds moves) (merged moves adds)], :let [names (order m)]]
+          (is (= #{"other" "added" "helper" "mine"} (set names)))
+          (is (= ["other" "added" "helper"] (remove #{"mine"} names)))
+          (is (empty? (:conflicts (:report m)))))))))
+
 (deftest conflicts-are-values
   (testing "the same unit changed on both sides"
     (let [{:keys [report text graph]} (merged (change "src/a/util.clj" "(inc x)" "(+ x 1)")

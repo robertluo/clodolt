@@ -281,7 +281,7 @@
   [{:keys [nses ns text pattern tests limit] :as request}]
   (swap! state rules/asked request)
   (let [out (StringWriter.), before (threads)
-        r (binding [*out* out *err* out]
+        r (binding [*out* out, *err* out, test/*test-out* out]
             (try
               (again request)
               (let [failed (load-all nses)]
@@ -305,6 +305,8 @@
     (System/setOut System/err)
     (System/setIn (ByteArrayInputStream. (byte-array 0)))
     (alter-var-root #'*out* (constantly log))
+    ;; it took the real one when clojure.test was loaded, before this
+    (alter-var-root #'test/*test-out* (constantly log))
     (alter-var-root #'*in* (constantly (LineNumberingPushbackReader. (StringReader. ""))))
     (alter-var-root #'load from-graph)
     ;; it ends with the server, even one that was killed while code runs here

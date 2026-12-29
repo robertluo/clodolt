@@ -72,6 +72,10 @@
       (is (= "5" (:value (ev db "a.util" "(swap! seen inc)")))))
     (is (= [["a.util/boom" 4] ["a.core/fails" 5]] (map (juxt :name :line) (:at (:thrown (ev db "a.core" "(fails 1)"))))))
     (is (:refused (ev db "a.util" "(let [x 1] (defn other [] x))")))
+    (is (= ["1" "of a test\n"] ((juxt :value :out) (ev db "a.util" "(clojure.test/with-test-out (println \"of a test\")) 1")))
+        "what clojure.test prints is output, not the answer")
+    (is (= "1" (:value (ev db "a.util" "(.join (doto (Thread. #(clojure.test/with-test-out (println \"astray\"))) .start)) 1")))
+        "in a thread of its own, too")
     (is (= ["{x 2, more (98 99)}" {:message "Predicate fail" :path "[:xs 0]" :found "0"} true]
            ((juxt (comp :value first) (comp :unmatched second) (comp boolean :refused last))
             (map #(ev db "a.util" "{:n 2 :xs (range 100)}" {:pattern %})
@@ -110,6 +114,7 @@
     (is (= ["{x 4, more (98 99)}" "0"] ((juxt (comp :value first) (comp :found :unmatched second))
                                           (map #(ev "a.c" "{:n 4 :xs (range 100)}" {:pattern %}) ["{:n (?x :when #(= 4 %)) :xs [(?_ :skip 98) ?more*]}" "{:xs [1 ?_*]}"]))))
     (is (:refused (ev "a.c" "(let [x 1] (defn other [] x))")))
+    (is (= ["1" "of a test\n"] ((juxt :value :out) (ev "a.c" "(require 'clojure.test) (clojure.test/with-test-out (println \"of a test\")) 1"))))
     (is (= ["timeout" "ended"] (map (comp :type :thrown) [(ev "a.c" "(Thread/sleep 60000)" {:timeout-ms 1500}) (ev "a.c" "(System/exit 0)")])))
     (is (= :not-found (try (ev "no.such" "1") (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))))
 

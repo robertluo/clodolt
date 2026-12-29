@@ -116,7 +116,7 @@
   `tests`; `ours` are the namespaces of the project."
   [{:keys [nses ns text pattern ours tests limit]}]
   (let [out (StringWriter.), there (into #{} (map str) (loaded-libs))
-        r (binding [*out* out *err* out]
+        r (binding [*out* out, *err* out, test/*test-out* out]
             (let [failed (load-all there nses)]
               (cond (seq failed) {:failed failed}
                     tests {:results (run-tests there ours tests limit)}

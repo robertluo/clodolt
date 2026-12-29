@@ -420,7 +420,9 @@ them.
   an EDN file or other file is for. So tests it does not name may still fail.
 
 - **It says which decisions to read again**: those about a var, or a
-  namespace, whose doing changed or that is gone.
+  namespace, whose doing changed or that is gone. So it does for what is of the
+  project's own kinds (`robertluo.clodolt.mentions`), the sections of its docs say. A
+  text that only names a namespace is told of when that is gone, not for all that is in it.
 
 ## Tests
 
@@ -579,6 +581,9 @@ a commit, in every change as it was then.
   - What is short stays short, unless that would name another too. A bare `helper` is a
     word, and so is what is fenced, a library's, or nothing's.
   - Code that a text names may be deleted: its name stays, as text.
+  - What a text names that is nothing, as it says `util/gone` where `util` is a namespace
+    of the project, is told: `dead-names`, `:dead-names` in the API, `clodolt check`.
+    It is worked out when asked, so what was so before is found too.
   - A name is looked up when the text is written. What something is called only later is
     found when the text is written again, or by a `:reread`.
   - In the graph, and to a merge function, it is a vector of strings and links; two texts
@@ -864,7 +869,7 @@ so a role there decides who may read and who may push.
 
 `clodolt serve` answers only its own machine and asks no one who they are.
 To reach it from another, tunnel (`ssh -L 8080:127.0.0.1:8080 host`), or
-serve `clodolt/handler` from an application that authenticates, passing
+serve `http/handler` from an application that authenticates, passing
 `:headers` to `connect`; they are never stored.
 
 As effects (`incoming` and `outgoing`; api.md, In process), a fetch is commits and one `:fetch` operation transacted here, a

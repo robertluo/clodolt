@@ -38,10 +38,14 @@
   (lines (when (empty? conflicts) "No conflicts") (open-lines open)))
 
 (defn checked
-  "The exit code and text for what a directory's decisions are against."
-  [violations]
+  "The exit code and text for what a directory's decisions are against, and what its
+  docs name that is not there (`clodolt/dead-names`), which fails nothing."
+  {:examples {[[] []] [0 "Nothing is against what is decided"]
+              [[] [{:name "a.md: A" :names ["u/f" "u/g"]}]] [0 "Nothing is against what is decided\nNot there, named in a.md: A: u/f, u/g"]}}
+  [violations dead]
   [(if (some :enforced? violations) 1 0)
-   (if (seq violations) (lines (violation-lines violations)) "Nothing is against what is decided")])
+   (str/join "\n" (concat (if (seq violations) [(lines (violation-lines violations))] ["Nothing is against what is decided"])
+                          (for [{:keys [name names]} dead] (str "Not there, named in " name ": " (str/join ", " names)))))])
 
 (defn rebased-lines
   "The stale uses, of all in a project `before` and `after`, that were made in

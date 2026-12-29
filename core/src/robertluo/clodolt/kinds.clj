@@ -30,11 +30,11 @@
   "What the API calls its own: no kind has such a name."
   #{:project :registry :grants :changes :branches :commits :operations :kinds :entities
     :namespaces :vars :definitions :methods :extensions :files :assets :decisions :platforms :conflicts
-    :references :mentions :diffs :affected :stale-uses :untested :violations :history})
+    :references :mentions :diffs :affected :dead-names :stale-uses :untested :violations :history})
 
 (def reserved-namespaces
   "Those of CloDolt's own attributes: no kind has its attributes in one."
-  #{"affected" "asset" "author" "boolean" "branch" "change" "code" "comment" "commit" "conditional" "conflict" "db"
+  #{"affected" "asset" "author" "boolean" "branch" "change" "code" "comment" "commit" "conditional" "conflict" "db" "dead"
     "decision" "definition" "diff" "doc" "entity" "eval" "extension" "file" "grant" "history" "keyword" "kind" "literal"
     "map" "mention" "meta" "method" "move" "name" "node" "ns" "op" "platform" "project" "ref" "reference" "require" "result"
     "setting" "stale" "symbol" "tagged" "text" "unit" "untested" "user" "var" "violation"})
@@ -208,13 +208,13 @@
 ;; ---------------------------------------------------------------------------
 ;; References
 
-(defn- links
+(defn links
   "What value `v` of an attribute refers to; a text is a vector, and so are values in order."
   {:examples '{[#{{:var/id 1}}] #{{:var/id 1}}, [{:var/id 1}] [{:var/id 1}], [nil] nil, [[:a {:b/id 1}]] [{:b/id 1}], [["`" {:var/id 1 :short 1} "`"]] [{:var/id 1}]}}
   [v]
   (cond (set? v) v (vector? v) (prose/links v) v [v]))
 
-(defn- there?
+(defn there?
   "`(fn [link])`: whether graph `g` has what `link` refers to. What is a library's is
   not the project's to refer to: it is there only while code uses it."
   [{:keys [vars namespaces kinds entities]}]

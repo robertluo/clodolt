@@ -68,7 +68,7 @@
       (is (= [:transact :init] (map :op/kind ('x (pull '{:reader {:operations ?x}})))))
       (is (= ["main"] (map :branch/name ('x (pull '{:reader {:branches ?x}})))))
       (is (every? some? (for [k [:namespaces :vars :definitions :methods :extensions :files :assets :decisions :platforms :conflicts :assets/index
-                                 :diffs :files/diffs :affected :untested :stale-uses :violations]]
+                                 :diffs :files/diffs :affected :dead-names :untested :stale-uses :violations]]
                           (ask k {:change/id main}))))
       (is (= 4 (count (ask :files/diffs {:change/id main}))))
       (is (= [main] (map :history/change (ask :history {:change/id main :asset/path "README.md"}))))

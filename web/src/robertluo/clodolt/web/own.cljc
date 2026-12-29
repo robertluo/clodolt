@@ -35,10 +35,10 @@
     (or (first (remove str/blank? (str/split-lines s))) "")))
 
 (defn naming
-  "The attribute of `kind` that says what one of it is called: :title or :name, if it has
-  one."
+  "The attribute of `kind` that says what one of it is called: :title or :name, or its
+  :path, if it has one."
   [{:kind/keys [attributes]}]
-  (some (fn [n] (first (for [[a {:keys [type many?]}] attributes :when (and (= n (name a)) (#{:string :text} type) (not many?))] a))) ["title" "name"]))
+  (some (fn [n] (first (for [[a {:keys [type many?]}] attributes :when (and (= n (name a)) (#{:string :text} type) (not many?))] a))) ["title" "name" "path"]))
 
 (defn title
   "What to call entity `e` of `kind`: its :title or :name, else the first text it has,
@@ -48,6 +48,14 @@
                     :when (and (#{:string :text} type) (not many?) (seq (get e a)))]
                 a)]
     (if-let [a (or (some #{(naming kind)} texts) (first texts))] (first-line (get e a)) (subs (str (id e)) 0 8))))
+
+(defn parts
+  "The attribute by which entities of `kind`, which are files, have their parts in
+  order, nil for a kind that is none."
+  {:examples {[{:kind/format {:markdown ["*"]} :kind/attributes {:page/path {:type :string} :page/sections {:type [:ref :section/id] :many? true :ordered? true}}}] :page/sections
+              [{:kind/attributes {:a/b {:type [:ref :c/id] :many? true :ordered? true}}}] nil}}
+  [{:kind/keys [format attributes]}]
+  (when format (first (sort (for [[a {:keys [type ordered?]}] attributes :when (and ordered? (vector? type))] a)))))
 
 (defn said
   "What entity `e` says, its id aside: [[attribute value]], in order."

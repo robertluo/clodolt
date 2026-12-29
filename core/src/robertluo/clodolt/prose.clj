@@ -145,6 +145,11 @@
              :when a]
          [(+ from a) (+ from b)])))
 
+(defn named "What stands between backticks in string `s`, in order, not what is fenced."
+  {:examples {["`a` b `c/d`\n\n```\n`e`\n```\n"] ["a" "c/d"]}}
+  [s]
+  (mapv (fn [[from to]] (subs s from to)) (spans s)))
+
 (defn linked
   "Text `t` with the names in it that are links by `find`, `(fn [name])`; the links it has
   stay."

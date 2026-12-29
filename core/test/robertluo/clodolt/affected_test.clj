@@ -27,7 +27,7 @@
                   (affected/affected g (graphs/at s x))))
         code (fn [ns nm text] (graphs/code :x (unit-of ns nm) text))]
     (testing "nothing, when nothing is done"
-      (is (= {:changed [] :direct [] :reached [] :tests [] :decisions []} (after))))
+      (is (= {:changed [] :direct [] :reached [] :tests [] :decisions [] :entities []} (after))))
     (testing "a body reaches who uses it, and who uses that"
       (let [r (after (code "a.util" "helper" "(defn helper\n  \"Helps.\"\n  [x]\n  (+ 1 x))"))]
         (is (= {"a.util/helper" #{:body}} (hows r)))
@@ -80,7 +80,7 @@
         (is (= ["a.core-test" "a.shape-test"] (:tests r)))))
     (testing "between any two"
       (let [r (affected/affected g g)]
-        (is (= {:changed [] :direct [] :reached [] :tests [] :decisions []} r))))))
+        (is (= {:changed [] :direct [] :reached [] :tests [] :decisions [] :entities []} r))))))
 
 (deftest examples
   (let [code (fn [f-examples helper] (graphs/graph {"src/a/b.clj" (str "(ns a.b)\n\n(defn helper [x] " helper ")\n\n(defn made [x] (helper x))\n\n(defn f\n  " f-examples "\n  [x]\n  x)\n\n(defn g [] (f 1))\n")}))

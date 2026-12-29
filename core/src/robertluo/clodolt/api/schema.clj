@@ -12,7 +12,7 @@
             [robertluo.clodolt.platforms :as platforms]
             [sg.flybot.lasagna.pattern.malli :as pm]))
 
-(def version "24")
+(def version "25")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -67,6 +67,7 @@
 (def ^:private attributes
   "Those of a kind: what each is, is for `kinds/made` to check."
   [:map-of :keyword [:map-of :keyword :any]])
+(def ^:private own-id "What one of a kind of the project's is known by." [:map-of {:min 1 :max 1} :keyword :uuid])
 (def ^:private files "Of which format files are, and where: {:markdown [\"docs/*.md\"]}." [:map-of {:min 1 :max 1} :keyword [:vector {:min 1} [:string {:min 1}]]])
 (def ^:private declared "A platform a project may say it is for: another, too." [:and :keyword [:fn {:error/message "is a name like :clj"} simple-keyword?]])
 
@@ -258,7 +259,12 @@
                         [:affected/reached (entry)]
                         [:affected/tests [:vector :string]]
                         [:affected/decisions [:vector (closed [:affected/in in] [:affected/name :string] [:affected/why :string]
-                                                              [:affected/about [:vector :string]])]]))})
+                                                              [:affected/about [:vector :string]])]]
+                        [:affected/entities [:vector (closed [:affected/in own-id] [:affected/kind :keyword] [:affected/name :string]
+                                                             [:affected/about [:vector :string]])]]))
+   ;; names in a text that are said as those of the code are, and are nothing's
+   ::dead-name (closed [:dead/in own-id] [:dead/kind :keyword] [:dead/name :string] [:dead/attribute :keyword]
+                       [:dead/names [:vector :string]])})
 
 (def ^:private options {:registry (merge (m/default-schemas) (mu/schemas) registry)})
 
@@ -483,6 +489,7 @@
                                    (opt :text/new :string)
                                    (opt :file/binary? :boolean))]]]
    [:affected [:map-of (closed [:change/id change-id] (opt :diff/base change-id)) [:ref ::affected]]]
+   [:dead-names [:map-of (closed [:change/id change-id]) [:vector [:ref ::dead-name]]]]
    [:stale-uses [:map-of (closed [:change/id change-id] (opt :change/with change-id)) [:vector [:ref ::stale-use]]]]
    [:untested [:map-of (closed [:change/id change-id] (opt :diff/base [:maybe change-id]))
                [:vector (closed [:untested/in (closed [:definition/id :uuid])] [:untested/name :string] [:untested/file :string]

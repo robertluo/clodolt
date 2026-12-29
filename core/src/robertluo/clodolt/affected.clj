@@ -20,6 +20,7 @@
             [robertluo.clodolt.platforms :as platforms]
             [robertluo.clodolt.definition :as definition]
             [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.mentions :as mentions]
             [robertluo.clodolt.syntax :as syntax]))
 
 ;; ---------------------------------------------------------------------------
@@ -189,22 +190,24 @@
      :how (cond (nil? a) #{:added} (nil? b) #{:removed} :else #{:body})}))
 
 (defn- to-reread
-  "The decisions of `after` that are about something whose doing changed, by
-  `does`, [[unit how]], or that is gone."
+  "What of `after` is about something whose doing changed, by `does`, [[unit how]],
+  or that is gone: its `:decisions`, and `:entities` of the project's kinds."
   [before after does]
   (let [vars-of (fn [g] (reduce (fn [m [id v]] (cond-> m (:unit v) (update (:unit v) (fnil conj #{}) [:var id]))) {} (:vars g)))
         by-unit (map vars-of [before after])
         touched (into #{} (for [[u _] does, link (concat (mapcat #(% (:id u)) by-unit)
                                                           (keep (fn [g] (when-let [n (get-in g [:files (:file u) :ns])] [:ns n])) [before after]))]
                             link))]
-    (for [{:keys [id name why about]} (sort-by :name (vals (:decisions after)))
+    {:entities (mentions/to-reread before after (into #{} (map (fn [[k id]] {(if (= :var k) :var/id :ns/id) id})) touched))
+     :decisions
+     (vec (for [{:keys [id name why about]} (sort-by :name (vals (:decisions after)))
           :let [was (get-in before [:decisions id :about])
                 gone (when was (remove (partial decisions/there? after) was))
                 hit (concat (map (partial decisions/name-of after) (filter touched about))
                             (map (partial decisions/name-of before) gone))]
           ;; one written here was written knowing
           :when (and was (seq hit))]
-      {:in {:decision/id id} :name name :why why :about (vec (sort (distinct (map str hit))))})))
+      {:in {:decision/id id} :name name :why why :about (vec (sort (distinct (map str hit))))}))}))
 
 (defn- to-run?
   "Whether `unit` of `g` is a test that runs somewhere: on a platform the project is
@@ -226,7 +229,9 @@
               run on a platform the project is for
     :decisions [{:in :name :why :about}], those about something whose doing
               changed, `:about` naming it: whether they still hold is to be
-              read again"
+              read again
+    :entities [{:in :kind :name :about}], those of the project's own kinds,
+              sections of its docs say, that refer to such a thing"
   [before after]
   (let [was (into {} (map (juxt :id identity)) (placed before))
         units (placed after)
@@ -265,15 +270,16 @@
         name-of (fn [uid] (if-let [u (is uid)] (:name (entry after u)) (:name (entry before (was uid)))))
         ns-of (fn [uid] (get-in after [:files (:file (is uid)) :ns]))
         runs (into (set (keep (comp ns-of :id first) does)) (keep ns-of) reached)]
+    (merge
+     (to-reread before after does)
     {:changed (into (vec (for [[u h] changed] (assoc (entry (if (h :removed) before after) u) :how h)))
                     (concat (assets-changed before after) (decisions-changed before after) (platforms-changed before after)))
-     :decisions (vec (to-reread before after does))
      :direct (vec (for [u units :let [of (direct (:id u))] :when of]
                     (assoc (entry after u) :uses (vec (sort (set (map name-of of)))))))
      :reached (vec (for [u units :when (and (reached (:id u)) (not (direct (:id u))))] (entry after u)))
      :tests (vec (sort (set (for [u units :let [ns (ns-of (:id u))]
                                   :when (and (runs ns) (some (partial to-run? after) (cons u (definition/beside after u))))]
-                              (get-in after [:namespaces ns :name])))))}))
+                              (get-in after [:namespaces ns :name])))))})))
 
 ;; ---------------------------------------------------------------------------
 ;; Two sides

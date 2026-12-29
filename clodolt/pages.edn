@@ -1,0 +1,5 @@
+
+;; The pages of this project, and what they are: kept by CloDolt with its code
+;; (docs/data-model.md, Kinds).
+{:kind/name :pages
+ :kind/format {:markdown ["README.md" "docs/*.md"]}}

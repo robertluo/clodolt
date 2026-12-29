@@ -132,7 +132,7 @@ change's page.
 ## 5. Pages that change under you
 
 Every page's data is a subscription (`:view` mode, `/sync`): when an
-operation touches its paths (`api/changed-paths`), its result is pushed
+operation touches its paths (`reads/changed-paths`), its result is pushed
 again. Operations from anyone, the CLI and directory views included, show
 without reloading.
 
@@ -144,7 +144,7 @@ without reloading.
 2. **Subscriptions over HTTP**, `/sync` (`robertluo.clodolt.subscriptions`):
    a lasagna-sync server in `:view` mode over the caller's API tree,
    notified from `clodolt/watch`, one watch per project subscribed in.
-   `api/changed-paths` now also tells the code of the change a named
+   `reads/changed-paths` now also tells the code of the change a named
    branch moved to (a rewrite of a change on main moves main): before, a
    subscription to such a change's code was never told.
 3. **Diffs**, `:diffs {:change/id c}` (schema version 3): what the change
@@ -183,7 +183,7 @@ new change, on top of it).
 | Alt-↑ Alt-↓ | move the definition in its file |
 | g | go to the var's page |
 
-**Tokens.** A token typed becomes one node (`edit/read-token`): a string,
+**Tokens.** A token typed becomes one node (`web.edit/read-token`): a string,
 number, character, regex, keyword (`::alias/k` by its namespace), boolean,
 nil, or a symbol. A symbol may be a var or a local: both are offered,
 the var first when the change has one by that name (in the namespace,

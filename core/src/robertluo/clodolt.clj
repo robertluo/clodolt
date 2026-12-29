@@ -25,6 +25,7 @@
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.kinds :as kinds]
+            [robertluo.clodolt.mentions :as mentions]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.platforms :as platforms]
             [robertluo.clodolt.project :as project]
@@ -315,14 +316,15 @@
 
     {:changed [{:in :name :file :how}] :direct [{:in :name :file :uses}]
      :reached [{:in :name :file}] :tests [namespace-name]
-     :decisions [{:in :name :why :about}]}
+     :decisions [{:in :name :why :about}] :entities [{:in :kind :name :about}]}
 
   `:changed` is what differs, `:how` a set of :added :removed :renamed
   :arguments (what callers must pass) :body :examples :requires :text (docs,
   comments, spelling); `:direct` what uses one of those whose doing changed, `:uses`
   naming them; `:reached` what uses those, and so on; `:tests` the test
   namespaces among them; `:decisions` those about something whose doing
-  changed, to be read again. `:in` is the id `pull` takes, {:definition/id id} say.
+  changed, to be read again; `:entities` those of the project's own kinds that
+  refer to such a thing, sections of its docs say. `:in` is the id `pull` takes, {:definition/id id} say.
 
   It goes by the references in the graph, so it is at least these: what is
   called through data, a var looked up by name or a macro not expanded is
@@ -425,6 +427,15 @@
   ([db a b]
    (let [d (dag db)]
      (history/stale-uses db (history/resolve-rev db d a) (history/resolve-rev db d b)))))
+
+(defn dead-names
+  "The names in the texts of the project's own kinds, its docs say, that are said
+  as those of its code are and are nothing's, in the change at `rev`, or in a
+  directory's files: [{:in :kind :name :attribute :names}], `api/gone` say, where
+  `api` is a namespace of the project's. Some were something once, and some may
+  be meant so."
+  ([directory] (directory/dead-names directory))
+  ([db rev] (mentions/dead-names (graph db rev))))
 
 (defn violations
   "What the change at `rev` adds that its decisions (`:decisions`) are against:

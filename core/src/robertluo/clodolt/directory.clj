@@ -17,6 +17,7 @@
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.layout :as layout]
+            [robertluo.clodolt.mentions :as mentions]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.project :as project]
             [robertluo.clodolt.remote :as remote]
@@ -46,13 +47,33 @@
                                                                  (kinds/paths-told base)))))
               {})}))
 
+(def ^:private last-read (atom nil))   ; [files graph]
+
+(defn- graph-of
+  "What the files of directory `d` say, as a project of its own. The last is kept:
+  more than one thing is asked of it."
+  [{:keys [directory formats files]}]
+  (let [[of g] @last-read]
+    (if (identical? of files)
+      g
+      (let [g (formats/as-entities formats {} (:graph (layout/read-in (project/known directory) files {})))]
+        (reset! last-read [files g])
+        g))))
+
 (defn violations
   "All that directory `d` holds that the decisions in it are against, as
   `history/violations` has it."
   [d]
   ;; reading code takes a while: not for nothing
   (if (get-in d [:files decisions/path])
-    (history/graph-violations (formats/as-entities (:formats d) {} (:graph (layout/read-in (project/known (:directory d)) (:files d) {}))))
+    (history/graph-violations (graph-of d))
+    []))
+
+(defn dead-names
+  "`mentions/dead-names` of what directory `d` holds."
+  [d]
+  (if (some (fn [[path {:keys [text]}]] (when text (kinds/file-of {} path text))) (:files d))
+    (mentions/dead-names (graph-of d))
     []))
 
 (defn edits

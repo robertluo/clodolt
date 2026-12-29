@@ -21,6 +21,7 @@
             [robertluo.clodolt.exchange :as exchange]
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.kinds :as kinds]
+            [robertluo.clodolt.mentions :as mentions]
             [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.reach :as reach]
             [robertluo.clodolt.view :as view]
@@ -398,11 +399,21 @@
               (fn [c base]
                 (remembered :affected [c base]
                             (fn []
-                              (let [{:keys [changed direct reached tests decisions]} (affected/affected (if base (graph-at base) {}) (graph-at c))]
+                              (let [{:keys [changed direct reached tests decisions entities]} (affected/affected (if base (graph-at base) {}) (graph-at c))]
                                 {:affected/changed (mapv affected-entity changed) :affected/direct (mapv affected-entity direct)
                                  :affected/reached (mapv affected-entity reached) :affected/tests tests
                                  :affected/decisions (vec (for [{:keys [in name why about]} decisions]
-                                                            {:affected/in in :affected/name name :affected/why why :affected/about about}))}))))))
+                                                            {:affected/in in :affected/name name :affected/why why :affected/about about}))
+                                 :affected/entities (vec (for [{:keys [in kind name about]} entities]
+                                                           {:affected/in in :affected/kind kind :affected/name name :affected/about about}))}))))))
+
+(defn- find-dead-names [{:keys [graph-at remembered] :as r} q]
+  (at-change r q
+             (fn [c]
+               (remembered :dead-names [c]
+                           (fn []
+                             (vec (for [{:keys [in kind name attribute names]} (mentions/dead-names (graph-at c))]
+                                    {:dead/in in :dead/kind kind :dead/name name :dead/attribute attribute :dead/names names})))))))
 
 (defn- find-untested
   "What no pure test reaches, new since what the change sits on or `:diff/base`;
@@ -470,6 +481,7 @@
           :diffs {:one (fn [r q] (at-change r q #(:diff (diff-at r %))))}
           :history {:one find-history}
           :affected {:one find-affected}
+          :dead-names {:one find-dead-names}
           :untested {:one find-untested}
           :stale-uses {:one find-stale-uses}
           :violations {:one find-violations}

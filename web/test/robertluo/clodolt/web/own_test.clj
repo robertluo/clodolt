@@ -92,3 +92,21 @@
         (is (some #{"Not on `"} p))))
     (testing "in the table it is one line"
       (is (some #{[:td "Not on `b/f`,"]} (page "/p/t/c/c1/k/tickets"))))))
+
+(deftest a-page-reads-as-its-file
+  (let [pages {:kind/name :pages :kind/format {:notes ["*"]}
+               :kind/attributes {:page/path {:type :string} :page/sections {:type [:ref :section/id] :many? true :ordered? true}}}
+        sections {:kind/name :sections :kind/part-of :pages :kind/attributes {:section/title {:type :text} :section/text {:type :text} :section/level {:type :int}}}
+        answers (assoc answers :kinds {'ks [pages sections]} :mentions {'ms []}
+                       :own {'es [{:page/id a :page/path "docs/a.md" :page/sections [{:section/id b} {:section/id n}]}
+                                  {:section/id b :section/level 0 :section/text "Before all"}
+                                  {:section/id n :section/level 1 :section/title "Use" :section/text ["Calls `" {:var/id v :name "a.b/f"} "`"]}]})
+        s (at (str "/p/t/c/main/k/pages/" a) answers)]
+    (is (= :page/sections (own/parts pages)))
+    (is (nil? (own/parts sections)))
+    (is (re-find #"(?s)docs/a.md.*Before all.*Use.*Calls `.*a.b/f" (text s)) "in order, what it names being links")
+    (is (some #(re-find #"/f$" %) (links s)))
+    (is (some #(str/ends-with? % (str n)) (links s)) "each part is a page too")
+    (let [t (text (at "/p/t/c/main/k/pages" answers))]
+      (is (re-find #"docs/a.md" t))
+      (is (re-find #"\b2\b" t) "of many parts, how many"))))

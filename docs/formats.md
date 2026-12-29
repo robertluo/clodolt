@@ -1,6 +1,6 @@
 # Formats: other text files as data
 
-Status: agreed 2026-12-29, being built in the order of section 8. A format is a kind
+Status: agreed 2026-12-29, built in the order of section 8. A format is a kind
 (data-model.md, Kinds) plus how its files are read, written and matched; Markdown is
 the first; formats are components given to core.
 
@@ -10,7 +10,7 @@ CloDolt makes data of Clojure code and leaves other text files as they are, asse
 merged as a whole, and saying nothing of what they name. The docs of this repository
 have 102 sections that name a namespace or a function of ours exactly 59 times. When
 `changed-paths` moved to another namespace every use in the code followed, and
-`docs/web.md` still says `api/changed-paths`, twice.
+`docs/web.md` still said "api/changed-paths", twice.
 
 ## 1. What a project says
 
@@ -61,7 +61,7 @@ to by" find a section from the code.
   ours and 64 of several, and `log` or `view` is often the plain word. They stay text.
 - Names in fenced blocks stay text at first: they are examples, often of other code.
 - **Prose never keeps code from being deleted.** The name stays, as text.
-- **What names nothing any more is told**: a span like `api/changed-paths` where `api` is
+- **What names nothing any more is told**: a span like "api/changed-paths" where `api` is
   a namespace of ours and has no such var. That is worked out when asked, not stored, so
   it finds what was stale before the project came here. Of a library's names nothing is said.
 - A name is looked up when its section is written. One that only later becomes a
@@ -140,7 +140,8 @@ A map of data and pure functions, given to `connect` as the `:collections` of a 
 2. ✔ A list whose order counts, and its merge.
 3. ✔ The `markdown` component: read and write. Pure, with the trial of section 4 as a test.
 4. ✔ `:kind/format`: import, view, sync, matching, merging, conflicts in the file.
-5. `affected`, names that are nothing's, the web client. Then our own docs, for real.
+5. ✔ `affected`, names that are nothing's, the web client; and our own docs, as
+   `clodolt/pages.edn` says.
 
 1 and 2 are of use without the rest; 4 is the big one.
 

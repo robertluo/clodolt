@@ -132,6 +132,18 @@
     (keyword? v) [:code (name v)]
     :else (str v)))
 
+(defn- own-parts
+  "Entity `e`, a file, as it reads: its parts, the `links`, in order, each what it is
+  called, and its texts."
+  [s ix {:keys [kinds kind-of of] :as o} links]
+  (for [l links :let [part (get of l)] :when part
+        :let [kind (kinds (kind-of (own/id-attribute part))), called (own/naming kind)]]
+    [:section.part {:replicant/key (str (own/id part))}
+     [:h3 (when-some [t (get part called)] (list (own-value s ix o t) " "))
+      (link (in-change s {:page :entity :kind (name (:kind/name kind)) :id (str (own/id part))}) "§")]
+     (for [[a {:keys [type]}] (sort-by (comp str key) (:kind/attributes kind)) :when (and (= :text type) (not= a called) (get part a))]
+       [:div.said (own-value s ix o (get part a))])]))
+
 (defn- own-diff
   "What was done to the kinds of the project and what is of them: diff `entries`."
   [s ix entries]
@@ -829,7 +841,9 @@
              [:tbody (for [e (take most es)]
                        [:tr {:replicant/key (str (own/id e))}
                         [:td (link (in-change s {:page :entity :kind (:kind route) :id (str (own/id e))}) (own/title kind e))]
-                        (for [a shown] [:td (when-some [v (get e a)] (if (= :text (get-in kind [:kind/attributes a :type])) (own/first-line v) (own-value s ix o v)))])])]]
+                        (for [a shown] [:td (when-some [v (get e a)] (cond (= a (own/parts kind)) (str (count v))
+                                                                                   (= :text (get-in kind [:kind/attributes a :type])) (own/first-line v)
+                                                                                   :else (own-value s ix o v)))])])]]
             (when (< most (count es)) [:div.row (button (str "Show all " (count es)) [:ui/set :all-own true])])))]))))
 
 (defn- entity-page
@@ -838,7 +852,7 @@
   (with-change s
     (fn [c ix]
       (let [{:keys [kinds of] :as o} (state/own-of s)
-            p (:project route), l (state/entity-of-route s), e (get of l)
+            p (:project route), l (state/entity-of-route s), e (get of l), its-parts (own/parts (get kinds (keyword (:kind route))))
             asked [:own p (:change/id c)]]
         [:section
          (cond
@@ -849,7 +863,8 @@
            (list
             [:h1 (own/title (get kinds (keyword (:kind route))) e) " " (history-link s {:of :entity :kind (:kind route) :id (:id route)})]
             [:p.muted (link (in-change s {:page :kind :kind (:kind route)}) (:kind route)) " " [:code (:id route)]]
-            [:table.list [:tbody (for [[a v] (own/said e)] [:tr {:replicant/key (str a)} [:th (name a)] [:td.said (own-value s ix o v)]])]]
+            [:table.list [:tbody (for [[a v] (own/said e) :when (not= a its-parts)] [:tr {:replicant/key (str a)} [:th (name a)] [:td.said (own-value s ix o v)]])]]
+            (when its-parts (own-parts s ix o (get e its-parts)))
             (mentioned-in s (get data [:mentions p (:change/id c) l]))))]))))
 
 (defn- file-page [{:keys [data route] :as s}]

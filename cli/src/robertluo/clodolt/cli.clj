@@ -97,7 +97,8 @@
 
 (defn- check [{:keys [connect]} _ dir]
   (when-not (.isDirectory (io/file dir)) (fail (str "No directory " dir)))
-  (text/checked (clodolt/violations (clodolt/db (connect {:directory dir})))))
+  (let [d (clodolt/db (connect {:directory dir}))]
+    (text/checked (clodolt/violations d) (clodolt/dead-names d))))
 
 (defn- link [{:keys [connect source]} _ dir rev]
   (text/viewed dir (get-in (show connect dir @source rev {:linked? true}) [:db-after :view :change])))

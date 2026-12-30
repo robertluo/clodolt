@@ -277,15 +277,13 @@
   as they are to be, now that those are elsewhere than in namespace `from`."
   [g* ns-id from vars items]
   (let [spell (fn [text?]
-                (fn [n where]
-                  (cond
-                    (not (and (= :reference (:role n)) (some vars (graph/named n)) (= text? (boolean (:text? where))))) n
-                    text? (assoc n :spelling (edit/link-spelling @g* ns-id (:target-var n) (:spelling n)))
-                    :else (respelled! g* ns-id
-                                      (cond->> (:on where)
-                                        (:idle? where) (edit/held-on @g* ns-id #(let [v (graph/named-on n %)]
-                                                                                 (if (some #{v} vars) from (get-in @g* [:vars v :ns])))))
-                                      n))))
+                (fn [{:keys [spelling] :as n} {:keys [on idle?] :as where}]
+                  (let [was-of #(let [v (graph/named-on n %)] (if (some #{v} vars) from (get-in @g* [:vars v :ns])))]
+                    (cond
+                      (not (and (= :reference (:role n)) (some vars (graph/named n)) (= text? (boolean (:text? where))))) n
+                      text? (assoc n :spelling (edit/link-spelling @g* ns-id (:target-var n) spelling))
+                      (and idle? (not= from ns-id) (edit/unasked? @g* ns-id was-of on spelling)) n
+                      :else (respelled! g* ns-id (cond->> on idle? (edit/held-on @g* ns-id was-of)) n)))))
         on (edit/platforms @g* ns-id)]
     ;; text last: it is spelled by the requires that code made
     (as-> items $ (walk @g* on $ (spell false)) (walk @g* on $ (spell true)))))
@@ -301,8 +299,8 @@
                 (fn [n where]
                   (let [{:keys [role tag spelling target-var targets target-ns]} n
                         ;; asked once the requires are there
-                        on #(cond->> (:on where)
-                              (:idle? where) (edit/held-on @g* to (fn [p] (or target-ns (get-in @g* [:vars (graph/named-on n p) :ns])))))
+                        target-of #(or target-ns (get-in @g* [:vars (graph/named-on n %) :ns]))
+                        on #(cond->> (:on where) (:idle? where) (edit/held-on @g* to target-of))
                         target (or target-ns (get-in @g* [:vars target-var :ns]))
                         edge (when target (edge-to before from target))]
                     (cond
@@ -317,7 +315,7 @@
                       text? (assoc n :spelling (edit/link-spelling @g* to target-var spelling))
                       (seq targets) (do (doseq [v (graph/named n), :let [t (get-in @g* [:vars v :ns]), edge (edge-to before from t)] :when (and edge (not= to t))]
                                           (like-edge! g* to t edge))
-                                        (respelled! g* to (on) n))
+                                        (if (and (:idle? where) (edit/unasked? @g* to target-of (:on where) spelling)) n (respelled! g* to (on) n)))
                       (= to target) (assoc n :spelling :same-ns)
                       (= :core spelling) n
                       (= from target) (assoc n :spelling (edit/spell! g* to {:var-id target-var :on (on)}))

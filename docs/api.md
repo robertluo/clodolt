@@ -307,7 +307,8 @@ Requires follow references: a reference to another namespace adds the require
 it needs (aliased by the namespace's last segment, unless that alias is
 taken), on the platforms that read it, and a derived require no reference needs any
 more is dropped. Code that never runs, in `(comment …)` or after `#_`, makes do with a
-require that one of its platforms has; a link in a docstring or a comment adds none.
+require that one of its platforms has, and a name written in full there that nothing
+requires stays as it is; a link in a docstring or a comment adds none.
 
 ### `:namespaces`
 

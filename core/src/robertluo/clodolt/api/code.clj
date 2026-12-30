@@ -42,6 +42,14 @@
 
 (def ^:private core-nses #{"clojure.core" "cljs.core"})
 
+(defn- spec-aliases
+  "The alias nodes of the libspecs in `node`: `x` of `[a.b :as x]`."
+  [node]
+  (for [spec (tree-seq :children :children node) :when (= :vector (:tag spec))
+        [k v] (partition 2 1 (syntax/code-children spec))
+        :when (and (= :keyword (:tag k)) (#{":as" ":as-alias"} (:value k)))]
+    v))
+
 (defn context
   "What reading and printing in namespace `ns-id` of graph `g` look up."
   [g ns-id]
@@ -66,6 +74,8 @@
      :vars vars
      :edges (keep :edge items)
      :aliases (requires/aliases items)
+     ;; of a JavaScript library, `["http" :as http]`: no namespace of the graph
+     :foreign (into #{} (comp (keep :literal) (mapcat spec-aliases) (keep :name)) items)
      ;; an alias, or a name referred, that is another on another platform
      :several (into (into #{} (map #(vector :alias %)) (requires/open-aliases items))
                     (map #(vector :refer %)) (requires/open-refers #(if (uuid? %) (get-in g [:vars % :name]) %) items))}))
@@ -134,7 +144,8 @@
 
 (defn- qualifier
   "What qualifier `q` names: [:alias ns-id], [:qualified ns-id], [:library
-  q], or nil for a class, or an alias that is several namespaces'."
+  q], or nil for a class, a JavaScript library's alias, or one that is several
+  namespaces'."
   [cx q]
   (cond
     (contains? (:several cx) [:alias q]) nil
@@ -142,6 +153,7 @@
     (contains? (:spaces cx) q) [:qualified (first (ids-of cx q))]
     ;; an alias only elsewhere is none here
     (some #(= q (:alias (:edge %))) (:items cx)) nil
+    (contains? (:foreign cx) q) nil
     (library-like? q) [:library q]))
 
 (defn made-aliases
@@ -154,10 +166,7 @@
                (let [[head & args] (when (= :list (:tag n)) (syntax/code-children n))]
                  (case (when (= :symbol (:tag head)) (name-of head))
                    ("require" "require-macros" "use")
-                   (for [arg args, spec (tree-seq :children :children arg) :when (= :vector (:tag spec))
-                         [k v] (partition 2 1 (syntax/code-children spec))
-                         :when (and (= :keyword (:tag k)) (#{":as" ":as-alias"} (:value k)))]
-                     (symbol-name v))
+                   (map symbol-name (mapcat spec-aliases args))
                    "alias" (when (= :quote (:tag (first args))) [(symbol-name (first (:children (first args))))])
                    nil)))]
     (into #{} (comp (mapcat #(tree-seq :children :children %)) (mapcat made) (remove nil?)) nodes)))
@@ -282,13 +291,20 @@
   "Heads whose lists are methods, `(m [this x] …)`: their vector binds."
   (in-cores ["reify" "deftype" "defrecord" "extend-type" "extend-protocol" "proxy" "specify" "specify!"]))
 
+(defn- key-names
+  "The qualified symbols of `{:keys [a/b]}`, by its key `k` and value `v`."
+  [k v]
+  (when (and (= :keyword (:tag k)) (#{"keys" "syms"} (:name k)) (= :vector (:tag v)))
+    (filter #(and (= :symbol (:tag %)) (:ns %)) (:children v))))
+
 (defn- binds
-  "Bare symbols a call binds over itself, as far as text tells: `head` is
+  "Names a call binds over itself, as far as text tells: `head` is
   what its head names ([name macro?]), `code` its code children, `impl?`
   whether it is a method of a type. The bindings of let and its kin, the
   parameters of fn and its kin, of an arity `([x] …)` and of a method, a
   catch's name, as->'s name. Destructuring is followed (vectors, maps,
-  hints aside); the expressions bound are not bindings."
+  hints aside); the expressions bound are not bindings. `{:keys [a/b]}` binds b,
+  and a/b is there too: it is a key, and names no var."
   [head code impl?]
   (let [acc (volatile! #{})
         walk (fn walk [x]
@@ -301,9 +317,11 @@
                  (#{:map :namespaced-map} (:tag x))
                  (let [m (if (= :map (:tag x)) x (last (:children x)))]
                    (doseq [[k v] (partition 2 (code-of m))]
-                     (if (= :keyword (:tag k))
-                       (when (#{"keys" "strs" "syms" "as"} (:name k)) (walk v))
-                       (walk k))))))
+                     (cond
+                       (not= :keyword (:tag k)) (walk k)
+                       (#{"keys" "strs" "syms" "as"} (:name k))
+                       (do (walk v)
+                           (doseq [x (key-names k v)] (vswap! acc conj (:name x) (:value x)))))))))
         pairs (fn pairs [v]
                 (doseq [[b x] (partition 2 (code-of v))]
                   (if (= :keyword (:tag b))
@@ -348,6 +366,7 @@
   [cx ctx {:keys [ns name] :as n}]
   (cond
     (= :quote (:mode ctx)) {:kind :literal}
+    (and (:key? ctx) (contains? (:bound ctx) (:value n))) {:kind :literal}
     ns (if-let [q (when-not (made? cx ns) (qualifier cx ns))]
          (let [{:keys [missing] :as r} (reference cx q name)]
            (if missing {:kind :missing :name missing} (assoc r :kind :ref)))
@@ -392,11 +411,11 @@
                  (and (= :reader-macro (:tag n)) (#{"?" "?@"} (:value (first (:children n))))
                       (= :list (:tag (second (:children n)))))
                  (let [[t l] (:children n)
-                       base (dissoc ctx :doc? :names :sig? :impl?)
+                       base (dissoc ctx :doc? :names :sig? :impl? :key?)
                        standing (branches/standing (or (:on ctx) (:platforms cx)) (:children l))]
                    (assoc n :children [t (assoc l :children (mapv #(walk (assoc base :on %1) %2) standing (:children l)))]))
                  (:children n)
-                 (let [base (dissoc ctx :doc? :names :sig? :impl?)
+                 (let [base (dissoc ctx :doc? :names :sig? :impl? :key?)
                        kids (:children n)
                        mode (case (:tag n)
                               (:quote :uneval) :quote
@@ -433,7 +452,13 @@
                                         (and impl? (= :list (:tag c))) (walk (assoc base :impl? true) c)
                                         :else (walk base c)))
                                     kids)))
-                     (assoc n :children (mapv #(walk base %) kids))))
+                     (let [key? (when (= :map (:tag n)) (into #{} (mapcat (fn [[k v]] (key-names k v))) (partition 2 (code-of n))))]
+                       (assoc n :children
+                              (mapv (fn [c]
+                                      (if (and (seq key?) (= :vector (:tag c)))
+                                        (assoc c :children (mapv #(walk (cond-> base (key? %) (assoc :key? true)) %) (:children c)))
+                                        (walk base c)))
+                                    kids)))))
                  :else n))]
     (mapv #(walk {} %) items)))
 

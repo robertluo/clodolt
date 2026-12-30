@@ -142,7 +142,13 @@
     (is (= "(ns a.two (:require #?(:clj [j.s :as s]))) (defn f [x] x) (comment (s/go 1))"
            (flat ((moved sources "a.one/f" "src/a/two.cljc") "src/a/two.cljc"))) "with what it needs, where it had it")
     (is (= "(ns a.one (:require #?@(:clj [[j.s :as s] [j.t :as t]]))) (defn f [x] x) (comment (t/go 1))"
-           (flat ((moved sources "j.s/go" "src/j/t.clj") "src/a/one.cljc"))) "and what it uses")))
+           (flat ((moved sources "j.s/go" "src/j/t.clj") "src/a/one.cljc"))) "and what it uses")
+    (testing "a name in full that nothing requires, as a write leaves it, stays so"
+      (let [g (build (assoc sources "src/a/one.cljc" "(ns a.one\n  (:require #?(:clj [j.s])))\n\n(defn f [x] x)\n\n(comment (j.s/go 1))\n"))
+            g (assoc-in g [:requires (some #(when (= "a.one" (:name %)) (:id %)) (vals (:namespaces g)))] [])
+            after (fn [nm to path] (flat (text (move/definition g (unit-of g nm) to nil) path)))]
+        (is (= "(ns a.two) (defn f [x] x) (comment (j.s/go 1))" (after "a.one/f" "src/a/two.cljc" "src/a/two.cljc")))
+        (is (= "(ns a.one) (defn f [x] x) (comment (j.t/go 1))" (after "j.s/go" "src/j/t.clj" "src/a/one.cljc")))))))
 
 (deftest one-of-two-moves
   (let [sources {"src/j/s.clj" "(ns j.s)\n\n(defn go [x] x)\n" "src/j/t.clj" "(ns j.t)\n"

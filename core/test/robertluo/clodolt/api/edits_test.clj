@@ -226,9 +226,46 @@
           (is (str/includes? (code/unit-text g2 (get-in g2 [:units id])) "s/go")))))
     (testing "a link asks for none at all"
       (is (= (requires g) (requires (wrote ";; as [[k.s/solo]]\n(defn f \"As [[k.s/solo]] and [[k.s]].\" [x] x)")))))
-    (testing "what runs is asked for wherever it is read, and so is what none has"
+    (testing "nor does a name in full of what none has: it stays as it is written"
+      (doseq [code ["(defn f [x] x)\n(comment (k.s/solo 1))" "(defn f [x] #_(k.s/solo 1) x)" "(defn f [x] x)\n(comment (require 'k.s))"
+                    "(defn f [x] x)\n^:rct/test\n(comment (defrecord R [] ring.websocket.protocols/Socket (-open? [_] true)))"]]
+        (testing code
+          (let [g2 (wrote code)]
+            (is (= (requires g) (requires g2)))
+            (is (re-find #"k\.s|protocols/Socket" (code/unit-text g2 (get-in g2 [:units id]))))))))
+    (testing "what runs is asked for wherever it is read"
       (is (not= (requires g) (requires (wrote "(defn f [x] (s/go x))"))))
-      (is (str/includes? (requires (wrote "(defn f [x] x)\n(comment (k.s/solo 1))")) "k.s")))))
+      (is (str/includes? (requires (wrote "(defn f [x] (k.s/solo x))\n(comment (k.s/solo 1))")) "k.s")))))
+
+(deftest what-each-platform-refers-is-referred
+  (let [per "(ns x\n  #?(:clj (:require [j.s :refer [go]] [k.s :as k]) :cljs (:require [j.s :refer [go]] [k.s :as k])))"
+        macros "(ns x\n  #?(:clj (:require [j.s :refer [go]]) :cljs (:require [j.s :as s]))\n  #?(:cljs (:require-macros [j.s :refer [go]])))"]
+    (doseq [[head code] [[per "(defn f [x] (go x))"] [per "(defn f [x] (k/solo (go x)))"] [macros "(defn f [x] (go x))"]]]
+      (testing (str head "\n" code)
+        (let [g (graph/build [{:path "j/s.cljc" :text "(ns j.s)\n(defn go [x] x)\n"} {:path "k/s.cljc" :text "(ns k.s)\n(defn solo [x] x)\n"}
+                              {:path "x.cljc" :text (str head "\n\n" code "\n")}])
+              g2 (does g [:definitions {} {:definition/code (str code " ")} (:unit (var-of g "f"))])]
+          (is (= (text g "x.cljc") (text g2 "x.cljc"))))))))
+
+(deftest what-only-looks-like-a-namespace-is-not-required
+  (doseq [[path head codes]
+          [["x.clj" "(ns x\n  (:require [k.s :as k]))"
+            ["(defn f [{:keys [project/id days] :as m}] [id days m])" "(defn f [m] (let [{:syms [project/id]} m] (k/solo id)))"
+             "(def f (fn [{:keys [project/name]}] name))" "(defn f [{{:keys [project/id]} :a}] id)"
+             "(defn f [{:keys [k/solo]} x] (k/solo x))"]]
+           ["x.cljs" "(ns x\n  (:require [\"http\" :as http]))" ["(defn f [x] (http/createServer x))"]]]
+          code codes]
+    (testing code
+      (let [g (graph/build [{:path "k/s.cljc" :text "(ns k.s)\n(defn solo [x] x)\n"} {:path path :text (str head "\n\n" code "\n")}])
+            id (:unit (var-of g "f"))
+            g2 (does g [:definitions {} {:definition/code (str code " ")} id])]
+        (is (= code (str/replace (code/unit-text g (get-in g [:units id])) #"\s+" " ")) "it needs no mark")
+        (is (= (text g path) (text g2 path)))
+        (is (= (graph/canonical g) (graph/canonical g2))))))
+  (testing "data is no destructuring"
+    (let [g (graph/build [{:path "x.clj" :text "(ns x)\n\n(defn f [] 1)\n"}])
+          g2 (does g [:definitions {} {:definition/code "(defn f [] {:keys [k.s/solo]})"} (:unit (var-of g "f"))])]
+      (is (str/includes? (text g2 "x.clj") "(:require k.s)")))))
 
 (deftest a-rename-meets-no-other
   (let [g (graph/build [{:path "a.cljc" :text "(ns a)\n(defn f [] 1)\n(defn free [] 1)\n"} {:path "b.cljc" :text "(ns b)\n(defn g [] 1)\n"}

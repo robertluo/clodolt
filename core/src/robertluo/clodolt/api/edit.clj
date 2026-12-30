@@ -125,6 +125,8 @@
                                 ;; what the others may not have
                                 (and (= 1 (count on)) (not= on all)) (assoc :on (first on)))}))
         change! (fn [f & args] (vswap! g* update-in [:requires ns-id at :edge] #(apply f % args)))
+        ;; by one require, or by one for each platform
+        referred? (partial every? (fn [p] (some #{[var-id target]} (requires/referred (requires/on items p)))))
         free? (fn [alias on] (not-any? #(some (fn [[a t]] (and (= a alias) (not= t target))) (requires/aliased (requires/on items %))) on))
         aliased (fn []
                   (let [has (requires/alias-of items target)
@@ -143,15 +145,16 @@
       ;; the language's core is there without a require
       :qualified (do (when-not (or there? (= target ns-id) (#{"clojure.core" "cljs.core"} target-name)) (add! nil))
                      :qualified)
-      :refer (do (if at
-                   (change! update :refers (fnil (comp vec distinct conj) []) var-id)
-                   (add! {:refers [var-id]}))
+      :refer (do (cond
+                   (referred? on) nil
+                   at (change! update :refers (fnil (comp vec distinct conj) []) var-id)
+                   :else (add! {:refers [var-id]}))
                  :refer)
       (:same-ns :core) spelling
       (cond
         (= target ns-id) :same-ns
         (and var-id (= "clojure.core" target-name)) :core
-        (and var-id (every? (fn [p] (some (fn [[r t]] (and (= r var-id) (= t target))) (requires/referred (requires/on items p)))) on)) :refer
+        (and var-id (referred? on)) :refer
         :else (alias-or-name)))))
 
 (defn spell-node!
@@ -172,15 +175,27 @@
                                 (not-any? bare? spelled) :alias
                                 :else (first (spell :qualified))))))
 
-(defn held-on
+(defn- holding
   "Of platforms `on`, those where namespace `ns-id` requires what `(target-of
-  platform)` is, or another of its name; all of them where none does. There code
-  that never runs has what it names: it asks no other platform for it."
+  platform)` is, or another of its name."
   [g ns-id target-of on]
   (let [items (requires-of g ns-id), named #(get-in g [:namespaces % :name])
         held? (fn [p] (some (fn [{:keys [edge]}] (and (not (:macros? edge)) (= (named (:target edge)) (named (target-of p)))))
                             (requires/on items p)))]
-    (or (seq (filter held? on)) on)))
+    (filter held? on)))
+
+(defn held-on
+  "Of platforms `on`, those where namespace `ns-id` requires what `(target-of
+  platform)` is; all of them where none does. There code that never runs has what
+  it names: it asks no other platform for it."
+  [g ns-id target-of on]
+  (or (seq (holding g ns-id target-of on)) on))
+
+(defn unasked?
+  "Whether a name in code that never runs asks for no require: it is written in
+  full, and no platform of `on` requires what `(target-of platform)` is."
+  [g ns-id target-of on spelling]
+  (and (= :qualified spelling) (empty? (holding g ns-id target-of on))))
 
 (defn never-runs?
   "Whether a call of var `v` of graph `g` is one of `comment`, whose code never runs."
@@ -238,6 +253,7 @@
                      {:tag :text :value (:doc/text seg)}
                      (assoc (internal (assoc env :link? true) (:doc/link seg)) :tag :link)))))
           (asked [target-of] (cond->> (or (seq on) (platforms @g ns)) idle? (held-on @g ns target-of)))
+          (unasked [target-of] (and idle? (unasked? @g ns target-of (or (seq on) (platforms @g ns)) (:ref/spelling n))))
           (comment? [{:node/keys [kind] :ref/keys [var name]}]
             (and (= :ref kind) (or (contains? #{"clojure.core/comment" "cljs.core/comment"} name) (never-runs? @g var))))]
     (case kind
@@ -275,13 +291,14 @@
       :nil {:tag :nil :value "nil"}
       :ref (let [v (ref-target g ns n)
                  targets (update-vals (:ref/targets n) #(ref-target g ns (if (uuid? %) {:ref/var %} {:ref/name %})))
-                 node (cond-> {:tag :symbol :role :reference :target-var v} (seq targets) (assoc :targets targets))]
-             (cond as-is? (assoc node :spelling (:ref/spelling n))
+                 node (cond-> {:tag :symbol :role :reference :target-var v} (seq targets) (assoc :targets targets))
+                 target-of #(get-in @g [:vars (graph/named-on node %) :ns])]
+             (cond (or as-is? (unasked target-of)) (assoc node :spelling (:ref/spelling n))
                    link? (assoc node :spelling (link-spelling @g ns v (:ref/spelling n)))
-                   :else (spell-node! g ns (asked #(get-in @g [:vars (graph/named-on node %) :ns])) node (:ref/spelling n))))
+                   :else (spell-node! g ns (asked target-of) node (:ref/spelling n))))
       :ns-ref (let [t (ns-target g ns n)]
                 {:tag :symbol :role :reference :target-ns t
-                 :spelling (cond as-is? (:ref/spelling n)
+                 :spelling (cond (or as-is? (unasked (constantly t))) (:ref/spelling n)
                                  link? :qualified
                                  :else (spell! g ns {:target-ns t :spelling (:ref/spelling n) :on (asked (constantly t))}))})
       :name (cond

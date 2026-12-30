@@ -290,9 +290,13 @@
           doc-i (if (:proto-sig? ctx)
                   (when (>= (count code) 3) (string-at children code (dec (count code))))
                   (doc-index file children code))
-          proto? (protocol-definers (some->> head (head-target file)))]
+          target (some->> head (head-target file))
+          proto? (protocol-definers target)
+          tests (syntax/case-tests target (:threaded? ctx) children)]
       (map-indexed (fn [i c]
                      (cond-> base
+                       (some #(identical? c %) tests) (assoc :quoted? true)
+                       (and (syntax/threaders target) (= :list (:tag c))) (assoc :threaded? true)
                        (= i doc-i) (assoc :doc? true)
                        holds? (assoc :methods? true)
                        ;; a branch of a reader conditional, whose vector may be spliced
@@ -302,7 +306,7 @@
                    children))))
 
 (defn- child-contexts [env file ctx {:keys [tag children]}]
-  (let [base (dissoc ctx :doc? :proto-sig? :methods? :spliced?)]
+  (let [base (dissoc ctx :doc? :proto-sig? :methods? :spliced? :threaded?)]
     (case tag
       (:quote :uneval) (repeat (assoc base :quoted? true))
       ;; the reader resolves symbols in syntax-quote whatever macro is around

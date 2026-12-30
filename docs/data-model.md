@@ -1005,3 +1005,6 @@ code as text (`:definition/code`), a change's patches (`:files/diffs`) and its t
   branch of a conditional, on that branch. Code that never runs (`(comment …)`, `#_`) asks
   no other platform for what one has, nor any for a name written in full that nothing
   requires, and a `[[link]]` asks for nothing.
+- **The tests of a `case`** are data, as what is quoted is: `empty?` in `(case x empty? 1)`
+  names no var. A graph stored before that was so may have one as a reference; it is
+  printed as written, and is data once its definition is written again.

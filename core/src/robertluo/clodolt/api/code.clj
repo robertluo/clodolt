@@ -365,7 +365,7 @@
   "`decide-symbol`, as one platform has it: that of `cx`."
   [cx ctx {:keys [ns name] :as n}]
   (cond
-    (= :quote (:mode ctx)) {:kind :literal}
+    (= :quote (:mode ctx)) (cond-> {:kind :literal} (:constant? ctx) (assoc :constant? true))
     (and (:key? ctx) (contains? (:bound ctx) (:value n))) {:kind :literal}
     ns (if-let [q (when-not (made? cx ns) (qualifier cx ns))]
          (let [{:keys [missing] :as r} (reference cx q name)]
@@ -411,11 +411,11 @@
                  (and (= :reader-macro (:tag n)) (#{"?" "?@"} (:value (first (:children n))))
                       (= :list (:tag (second (:children n)))))
                  (let [[t l] (:children n)
-                       base (dissoc ctx :doc? :names :sig? :impl? :key?)
+                       base (dissoc ctx :doc? :names :sig? :impl? :key? :threaded?)
                        standing (branches/standing (or (:on ctx) (:platforms cx)) (:children l))]
                    (assoc n :children [t (assoc l :children (mapv #(walk (assoc base :on %1) %2) standing (:children l)))]))
                  (:children n)
-                 (let [base (dissoc ctx :doc? :names :sig? :impl? :key?)
+                 (let [base (dissoc ctx :doc? :names :sig? :impl? :key? :threaded?)
                        kids (:children n)
                        mode (case (:tag n)
                               (:quote :uneval) :quote
@@ -436,6 +436,8 @@
                            names (set (concat (when-not (:sig? ctx) (filter bare? (names-at head code)))
                                               (when (:sig? ctx) (filter bare? [(first code)]))))
                            proto? (protocol-definers ht)
+                           tests (syntax/case-tests ht (:threaded? ctx) kids)
+                           threads? (syntax/threaders ht)
                            ;; a name inside metadata: ^:private x
                            in-meta (fn walk-meta [m]
                                      (if (#{:meta :meta*} (:tag m))
@@ -446,6 +448,8 @@
                               (mapv (fn [c]
                                       (cond
                                         (identical? c doc) (walk (assoc base :doc? true) c)
+                                        (some #(identical? c %) tests) (walk (assoc base :mode :quote :constant? true) c)
+                                        (and threads? (= :list (:tag c))) (walk (assoc base :threaded? true) c)
                                         (and (#{:meta :meta*} (:tag c)) (some names (tree-seq :children :children c))) (in-meta c)
                                         (contains? names c) (walk (assoc base :names names :declare? (declarers ht)) c)
                                         (and proto? (= :list (:tag c))) (walk (assoc base :sig? true) c)
@@ -672,6 +676,8 @@
           :name (if (= :name (:kind d)) (dissoc n ::decision) (made (tagged "clj/def" (clean n))))
           :ref (cond
                  (same-ref? cx d (::var n) (::targets n)) (dissoc n ::decision)
+                 ;; a test of a case, as graphs had it once: it is what is written
+                 (:constant? d) (dissoc n ::decision)
                  (:ns n) (dissoc n ::decision)
                  (::targets n) (made (in-branches #(full-name cx {:var %}) (::var n) (::targets n)))
                  :else (made (assoc (sym (full-name cx {:var (::var n)})) ::was :ref ::var (::var n))))

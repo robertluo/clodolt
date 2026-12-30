@@ -2,6 +2,7 @@
   "What writes on the collections of a change's code do to its graph."
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [clojure.walk :as walk]
             [robertluo.clodolt.api.code :as code]
             [malli.core :as m]
             [robertluo.clodolt.api.edits :as edits]
@@ -266,6 +267,35 @@
     (let [g (graph/build [{:path "x.clj" :text "(ns x)\n\n(defn f [] 1)\n"}])
           g2 (does g [:definitions {} {:definition/code "(defn f [] {:keys [k.s/solo]})"} (:unit (var-of g "f"))])]
       (is (str/includes? (text g2 "x.clj") "(:require k.s)")))))
+
+(deftest the-tests-of-a-case-are-data
+  (let [flat #(str/replace % #"\s+" " ")
+        used (fn [g] (sort (for [n (mapcat #(tree-seq :children :children %) (:items (get-in g [:units (:unit (var-of g "f"))])))
+                                 :when (and (= :reference (:role n)) (#{"low" "solo" "empty?" "map"} (get-in g [:vars (:target-var n) :name])))]
+                             (get-in g [:vars (:target-var n) :name]))))]
+    (doseq [path ["x.clj" "x.cljs" "x.cljc"]
+            [code uses] [["(defn f [x] (case x empty? 1 (map low k/solo) low))" ["low"]]
+                         ["(defn f [x] (case x low (k/solo x) (empty? x)))" ["empty?" "solo"]]
+                         ["(defn f [x] (-> x (case low k/solo map)))" ["map" "solo"]]
+                         ["(defn f [x] (case (low x) #_1 empty? k/solo))" ["low" "solo"]]]]
+      (testing (str path " " code)
+        (let [g (graph/build [{:path "k/s.cljc" :text "(ns k.s)\n(defn solo [x] x)\n"}
+                              {:path path :text (str "(ns x\n  (:require [k.s :as k]))\n\n(defn low [x] x)\n\n" code "\n")}])
+              id (:unit (var-of g "f"))
+              g2 (does g [:definitions {} {:definition/code (str code " ")} id])]
+          (is (= uses (used g) (used g2)))
+          (is (= code (flat (code/unit-text g (get-in g [:units id])))))
+          (is (= (text g path) (text g2 path))))))
+    (testing "one stored as a reference is written as it was, and is none then"
+      (let [g (graph/build [{:path "x.cljc" :text "(ns x)\n\n(defn f [x] (case x empty? 1 2))\n"} {:path "y.cljc" :text "(ns y)\n(def e empty?)\n"}])
+            id (:unit (var-of g "f"))
+            stored (some #(when (= :core (:spelling %)) (when (= "empty?" (get-in g [:vars (:target-var %) :name])) %))
+                      (mapcat #(tree-seq :children :children %) (mapcat :items (vals (:units g)))))
+            old (update-in g [:units id :items] (fn [items] (walk/postwalk #(if (and (map? %) (= "empty?" (:name %))) stored %) items)))
+            code (code/unit-text old (get-in old [:units id]))]
+        (is (= ["empty?"] (used old)))
+        (is (= "(defn f [x] (case x empty? 1 2))" (flat code)))
+        (is (= [] (used (does old [:definitions {} {:definition/code code} id]))))))))
 
 (deftest a-rename-meets-no-other
   (let [g (graph/build [{:path "a.cljc" :text "(ns a)\n(defn f [] 1)\n(defn free [] 1)\n"} {:path "b.cljc" :text "(ns b)\n(defn g [] 1)\n"}

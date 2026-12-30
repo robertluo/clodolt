@@ -128,6 +128,22 @@
   [node]
   (remove #(= :comment (:tag %)) (:children node)))
 
+(def threaders
+  "Heads that put what they thread first in the calls they hold."
+  (into #{} (for [c ["clojure.core" "cljs.core"], n ["->" "some->" "cond->" "doto"]] (str c "/" n))))
+
+(defn case-tests
+  "The nodes among `children`, those of a call whose head names `head`, that are the
+  tests of a case, data and no code: `a` and `(b c)` of `(case x a 1 (b c) 2 default)`.
+  `threaded?`: x is not there, it is threaded in. What `#?@` splices in is no test."
+  [head threaded? children]
+  (when (contains? #{"clojure.core/case" "cljs.core/case"} head)
+    (->> (code-children {:children children})
+         (remove #(or (= :uneval (:tag %)) (and (= :reader-macro (:tag %)) (= "?@" (:value (first (:children %)))))))
+         (drop (if threaded? 1 2))
+         (partition 2)
+         (map first))))
+
 (defn strip-meta
   "The node a metadata form is attached to: `^:private x` gives x."
   [node]

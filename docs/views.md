@@ -108,7 +108,7 @@ Tried on 2026-12-30 with a page over the 113 tickets of lasagna-pattern, in Chro
 | loading it in the browser | 10 ms, then 3 ms |
 | drawing 113 tickets | 3.8 ms; compiled 1.7 ms |
 | drawing 2,260 tickets | 81 ms; compiled 34 ms |
-| what the interpreter adds to the page, compressed | as built: 41 kB on top of 168, and 176 kB when a view is first opened |
+| what the interpreter adds to the page, compressed | as built: 41 kB on top of 168, and 191 kB when a view is first opened |
 
 A time limit on drawing cost nothing that could be measured, and ended each endless loop
 tried. It is there for mistakes.
@@ -147,15 +147,23 @@ because its page was opened.
 What a view may require:
 
 1. **Any namespace of the project**, by being reached.
-2. **A library on the project's classpath**, given as source and interpreted too. No
-   configuration is needed. Not every library runs so: medley 1.3.0 does not, for a type of
-   ClojureScript's own that the interpreter does not know.
-3. **A library compiled into the client**, for those: whoever builds the client, or embeds
-   CloDolt, names its namespaces. This is the one thing to configure.
-4. `clojure.string`, `clojure.set` and what else the interpreter has.
+2. **A library compiled into the client**: medley. To add another is a line in
+   `web/libraries.cljs`, its dependency in `web/deps.edn`, and `bb web-build`; it goes into
+   the interpreter's module, not the main one. Its functions are had so, not its macros. This
+   is the one thing to configure.
+3. `clojure.string`, `clojure.set` and what else the interpreter has; and what it lacks of
+   ClojureScript's own: `clojure.zip`, `clojure.data`, `cljs.reader`, `format` of
+   `goog.string`, `Math`, `MapEntry`, `swap-vals!`. With these lasagna's patterns run as
+   a project's own code.
 
 The graph knows every outside name that a view reaches. So what none of these has is told by
-name, when the view is asked for, and not by a page that breaks.
+name, with what uses it, where the view would be.
+
+**No library is run as source**, off the project's classpath. That was the plan, and was
+counted first, 2026-12-30: of 47 common libraries the main namespace of 4 loads so, of 9 with
+the gaps above filled. The others are made of ClojureScript's insides: types of their own,
+macros that ask the compiler, Google's library. So a project cannot bring a library to its
+views by itself: the client is built again.
 
 ## 7. Where it goes
 
@@ -163,7 +171,7 @@ name, when the view is asked for, and not by a page that breaks.
   definitions it reaches and the outside names they use. It is about code, not views.
   And `:project/trusted?`, set to false by what makes a clone.
 - **`web`**, the server's side: a collection, given to `connect` as `runtime` gives its
-  own, that answers a view's code; and the sources of libraries.
+  own, that answers a view's code.
 - **`web`**, the client: the interpreter, in a module of its own, loaded when it is needed;
   the page, the menu, the elements and actions above. All that decides is pure.
 
@@ -178,8 +186,7 @@ name, when the view is asked for, and not by a page that breaks.
 3. ✔ **Drawing**: the kind, the interpreter, the page and the menu, `[:ui/set]`, links
    (`web.brought`, `web.interpreter`). Not yet `[:clodolt/code]`.
    From here on an extension can bring its own pages, to be read.
-4. **Libraries**: as source, then compiled in. How many of the usual ones run as source is
-   to be counted first.
+4. ✔ **Libraries**: compiled in, medley first (section 6).
 5. **Writing**: `[:transact effects]`.
 
 ## 9. Decided
@@ -189,7 +196,8 @@ By the user, 2026-12-30:
 - The pages of an extension are no part of CloDolt; a general way to have them is.
 - A view is independent of a kind, is drawn in the browser, and first only reads.
 - No code in strings: a view refers to definitions.
-- Other namespaces can be allowed.
+- Other namespaces can be allowed: compiled into the client, medley alone at first; no
+  library as source.
 - Code is trusted unless it is from the outside world, as section 5 draws the line.
 - A write from a view does not ask first: the view is trusted, a click is what the person
   wants, and it can be undone, as with CloDolt's own buttons.

@@ -53,6 +53,7 @@ web/src/robertluo/clodolt/
     diff.cljc      ; tree diff of two forms
     graph.cljc     ; the change graph's lanes
     brought.cljc   ; pages a project brings: what one asks for, how what it draws is a page's
+    libraries.cljs ; the libraries those pages may require: the place to add one
     interpreter.cljs; runs their code; a module of its own, loaded when one is opened
     views.cljc     ; the panes and pages, Replicant hiccup
     views/code.cljc; code as hiccup
@@ -242,8 +243,7 @@ resolved by taking a side. No console errors.
 
 ## 10. Not yet
 
-- Pages that a project brings only read, and use no library but what the interpreter has
-  (views.md, steps 4 and 5).
+- Pages that a project brings only read (views.md, step 5).
 - Refusals show the API's message, not the places it names marked on the
   nodes.
 - A merge's diff is against its first parent only.

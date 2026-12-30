@@ -6,6 +6,7 @@
             [robertluo.clodolt.web.actions :as actions]
             [robertluo.clodolt.web.brought :as brought]
             [robertluo.clodolt.web.excerpts :as excerpts]
+            [robertluo.clodolt.web.libraries :as libraries]
             [robertluo.clodolt.web.own :as own]
             [robertluo.clodolt.web.route :as route]
             [robertluo.clodolt.web.state :as state]
@@ -13,7 +14,7 @@
 
 (deftest examples-hold
   (doseq [v [#'brought/standing-in #'brought/unreadable #'brought/asked #'brought/data #'brought/missing
-             #'brought/page #'brought/action #'brought/told #'excerpts/answer #'own/parts]
+             #'brought/page #'brought/action #'brought/told #'libraries/copied #'excerpts/answer #'own/parts]
           [args expected] (:examples (meta v))]
     (is (= expected (apply @v args)) (str v))))
 

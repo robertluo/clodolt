@@ -276,5 +276,10 @@
         (let [r (req uri "text/html,application/xhtml+xml")]
           (is (= 200 (:status r)) uri)
           (is (str/starts-with? (get-in r [:headers "Content-Type"]) "text/html") uri))))
+    (testing "a browser asks each time, and is told when it has it"
+      (let [{:keys [headers]} (req "/css/clodolt.css" "*/*")]
+        (is (= "no-cache" (headers "Cache-Control")))
+        (is (= 304 (:status (web/handler {:request-method :get :uri "/css/clodolt.css"
+                                          :headers {"if-modified-since" (headers "Last-Modified")}}))))))
     (is (nil? (req "/no/such/thing" "application/json")) "nothing else is the client's")
     (is (nil? (web/handler {:request-method :post :uri "/" :headers {"accept" "text/html"}})))))

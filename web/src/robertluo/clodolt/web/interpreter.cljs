@@ -2,13 +2,36 @@
   "Runs the code of a page that a project brings (`web.brought`,
   docs/views.md), by SCI. In a module of its own, loaded when one is opened. No
   wall: what runs here may do what the page may."
-  (:require [clojure.string :as str]
+  (:require [cljs.reader]
+            [clojure.data]
+            [clojure.string :as str]
+            [clojure.zip]
+            [goog.string :as gstring]
+            [goog.string.format]
             [robertluo.clodolt.web.brought :as brought]
+            [robertluo.clodolt.web.libraries :as libraries]
             [sci.core :as sci]
             [sci.ctx-store :as store]
             [sci.interrupt :as interrupt]))
 
 (def ^:private limits "How long it may take, in ms." {:load 2000 :draw 500})
+
+(def ^:private namespaces-known
+  "What ClojureScript has and SCI does not, as a project's code uses it, and
+  the libraries compiled in."
+  (merge libraries/compiled
+         {'clojure.core (merge {'MapEntry MapEntry 'ExceptionInfo ExceptionInfo 'swap-vals! swap-vals! 'reset-vals! reset-vals! 'array array 'regexp? regexp? 'object? object?
+                                'undefined? undefined? 'js-keys js-keys}
+                               interrupt/clojure-core)
+          'cljs.reader (sci/copy-ns cljs.reader (sci/create-ns 'cljs.reader))
+          'clojure.data (sci/copy-ns clojure.data (sci/create-ns 'clojure.data))
+          'clojure.zip (sci/copy-ns clojure.zip (sci/create-ns 'clojure.zip))
+          'goog.string {'format gstring/format 'StringBuffer gstring/StringBuffer}
+          'goog.string.format {}}))
+
+(def ^:private classes-known
+  {'js js/globalThis 'Math js/Math 'String js/String 'Number js/Number 'Date js/Date 'Object js/Object 'Error js/Error
+   'goog.string.StringBuffer gstring/StringBuffer :allow :all})
 
 (def ^:private deadline (volatile! 0))
 
@@ -31,8 +54,8 @@
 (defn- context [namespaces]
   (let [texts (into {} (for [{:excerpt/keys [ns units]} namespaces] [(symbol ns) (str/join "\n" (map :excerpt/text units))]))]
     (sci/init {:features #{:cljs}
-               :classes {'js js/globalThis :allow :all}
-               :namespaces {'clojure.core interrupt/clojure-core}
+               :classes classes-known
+               :namespaces namespaces-known
                :interrupt-fn in-time!
                :load-fn (fn [{:keys [namespace]}] (when-let [s (texts namespace)] {:source s :file (str namespace)}))})))
 

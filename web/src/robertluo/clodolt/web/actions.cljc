@@ -45,6 +45,10 @@
 
 (defmethod act* :ui/set [s [_ k v]] [(assoc-in s [:ui k] v) []])
 
+(defmethod act* :view/set [s [_ k v]] [(assoc-in s [:ui :view k] v) []])
+
+(defmethod act* :view/refused [s [_ message]] [(state/toast s :error message) []])
+
 (defmethod act* :navigate [s [_ r]] [s [[:navigate (with-route s r)]]])
 
 (defmethod act* :ui/enter

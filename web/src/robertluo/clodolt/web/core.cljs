@@ -14,6 +14,7 @@
             [robertluo.clodolt.web.state :as state]
             [robertluo.clodolt.web.views :as views]
             [robertluo.clodolt.wire :as wire]
+            [shadow.lazy :as lazy]
             [sg.flybot.lasagna.remote.sync :as remote-sync]
             [sg.flybot.lasagna.remote.sync.sse :as sse]
             [sg.flybot.lasagna.sync.connection :as conn]
@@ -90,6 +91,23 @@
       (doseq [k fetch]
         (let [req (state/request k)]
           (if (= [:schema] req) (fetch-schema!) (subscribe! k req)))))))
+
+;; ---------------------------------------------------------------------------
+;; Pages a project brings
+
+#_{:clj-kondo/ignore [:unresolved-namespace]} ; it is in a module of its own
+(def ^:private runner (lazy/loadable robertluo.clodolt.web.interpreter/program))
+(defonce ^:private programming (atom nil))
+
+(defn- sync-program!
+  "Makes a program of the code that the page's view is of, when it is here."
+  []
+  (when-let [of (state/program-wanted @app)]
+    (when (not= of @programming)
+      (reset! programming of)
+      (lazy/load runner
+                 (fn [program] (swap! app state/programmed of (program of)))
+                 (fn [e] (swap! app state/programmed of {:error {:message (str "What draws it did not come: " e)}}))))))
 
 ;; ---------------------------------------------------------------------------
 ;; The live replica
@@ -239,6 +257,7 @@
   (when-not (identical? old new)
     (schedule-render!)
     (sync-subscriptions!)
+    (sync-program!)
     (doseq [id (events/new-toasts (:toasts old) (:toasts new))]
       (js/setTimeout #(swap! app state/untoast id) 5000))))
 

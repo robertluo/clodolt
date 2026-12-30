@@ -11,5 +11,8 @@
  {:app {:target :browser
         :output-dir "resources/public/js"
         :asset-path "/js"
-        :modules {:main {:init-fn robertluo.clodolt.web.core/init!}}
+        :module-loader true
+        :modules {:main {:init-fn robertluo.clodolt.web.core/init!}
+                  ;; loaded when a page that a project brings is opened
+                  :interpreter {:entries [robertluo.clodolt.web.interpreter] :depends-on #{:main}}}
         :devtools {:after-load robertluo.clodolt.web.core/render!}}}}

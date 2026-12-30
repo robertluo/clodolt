@@ -47,8 +47,8 @@ An entity says that these are a view:
   need no browser.
 - **`:views` is a kind like any other**, declared by the project. So a view is versioned,
   merged, referred to and exported by what is there already, and core learns nothing of
-  views. The `web` component has the declaration as data, to be written into a change, and
-  goes by it: a kind called `:views` with other attributes is just a kind.
+  views. The `web` component has the declaration as data, `robertluo.clodolt.web.brought/kind`,
+  to be written into a change, and goes by it: a kind called `:views` with other attributes is just a kind.
 - **A view belongs to a change.** On a branch where `page` is another, that one is drawn.
 - **It need not be about a kind.** One without `:view/shows` is a page of its own, tickets by
   namespace, say.
@@ -73,7 +73,7 @@ Hiccup, as Replicant takes it. What a view cannot make alone, it names:
 |---|---|
 | `[:clodolt/link {:to {:ticket/id id}}]` | a link to the page of a var, a namespace, an entity or a change, with the name that has |
 | `[:clodolt/text v]` | a `:text`, its names links |
-| `[:clodolt/code {:definition/id id}]` | a definition as CloDolt shows it |
+| `[:clodolt/code {:definition/id id}]` | a definition as CloDolt shows it: not yet |
 
 What is clicked is data too, as in the client itself:
 
@@ -84,8 +84,9 @@ What is clicked is data too, as in the client itself:
 | `[:transact effects]` | step 5: a write, `[collection query value]`, by the person who clicks |
 
 CloDolt draws the frame: the menu entry (**Views**, in the Code tab above the namespaces),
-the title, a link to the plain page. A view that fails, or takes too long, is replaced by
-the plain page, with what went wrong and where.
+the title, a button to the plain page. A view that fails, or takes too long, is replaced by
+the plain page, with what went wrong and where. So is one that draws what is no hiccup, or
+has an attribute no element can have.
 
 ## 4. How its code gets to run
 
@@ -107,7 +108,7 @@ Tried on 2026-12-30 with a page over the 113 tickets of lasagna-pattern, in Chro
 | loading it in the browser | 10 ms, then 3 ms |
 | drawing 113 tickets | 3.8 ms; compiled 1.7 ms |
 | drawing 2,260 tickets | 81 ms; compiled 34 ms |
-| what the interpreter adds to the page, compressed | 18 kB, and 169 kB when a view is first opened; built in, 166 kB on top of 166 |
+| what the interpreter adds to the page, compressed | as built: 41 kB on top of 168, and 176 kB when a view is first opened |
 
 A time limit on drawing cost nothing that could be measured, and ended each endless loop
 tried. It is there for mistakes.
@@ -174,7 +175,8 @@ name, when the view is asked for, and not by a page that breaks.
    of CloDolt taken so, 395 loaded where nothing else of it was; the 5 are for
    ClojureScript's compiler or a page. What is missing is for the client to tell, that
    knows what it has.
-3. **Drawing**: the kind, the interpreter, the page and the menu, `[:ui/set]`, links.
+3. ✔ **Drawing**: the kind, the interpreter, the page and the menu, `[:ui/set]`, links
+   (`web.brought`, `web.interpreter`). Not yet `[:clodolt/code]`.
    From here on an extension can bring its own pages, to be read.
 4. **Libraries**: as source, then compiled in. How many of the usual ones run as source is
    to be counted first.

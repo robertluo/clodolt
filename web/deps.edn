@@ -16,6 +16,7 @@
                       com.cognitect/transit-cljs {:mvn/version "0.8.280"}
                       sg.flybot/lasagna-sync {:git/url "https://github.com/flybot-sg/lasagna-pattern.git"
                                               :git/sha "e29e6fb76935de10e2d79e094d1d27fb7b41b73b" :deps/root "sync"}
+                      org.babashka/sci {:mvn/version "0.15.60"}
                       no.cjohansen/replicant {:mvn/version "2026.07.1"}}
          :main-opts ["-m" "shadow.cljs.devtools.cli"]}
   :test {:extra-paths ["test"]

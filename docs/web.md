@@ -52,6 +52,8 @@ web/src/robertluo/clodolt/
     edit.cljc      ; structural commands on a unit; tokens -> nodes
     diff.cljc      ; tree diff of two forms
     graph.cljc     ; the change graph's lanes
+    brought.cljc   ; pages a project brings: what one asks for, how what it draws is a page's
+    interpreter.cljs; runs their code; a module of its own, loaded when one is opened
     views.cljc     ; the panes and pages, Replicant hiccup
     views/code.cljc; code as hiccup
 web/resources/public/  ; index.html, css, the compiled js (not in git)
@@ -77,7 +79,7 @@ In a project the window is two panes. The left holds the project's
 structure, in two tabs: **Changes**, the change graph (a change clicked
 opens on the right; while rebasing or merging, it is the one picked), and
 **Code**, the tree of the open change: its namespaces, each folding open on
-its vars, then the kinds the project declares, then its data files. Operations is a link beside them. The right pane
+its vars, then the kinds the project declares, then its data files; above them the views it brings. Operations is a link beside them. The right pane
 shows what is chosen, by route; the left keeps its tab and scroll as the
 right changes, and scrolls to what the right shows. The left pane is
 resized by its corner.
@@ -93,6 +95,7 @@ resized by its corner.
 | `/p/<project>/c/<change>/f/<path>` | a namespace's file as exported, or a data file (`:files/text`) |
 | `/p/<project>/c/<change>/a/<path>` | another file: its text, or a download |
 | `/p/<project>/c/<change>/k/<kind>`, `…/k/<kind>/<id>` | what the project declares (data-model.md, Kinds), of any kind: all of one, a table of its attributes; or one entity, with what refers to it. To be read, not edited |
+| `/p/<project>/c/<change>/views/<id>` | a page that the project brings itself (views.md), drawn by its own code; it stands in for the page of a kind too, where it says so |
 | `/p/<project>/c/<change>/h/v/<ns>/<name>`, `…/h/ns/<ns>`, `…/h/a/<path>`, `…/h/k/<kind>/<id>` | the history of a var, a namespace, another file or an entity (`:history`): each change before this one that touched it, newest first, with what it did to it, drawn as on a change's page |
 
 A change in a route is its id, a prefix of it, or a branch name
@@ -239,7 +242,8 @@ resolved by taking a side. No console errors.
 
 ## 10. Not yet
 
-- Pages that a project brings for its own kinds: a design, views.md.
+- Pages that a project brings only read, and use no library but what the interpreter has
+  (views.md, steps 4 and 5).
 - Refusals show the API's message, not the places it names marked on the
   nodes.
 - A merge's diff is against its first parent only.

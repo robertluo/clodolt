@@ -2,7 +2,8 @@
   "The web client's routes (docs/web.md, Pages and routes): a path and the
   page it names, both ways. A route is a map: `:page`, and what the page is
   of: `:project`, `:rev` (a change id, a prefix of one, or a branch name),
-  `:ns`, `:name`, `:path`, or, of what the project declares, `:kind` and `:id`."
+  `:ns`, `:name`, `:path`, or, of what the project declares, `:kind` and `:id`;
+  of a page it brings, `:id`."
   (:require [clojure.string :as str]))
 
 (def ^:private project-name #"[a-z][a-z0-9_-]*")
@@ -39,6 +40,8 @@
       {:page :history :of :ns :project project :rev rev :ns (second more)}
       (and (= "c" b) rev (= "h" c) (= "a" (first more)) (next more))
       {:page :history :of :asset :project project :rev rev :path (str/join "/" (rest more))}
+      (and (= "c" b) rev (= "views" c) (= 1 (count more)) (parse-uuid (first more)))
+      {:page :view :project project :rev rev :id (first more)}
       (and (= "c" b) rev (= "k" c) (= 1 (count more))) {:page :kind :project project :rev rev :kind (first more)}
       (and (= "c" b) rev (= "k" c) (= 2 (count more)) (parse-uuid (second more)))
       {:page :entity :project project :rev rev :kind (first more) :id (second more)}
@@ -61,6 +64,7 @@
       :file (str change "/f/" (str/join "/" (map encode (str/split (:path route) #"/"))))
       :asset (str change "/a/" (str/join "/" (map encode (str/split (:path route) #"/"))))
       :kind (str change "/k/" (encode kind))
+      :view (str change "/views/" id)
       :entity (str change "/k/" (encode kind) "/" id)
       :history (str change "/h/"
                     (case (:of route)
@@ -73,4 +77,4 @@
 (defn change-route?
   "Whether `route` shows something of one change."
   [{:keys [page]}]
-  (contains? #{:change :ns :var :file :asset :kind :entity :history} page))
+  (contains? #{:change :ns :var :file :asset :kind :entity :view :history} page))

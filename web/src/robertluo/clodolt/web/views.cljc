@@ -5,6 +5,7 @@
   `:event.target/value`, the value of an input, and `:event/key`, the key
   pressed."
   (:require [clojure.string :as str]
+            [robertluo.clodolt.web.brought :as brought]
             [robertluo.clodolt.web.code :as code]
             [robertluo.clodolt.web.diff :as diff]
             [robertluo.clodolt.web.editor :as editor]
@@ -106,6 +107,18 @@
 ;; ---------------------------------------------------------------------------
 ;; What the project declares
 
+(defn- place-of
+  "Where the page of `v` is, {:var/id id} say, and what that is called:
+  [route name]; nil when it is not there."
+  [s ix {:keys [kinds kind-of of]} {v :var/id n :ns/id c :change/id view :view/id :as e}]
+  (let [a (when (map? e) (own/id-attribute (dissoc e :var/id :ns/id)))]
+    (cond v (when-let [x (get-in ix [:var-by-id v])] [(in-change s {:page :var :ns (:ns/name (code/ns-of-var ix x)) :name (:var/name x)}) (code/qualified-name ix x)])
+          n (when-let [x (get-in ix [:ns-by-id n])] [(in-change s {:page :ns :ns (:ns/name x)}) (:ns/name x)])
+          a (when-let [x (get of (own/link e))]
+              [(in-change s (if view {:page :view :id (str view)} {:page :entity :kind (name (kind-of a)) :id (str (own/id e))}))
+               (own/title (kinds (kind-of a)) x)])
+          c [{:page :change :project (get-in s [:route :project]) :rev c} (short-id c)])))
+
 (defn- entity-link
   "A link to entity `e` of a kind, by what it is called."
   [s {:keys [kinds kind-of]} e]
@@ -120,12 +133,8 @@
     (nil? v) [:span.muted "none"]
     (own/text? v) (for [p v] (if (string? p) p (own-value s ix o p)))
     (sequential? v) (interpose ", " (map (partial own-value s ix o) v))
-    (:var/id v) (if-let [x (get-in ix [:var-by-id (:var/id v)])]
-                  (link (in-change s {:page :var :ns (:ns/name (code/ns-of-var ix x)) :name (:var/name x)}) [:code (or (:name v) (code/qualified-name ix x))])
-                  [:span.muted "a var that is gone"])
-    (:ns/id v) (if-let [x (get-in ix [:ns-by-id (:ns/id v)])]
-                 (link (in-change s {:page :ns :ns (:ns/name x)}) [:code (:ns/name x)])
-                 [:span.muted "a namespace that is gone"])
+    (:var/id v) (if-let [[r called] (place-of s ix o v)] (link r [:code (or (:name v) called)]) [:span.muted "a var that is gone"])
+    (:ns/id v) (if-let [[r called] (place-of s ix o v)] (link r [:code called]) [:span.muted "a namespace that is gone"])
     (and (map? v) (own/id-attribute v)) (entity-link s o (get-in o [:of v] v))
     (map? v) [:code (pr-str v)]
     (inst? v) (date v)
@@ -263,6 +272,15 @@
       (not (contains? ps p)) (unknown-project p)
       :else (f p (ps p)))))
 
+(defn- untrusted
+  "That the project's code does not run by itself, and what to do about it."
+  [s]
+  (when (false? (state/trusted? s))
+    [:div.banner
+     [:span "This project is from another server. "
+      "Pages it brings run once it is trusted: they may do what you may."]
+     (if (state/server-admin? s) (confirm-button s "Trust this project" [:project/trust]) [:span.muted "A server admin can say so."])]))
+
 (defn- project-page
   "The right pane before a change is chosen: the project, its branches."
   [{:keys [data] :as s}]
@@ -273,11 +291,7 @@
         [:section
          [:h1 p " " (role-badge role)]
          [:p.note "Choose a change on the left: what it changed, its code, and what can be done to it open here."]
-         (when (false? (state/trusted? s))
-           [:div.banner
-            [:span "This project is from another server. "
-             "Pages it brings run once it is trusted: they may do what you may."]
-            (if (state/server-admin? s) (confirm-button s "Trust this project" [:project/trust]) [:span.muted "A server admin can say so."])])
+         (untrusted s)
          [:h2 "Branches"]
          (if (get data k)
            [:ul.plain
@@ -822,20 +836,20 @@
                :else [:ul.plain (for [r refs] (reference-link s ix r))])
              (mentioned-in s (get data [:mentions p id {:var/id (:var/id v)}]))]))))))
 
-(defn- kind-page
-  "What there is of a kind that the project declares."
-  [{:keys [route data] :as s}]
+(defn- plain-page
+  "What there is of kind `nm`, one that the project declares, as any is shown."
+  [{:keys [route data] :as s} nm]
   (with-change s
     (fn [c ix]
       (let [{:keys [kinds by-kind] :as o} (state/own-of s)
-            k (keyword (:kind route)), kind (get kinds k)
+            k (keyword nm), kind (get kinds k)
             named (own/naming kind)
             shown (sort-by str (remove #{named} (keys (:kind/attributes kind))))
             es (sort-by (juxt (partial own/title kind) (comp str own/id)) (get by-kind k))
             most (if (get-in s [:ui :all-own]) (count es) 200)
             asked [:own (:project route) (:change/id c)]]
         [:section
-         [:h1 (:kind route)]
+         [:h1 nm]
          (cond
            (nil? o) (waiting s [:kinds (:project route) (:change/id c)])
            (nil? kind) [:p.note "This change declares no such kind."]
@@ -847,11 +861,71 @@
              [:thead [:tr [:th (when named (name named))] (for [a shown] [:th (name a)])]]
              [:tbody (for [e (take most es)]
                        [:tr {:replicant/key (str (own/id e))}
-                        [:td (link (in-change s {:page :entity :kind (:kind route) :id (str (own/id e))}) (own/title kind e))]
+                        [:td (link (in-change s {:page :entity :kind nm :id (str (own/id e))}) (own/title kind e))]
                         (for [a shown] [:td (when-some [v (get e a)] (cond (= a (own/parts kind)) (str (count v))
                                                                                    (= :text (get-in kind [:kind/attributes a :type])) (own/first-line v)
                                                                                    :else (own-value s ix o v)))])])]]
             (when (< most (count es)) [:div.row (button (str "Show all " (count es)) [:ui/set :all-own true])])))]))))
+
+(defn- drawn
+  "What view `v` drew, of the page's: {:page hiccup}, {:error} or {:waits key}."
+  [s ix {:view/keys [draw pull] :as v}]
+  (let [{:keys [error] f :draw} (state/program s v)
+        ks (state/view-keys s), late (first (remove (partial contains? (:data s)) ks))
+        o (state/own-of s), place (partial place-of s ix o)
+        no (some #(when (get-in s [:errors %]) %) ks)]
+    (cond
+      (not (and draw pull)) {:error {:message "What it is drawn by is not in this change"}}
+      no {:error {:message (state/error-message (get-in s [:errors no]))}}
+      error {:error error}
+      (or late (nil? f)) {:waits late}
+      :else
+      (let [{:keys [hiccup error]} (f (get-in s [:data (last ks)]) (get-in s [:ui :view] {}))]
+        (if error
+          {:error error}
+          (try {:page (brought/page {:link (fn [to body]
+                                             (if-let [[r called] (place to)]
+                                               (apply link r (or (seq body) [called]))
+                                               (into [:span.muted] (or (seq body) ["something that is gone"]))))
+                                     :text (fn [t] [:span (own-value s ix o t)])
+                                     :action (partial brought/action (comp first place))}
+                                    hiccup)}
+               (catch #?(:clj Exception :cljs :default) e {:error {:message (ex-message e)}})))))))
+
+(defn- view-page
+  "The page of view `v`, one the project brings: what it draws, or why it does
+  not, and then the plain page of the kind it stands in for."
+  [s {:view/keys [name shows] :as v}]
+  (with-change s
+    (fn [_ ix]
+      (let [plain? (get-in s [:ui :plain?])
+            plain (when shows (plain-page s (clojure.core/name shows)))
+            {:keys [page error waits]} (when (and (not plain?) (state/trusted? s)) (drawn s ix v))
+            turn (fn [label to] (when shows [:div.row (button label [:ui/set :plain? to] {:class ["small"]})]))]
+        (cond
+          plain? [:section (turn (str "Show " name) false) plain]
+          (nil? (state/trusted? s)) (waiting s [:projects [(get-in s [:route :project])]])
+          (not (state/trusted? s)) [:section (untrusted s) (or plain [:h1 name])]
+          error [:section [:div.banner [:span [:strong name] " cannot be drawn: " (brought/told error)]] plain]
+          page [:section [:h1 name] (turn "Plain table" true) [:div.brought page]]
+          :else [:section [:h1 name] (waiting s waits)])))))
+
+(defn- kind-page
+  "What there is of a kind that the project declares: by its own page for that,
+  if it brings one."
+  [{:keys [route] :as s}]
+  (let [v (state/view-of-route (update s :ui dissoc :plain?))]
+    (if v (view-page s v) (plain-page s (:kind route)))))
+
+(defn- brought-page
+  "A page that the project brings."
+  [{:keys [route] :as s}]
+  (if-let [v (state/view-of-route s)]
+    (view-page s v)
+    (with-change s
+      (fn [c _]
+        (let [k (some #(when-not (contains? (:data s) %) %) (for [k [:kinds :own]] [k (:project route) (:change/id c)]))]
+          [:section (if k (waiting s k) [:p.note "This change has no such view."])])))))
 
 (defn- entity-page
   "One thing of a kind that the project declares: what it says, and what refers to it."
@@ -978,6 +1052,13 @@
       :else
       (let [here (if (= :file page) (:ns/name (ns-of-file ix path)) ns)]
         [:div.tree
+         (when-let [vs (seq (brought/views (state/own-of s)))]
+           (list
+            [:h3 "Views"]
+            [:ul.tree
+             (for [{:view/keys [id] :as v} vs]
+               [:li {:replicant/key (str id)}
+                (tree-node (= id (:view/id (state/view-of-route s))) [:span.twisty] (link (in-change s {:page :view :id (str id)}) (:view/name v)))])]))
          [:h3 "Namespaces"]
          [:ul.tree
           (for [n (code/project-namespaces ix)
@@ -1093,6 +1174,7 @@
     :file (file-page s)
     :asset (asset-page s)
     :kind (kind-page s)
+    :view (brought-page s)
     :entity (entity-page s)
     :history (history-page s)
     (not-found-page s)))

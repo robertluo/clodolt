@@ -9,6 +9,8 @@
     :ui       what the pages hold besides: selection, inputs, confirmations
     :toasts   messages shown for a while
     :editor   the live editing of a change (`web.editor`), or nil
+    :program  what the code of a view came to (`web.brought`): {:of what
+              `program-wanted` said, :pattern, :draw a function} or :error
 
   What a page shows follows from its route: `needs` says which data, as
   requests, and `to-fetch`/`to-drop` which to start and stop. A request is
@@ -17,7 +19,8 @@
   changes, so pages follow operations from anyone. The client starts and
   stops what these answer and gives back `arrived` or `failed`; it decides
   nothing."
-  (:require [robertluo.clodolt.web.code :as code]
+  (:require [robertluo.clodolt.web.brought :as brought]
+            [robertluo.clodolt.web.code :as code]
             [robertluo.clodolt.web.own :as own]
             [robertluo.clodolt.web.route :as route]))
 
@@ -113,6 +116,8 @@
     :assets [:sub (in-project p {:assets/index {{:change/id c} '?ai}})]
     :kinds [:sub (in-project p {:kinds {{:change/id c} '?ks}})]
     :own [:sub (in-project p {:entities {{:change/id c} '?es}})]
+    :excerpts [:sub (in-project p {:excerpts {{:change/id c :excerpt/of x} '?x}})]
+    :shown [:sub (in-project p (brought/asked x c))]
     :mentions [:sub (in-project p {:mentions {(assoc x :change/id c) '?ms}})]
     :history [:sub (in-project p {:history {(assoc x :change/id c) '?h}})]
     :asset [:sub (in-project p {:assets {{:change/id c :asset/path x} '?a}})]
@@ -171,6 +176,54 @@
     (when-let [a (some (fn [[a n]] (when (= (:kind route) (name n)) a)) kind-of)]
       {a (parse-uuid (:id route))})))
 
+(defn view-of-route
+  "The view that the page is: the one the route names, or, unless the plain
+  page is asked for, the one that stands in for the kind it names."
+  [{:keys [route ui] :as s}]
+  (when (#{:view :kind} (:page route))
+    (let [views (brought/views (own-of s))]
+      (if (= :view (:page route))
+        (some #(when (= (:id route) (str (:view/id %))) %) views)
+        (when-not (:plain? ui) (brought/standing-in views (keyword (:kind route))))))))
+
+(defn- drawing
+  "The view the page is, when it may be drawn: it has all it takes, and the
+  project is trusted."
+  [s]
+  (let [{:view/keys [draw pull] :as v} (view-of-route s)]
+    (when (and draw pull (trusted? s) (not (get-in s [:ui :plain?]))) v)))
+
+(defn- excerpts-key [{:keys [route] :as s} {:view/keys [draw pull]}]
+  [:excerpts (:project route) (:change/id (change-of s)) [(:var/id draw) (:var/id pull)]])
+
+(defn program-wanted
+  "What code is to be made a program for the page, {:excerpt :draw :pull :view},
+  by the names its two vars have; nil when there is none, or it was."
+  [{:keys [data program] :as s}]
+  (when-let [{:view/keys [id draw pull] :as v} (drawing s)]
+    (let [ix (code-of s), named #(some->> (get-in ix [:var-by-id (:var/id %)]) (code/qualified-name ix))
+          of {:excerpt (get data (excerpts-key s v)) :draw (named draw) :pull (named pull) :view id}]
+      (when (and (every? some? (vals of)) (not= of (:of program))) of))))
+
+(defn programmed
+  "Program `r`, {:draw :pattern} or {:error}, is what `of` came to."
+  [s of {:keys [pattern error] :as r}]
+  (let [no (when-not error (brought/unreadable pattern))]
+    (assoc s :program (assoc (if no {:error {:message no :at (:pull of)}} r) :of of))))
+
+(defn program
+  "The program of view `v`; what it was goes on until its new code is here."
+  [{:keys [program]} v]
+  (when (= (:view/id v) (get-in program [:of :view])) program))
+
+(defn view-keys
+  "What data the page's view is made of: its code, then what that asks for."
+  [{:keys [route] :as s}]
+  (when-let [v (drawing s)]
+    (let [{:keys [pattern error]} (program s v)]
+      (cond-> [(excerpts-key s v)]
+        (and pattern (not error)) (conj [:shown (:project route) (:change/id (change-of s)) pattern])))))
+
 (defn history-of
   "What the history page of state `s` is of, as the API looks it up: a var
   `{:var/id}`, a namespace `{:ns/id}`, another file `{:asset/path}` or an entity of a
@@ -200,8 +253,9 @@
       (and seen? (route/change-route? route)) (conj [:change p (:rev route)])
       (and seen? c (route/change-route? route)) (conj [:code p c] [:assets p c] [:kinds p c])
       ;; what others are called is known with all of them here
-      (and seen? c (or (#{:kind :entity :change} page) (= [:history :entity] [page (:of route)])) (seq (get data [:kinds p c]))) (conj [:own p c])
+      (and seen? c (or (#{:kind :entity :view :change} page) (= [:history :entity] [page (:of route)])) (seq (get data [:kinds p c]))) (conj [:own p c])
       (and seen? c (= :entity page) (entity-of-route s)) (conj [:mentions p c (entity-of-route s)])
+      (and seen? c (view-of-route s)) (into (cons [:projects [p]] (view-keys s)))
       (and seen? c (= :asset page)) (conj [:asset p c (:path route)])
       (and seen? c (= :history page) (history-of s)) (conj [:history p c (history-of s)])
       (and seen? c (= :change page)) (conj [:diff p c] [:conflicts p c] [:untested p c])
@@ -265,6 +319,8 @@
     :kinds (or (get body 'ks) [])
     :own (or (get body 'es) [])
     :mentions (or (get body 'ms) [])
+    :excerpts (get body 'x)
+    :shown (brought/data body)
     :history (or (get body 'h) [])
     :asset (get body 'a)
     :diff (get body 'd)

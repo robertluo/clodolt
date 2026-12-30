@@ -28,13 +28,16 @@
 
 (defn unpinned
   "The libraries that the deps.edn files of `files`, {path {:text}}, and for babashka the
-  bb.edn, name but do not fix: a directory outside the project, a version that moves."
+  bb.edn, name but do not fix: a directory outside the project, a version that moves.
+  What a task of a bb.edn works out is code, and names none."
+  {:examples {[:bb {"bb.edn" {:text "{:deps {a/a {:local/root \"../x\"}} :tasks {t (f {'b/b {:local/root libs} 'c/c {:mvn/version v}})}}"}}] ["a/a"]
+              [:clj {"deps.edn" {:text "{:deps {a/a {:mvn/version \"RELEASE\"} b/b {:local/root \"b\"}}}"}}] ["a/a"]}}
   [platform files]
   (vec (sort (distinct
               (for [[path {:keys [text]}] files :when (and text (deps-file? platform path))
                     m (tree-seq coll? seq (edn/read-string {:default tagged-literal} text))
                     :when (and (map-entry? m) (map? (val m)))
-                    :let [{local :local/root version :mvn/version} (val m)]
+                    :let [[local version] (map #(let [x (get (val m) %)] (when (string? x) x)) [:local/root :mvn/version])]
                     :when (or (and local (not (inside? (.getParent (io/file path)) local)))
                               (and version (re-find #"^(?:RELEASE|LATEST)$|-SNAPSHOT$" version)))]
                 (str (key m)))))))

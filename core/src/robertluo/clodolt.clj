@@ -22,6 +22,7 @@
             [robertluo.clodolt.db :as db]
             [robertluo.clodolt.directory :as directory]
             [robertluo.clodolt.effects :as effects]
+            [robertluo.clodolt.excerpt :as excerpt]
             [robertluo.clodolt.formats :as formats]
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.layout :as layout]
@@ -374,6 +375,22 @@
   ([db rev wanted?]
    (here! db "Code of a project elsewhere is not read")
    (view/sources (graph db rev) wanted?)))
+
+(defn excerpt
+  "What definitions of the change at `rev` take to run on `platform` (`:clj`,
+  `:cljs`, `:bb`): they, `names` (\"a.util/helper\", or the ids of vars), and what
+  they reach. {:namespaces [{:ns :path :units [{:id :name :text}]}] :outside
+  [{:name :by}]}: the first of `:units` is the ns form, with the requires still
+  needed; `:outside` is what is used of libraries and of the language, by which
+  of them."
+  [db rev names platform]
+  (here! db "Code of a project elsewhere is not read")
+  (let [g (graph db rev)
+        named (delay (into {} (for [[id v] (:vars g) :when (:unit v)] [(str (get-in g [:namespaces (:ns v) :name]) "/" (:name v)) id])))]
+    (excerpt/excerpt g platform
+                     (for [n names]
+                       (or (if (uuid? n) (when (get-in g [:vars n :unit]) n) (@named (str n)))
+                           (throw (ex-info (str "No definition " n " in the change") {:type :not-found})))))))
 
 (defn files
   "The files the change at `rev` says there are, of those whose path is `wanted?`:

@@ -18,8 +18,8 @@
                :collections (requiring-resolve 'robertluo.clodolt.backup/collections)
                :keep-up (requiring-resolve 'robertluo.clodolt.backup/keep-up)})
    :served (fn []
-             {:collections @(requiring-resolve
-                              'robertluo.clodolt.runtime/collections)
+             {:collections (merge @(requiring-resolve 'robertluo.clodolt.runtime/collections)
+                                  @(requiring-resolve 'robertluo.clodolt.web/collections))
               :web (requiring-resolve 'robertluo.clodolt.web/handler)})})
 
 (defn -main [& args] (cli/main args given))

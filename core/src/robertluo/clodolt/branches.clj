@@ -101,6 +101,17 @@
       (vec (for [[i [k x]] (map-indexed vector branches), n (if splicing? (:children x) [x])]
              [n (mark {} (take i ks) k)])))))
 
+(defn read-by
+  "What `platform` reads of `node`, nodes: of each conditional the branch it takes,
+  which may be none, or several that are spliced."
+  [platform {:keys [tag children] :as node}]
+  (if (and (= :reader-macro tag) (#{"?" "?@"} (:value (first children))))
+    (let [pairs (partition 2 (remove #(#{:comment :uneval} (:tag %)) (:children (second children))))
+          ks (map (comp key-of first) pairs)
+          x (first (keep-indexed (fn [i [_ x]] (when (holds? {:on (nth ks i) :unless (take i ks)} platform) x)) pairs))]
+      (mapcat (partial read-by platform) (cond (nil? x) [] (= "?@" (:value (first children))) (:children x) :else [x])))
+    [(cond-> node children (assoc :children (into [] (mapcat (partial read-by platform)) children)))]))
+
 ;; ---------------------------------------------------------------------------
 ;; Laid bare: what the analyzer reads of a branch it does not know the key of
 

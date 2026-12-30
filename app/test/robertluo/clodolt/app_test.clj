@@ -14,7 +14,7 @@
         {:keys [collections web]} (served)
         email (email-of)]
     (is (= [:markdown] (map :format/name (formats))))
-    (is (= #{:evals :test-results :test-runs} (set (keys collections))))
+    (is (= #{:evals :test-results :test-runs :excerpts} (set (keys collections))))
     (is (or (nil? email) (string? email)))
     (is (= 200
            (:status (web {:request-method :get

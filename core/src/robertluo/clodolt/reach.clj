@@ -102,9 +102,9 @@
       (= "js/Date" head) "js/Date"
       (#{["js/Date" "now"] ["js/Math" "random"]} [of method]) (str of "." method))))
 
-(defn- called [node] (when (= :list (:tag node)) (first (syntax/code-children node))))
+(defn called "The head of `node`, a call." [node] (when (= :list (:tag node)) (first (syntax/code-children node))))
 
-(defn- running
+(defn running
   "Unit `u` without the code in it that never runs: `(comment …)`, and what the reader
   leaves out."
   [g u]
@@ -141,7 +141,7 @@
                   (keep open-name))
         (all-nodes u)))
 
-(defn- names-of
+(defn names-of
   "By namespace `ns`, what a symbol in it that is not resolved may name: answers
   a function of its text, to vars: several where an alias is another on another
   platform. With `bare?`, one without an alias too,
@@ -159,7 +159,7 @@
                            (when record (vars [in record]))))
               in)))))
 
-(defn- uses
+(defn uses
   "The vars unit `u` of namespace `ns` uses or may use: a name bound to nothing in
   it is no local, and one that is may still be a use where names are not followed."
   [g named ns u]
@@ -283,6 +283,12 @@
                    :mark (marked (map :mark parts))
                    :asks (into (sorted-set) (mapcat :asks) (remove (comp false? :mark) parts)))))))
 
+(defn saying
+  "Of graph `g`: {var units}, the units that say what a var does, the methods of a
+  multimethod among them."
+  [g]
+  (reduce (fn [m [id {:keys [own part]}]] (reduce #(update %1 %2 (fnil conj #{}) id) m (concat own part))) {} (affected/provided g)))
+
 (defn- facts
   "Of graph `g`: `:units` {id facts}, `:users-of` a var, the units that say what it
   does, and `:loading` {ns ids}, those that do something by being loaded: a method or
@@ -291,11 +297,10 @@
   (let [named (names-of g)
         units (into {} (for [f (vals (:files g)), id (:units f), :let [u (get-in g [:units id])] :when u]
                          [id (unit-facts g named (:ns f) (running g u))]))
-        provided (affected/provided g)
         external? (fn [v] (get-in g [:vars v :external?]))
         beside? (fn [u] (next (remove #(or (= :comment (:tag %)) (#{"clojure.core/declare" "cljs.core/declare"} (some->> (called %) :target-var (var-name g)))) (:items u))))]
     {:units units
-     :of (reduce (fn [m [id {:keys [own part]}]] (reduce #(update %1 %2 (fnil conj #{}) id) m (concat own part))) {} provided)
+     :of (saying g)
      :loading (reduce (fn [m [id {:keys [unit ns uses]}]]
                         (cond-> m
                           (or (and (= :method (:kind unit)) (external? (:var unit)))
@@ -304,7 +309,7 @@
                           (update ns (fnil conj #{}) id)))
                       {} units)}))
 
-(defn- closure
+(defn closure
   "The units reached from units `ids`, they among them; not through one that
   `stop?`."
   [{:keys [units of loading]} stop? ids]

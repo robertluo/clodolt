@@ -169,7 +169,11 @@ name, when the view is asked for, and not by a page that breaks.
 ## 8. Order of work
 
 1. ✔ **Trust**: the setting, a clone's default, the button (on the project's page).
-2. **A view's code out of the graph**: what is reached, what is missing.
+2. ✔ **A view's code out of the graph**: `clodolt/excerpt`, what is reached and what it
+   uses of others; `:excerpts` of a server with the `web` component. Of 400 definitions
+   of CloDolt taken so, 395 loaded where nothing else of it was; the 5 are for
+   ClojureScript's compiler or a page. What is missing is for the client to tell, that
+   knows what it has.
 3. **Drawing**: the kind, the interpreter, the page and the menu, `[:ui/set]`, links.
    From here on an extension can bring its own pages, to be read.
 4. **Libraries**: as source, then compiled in. How many of the usual ones run as source is

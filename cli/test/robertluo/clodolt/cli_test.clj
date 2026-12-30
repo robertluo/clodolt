@@ -164,6 +164,21 @@
              (is (= mine
                     (subs (:change/id (clodolt/change served "main")) 0 12)))
              (is (str/includes? (run "fetch") "main is the same")))
+           (testing "a change rewritten there, which is here as it was, too"
+             (let [x (id-in (run "new" "main" "-m" "Here"))
+                   commit #(second (re-find (re-pattern (str "(?m)^. " x " (\\w{8}).*\n  " %)) (run "log")))]
+               (run "branch" "topic" x)
+               (run "push" "--branch" "topic")
+               (clodolt/transact served [[:changes {:change/id (:change/id (clodolt/change served x))} {:change/description "There"}]])
+               (run "branch" "mine" x)
+               (run "branch" "topic" "main")
+               (run "fetch")
+               (is (thrown-with-msg? Exception #"divergent: 2 commits, say which" (run "abandon" x)))
+               (is (str/starts-with? (run "describe" (commit "Here") "-m" "Again") (str "Described change " x ", commit " (commit "Again"))))
+               (is (str/starts-with? (run "rebase" "mine" "main") (str "Rebased change " x)))
+               (is (= (str "Abandoned change " x) (run "abandon" (commit "Again"))))
+               (is (nil? (commit "Again")))
+               (is (str/starts-with? (run "branch" "mine" "topic@origin") (str "Branch mine points at change " x ", commit " (commit "There"))))))
            (is (= (str "backup is project p at " url "/api")
                   (run "remote" "backup" url "--project" "p")))
            (is (thrown-with-msg? Exception

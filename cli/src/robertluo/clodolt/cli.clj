@@ -20,7 +20,12 @@
 ;; ---------------------------------------------------------------------------
 ;; Reading
 
-(defn- change-at [db rev] (:change/id (clodolt/change db rev)))
+(defn- change-at "What names the change at `rev` in an effect." [db rev] (command/named (clodolt/log db) (clodolt/change db rev)))
+
+(defn- change-now
+  "`change`, one of `before`, as it is in `after`."
+  [before after change]
+  (clodolt/change after (command/named-now (clodolt/log before) (clodolt/log after) change)))
 
 (defn- open-in [db id]
   {:conflicts (clodolt/conflicts db id) :stale (clodolt/stale-uses db id) :violations (clodolt/violations db id)})
@@ -56,9 +61,10 @@
   "Does `(effects id)` to the change at `rev`; says so with `verb`, and what uses
   it made stale."
   [{:keys [conn db]} verb rev effects]
-  (let [id (change-at @db rev)
-        {:keys [db-before db-after]} (clodolt/transact @conn (effects id))]
-    (text/rewritten verb (clodolt/change db-after id) (stale-in db-before id) (stale-in db-after id))))
+  (let [was (clodolt/change @db rev)
+        {:keys [db-before db-after]} (clodolt/transact @conn (effects (change-at @db rev)))
+        now (change-now @db db-after was)]
+    (text/rewritten verb now (stale-in db-before (:change/commit was)) (stale-in db-after (:change/commit now)))))
 
 (defn- made
   "Does `effects`, which make change `:new`; says so with `verb`, and what
@@ -112,21 +118,22 @@
     (text/checked-out dir (:change (:view db-after)) written)))
 
 (defn- abandon [{:keys [conn db]} _ rev]
-  (let [id (change-at @db rev)
-        {:keys [db-before db-after]} (clodolt/transact @conn (command/abandon id))]
+  (let [{:change/keys [id]} (clodolt/change @db rev)
+        {:keys [db-before db-after]} (clodolt/transact @conn (command/abandon (change-at @db rev)))]
     (text/lines (str "Abandoned change " (text/short-change id))
                 (text/rebased-lines (clodolt/stale-uses db-before) (clodolt/stale-uses db-after) id))))
 
 (defn- squash-one [{:keys [conn db]} rev]
-  (let [{:change/keys [id] [parent] :change/parents} (clodolt/change @db rev)
-        {:keys [db-after]} (clodolt/transact @conn (command/squash id))]
-    (text/done (str "Squashed " (text/short-change id) " into") (clodolt/change db-after parent))))
+  (let [{:change/keys [id parents parent-commits]} (clodolt/change @db rev)
+        parent (some->> (first (or parent-commits parents)) (clodolt/change @db))
+        {:keys [db-after]} (clodolt/transact @conn (command/squash (change-at @db rev)))]
+    (text/done (str "Squashed " (text/short-change id) " into") (change-now @db db-after parent))))
 
 (defn- squash-line [{:keys [conn db]} from to]
-  (let [id (change-at @db from)
+  (let [into-change (clodolt/change @db from)
         {:keys [tx-data] :as effects} (clodolt/squash @db from to)
         {:keys [db-after]} (clodolt/transact @conn effects)]
-    (text/done (text/squashed (count tx-data)) (clodolt/change db-after id))))
+    (text/done (text/squashed (count tx-data)) (change-now @db db-after into-change))))
 
 (defn- squash [with _ rev]
   (if-let [[from to] (command/line-of rev)]

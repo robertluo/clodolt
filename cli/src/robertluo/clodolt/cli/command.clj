@@ -87,7 +87,9 @@
   its server takes the request to be from.
 
   A revision is a branch, a change id or a commit hash, or a prefix of one.
-  Changes reached from main are immutable.")
+  Changes reached from main are immutable. A change that was rewritten here while
+  a remote has what it was is there in several versions (log): name one by its
+  commit, or by a branch at it.")
 
 (def ^:private options
   "Options taking a value: the key they set and how the value is read."
@@ -187,6 +189,26 @@
 
 ;; ---------------------------------------------------------------------------
 ;; Effects
+
+(defn named
+  "What names `change` in `log`, the changes there are: its id, or its commit
+  when it is there in several versions."
+  {:examples {[[{:change "k" :commit "1"}] {:change/id "k" :change/commit "1"}] "k"
+              [[{:change "k" :commit "1"} {:change "k" :commit "2"}] {:change/id "k" :change/commit "1"}] "1"}}
+  [log {:change/keys [id commit]}]
+  (if (next (filter #(= id (:change %)) log)) commit id))
+
+(defn named-now
+  "What names `change`, one of those in log `before`, in log `after`: the version
+  made of it, where its id names several."
+  {:examples {[[{:change "k" :commit "1"}] [{:change "k" :commit "2"}] {:change/id "k" :change/commit "1"}] "k"
+              [[{:change "k" :commit "1"} {:change "k" :commit "2"}] [{:change "k" :commit "3"} {:change "k" :commit "2"}]
+               {:change/id "k" :change/commit "1"}] "3"
+              [[{:change "k" :commit "1"} {:change "k" :commit "2"}] [{:change "k" :commit "1"} {:change "k" :commit "2"}]
+               {:change/id "k" :change/commit "1"}] "1"}}
+  [before after {:change/keys [id commit]}]
+  (let [made (remove (set (map :commit before)) (map :commit (filter #(= id (:change %)) after)))]
+    (named after {:change/id id :change/commit (or (first made) commit)})))
 
 (defn new-change [parents message]
   [[:changes nil (cond-> {:change/id :new :change/parents (vec parents)} message (assoc :change/description message))]])

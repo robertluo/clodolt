@@ -133,7 +133,7 @@
     (cond
       (heads rev) (heads rev)
       (next by-change) (refuse (str "Change id " rev " is ambiguous"))
-      (next cs) (throw (ex-info (str "Change " change " is divergent: " (count cs) " commits") {:commits (mapv :commit cs)}))
+      (next cs) (throw (ex-info (str "Change " change " is divergent: " (count cs) " commits, say which: " (str/join ", " (sort (map #(subs (:commit %) 0 (min 8 (count (:commit %)))) cs)))) {:commits (mapv :commit cs)}))
       cs (:commit (first cs))
       (next by-hash) (refuse (str "Commit " rev " is ambiguous"))
       (seq by-hash) (first by-hash)
@@ -439,13 +439,16 @@
     (rewriting env s :rebase "Rebase" c x {c {:parents [d]}})))
 
 (defn edit
-  "Describes change `id` as `description`, when not nil, and rebases it onto
-  `dest`, when not nil: one operation."
-  [env s id description dest]
-  (let [steps (cond-> [] description (conj #(describe env % id description)) dest (conj #(rebase env % id dest)))]
-    (did (reduce (fn [s f] (:state (f s))) s steps) :change
-         (str (cond (not dest) "Describe" description "Describe and rebase" :else "Rebase") " change " (short-id id))
-         {:change id})))
+  "Describes the change at `rev` as `description`, when not nil, and rebases it
+  onto `dest`, when not nil: one operation."
+  [env s rev description dest]
+  (let [[_ c {:keys [change]}] (the s rev)
+        steps (cond-> [] description (conj #(describe env %1 %2 description)) dest (conj #(rebase env %1 %2 dest)))
+        ;; by its commit, which each step makes another: its id may name several
+        [s] (reduce (fn [[s c] f] (let [{:keys [state result]} (f s c)] [state (:commit result)])) [s c] steps)]
+    (did s :change
+         (str (cond (not dest) "Describe" description "Describe and rebase" :else "Rebase") " change " (short-id change))
+         {:change change})))
 
 ;; ---------------------------------------------------------------------------
 ;; Operations on branches

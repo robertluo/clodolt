@@ -185,8 +185,11 @@ asset content is bytes, which transit carries natively too, and EDN as
 
 `(seq changes)` is every change some branch reaches, newest first. One that was
 rewritten here while a remote's branch still has what it was is there once per
-version, by its `:change/commit`, and is looked up as none. Lookups:
-`{:change/id c}`, and `{:branch/name b}` for the change a branch points at.
+version, by its `:change/commit`, and its id looks up none. Lookups:
+`{:change/id c}`, `{:change/commit c}` for the version that commit is, and
+`{:branch/name b}` for the change a branch points at. A write names one version
+by giving its commit's id where a change's goes, as
+`[{:change/id commit} nil]`, `{:branch/change commit}`.
 
 | Write | Means |
 |---|---|

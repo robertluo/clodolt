@@ -12,7 +12,7 @@
             [robertluo.clodolt.platforms :as platforms]
             [sg.flybot.lasagna.pattern.malli :as pm]))
 
-(def version "28")
+(def version "29")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -463,7 +463,7 @@
   "A project's collections, in every role's tree: [:listed query entity] is
   listed whole and looked up, [:map-of query answer] only looked up."
   [[:project [:listed (closed [:project/name :string]) [:ref ::project]]]
-   [:changes [:listed (closed (opt :change/id change-id) (opt :branch/name :string)) [:ref ::change]]]
+   [:changes [:listed (closed (opt :change/id change-id) (opt :change/commit :string) (opt :branch/name :string)) [:ref ::change]]]
    [:branches [:listed (closed [:branch/name :string]) [:ref ::branch]]]
    [:commits [:map-of [:or (closed [:commit/id :string])
                                            (closed [:branch/name :string] (opt :commit/since [:vector :string]))]

@@ -579,12 +579,13 @@
                        (:entity :kind) (kinds/subject c))}))))
 
 (defn change
-  "The change at `rev`, as `:changes` has it, in a project here or elsewhere."
+  "The change at `rev`, as `:changes` has it, in a project here or elsewhere. Of
+  one here in several versions, the one whose commit or branch `rev` is."
   [db rev]
   (if (remote/remote? db)
     ('change (first (remote/change db rev)))
     (let [d (dag db)]
-      ('c (pull db {:changes {{:change/id (:change (d (history/resolve-rev db d rev)))} '?c}})))))
+      ('c (pull db {:changes {{:change/commit (history/resolve-rev db d rev)} '?c}})))))
 
 (defn move
   "The effects that move a definition of the change at `rev` to namespace `to`,

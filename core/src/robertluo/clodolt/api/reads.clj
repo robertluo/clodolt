@@ -64,9 +64,10 @@
   (let [st (history-state r)]
     (mapv #(change-entity r st (:commit %)) (changes/log state immutable))))
 
-(defn- find-change [{:keys [state] :as r} {:change/keys [id] :branch/keys [name]}]
+(defn- find-change [{:keys [state] :as r} {:change/keys [id commit] :branch/keys [name]}]
   (let [{:keys [dag] :as st} (history-state r)
-        c (cond id (change-commit dag id)
+        c (cond commit (:commit (dag commit))
+                id (change-commit dag id)
                 (and name (not (changes/hidden? name))) ((changes/heads state) name))]
     (when c (change-entity r st c))))
 

@@ -126,8 +126,24 @@
   (let [dag {"aa1" {:commit "aa1" :change "kkk"} "ab2" {:commit "ab2" :change "kll"} "cc3" {:commit "cc3" :change "mmm"} "cd4" {:commit "cd4" :change "mmm"}}
         rev #(changes/resolve-rev {"main" "aa1"} dag %)]
     (is (= ["aa1" "aa1" "ab2" "ab2"] (map rev ["main" "kk" "kl" "ab"])))
-    (doseq [[r re] {"k" #"Change id k is ambiguous" "m" #"divergent: 2 commits" "a" #"Commit a is ambiguous" "x9" #"No branch, change or commit x9"}]
+    (doseq [[r re] {"k" #"Change id k is ambiguous" "m" #"divergent: 2 commits, say which: cc3, cd4" "a" #"Commit a is ambiguous" "x9" #"No branch, change or commit x9"}]
       (refused re (rev r)))))
+
+(deftest one-of-several-versions
+  (let [env (world), s (two-changes env), was (:commit (of s l))
+        ;; L rewritten here, a remote having it as it was
+        [t c] (changes/with-commit (does env s [changes/fetch "origin" {"b" was} {}]) (assoc (dissoc (of s l) :commit :at) :description "Mine"))
+        t (assoc-in t [:heads "mine"] c)
+        told (fn [s] (set (map :description (filter #(= l (:change %)) (vals (changes/commits s))))))]
+    (is (= #{"Edit g" "Mine"} (told t)))
+    (refused #"divergent" (does env t [changes/describe l "Other"]))
+    (is (= #{"Edit g" "Other"} (told (does env t [changes/describe c "Other"]))))
+    (let [u (does env t [changes/edit c "Other" "main"])]
+      (is (= #{"Edit g" "Other"} (told u)) "both steps are on the one meant")
+      (is (= [((changes/heads u) "main")] (:parents (changes/commit u ((changes/heads u) "mine"))))))
+    (is (= #{"Edit g"} (told (does env t [changes/abandon c]))))
+    (is (= #{"Edit g"} (told (does env t [changes/set-branch "mine" was]))))
+    (refused #"immutable" (does env t [changes/abandon was]))))
 
 (deftest between-machines
   (let [env (world), s (two-changes env)

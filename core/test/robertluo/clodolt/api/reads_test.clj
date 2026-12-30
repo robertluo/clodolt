@@ -68,6 +68,8 @@
       (let [was (graphs/commit-of s x), s (assoc-in (does s (renames x "assist")) [:heads "old"] was)]
         (is (= 2 (count (filter #(= x (:change/id %)) (all s :changes)))))
         (is (nil? (one s :changes {:change/id x})))
+        (is (= [was x] ((juxt :change/commit :change/id) (one s :changes {:change/commit was}))) "but by its commit")
+        (is (nil? (one s :changes {:change/commit "no"})))
         (testing "and what is on it says on which"
           (let [[s1 x] (graphs/change s0 ["main"]), [s1 y] (graphs/change s1 [x]), was (graphs/commit-of s1 x)
                 s (assoc-in (does s1 (renames x "assist")) [:heads "old"] was), on (fn [s] (one s :changes {:change/id y}))]

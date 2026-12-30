@@ -9,6 +9,7 @@
             [robertluo.clodolt.web.code :as code]
             [robertluo.clodolt.web.diff :as diff]
             [robertluo.clodolt.web.editor :as editor]
+            [robertluo.clodolt.web.files :as files]
             [robertluo.clodolt.web.graph :as graph]
             [robertluo.clodolt.web.own :as own]
             [robertluo.clodolt.web.route :as route]
@@ -421,12 +422,6 @@
 
 (defn- status-badge [status] [:span {:class ["badge" (name status)]} (name status)])
 
-(defn- data-file?
-  "Whether file entity `f` is data (EDN, all its content in its head), not
-  how a namespace is exported."
-  [f]
-  (or (= :edn (:file/dialect f)) (nil? (:file/ns f))))
-
 (defn- export-notes
   "What file entries `es` of namespaces say beyond the namespaces' own
   entries: how their export changed, by namespace id."
@@ -457,7 +452,7 @@
         units (of :definitions :methods :extensions)
         renames (filter #(and (= :changed (:diff/status %)) (not= (:var/name (:diff/old %)) (:var/name (:diff/new %)))) (of :vars))
         namespaces (remove #(:ns/external? (or (:diff/new %) (:diff/old %))) (of :namespaces))
-        {data true exports false} (group-by #(data-file? (or (:diff/new %) (:diff/old %))) (of :files))
+        {data true exports false} (group-by #(files/data? (or (:diff/new %) (:diff/old %))) (of :files))
         notes (export-notes exports)
         ;; a namespace whose only change is how it is exported
         export-only (for [[nid ns-notes] notes
@@ -1036,83 +1031,84 @@
 (defn- tree-node [on? & body]
   (into [:div {:class (cond-> ["tree-node"] on? (conj "on"))}] body))
 
-(defn- code-pane
-  "The left pane's code of the route's change: its namespaces, each with
-  its vars, and its files."
+(defn- file-node
+  "A file in the tree: the page of what it holds, and, of code, its vars when open."
+  [{:keys [route] :as s} ix here {:keys [name path ns asset] :as f}]
+  (let [{:keys [page]} route
+        vars (when ns (->> (get-in ix [:vars-by-ns (:ns/id ns)]) (remove :var/external?) (sort-by :var/name)))
+        open? (get-in s [:ui :open path] (= path here))]
+    [:li {:replicant/key path}
+     (tree-node (and (= path here) (not= :var page))
+                [:span.twisty (when (seq vars) {:on {:click [[:tree/open path (not open?)]]}})
+                 (when (seq vars) (if open? "▾" "▸"))]
+                [:a {:href (route/path (in-change s (:route f)))
+                     :title (cond ns (:ns/name ns)
+                                  asset (str (size-label (:asset/size asset)) (when (:asset/executable? asset) " · executable")))}
+                 name])
+     (when (and open? (seq vars))
+       [:ul.tree
+        (for [v vars :let [vn (:var/name v), nm (:ns/name ns)]]
+          [:li {:replicant/key vn}
+           (tree-node (and (= :var page) (= nm (:ns route)) (= vn (:name route)))
+                      [:span.twisty]
+                      [:a {:href (route/path (in-change s {:page :var :ns nm :name vn}))
+                           :class (when-not (:var/definition v) "muted")}
+                       vn])])])]))
+
+(defn- dir-nodes
+  "What is in directory `d` of the tree, directories first; one is open when chosen so,
+  or when what the page shows, the file at `here`, is in it."
+  [s ix here {:keys [dirs files]}]
+  [:ul.tree
+   (for [{:keys [name path] :as d} dirs :let [open? (get-in s [:ui :open path] (files/within? path here))]]
+     [:li {:replicant/key path}
+      [:div.tree-node.dir {:on {:click [[:tree/open path (not open?)]]}} [:span.twisty (if open? "▾" "▸")] name]
+      (when open? (dir-nodes s ix here d))])
+   (for [f files] (file-node s ix here f))])
+
+(defn- files-pane
+  "The left pane's files of the route's change, as a tree, between the views it brings and
+  the kinds it declares."
   [{:keys [route] :as s}]
   (let [change? (route/change-route? route)
         c (when change? (state/change-of s))
         ix (when c (state/code-of s))
-        {:keys [page ns name path]} route]
+        page (:page route)]
     (cond
-      (not change?) [:p.note "Choose a change to browse its code."]
+      (not change?) [:p.note "Choose a change to browse its files."]
       (state/no-change? s) [:p.note "No such change."]
       (nil? c) (waiting s [:change (:project route) (:rev route)])
       (nil? ix) (waiting s [:code (:project route) (:change/id c)])
       :else
-      (let [here (if (= :file page) (:ns/name (ns-of-file ix path)) ns)]
+      (let [own (state/own-of s)
+            all (files/listed ix (get-in s [:data [:assets (:project route) (:change/id c)]]) (get-in s [:data (state/pages-key s)]))
+            here (files/at all route)]
         [:div.tree
-         (when-let [vs (seq (brought/views (state/own-of s)))]
+         (when-let [vs (seq (brought/views own))]
            (list
             [:h3 "Views"]
             [:ul.tree
              (for [{:view/keys [id] :as v} vs]
                [:li {:replicant/key (str id)}
                 (tree-node (= id (:view/id (state/view-of-route s))) [:span.twisty] (link (in-change s {:page :view :id (str id)}) (:view/name v)))])]))
-         [:h3 "Namespaces"]
-         [:ul.tree
-          (for [n (code/project-namespaces ix)
-                :let [nm (:ns/name n)
-                      open? (get-in s [:ui :open nm] (= nm here))
-                      vars (->> (get-in ix [:vars-by-ns (:ns/id n)]) (remove :var/external?) (sort-by :var/name))]]
-            [:li {:replicant/key nm}
-             (tree-node (and (= :ns page) (= nm ns))
-                        [:span.twisty {:on {:click [[:tree/open nm (not open?)]]}}
-                         (when (seq vars) (if open? "▾" "▸"))]
-                        (link (in-change s {:page :ns :ns nm}) nm))
-             (when (and open? (seq vars))
-               [:ul.tree
-                (for [v vars :let [vn (:var/name v)]]
-                  [:li {:replicant/key vn}
-                   (tree-node (and (= :var page) (= nm ns) (= vn name))
-                              [:span.twisty]
-                              [:a {:href (route/path (in-change s {:page :var :ns nm :name vn}))
-                                   :class (when-not (:var/definition v) "muted")}
-                               vn])])])])]
+         [:h3 "Files"]
+         (dir-nodes s ix here (files/tree all))
          (when (and (state/writer? s) (not (:change/immutable? c)))
            [:div.row
             (text-input s :new-ns "new.namespace" [:ns/create (:change/id c) :ui/value])
             (button "New" [:ns/create (:change/id c)] {:class ["small"]})])
-         (when-let [ks (seq (:kinds (state/own-of s)))]
+         (when-let [ks (seq (:kinds own))]
            (list
             [:h3 "Kinds"]
             [:ul.tree
-             (for [[k] ks :let [nm (clojure.core/name k)]]
+             (for [[k] ks :let [nm (name k)]]
                [:li {:replicant/key nm}
-                (tree-node (and (#{:kind :entity} page) (= nm (:kind route))) [:span.twisty] (link (in-change s {:page :kind :kind nm}) nm))])]))
-         (when-let [data (seq (filter data-file? (:files ix)))]
-           (list
-            [:h3 "Data files"]
-            [:ul.tree
-             (for [f data :let [fp (:file/path f)]]
-               [:li {:replicant/key fp}
-                (tree-node (and (= :file page) (= fp path)) [:span.twisty] (link (in-change s {:page :file :path fp}) fp))])]))
-         (when-let [as (seq (get-in s [:data [:assets (:project route) (:change/id c)]]))]
-           (list
-            [:h3 "Other files"]
-            [:ul.tree
-             (for [{:asset/keys [path size] :as a} as]
-               [:li {:replicant/key path}
-                (tree-node (and (= :asset page) (= path (:path route)))
-                           [:span.twisty]
-                           [:a {:href (route/path (in-change s {:page :asset :path path}))
-                                :title (str (size-label size) (when (:asset/executable? a) " · executable"))}
-                            path])])]))]))))
+                (tree-node (and (not here) (#{:kind :entity} page) (= nm (:kind route))) [:span.twisty] (link (in-change s {:page :kind :kind nm}) nm))])]))]))))
 
 (defn side-tab
-  "The left pane's tab: the one chosen, else the code on a change's pages."
+  "The left pane's tab: the one chosen, else the files on a change's pages."
   [{:keys [route] :as s}]
-  (or (get-in s [:ui :pane]) (if (route/change-route? route) :code :changes)))
+  (or (get-in s [:ui :pane]) (if (route/change-route? route) :files :changes)))
 
 (defn- side-pane [{:keys [route] :as s}]
   (let [tab (side-tab s)
@@ -1120,11 +1116,11 @@
     [:aside.pane.side
      [:nav.tabs
       (tab-button :changes "Changes")
-      (tab-button :code "Code")
+      (tab-button :files "Files")
       [:a.ops {:href (route/path {:page :ops :project (:project route)})
                :class (when (= :ops (:page route)) "on")} "Operations"]]
      [:div.side-body
-      (if (= :changes tab) (changes-pane s) (code-pane s))]]))
+      (if (= :changes tab) (changes-pane s) (files-pane s))]]))
 
 ;; ---------------------------------------------------------------------------
 ;; The frame
@@ -1181,7 +1177,7 @@
 
 (defn page
   "The whole page of state `s`: in a project, two panes, its structure
-  (changes, code) on the left and what is chosen there on the right."
+  (changes, files) on the left and what is chosen there on the right."
   [{:keys [route] :as s}]
   [:div.app
    [:header.top

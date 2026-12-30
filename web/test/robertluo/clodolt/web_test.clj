@@ -193,7 +193,7 @@
       (is (str/includes? page "changed devenv.nix · now executable  a- b+ c") "a changed text file, by lines")
       (is (not (str/includes? page "src/a/core.clj")))))
   (testing "other files: listed by path without their bytes, each viewable"
-    (is (str/includes? (texts (views/page (page-at "/p/alpha/c/main"))) "Other filesdevenv.nix"))
+    (is (str/includes? (texts (views/page (page-at "/p/alpha/c/main"))) "devenv.nix"))
     (let [s (page-at "/p/alpha/c/main/a/devenv.nix")]
       (is (contains? (:data s) [:asset "alpha" main "devenv.nix"]))
       (is (str/includes? (texts (views/page s)) "{ pkgs }: {}")))
@@ -208,14 +208,17 @@
     (is (str/includes? (texts (views/page (page-at "/p/alpha/c/main/v/a.core/run"))) "History") "linked from the var"))
   (testing "two panes: the project's structure on the left, what is chosen on the right"
     (let [s (page-at "/p/alpha/c/main/ns/a.core")]
-      (is (= :code (views/side-tab s)) "a change's pages show its code")
+      (is (= :files (views/side-tab s)) "a change's pages show its files")
       (is (= :changes (views/side-tab (page-at "/p/alpha"))))
       (let [[s fx] (actions/act (page-at "/p/alpha") [:log/select main])]
         (is (= [[:navigate {:page :change :project "alpha" :rev main}]] fx) "a change chosen opens on the right")
         (is (= :changes (views/side-tab (state/navigate s (route/parse (str "/p/alpha/c/" main)))))
             "and the graph stays on the left"))
-      (let [[s] (actions/act s [:tree/open "a.core" false])]
-        (is (not (str/includes? (texts (views/page s)) "runsrc")) "a namespace folds"))))
+      (let [[s] (actions/act s [:tree/open "src/a/core.clj" false])]
+        (is (str/includes? (texts (views/page s)) "core.clj"))
+        (is (not (str/includes? (texts (views/page s)) "core.cljrun")) "a file folds"))
+      (is (str/includes? (texts (views/page s)) "core.cljrun") "and is open where the page is of it")
+      (is (not (str/includes? (texts (views/page (page-at "/p/alpha/c/main"))) "core.clj")) "directories are closed at first")))
   (testing "a failure shows, and is asked for again on retry"
     (let [fail (fn [k] (if (= :projects (first k)) [false {:code :forbidden :reason "No" :status 403}] (answer k)))
           s (run (state/navigate state/initial {:page :projects}) fail)]

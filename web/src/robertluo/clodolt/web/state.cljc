@@ -21,6 +21,7 @@
   nothing."
   (:require [robertluo.clodolt.web.brought :as brought]
             [robertluo.clodolt.web.code :as code]
+            [robertluo.clodolt.web.files :as files]
             [robertluo.clodolt.web.own :as own]
             [robertluo.clodolt.web.route :as route]))
 
@@ -115,6 +116,7 @@
     :text [:sub (in-project p {:files/text {{:change/id c :file/path x} '?t}})]
     :assets [:sub (in-project p {:assets/index {{:change/id c} '?ai}})]
     :kinds [:sub (in-project p {:kinds {{:change/id c} '?ks}})]
+    :pages [:sub (in-project p (into {} (for [n x] [n {{:change/id c} (symbol (str "?" (name n)))}])))]
     :own [:sub (in-project p {:entities {{:change/id c} '?es}})]
     :excerpts [:sub (in-project p {:excerpts {{:change/id c :excerpt/of x} '?x}})]
     :shown [:sub (in-project p (brought/asked x c))]
@@ -236,6 +238,13 @@
     :entity {:entity/id (parse-uuid (:id route))}
     nil))
 
+(defn pages-key
+  "The key of the files that are entities of the project's kinds, nil where none are."
+  [{:keys [route data] :as s}]
+  (let [p (:project route), c (:change/id (change-of s))]
+    (when-let [ns (seq (files/kinds (get data [:kinds p c])))]
+      [:pages p c (vec ns)])))
+
 (defn needs
   "The data the page of state `s` shows: a set of keys. The schema first:
   it says which projects there are."
@@ -251,7 +260,7 @@
       (and seen? (= :log page)) (conj [:projects [p]])
       (and seen? (= :ops page)) (conj [:ops p])
       (and seen? (route/change-route? route)) (conj [:change p (:rev route)])
-      (and seen? c (route/change-route? route)) (conj [:code p c] [:assets p c] [:kinds p c])
+      (and seen? c (route/change-route? route)) (conj [:code p c] [:assets p c] [:kinds p c] (pages-key s))
       ;; what others are called is known with all of them here
       (and seen? c (or (#{:kind :entity :view :change} page) (= [:history :entity] [page (:of route)])) (seq (get data [:kinds p c]))) (conj [:own p c])
       (and seen? c (= :entity page) (entity-of-route s)) (conj [:mentions p c (entity-of-route s)])
@@ -318,6 +327,7 @@
     :assets (or (get body 'ai) [])
     :kinds (or (get body 'ks) [])
     :own (or (get body 'es) [])
+    :pages (into {} (for [[n es] body] [(keyword (name n)) es]))
     :mentions (or (get body 'ms) [])
     :excerpts (get body 'x)
     :shown (brought/data body)

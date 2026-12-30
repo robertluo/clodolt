@@ -258,7 +258,7 @@ body:has(.panes) { overflow: hidden; }
 .side-body .log-line code.change { color: var(--accent); font-size: 0.8rem; }
 .side-body .log-line .badge { font-size: 0.68rem; margin: 0; flex: none; }
 
-/* the code tree */
+/* the tree of files */
 .tree h3 { font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;
   color: var(--muted); margin: 0.75rem 0.5rem 0.25rem; }
 ul.tree { list-style: none; margin: 0; padding: 0; }
@@ -266,6 +266,7 @@ ul.tree ul.tree { padding-left: 1.1rem; }
 .tree-node { display: flex; align-items: baseline; gap: 0.2rem; padding: 0.08rem 0.4rem; border-radius: 4px;
   font-size: 0.88rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tree-node a { color: var(--fg); overflow: hidden; text-overflow: ellipsis; }
+.tree-node.dir { cursor: pointer; }
 .tree-node a.muted { color: var(--muted); }
 .tree-node:hover { background: var(--bg); }
 .tree-node.on { background: var(--bg); box-shadow: inset 2px 0 0 var(--accent); }

@@ -79,8 +79,11 @@ new state and effects (a write, a navigation, a live edit), which
 In a project the window is two panes. The left holds the project's
 structure, in two tabs: **Changes**, the change graph (a change clicked
 opens on the right; while rebasing or merging, it is the one picked), and
-**Code**, the tree of the open change: its namespaces, each folding open on
-its vars, then the kinds the project declares, then its data files; above them the views it brings. Operations is a link beside them. The right pane
+**Files**, the tree of the open change's files, code, data, pages and others
+alike, directories first (`web.files`). A directory that holds only another is
+one line with it; those the right pane's file is in are open. A file of code
+folds open on its vars, and opens its namespace. Above the tree are the views
+the project brings, below it the kinds it declares. Operations is a link beside them. The right pane
 shows what is chosen, by route; the left keeps its tab and scroll as the
 right changes, and scrolls to what the right shows. The left pane is
 resized by its corner.
@@ -250,7 +253,7 @@ resolved by taking a side. No console errors.
 - A merge's diff is against its first parent only.
 - The `ns` form is read-only: requires follow references (the API's
   rule), but explicit requires, clauses and renaming a namespace are not
-  editable here; a namespace is created from the Code tab.
+  editable here; a namespace is created from the Files tab.
 - No `#()` wrap key; methods and extensions are edited, but new units are
   definitions only.
 - Large changes: a change's namespaces, vars and files are pulled at

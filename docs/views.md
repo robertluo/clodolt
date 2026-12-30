@@ -92,7 +92,7 @@ is of. A form that is sent does not load the page again:
 [:button {:on {:click [[:transact [[:tickets {:ticket/id id} {:ticket/state :closed}]]]]}} "Close"]
 ```
 
-CloDolt draws the frame: the menu entry (**Views**, in the Code tab above the namespaces),
+CloDolt draws the frame: the menu entry (**Views**, in the Files tab above the files),
 the title, a button to the plain page. A view that fails, or takes too long, is replaced by
 the plain page, with what went wrong and where. So is one that draws what is no hiccup, or
 has an attribute no element can have.

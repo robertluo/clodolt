@@ -38,7 +38,8 @@
 
 (deftest keys-and-clicks
   (is (= [:edit/type "v" {:key "a"} 1] (events/fill [:edit/type :event.target/value :event/key 1] "v" {:key "a"})))
-  (is (= [true true false false] (map events/ours? [[:edit/choose 1] [:edit/input-key {:key "Tab"}] [:edit/input-key {:key "a"}] [:edit/type {:key "Tab"}]])))
+  (is (= [true true false false] (map (partial events/ours? "keydown") [[:edit/choose 1] [:edit/input-key {:key "Tab"}] [:edit/input-key {:key "a"}] [:edit/type {:key "Tab"}]])))
+  (is (events/ours? "submit" [:view/set :a 1]))
   (are [ours k] (= ours (events/editor-key? k))
     true {:key "Delete"}
     true {:key "Enter" :ctrl? true}

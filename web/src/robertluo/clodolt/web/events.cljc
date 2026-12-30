@@ -1,7 +1,8 @@
 (ns robertluo.clodolt.web.events
   "What the browser and the server tell the client, as actions and edits, pure:
   `web.core` reads the events and does what these answer."
-  (:require [robertluo.clodolt.web.code :as code]))
+  (:require [clojure.walk :as walk]
+            [robertluo.clodolt.web.code :as code]))
 
 ;; ---------------------------------------------------------------------------
 ;; The API
@@ -67,14 +68,16 @@
 
 (defn fill
   "Action `a` with the placeholders the views use filled: the `value` of what the
-  event was on, and its `key`."
+  event was on, and its `key`, however deep."
+  {:examples {[[:transact [[:t nil {:t/a :event.target/value}]]] "x" nil] [:transact [[:t nil {:t/a "x"}]]]}}
   [a value key]
-  (mapv #(case % :event.target/value value :event/key key %) a))
+  (walk/postwalk #(case % :event.target/value value :event/key key %) a))
 
 (defn ours?
-  "Whether action `a`, filled, is in place of what the browser would do."
-  [[kind k]]
-  (boolean (or (= :edit/choose kind) (and (= :edit/input-key kind) (input-keys (:key k))))))
+  "Whether action `a`, filled, of an event of `type`, is in place of what the
+  browser would do: a form sent would load the page again."
+  [type [kind k]]
+  (boolean (or (= "submit" type) (= :edit/choose kind) (and (= :edit/input-key kind) (input-keys (:key k))))))
 
 (defn editor-key?
   "Whether key `k`, pressed in the editor, is the editor's and not the browser's:

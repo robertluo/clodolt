@@ -5,6 +5,7 @@
             [clojure.test :refer [deftest is testing]]
             [robertluo.clodolt.web.actions :as actions]
             [robertluo.clodolt.web.brought :as brought]
+            [robertluo.clodolt.web.events :as events]
             [robertluo.clodolt.web.excerpts :as excerpts]
             [robertluo.clodolt.web.libraries :as libraries]
             [robertluo.clodolt.web.own :as own]
@@ -14,7 +15,7 @@
 
 (deftest examples-hold
   (doseq [v [#'brought/standing-in #'brought/unreadable #'brought/asked #'brought/data #'brought/missing
-             #'brought/page #'brought/action #'brought/told #'libraries/copied #'excerpts/answer #'own/parts]
+             #'brought/page #'brought/action #'brought/told #'brought/unwritable #'brought/written #'events/fill #'libraries/copied #'excerpts/answer #'own/parts]
           [args expected] (:examples (meta v))]
     (is (= expected (apply @v args)) (str v))))
 
@@ -88,6 +89,12 @@
           (is (not (board? s)))
           (is (shows s "Crash"))
           (is (board? (does s [:ui/set :plain? false]))))))))
+
+(deftest it-writes
+  (let [[_ fx] (actions/act (at own-path) [:view/transact [[:tickets {:ticket/id (id 1)} {:ticket/title "Mended"}]]])]
+    (is (= [[:write {:pattern {:projects {:t {:operations {[nil {:op/kind :transact :op/description "View Board"
+                                                                 :op/effects [[:tickets {:change/id "c1" :ticket/id (id 1)} {:ticket/title "Mended"}]]}] '?operations}}}}
+                     :what "Board" :then nil}]] fx) "in the change that is shown, as one operation")))
 
 (deftest its-code-changes
   (let [s (at own-path), k [:excerpts "t" "c1" [(id 3) (id 4)]]

@@ -32,8 +32,10 @@
   [views k]
   (first (filter #(= k (:view/shows %)) views)))
 
+(defn- brief [x] (let [s (binding [*print-namespace-maps* false] (pr-str x))] (if (< 60 (count s)) (str (subs s 0 60) "…") s)))
+
 ;; ---------------------------------------------------------------------------
-;; What it asks for
+;; What it asks for, and writes
 
 (def ^:private of-no-change
   "What is not looked up in a change."
@@ -62,6 +64,27 @@
                      (update-keys of #(merge {:change/id c} %))
                      of)])))
 
+(defn unwritable
+  "Why `effects`, a view's, cannot be done, or nil."
+  {:examples {[[[:tickets nil {:ticket/title "a"}] [:tickets {:ticket/id 1} nil]]] nil
+              [[]] "What is written is a list of [collection query value], and no []"
+              [[:tickets nil {}]] "What is written is a list of [collection query value], and no [:tickets nil {}]"}}
+  [effects]
+  (when-not (and (sequential? effects) (seq effects)
+                 (every? (fn [e] (and (sequential? e) (= 3 (count e)) (keyword? (first e)) (every? #(or (nil? %) (map? %)) (rest e)))) effects))
+    (str "What is written is a list of [collection query value], and no " (brief effects))))
+
+(defn written
+  "`effects`, a view's, as they are done to change `c`: each what it says of it."
+  {:examples {[[[:tickets nil {:ticket/title "a"}] [:tickets {:ticket/id 1} nil] [:branches {:branch/name "b"} nil]] "c"]
+              [[:tickets nil {:change/id "c" :ticket/title "a"}] [:tickets {:change/id "c" :ticket/id 1} nil] [:branches {:branch/name "b"} nil]]}}
+  [effects c]
+  (mapv (fn [[coll q v]]
+          (cond (of-no-change coll) [coll q v]
+                q [coll (merge {:change/id c} q) v]
+                :else [coll nil (merge {:change/id c} v)]))
+        effects))
+
 (defn data
   "What a view is given of `bindings`, what its pattern took."
   {:examples {['{ts [1]}] {:ts [1]}, [nil] {}}}
@@ -80,8 +103,6 @@
 ;; What it draws
 
 (defn- refuse [& said] (throw (ex-info (apply str said) {:type ::hiccup})))
-
-(defn- brief [x] (let [s (binding [*print-namespace-maps* false] (pr-str x))] (if (< 60 (count s)) (str (subs s 0 60) "…") s)))
 
 (defn- class-name? [x] (or (nil? x) (keyword? x) (symbol? x) (and (string? x) (not (re-find #"\s" x)))))
 
@@ -143,12 +164,15 @@
   {:examples {[{} [:ui/set :state :open]] [:view/set :state :open]
               [{{:var/id 1} {:page :var}} [:go {:var/id 1}]] [:navigate {:page :var}]
               [{} [:go {:var/id 1}]] [:view/refused "Nothing is there to go to: {:var/id 1}"]
-              [{} [:project/trust]] [:view/refused "A view does :ui/set and :go, and no [:project/trust]"]}}
+              [{} [:transact [[:tickets {:ticket/id 1} nil]]]] [:view/transact [[:tickets {:ticket/id 1} nil]]]
+              [{} [:transact 1]] [:view/refused "What is written is a list of [collection query value], and no 1"]
+              [{} [:project/trust]] [:view/refused "A view does :ui/set, :go and :transact, and no [:project/trust]"]}}
   [route-of [kind x v :as a]]
   (case kind
     :ui/set [:view/set x v]
     :go (if-let [r (route-of x)] [:navigate r] [:view/refused (str "Nothing is there to go to: " (brief x))])
-    [:view/refused (str "A view does :ui/set and :go, and no " (brief a))]))
+    :transact (if-let [no (unwritable x)] [:view/refused no] [:view/transact x])
+    [:view/refused (str "A view does :ui/set, :go and :transact, and no " (brief a))]))
 
 (defn told
   "What is said of `error`, {:message :at :missing}, of a view that is not

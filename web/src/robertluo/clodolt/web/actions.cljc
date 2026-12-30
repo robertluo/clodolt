@@ -13,6 +13,7 @@
   Every write is one CloDolt operation (docs/api.md): the pages see what
   it did through their subscriptions."
   (:require [clojure.string :as str]
+            [robertluo.clodolt.web.brought :as brought]
             [robertluo.clodolt.web.editor :as editor]
             [robertluo.clodolt.web.graph :as graph]
             [robertluo.clodolt.web.state :as state]))
@@ -46,6 +47,13 @@
 (defmethod act* :ui/set [s [_ k v]] [(assoc-in s [:ui k] v) []])
 
 (defmethod act* :view/set [s [_ k v]] [(assoc-in s [:ui :view k] v) []])
+
+(defmethod act* :view/transact
+  ;; all of it or nothing, as one operation
+  [s [_ effects]]
+  (let [nm (:view/name (state/view-of-route s))]
+    [s [(write s nm {:operations {[nil {:op/kind :transact :op/description (str "View " nm)
+                                        :op/effects (brought/written effects (:change/id (state/change-of s)))}] '?operations}})]]))
 
 (defmethod act* :view/refused [s [_ message]] [(state/toast s :error message) []])
 

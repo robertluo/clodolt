@@ -81,7 +81,16 @@ What is clicked is data too, as in the client itself:
 |---|---|
 | `[:ui/set k v]` | `(assoc ui k v)`, and draws again |
 | `[:go {:ticket/id id}]` | opens that page |
-| `[:transact effects]` | step 5: a write, `[collection query value]`, by the person who clicks |
+| `[:transact effects]` | writes, a list of `[collection query value]`, as the person who clicks |
+
+A write is said as within the change, as the pattern is: the page adds the `:change/id`. All
+of one list is done or nothing, as one operation, "View Tickets", which can be undone; what is
+refused is told. `:event.target/value`, anywhere in an action, is the value of the input it
+is of. A form that is sent does not load the page again:
+
+```clojure
+[:button {:on {:click [[:transact [[:tickets {:ticket/id id} {:ticket/state :closed}]]]]}} "Close"]
+```
 
 CloDolt draws the frame: the menu entry (**Views**, in the Code tab above the namespaces),
 the title, a button to the plain page. A view that fails, or takes too long, is replaced by
@@ -137,7 +146,7 @@ code of a project that is trusted is trusted.** There is no list of what it may 
 The interpreter is **no wall**. Tried as one, a view got through `aget` at JavaScript's
 `Function`, and with that at the network. That could be closed by a list of what may be
 called, but only for code that should not be running at all. A trusted view can do what the
-page can: write, also before step 5, which is only when CloDolt offers it.
+page can: write too, and not only by `[:transact]`.
 
 `eval` and tests stay as they are: they run only when asked to, trusted or not. A view runs
 because its page was opened.
@@ -187,14 +196,14 @@ views by itself: the client is built again.
    (`web.brought`, `web.interpreter`). Not yet `[:clodolt/code]`.
    From here on an extension can bring its own pages, to be read.
 4. ✔ **Libraries**: compiled in, medley first (section 6).
-5. **Writing**: `[:transact effects]`.
+5. ✔ **Writing**: `[:transact effects]`.
 
 ## 9. Decided
 
 By the user, 2026-12-30:
 
 - The pages of an extension are no part of CloDolt; a general way to have them is.
-- A view is independent of a kind, is drawn in the browser, and first only reads.
+- A view is independent of a kind, is drawn in the browser, and first only read.
 - No code in strings: a view refers to definitions.
 - Other namespaces can be allowed: compiled into the client, medley alone at first; no
   library as source.

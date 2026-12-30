@@ -225,7 +225,7 @@
 (defn- on-dom-action [{:replicant/keys [dom-event]} actions]
   (doseq [a actions]
     (let [a (events/fill a (some-> dom-event .-target .-value) (some-> dom-event key-of))]
-      (when (events/ours? a) (.preventDefault dom-event))
+      (when (events/ours? (some-> dom-event .-type) a) (.preventDefault dom-event))
       (dispatch! a))))
 
 (defn- link-of [e]

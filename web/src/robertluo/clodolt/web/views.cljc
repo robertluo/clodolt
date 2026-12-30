@@ -4,13 +4,15 @@
   actions are data (`web.actions`). Placeholders the client fills in:
   `:event.target/value`, the value of an input, and `:event/key`, the key
   pressed."
-  (:require [clojure.string :as str]
+  (:require [clojure.edn :as edn]
+            [clojure.string :as str]
             [robertluo.clodolt.web.brought :as brought]
             [robertluo.clodolt.web.code :as code]
             [robertluo.clodolt.web.diff :as diff]
             [robertluo.clodolt.web.editor :as editor]
             [robertluo.clodolt.web.files :as files]
             [robertluo.clodolt.web.graph :as graph]
+            [robertluo.clodolt.web.marked :as marked]
             [robertluo.clodolt.web.own :as own]
             [robertluo.clodolt.web.route :as route]
             [robertluo.clodolt.web.search :as search]
@@ -235,6 +237,14 @@
                 :squash (str "Pick the change to fold " id " into, with all between them.")))]
      (button "Cancel" [:log/cancel] {:class ["small"]})]))
 
+(defn- subject
+  "The first line of what change `c` says of itself, for a list, where a click
+  opens the change."
+  [c]
+  (if-let [{:keys [subject]} (marked/message (:change/description c))]
+    (into [:span] (marked/inline subject {:links? false}))
+    [:span.muted "(no description)"]))
+
 (defn- changes-pane
   "The left pane's change graph, newest first. A change clicked opens on
   the right (or, while picking, is the one picked)."
@@ -261,7 +271,7 @@
            (graph-cell row c lanes)
            [:code.change (subs change 0 (min 8 (count change)))]
            (when one-of? [:span.badge {:title "This change is here in several versions, this being one"} "version " (subs node 0 (min 7 (count node)))])
-           [:span.desc (if (str/blank? d) [:span.muted "(no description)"] (first (str/split-lines d)))]
+           [:span.desc (subject c)]
            (for [b (:change/branches c)] [:span.badge.branch b])
            (when (:change/conflicted? c) [:span.badge.conflict "conflict"])])]))))
 
@@ -361,27 +371,36 @@
             :when (not protected?)]
         (confirm-button s (str "Delete " name) [:branch/delete name]))]]))
 
+(defn- change-message
+  "What change `c` says of itself, its first line as the page's title."
+  [c]
+  (let [{:keys [subject body trailers]} (marked/message (:change/description c))]
+    (list
+     (if subject (into [:h1] (marked/inline subject)) [:h1.muted "(no description)"])
+     (when (seq body) (into [:div.message] (marked/blocks body)))
+     (when (seq trailers) (into [:ul.plain.trailers] (map (fn [t] [:li t])) trailers)))))
+
 (defn- change-header [s c]
   (let [id (:change/id c)
         mutable? (not (:change/immutable? c))
         describing (get-in s [:ui :describe])
         writer? (state/writer? s)]
     [:div.change-head
-     [:h1 [:code.change id]]
      (if (and describing mutable? writer?)
-       [:div.row
-        [:textarea.describe {:rows 3 :value describing :on {:input [[:ui/set :describe :event.target/value]]}}]
-        (button "Save" [:history/describe id])
-        (button "Cancel" [:ui/set :describe nil])]
-       [:p.description
-        (if (str/blank? (:change/description c)) [:span.muted "(no description)"] (:change/description c))
-        (when (and mutable? writer?) (list " " (button "Describe" [:ui/set :describe (or (:change/description c) "")] {:class ["small"]})))])
+       [:div.describing
+        [:textarea.describe {:rows (-> (count (str/split-lines describing)) (+ 2) (max 5) (min 24)) :value describing :placeholder "What it does, in a line; then why. Markdown."
+                             :on {:input [[:ui/set :describe :event.target/value]]}}]
+        [:div.row (button "Save" [:history/describe id]) (button "Cancel" [:ui/set :describe nil])]]
+       (change-message c))
      [:p.meta
+      [:code.change id] " · "
       (get-in c [:change/author :author/name]) " · " (date (:change/date c))
       (when (seq (:change/parents c)) (list " · parents " (interpose ", " (map #(change-link s %) (:change/parents c)))))
       (for [b (:change/branches c)] [:span.badge.branch b])
       (when (:change/immutable? c) [:span.badge "immutable"])
-      (when (:change/conflicted? c) [:span.badge.conflict "conflicted"])]
+      (when (:change/conflicted? c) [:span.badge.conflict "conflicted"])
+      (when (and mutable? writer? (not describing))
+        (list " " (button "Describe" [:ui/set :describe (or (:change/description c) "")] {:class ["small"]})))]
      (when writer? (change-actions s c (get-in s [:data [:log (:project (:route s))] :branches])))]))
 
 (defn- side-code
@@ -570,39 +589,86 @@
           [:div.row (button "Mark resolved as it is now" [:conflict/resolve (:change/id c) id])])])]))
 
 (defn- test-link
-  "A link to what test `nm`, \"a.b/f\", is defined as."
-  [s nm]
-  (let [[ns nm*] (str/split nm #"/" 2)]
-    (link (in-change s {:page :var :ns ns :name nm*}) nm)))
+  "A link to what test `nm`, \"a.b/f\", is defined as, showing `shown`."
+  ([s nm] (test-link s nm nm))
+  ([s nm shown]
+   (let [[ns nm*] (str/split nm #"/" 2)]
+     (link (in-change s {:page :var :ns ns :name nm*}) shown))))
 
 (defn- thrown-text [{:result/keys [message type at]}]
   (str type ": " message (when-let [{:result/keys [name line]} (first at)] (str " (" name ", line " line ")"))))
 
-(defn- failure-text
-  "What a failure of a test says, a line each."
-  [{:result/keys [message arguments expected actual thrown path found line]}]
-  (remove nil? [(when message (str message (when line (str " (line " line ")"))))
-                (when arguments (str "called with " arguments))
-                (when expected (str "expected " expected))
-                (when actual (str "actual   " actual))
-                (when path (str "at " path ": " found))
-                (when thrown (str "threw    " (thrown-text thrown)))]))
+(defn- form-in "The one form that `text` is, or nil." [text]
+  (try (edn/read-string {:default tagged-literal} text) (catch #?(:clj Exception :cljs :default) _ nil)))
 
-(defn- failed-test-text
-  "What is said of a test that failed, a line each."
-  [{:result/keys [failures failed late ended absent seed out]}]
-  (concat (mapcat failure-text failures)
-          (when failed [(str (:result/name failed) " does not load: " (:result/message failed))])
-          (when late [(str "not over after " late " ms")])
-          (when ended [(str "the process ended: " (:result/message ended))])
-          (when absent ["not defined where it runs"])
-          (when seed [(str "seed     " seed)])
-          (when (seq out) ["printed:" out])))
+(defn- compared
+  "What `(= value form)` or `(= form value)`, which a test `expected`, came to, as
+  the two values: [value other]. Nil where it is no such check."
+  {:examples {["(= 6 (f [1]))" "(not (= 6 7))"] ["6" "7"]
+              ["(= (f) {:a \"b\"})" "(not (= nil {:a \"b\"}))"] ["{:a \"b\"}" "nil"]
+              ["(= (f) (g))" "(not (= 1 2))"] nil
+              ["(= 1 (f) 2)" "(not (= 1 1 2))"] nil
+              ["(= 1 (f))" "(not (= 1 #object[x]))"] ["1" "#object [x]"]
+              ["(= 1 (f))" "(not (= 1 #<x>))"] nil
+              ["(pos? (f))" "(not (pos? 0))"] nil
+              ["2" "3"] nil, ["(= 1" ""] nil}}
+  [expected actual]
+  (let [two (fn [x] (when (and (seq? x) (= '= (first x)) (= 3 (count x))) (rest x)))
+        [a b :as asked] (two (form-in expected))
+        [no x] (let [f (form-in actual)] (when (seq? f) f))
+        [a* b* :as seen] (when (= 'not no) (two x))]
+    (when (and asked seen)
+      (cond (= a a*) [(pr-str a*) (pr-str b*)]
+            (= b b*) [(pr-str b*) (pr-str a*)]))))
 
-(defn- counts-text [{:keys [passed failed unknown]}]
-  (str passed " passed, " failed " failed" (when (pos? unknown) (str ", " unknown " not run yet for this code"))))
+(defn- failure-said
+  "What a failure of a test says, [label text] each, what was seen after what was
+  expected of it."
+  [{:result/keys [arguments expected actual thrown path found]}]
+  (let [[value other :as two] (when (and expected actual) (compared expected actual))]
+    (remove (comp nil? second)
+            [["called with" arguments] ["checked" (when two expected)] ["expected" (if two value expected)] ["actual" (if two other actual)]
+             [(str "at " path) (when path (str found))] ["threw" (some-> thrown thrown-text)]])))
+
+(defn- test-said
+  "What is said of a test that failed besides its failures, [label text] each."
+  [{:result/keys [failed late ended absent]}]
+  (remove nil? [(when failed ["does not load" (str (:result/name failed) ": " (:result/message failed))])
+                (when late ["too slow" (str "not over after " late " ms")])
+                (when ended ["the process ended" (:result/message ended)])
+                (when absent ["missing" "not defined where it runs"])]))
+
+(defn- said-list [rows]
+  (when (seq rows) (into [:dl.said-list] (mapcat (fn [[label text]] [[:dt label] [:dd [:pre text]]])) rows)))
+
+(defn- by-namespace
+  "Tests or vars by `names`, \"a.b/f\" each, under their namespaces, once each."
+  [s names]
+  (into [:dl.by-ns]
+        (mapcat (fn [[ns nms]]
+                  [[:dt [:code ns]]
+                   (into [:dd] (interpose ", ") (for [nm nms] (test-link s nm (second (str/split nm #"/" 2)))))]))
+        (sort-by key (group-by #(first (str/split % #"/" 2)) (distinct names)))))
 
 (def ^:private platform-names {:clj "JVM" :bb "babashka" :cljs "ClojureScript"})
+
+(defn- failed-test
+  "A test that failed: which, and what each of its failures says."
+  [s by-platform? {:result/keys [name platform examples? failures seed out] :as t}]
+  (let [[ns nm] (str/split name #"/" 2)]
+    [:div.failed-test {:replicant/key [name platform]}
+     [:h3 (test-link s name nm) (when examples? [:span.muted " examples"]) [:span.muted.in-ns " in " ns]
+      (when by-platform? [:span.badge (platform-names platform)])]
+     (said-list (test-said t))
+     (for [{:result/keys [message line] :as f} failures]
+       [:div.failure
+        (when (or message line) [:p message (when line [:span.muted (if message (str " (line " line ")") (str "Line " line))])])
+        (said-list (failure-said f))])
+     (when seed [:p.muted "Made up from seed " [:code (str seed)]])
+     (when (seq out) [:details [:summary "What it printed"] [:pre.code out]])]))
+
+(defn- counts-text [{:keys [passed failed unknown]}]
+  (str passed " passed" (when (pos? failed) (str ", " failed " failed")) (when (pos? unknown) (str ", " unknown " not run yet for this code"))))
 
 (defn- tests-section [{:keys [data ui] :as s} p c]
   (when (state/runs-tests? s)
@@ -616,17 +682,16 @@
          (waiting s [:tests p c])
          (list
           [:p (counts-text counts)
-           (when (pos? left) [:span.muted (str " · " left " that ask the world are for the project's test command")])]
+           (when (pos? left) [:span.muted (str " · " left (if (= 1 left) " asks" " ask") " the world: for the project's test command")])]
           (when by-platform
-            (into [:ul.platforms] (for [k [:clj :bb :cljs] :let [n (by-platform k)] :when n] [:li (platform-names k) ": " (counts-text n)])))
-          (when (seq nowhere) [:p.muted "Not run, as the project is for no platform that takes them: " (str/join ", " (distinct (map :result/name nowhere)))])
-          (when (seq ignored) [:p.muted "Nothing runs here on " (str/join ", " ignored) ", which the project says it is for."])
-          (when (seq unpinned) [:p.muted "No result is kept: these libraries may change unnoticed: " (str/join ", " unpinned)])
-          (for [{:result/keys [name platform] :as t} failed-tests]
-            [:div.failed-test {:replicant/key [name platform]}
-             [:h3 (test-link s name) (when (:result/examples? t) [:span.muted " examples"])
-              (when by-platform [:span.muted " " (platform-names platform)])]
-             [:pre.code (str/join "\n" (failed-test-text t))]])))
+            (into [:ul.plain.platforms] (for [k [:clj :bb :cljs] :let [n (by-platform k)] :when n] [:li [:span.muted (platform-names k)] " " (counts-text n)])))
+          (map #(failed-test s (some? by-platform) %) failed-tests)
+          (when-let [names (seq (distinct (map :result/name nowhere)))]
+            [:details [:summary (count names) " not run: the project is for no platform that takes them"] (by-namespace s names)])
+          (when (seq unpinned)
+            [:details [:summary "No result is kept: " (count unpinned) (if (next unpinned) " libraries" " library") " may change unnoticed"]
+             (into [:ul] (map (fn [l] [:li [:code l]])) unpinned)])
+          (when (seq ignored) [:p.muted "Nothing runs here on " (str/join ", " ignored) ", which the project says it is for."])))
        (when (and r (state/writer? s) (pos? unknown))
          (let [on? (= c (:testing ui))]
            [:div.row (button (if on? "Running…" (str "Run " unknown (if (= 1 unknown) " test" " tests"))) [:tests/run c] {:disabled? (boolean (:testing ui))})]))])))
@@ -642,7 +707,7 @@
       [:section.untested
        [:h2 "Not tested " [:span.badge.changed (count names)]]
        [:p.muted "No pure test reaches these, which the change adds or makes do something else."]
-       (into [:ul] (map (fn [nm] [:li (test-link s nm)])) (take most-untested names))
+       (by-namespace s (take most-untested names))
        (when (pos? more) [:p.muted (str "and " more " more")])])))
 
 (defn- with-change
@@ -1020,11 +1085,10 @@
            (empty? h) [:p.note "No change before this one touched it."]
            :else
            (for [{:history/keys [change entries]} h
-                 :let [ch (by-id change)
-                       d (:change/description ch)]]
+                 :let [ch (by-id change)]]
              [:div.step {:replicant/key change}
               [:h2 (change-link s change)
-               " " (if (str/blank? d) [:span.muted "(no description)"] (first (str/split-lines d)))
+               " " (subject ch)
                (when ch [:span.meta " · " (get-in ch [:change/author :author/name]) " · " (date (:change/date ch))])]
               (diff-body s ix entries)]))]))))
 

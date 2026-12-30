@@ -93,7 +93,7 @@ resized by its corner.
 | `/` | projects the user holds a role in (one pane) |
 | `/p/<project>` | the project: its branches |
 | `/p/<project>/ops` | the operation log, with undo and restore (admin) |
-| `/p/<project>/c/<change>` | a change: description, parents, what can be done to it, conflicts, what its tests come to and a button for those not run yet (where the server runs code), what it changed, decisions among it |
+| `/p/<project>/c/<change>` | a change: what it says of itself, as Markdown (`web.marked`), the first line its title; parents, what can be done to it, conflicts, what its tests come to and a button for those not run yet (where the server runs code), what it changed, decisions among it |
 | `/p/<project>/c/<change>/ns/<ns>` | a namespace: its `ns` form, then its definitions in file order; the editor |
 | `/p/<project>/c/<change>/v/<ns>/<name>` | a var: its definition, where it is used, what of the project's kinds refers to it |
 | `/p/<project>/c/<change>/f/<path>` | a namespace's file as exported, or a data file (`:files/text`) |

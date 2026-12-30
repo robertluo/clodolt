@@ -23,12 +23,12 @@
         ;; From one commit on GitHub until lasagna-sync is released (remote,
         ;; and the pattern it needs, are newer than the published jars)
         sg.flybot/lasagna-remote {:git/url "https://github.com/flybot-sg/lasagna-pattern.git"
-                                  :git/sha "c4678eb3f6a7ba70ba38500f3487078afafe12d1" :deps/root "remote"
+                                  :git/sha "2e42009b41f7ff1c696cdb476148245ec81feb63" :deps/root "remote"
                                   :exclusions [ring/ring-core com.cognitect/transit-cljs]}
         sg.flybot/lasagna-pattern {:git/url "https://github.com/flybot-sg/lasagna-pattern.git"
-                                   :git/sha "c4678eb3f6a7ba70ba38500f3487078afafe12d1" :deps/root "pattern"}
+                                   :git/sha "2e42009b41f7ff1c696cdb476148245ec81feb63" :deps/root "pattern"}
         sg.flybot/lasagna-collection {:git/url "https://github.com/flybot-sg/lasagna-pattern.git"
-                                      :git/sha "c4678eb3f6a7ba70ba38500f3487078afafe12d1" :deps/root "collection"}
+                                      :git/sha "2e42009b41f7ff1c696cdb476148245ec81feb63" :deps/root "collection"}
         metosin/malli {:mvn/version "0.20.3"}}
  :aliases
  {:test {:extra-paths ["test"]

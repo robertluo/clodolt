@@ -48,9 +48,6 @@
     (is (= [] (buttons (with {:result/passed? true :result/counts {:passed 3 :failed 0 :kept 3 :unknown 0 :left 0} :result/failed-tests []}))) "all is known")
     (is (= [] (buttons (state/arrived (server :reader :test-results) k {'t some-failed}))) "a reader runs nothing")))
 
-(deftest what-was-compared
-  (doseq [[args expected] (:examples (meta #'views/compared))] (is (= expected (apply @#'views/compared args)) (str args))))
-
 (deftest what-is-not-tested
   (let [page (fn [xs] (shown (state/arrived (server :reader) [:untested "t" "c1"] {'u xs})))
         many (for [i (range 32)] {:untested/name (str "a.b/f" i)})]

@@ -4,10 +4,10 @@
   actions are data (`web.actions`). Placeholders the client fills in:
   `:event.target/value`, the value of an input, and `:event/key`, the key
   pressed."
-  (:require [clojure.edn :as edn]
-            [clojure.string :as str]
+  (:require [clojure.string :as str]
             [robertluo.clodolt.web.brought :as brought]
             [robertluo.clodolt.web.code :as code]
+            [robertluo.clodolt.web.compared :as compared]
             [robertluo.clodolt.web.diff :as diff]
             [robertluo.clodolt.web.editor :as editor]
             [robertluo.clodolt.web.files :as files]
@@ -598,48 +598,42 @@
 (defn- thrown-text [{:result/keys [message type at]}]
   (str type ": " message (when-let [{:result/keys [name line]} (first at)] (str " (" name ", line " line ")"))))
 
-(defn- form-in "The one form that `text` is, or nil." [text]
-  (try (edn/read-string {:default tagged-literal} text) (catch #?(:clj Exception :cljs :default) _ nil)))
+(def ^:private told-apart "`compared/shown`, once for the same two texts." (memoize compared/shown))
 
-(defn- compared
-  "What `(= value form)` or `(= form value)`, which a test `expected`, came to, as
-  the two values: [value other]. Nil where it is no such check."
-  {:examples {["(= 6 (f [1]))" "(not (= 6 7))"] ["6" "7"]
-              ["(= (f) {:a \"b\"})" "(not (= nil {:a \"b\"}))"] ["{:a \"b\"}" "nil"]
-              ["(= (f) (g))" "(not (= 1 2))"] nil
-              ["(= 1 (f) 2)" "(not (= 1 1 2))"] nil
-              ["(= 1 (f))" "(not (= 1 #object[x]))"] ["1" "#object [x]"]
-              ["(= 1 (f))" "(not (= 1 #<x>))"] nil
-              ["(pos? (f))" "(not (pos? 0))"] nil
-              ["2" "3"] nil, ["(= 1" ""] nil}}
-  [expected actual]
-  (let [two (fn [x] (when (and (seq? x) (= '= (first x)) (= 3 (count x))) (rest x)))
-        [a b :as asked] (two (form-in expected))
-        [no x] (let [f (form-in actual)] (when (seq? f) f))
-        [a* b* :as seen] (when (= 'not no) (two x))]
-    (when (and asked seen)
-      (cond (= a a*) [(pr-str a*) (pr-str b*)]
-            (= b b*) [(pr-str b*) (pr-str a*)]))))
+(defn- values-said
+  "Two values as rows, [label content] each; where they are collections of a kind,
+  what differs is marked, and all there is can be asked for where some is left out."
+  [labels values]
+  (if-let [sides (told-apart (first values) (second values))]
+    (concat (map vector labels sides)
+            (when (some compared/shortened? sides)
+              [["" [[:details [:summary "All of both"] (for [[l v] (map vector labels values)] (list [:p.muted l] [:pre (compared/whole v)]))]]]]))
+    (map (fn [l v] [l [(compared/whole v)]]) labels values)))
 
 (defn- failure-said
-  "What a failure of a test says, [label text] each, what was seen after what was
+  "What a failure of a test says, [label content] each, what was seen after what was
   expected of it."
   [{:result/keys [arguments expected actual thrown path found]}]
-  (let [[value other :as two] (when (and expected actual) (compared expected actual))]
-    (remove (comp nil? second)
-            [["called with" arguments] ["checked" (when two expected)] ["expected" (if two value expected)] ["actual" (if two other actual)]
-             [(str "at " path) (when path (str found))] ["threw" (some-> thrown thrown-text)]])))
+  (let [text (fn [l t] (when t [[l [t]]]))
+        {:keys [checked values known?]} (when-not thrown (compared/sides expected actual))]
+    (concat (text "called with" arguments)
+            (text "checked" checked)
+            (cond values (values-said (if known? ["expected" "actual"] ["first" "second"]) values)
+                  (and arguments expected actual) (values-said ["expected" "actual"] [expected actual])
+                  :else (concat (text "expected" expected) (text "actual" actual)))
+            (when path (text (str "at " path) (str found)))
+            (text "threw" (some-> thrown thrown-text)))))
 
 (defn- test-said
-  "What is said of a test that failed besides its failures, [label text] each."
+  "What is said of a test that failed besides its failures, [label content] each."
   [{:result/keys [failed late ended absent]}]
-  (remove nil? [(when failed ["does not load" (str (:result/name failed) ": " (:result/message failed))])
-                (when late ["too slow" (str "not over after " late " ms")])
-                (when ended ["the process ended" (:result/message ended)])
-                (when absent ["missing" "not defined where it runs"])]))
+  (remove nil? [(when failed ["does not load" [(str (:result/name failed) ": " (:result/message failed))]])
+                (when late ["too slow" [(str "not over after " late " ms")]])
+                (when ended ["the process ended" [(:result/message ended)]])
+                (when absent ["missing" ["not defined where it runs"]])]))
 
 (defn- said-list [rows]
-  (when (seq rows) (into [:dl.said-list] (mapcat (fn [[label text]] [[:dt label] [:dd [:pre text]]])) rows)))
+  (when (seq rows) (into [:dl.said-list] (mapcat (fn [[label content]] [[:dt label] [:dd (into [:pre] content)]])) rows)))
 
 (defn- by-namespace
   "Tests or vars by `names`, \"a.b/f\" each, under their namespaces, once each."

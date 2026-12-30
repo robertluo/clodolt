@@ -9,17 +9,16 @@
 
 (defn- int-table [n] #?(:clj (int-array n) :cljs (js/Int32Array. n)))
 
-(defn lines
-  "Text `a` against text `b`, line by line: `[[op line]]`, op `:same`,
-  `:del` (only in a) or `:add` (only in b); nil when what differs is too
-  large to compare here."
-  [a b]
-  (let [xs (vec (str/split-lines a)) ys (vec (str/split-lines b))
-        p (count (take-while true? (map = xs ys)))
+(defn aligned
+  "Vector `xs` against `ys`: `[[op item]]`, op `:same`, `:del` (only in xs) or
+  `:add` (only in ys); nil when comparing what differs takes more than `most`
+  steps."
+  [xs ys most]
+  (let [p (count (take-while true? (map = xs ys)))
         q (count (take-while true? (map = (rseq (subvec xs p)) (rseq (subvec ys p)))))
         xm (subvec xs p (- (count xs) q)) ym (subvec ys p (- (count ys) q))
         n (count xm) m (count ym) w (inc m)]
-    (when (<= (* n m) 4000000)
+    (when (<= (* n m) most)
       (let [t (int-table (* (inc n) w))
             at (fn [i j] (aget ^ints t (+ (* i w) j)))]
         (doseq [i (range (dec n) -1 -1) j (range (dec m) -1 -1)]
@@ -35,6 +34,12 @@
                       :else (recur i (inc j) (conj! out [:add (ym j)]))))
               same #(vector :same %)]
           (vec (concat (map same (subvec xs 0 p)) mid (map same (subvec xs (- (count xs) q))))))))))
+
+(defn lines
+  "Text `a` against text `b`, line by line, as `aligned` has it; nil when what
+  differs is too large to compare here."
+  [a b]
+  (aligned (vec (str/split-lines a)) (vec (str/split-lines b)) 4000000))
 
 (defn hunks
   "What of line diff `ls` to show: the lines that differ with `context`

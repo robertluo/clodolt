@@ -42,12 +42,14 @@
      :frozen (changes/immutable heads dag immutable)
      :branches (reduce (fn [m [b h]] (if (changes/hidden? b) m (update m h (fnil conj []) b))) {} heads)}))
 
+(defn- author-of [commit] {:author/name (str (:author commit)) :author/email (str (:email commit))})
+
 (defn- change-entity [{:keys [conflicted?]} {:keys [dag several frozen branches]} c]
   (let [x (dag c), parents (mapv #(:change (dag %)) (:parents x))]
     (cond-> {:change/id (:change x)
              :change/parents parents
              :change/description (:description x)
-             :change/author {:author/name (str (:author x)) :author/email (str (:email x))}
+             :change/author (author-of x)
              :change/date (:date x)
              :change/commit c
              :change/immutable? (contains? frozen c)
@@ -265,6 +267,17 @@
                  :paths (reduce (fn [m {:file/keys [ns path]}] (cond-> m ns (update ns (fnil conj #{}) path)))
                                 {} (entities-at r c :files))})))
 
+(defn- of-units
+  "Those of diff `entries` that are of units, or, with `units?` false, that are not; with
+  nil all of them."
+  {:examples '{[true [{:diff/collection :vars} {:diff/collection :methods}]] [{:diff/collection :methods}]
+               [false [{:diff/collection :vars} {:diff/collection :methods}]] [{:diff/collection :vars}]
+               [nil [{:diff/collection :vars}]] [{:diff/collection :vars}]}}
+  [units? entries]
+  (if (nil? units?)
+    entries
+    (filter #(= units? (contains? #{:definitions :methods :extensions} (:diff/collection %))) entries)))
+
 (defn- before
   "Commit `c` and every commit before it, newest first."
   [state c]
@@ -307,14 +320,15 @@
   (at-change r q
              (fn [c]
                (for [a (before state c)
-                     :let [{:keys [change] [p] :parents} (changes/commit state a)]
+                     :let [{:keys [change description] [p] :parents :as x} (changes/commit state a)]
                      :when (or (nil? p) (may-touch? p a q))
                      :let [{:keys [diff paths]} (diff-at r a)
                            n (:ns/id q)
                            paths (into (get paths n #{}) (when (and p n) (get-in (diff-at r p) [:paths n])))
                            es (filter #(about? q paths %) (:diff/entries diff))]
                      :when (seq es)]
-                 {:history/change change :history/base (:diff/base diff) :history/entries es}))))
+                 {:history/change change :history/base (:diff/base diff) :history/entries es
+                  :history/description (str description) :history/author (author-of x) :history/date (:date x)}))))
 
 (defn- utf8 [^bytes bs]
   (when-not (some zero? bs)
@@ -487,7 +501,7 @@
           :entities {:one (fn [r q] (at-change r q #(entities-at r % :entities)))}
           :files/text {:one (of-graph (fn [g {:file/keys [path]}] (some (fn [[id f]] (when (= path (:path f)) (view/render g id))) (:files g))))}
           :files/diffs {:one find-file-diffs}
-          :diffs {:one (fn [r q] (at-change r q #(:diff (diff-at r %))))}
+          :diffs {:one (fn [r q] (at-change r q #(update (:diff (diff-at r %)) :diff/entries (partial of-units (:diff/units? q)))))}
           :history {:one find-history}
           :affected {:one find-affected}
           :dead-names {:one find-dead-names}

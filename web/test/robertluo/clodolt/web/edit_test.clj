@@ -187,6 +187,9 @@
       (is (= 2 (:lanes (first rows))))
       (is (some #{[[0 0.5] [1 1]]} (:lines (first rows))) "the merge reaches its second parent")
       (is (some #{[[1 0.5] [0 1]]} (:lines (nth rows 2))) "the second line joins the first, to their parent")))
+  (testing "when there are more, the lines go on below"
+    (let [cs (wgraph/versions [{:change/id "b" :change/parents ["a"]}])]
+      (is (= [[] [[[0 0.5] [0 1]]]] (map (comp :lines first) [(wgraph/rows cs) (wgraph/rows cs true)])))))
   (testing "a change of two versions is two, and what is on it is on its own"
     (let [rows (rows-of [{:change/id "c" :change/commit "3" :change/parents ["x"] :change/parent-commits ["1"]}
                          {:change/id "x" :change/commit "2" :change/parents ["a"]}

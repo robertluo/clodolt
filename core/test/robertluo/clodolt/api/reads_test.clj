@@ -257,6 +257,10 @@
         took (fn [n xs] [(count (take n xs)) (count @asked)])]
     (is (= [3 3] (took 3 (read-of :history {:change/id c :var/id helper}))))
     (is (= [13 14] (took 99 (read-of :history {:change/id c :var/id helper}))))
+    (testing "a diff's units, and what is not of units"
+      (let [of (fn [q] (map :diff/collection (:diff/entries ((get-in reads/collections [:diffs :one]) r (assoc q :change/id main)))))
+            [all units others] (map of [{} {:diff/units? true} {:diff/units? false}])]
+        (is (= [true #{:definitions} false] [(= (frequencies all) (frequencies (concat units others))) (set units) (contains? (set others) :definitions)]))))
     (testing "nor what cannot have changed it"
       (let [r (assoc r :may-touch? (fn [_ to _] (= to (graphs/commit-of s c))))]
         (is (= [c] (map :history/change ((get-in reads/collections [:history :one]) r {:change/id c :var/id helper}))))))

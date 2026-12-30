@@ -484,7 +484,7 @@
    [:entities [:map-of (closed [:change/id change-id]) [:sequential [:ref ::own]]]]
    [:mentions [:map-of own-query [:sequential [:ref ::mention]]]]
    [:files/text [:map-of (closed [:change/id change-id] [:file/path :string]) :string]]
-   [:diffs [:map-of (closed [:change/id change-id]) [:ref ::diff]]]
+   [:diffs [:map-of (closed [:change/id change-id] (opt :diff/units? :boolean)) [:ref ::diff]]]
    [:files/diffs [:map-of (closed [:change/id change-id] (opt :diff/base change-id) (opt :file/path :string))
                   [:sequential (closed [:file/path :string]
                                    [:diff/status [:enum :added :removed :changed]]
@@ -504,6 +504,9 @@
                                            (closed [:change/id change-id] [:entity/id :uuid])]
               [:sequential (closed [:history/change change-id]
                                [:history/base [:maybe change-id]]
+                               [:history/description :string]
+                               [:history/author (closed [:author/name :string] [:author/email :string])]
+                               [:history/date inst?]
                                [:history/entries [:sequential [:ref ::diff-entry]]])]]]
    [:assets/index [:map-of (closed [:change/id change-id])
                    [:sequential (closed [:asset/path :string] [:asset/size :int] [:asset/executable? :boolean])]]]])

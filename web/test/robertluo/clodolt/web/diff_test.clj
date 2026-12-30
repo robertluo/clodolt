@@ -5,7 +5,7 @@
             [robertluo.clodolt.web.views :as views]))
 
 (defn- said [entries]
-  (str/join " " (filter string? (tree-seq coll? seq (#'views/diff-body {} {} entries)))))
+  (str/join " " (filter string? (tree-seq coll? seq (#'views/diff-body {} {} "c1" entries)))))
 
 (deftest platforms
   (let [cljs {:platform/name :cljs :platform/in ["site" "web"]}

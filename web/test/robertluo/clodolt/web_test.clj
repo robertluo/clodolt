@@ -61,6 +61,8 @@
                                                     {:node/kind :vector :node/items []}
                                                     {:node/kind :ref :ref/var var-id :ref/spelling :same-ns}]}})
 
+(def ^:private w50 "The part of a list shown at first." {:first 50})
+
 (defn- answer
   "What the server answers for data `k`: [ok? body]."
   [[kind :as k]]
@@ -69,8 +71,8 @@
     :projects [true {'alpha {:project/name "alpha" :project/description "First" :project/created created :project/trusted? false}
                      'beta {:project/name "beta" :project/description "" :project/created created}}]
     :log [true {'changes [{:change/id main :change/parents [] :change/description "Import" :change/immutable? true
-                           :change/branches ["main"] :change/author {:author/name "ann"}}]
-                'branches [{:branch/name "main" :branch/change main :branch/protected? true}]}]
+                           :change/branches ["main"] :change/author {:author/name "ann"}}]}]
+    :branches [true {'branches [{:branch/name "main" :branch/change main :branch/protected? true}]}]
     :change [true (if (#{"main" "kmoqtzuvwlxs"} (nth k 2))
                     {'b nil 'c {:change/id main :change/parents [] :change/description "Import" :change/immutable? true}}
                     {'b nil 'c nil})]
@@ -80,8 +82,8 @@
     :units [true {'d1 definition}]
     :definition [true {'d definition}]
     :refs [true {'r []}]
-    :diff [true {'d {:diff/change main :diff/base nil
-                     :diff/entries [{:diff/collection :definitions :diff/status :added :diff/new definition}]}}]
+    :diff [true {'d {:diff/change main :diff/base nil :diff/entries []}}]
+    :diff-units [true {'us [{:diff/collection :definitions :diff/status :added :diff/new definition}]}]
     :conflicts [true {'cs []}]
     :kinds [true {'ks []}]
     :untested [true {'u []}]
@@ -89,6 +91,7 @@
     :assets [true {'ai [{:asset/path "devenv.nix" :asset/size 5 :asset/executable? false}]}]
     :history [true {'h (if (= {:var/id var-id} (nth k 3))
                          [{:history/change main :history/base nil
+                           :history/description "Import" :history/author {:author/name "ann"} :history/date created
                            :history/entries [{:diff/collection :definitions :diff/status :added :diff/new definition}]}]
                          [])}]
     :asset [true {'a (case (nth k 3)
@@ -127,7 +130,7 @@
 
 (deftest pages-ask-for-what-they-show
   (testing "every request is a subscription but the schema"
-    (doseq [k [[:log "p"] [:change "p" "main"] [:code "p" main] [:units "p" main "f" [def-id]] [:diff "p" main]]]
+    (doseq [k [[:log "p"] [:log "p" w50] [:ops "p" w50] [:diff-units "p" main w50] [:branches "p"] [:change "p" "main"] [:code "p" main] [:units "p" main "f" [def-id]] [:diff "p" main]]]
       (is (= :sub (first (state/request k))))))
   (testing "projects: the schema, then each project's entity"
     (let [s (page-at "/")
@@ -140,8 +143,8 @@
   (testing "a change by its branch: its code, what it changed"
     (let [s (page-at "/p/alpha/c/main")
           page (texts (views/page s))]
-      (is (= #{[:schema] [:log "alpha"] [:change "alpha" "main"] [:code "alpha" main] [:assets "alpha" main] [:kinds "alpha" main]
-               [:diff "alpha" main] [:conflicts "alpha" main] [:untested "alpha" main]}
+      (is (= #{[:schema] [:log "alpha" w50] [:branches "alpha"] [:change "alpha" "main"] [:code "alpha" main] [:assets "alpha" main] [:kinds "alpha" main]
+               [:diff "alpha" main] [:diff-units "alpha" main w50] [:conflicts "alpha" main] [:untested "alpha" main]}
              (set (keys (:data s))))
           "the change graph of the left pane too")
       (is (every? #(str/includes? page %) ["Import" "added" "run" "a.core"]))
@@ -166,7 +169,7 @@
     (let [s (page-at "/p/alpha/c/main/ns/a.core")
           s (state/navigate s (route/parse "/p/alpha"))]
       (is (contains? (state/to-drop s) [:code "alpha" main]))
-      (is (= #{[:schema] [:log "alpha"] [:projects ["alpha"]]} (set (keys (:data (run s))))))))
+      (is (= #{[:schema] [:log "alpha" w50] [:branches "alpha"] [:projects ["alpha"]]} (set (keys (:data (run s))))))))
   (testing "a project from outside, until it is trusted"
     (let [s (page-at "/p/alpha")
           admin (assoc-in s [:data [:schema]] (served-schema {"alpha" :admin} true))
@@ -202,7 +205,7 @@
   (testing "history: each change that touched an item, with what it did to it"
     (let [s (page-at "/p/alpha/c/main/h/v/a.core/run")
           page (texts (views/page s))]
-      (is (contains? (:data s) [:history "alpha" main {:var/id var-id}]) "looked up by the var's id")
+      (is (contains? (:data s) [:history "alpha" main {:var/id var-id} w50]) "looked up by the var's id")
       (is (every? #(str/includes? page %) ["History of" "Import" "added run" "(defn run [] run)"])))
     (is (str/includes? (texts (views/page (page-at "/p/alpha/c/main/h/a/devenv.nix"))) "No change before this one touched it"))
     (is (str/includes? (texts (views/page (page-at "/p/alpha/c/main/v/a.core/run"))) "History") "linked from the var"))
@@ -247,7 +250,7 @@
     (testing "picking a change to squash down to"
       (let [[a b c d] (map #(apply str (repeat 32 %)) "klmn")
             change (fn [id & parents] {:change/id id :change/parents (vec parents)})
-            [s] (actions/act (assoc-in s [:data [:log "alpha"] :changes] [(change d c main) (change c b) (change b a) (change a main) (change main)])
+            [s] (actions/act (assoc-in s [:data [:log "alpha"]] [(change d c main) (change c b) (change b a) (change a main) (change main)])
                              [:log/pick :squash c])]
         (is (= [(at {:operations {[nil {:op/kind :transact :op/description "Squash 2 changes up to mmmmmmmmmmmm into kkkkkkkkkkkk"
                                         :op/effects [[:operations nil {:op/kind :squash :op/change c}]
@@ -286,3 +289,37 @@
                                           :headers {"if-modified-since" (headers "Last-Modified")}}))))))
     (is (nil? (req "/no/such/thing" "application/json")) "nothing else is the client's")
     (is (nil? (web/handler {:request-method :post :uri "/" :headers {"accept" "text/html"}})))))
+
+(deftest a-part-of-a-list
+  (let [ops (fn [n] (for [i (range n)] {:op/id (str "op-number-" i) :op/kind :edit :op/user "ann" :op/description (str "Did <" i ">") :op/time created :op/branches {}}))
+        served (fn [n] (fn [[kind _ w :as k]] (if (= :ops kind) [true {'ops (take (inc (:first w)) (ops n))}] (answer k))))
+        shown (fn [s] (count (re-seq #"Did <" (texts (views/page s)))))
+        offers? (fn [s] (str/includes? (texts (views/page s)) "Show more"))
+        at (fn [n] (run (state/navigate state/initial (route/parse "/p/alpha/ops")) (served n)))
+        k [:ops "alpha"], more (fn [s] (first (actions/act s [:list/more k])))]
+    (is (= '{:operations [(?ops* :take 51) ?_*]} (get-in (second (state/request (conj k w50))) [:projects :alpha])) "one more than is shown is asked for")
+    (is (= [[50 false] [50 true] [3 false]] (map (juxt shown offers?) (map at [50 51 3]))))
+    (testing "more of it"
+      (let [s (more (at 120))]
+        (is (= #{[:ops "alpha" {:first 100}]} (state/to-fetch s)))
+        (is (= #{} (state/to-drop s)) "what is here stays until it comes")
+        (is (= [50 true] [(shown s) (str/includes? (texts (views/page s)) "Loading")]))
+        (is (= "Did <x>" (:op/description (first (:items (state/listed (state/arrived s (conj k w50) {'ops [{:op/description "Did <x>"}]}) k))))) "and follows what is done")
+        (is (re-find #"Did <49>.{0,20}NoTry again" (texts (views/page (state/failed s (conj k {:first 100}) {:reason "No"})))) "or why it does not")
+        (let [wide (run s (served 120))]
+          (is (= [100 true] [(shown wide) (offers? wide)]))
+          (is (not (contains? (:data wide) (conj k w50))) "the part it had is let go")
+          (is (= [120 false] ((juxt shown offers?) (run (more wide) (served 120))))))
+        (is (= {} (:more (:ui (state/navigate s (route/parse "/p/alpha"))))) "from the start again on another page")))
+    (testing "of the changes on the left, which stay as many"
+      (let [s (first (actions/act (at 3) [:list/more [:log "alpha"]]))]
+        (is (contains? (state/needs (state/navigate s (route/parse "/p/alpha/c/main"))) [:log "alpha" {:first 100}]))))
+    (testing "all the changes, where the page takes them"
+      (is (contains? (state/needs (first (actions/act (at 3) [:log/pick :squash main]))) [:log "alpha"]) "to go down the line to one")
+      (let [twice (for [c ["1111111a" "2222222b"]] {:change/id "x" :change/commit c :change/parents []})
+            s (run (state/navigate state/initial (route/parse "/p/alpha/c/x")) (fn [k] (if (= [:log "alpha"] k) [true {'changes twice}] (answer k))))]
+        (is (str/includes? (texts (views/page s)) "Several versions") "to say what is not to be opened, however long ago")))
+    (testing "of a list that is here"
+      (is (= [[[0 1 2] false] [50 true]] [(let [p (state/part state/initial [:x] (range 3))] [(:items p) (:more? p)]) (let [p (state/part state/initial [:x] (range 60))] [(count (:items p)) (:more? p)])])))
+    (testing "every example"
+      (doseq [v (vals (ns-interns 'robertluo.clodolt.web.state)), [args expected] (:examples (meta v))] (is (= expected (apply @v args)) (str v " " args))))))

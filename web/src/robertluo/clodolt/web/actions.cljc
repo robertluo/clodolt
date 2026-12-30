@@ -46,6 +46,8 @@
 
 (defmethod act* :ui/set [s [_ k v]] [(assoc-in s [:ui k] v) []])
 
+(defmethod act* :list/more [s [_ k]] [(update-in s [:ui :more k] (fnil inc 0)) []])
+
 (defmethod act* :view/set [s [_ k v]] [(assoc-in s [:ui :view k] v) []])
 
 (defmethod act* :view/transact
@@ -165,7 +167,7 @@
 (defmethod act* :history/squash-line
   ;; as `robertluo.clodolt/squash` has it
   [s [_ from to]]
-  (if-let [line (graph/line (get-in s [:data [:log (project s)] :changes]) from to)]
+  (if-let [line (graph/line (state/changes s) from to)]
     [s [(write s "Squash" {:operations {[nil {:op/kind :transact
                                               :op/description (str "Squash " (count line) (if (next line) " changes" " change") " up to "
                                                                    (subs to 0 12) " into " (subs from 0 12))
@@ -184,7 +186,7 @@
 (defmethod act* :branch/set
   [s [_ nm c exists?]]
   (let [nm (str/trim (or nm (get-in s [:ui :branch]) ""))
-        exists? (if (some? exists?) exists? (boolean (some #(= nm (:branch/name %)) (:branches (get-in s [:data [:log (project s)]])))))]
+        exists? (if (some? exists?) exists? (boolean (some #(= nm (:branch/name %)) (get-in s [:data [:branches (project s)]]))))]
     (if (str/blank? nm)
       [s []]
       [(update s :ui dissoc :branch)

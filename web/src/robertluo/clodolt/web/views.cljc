@@ -62,6 +62,12 @@
               disabled? (assoc :disabled true))
     label]))
 
+(defn- show-more
+  "The button to see more of a list, as `state/listed` and `state/part` have it."
+  [{:keys [errors] :as s} {:keys [more? coming? key]}]
+  (cond (get errors key) (waiting s key)
+        (or more? coming?) [:div.row (button (if coming? "Loading…" "Show more") [:list/more (pop key)] {:disabled? coming?})]))
+
 (defn- confirm-button
   "A button that asks once more before doing `action`."
   [s label action]
@@ -158,13 +164,14 @@
        [:div.said (own-value s ix o (get part a))])]))
 
 (defn- own-diff
-  "What was done to the kinds of the project and what is of them: diff `entries`."
-  [s ix entries]
-  (let [o (or (state/own-of s) (own/index [] []))]
+  "What was done to the kinds of the project and what is of them: diff `entries` of the
+  change `at` names."
+  [s ix at entries]
+  (let [o (or (state/own-of s) (own/index [] [])), p (state/part s [:own-diff at] entries)]
     [:div
      [:h3 "Of the project's kinds"]
      [:ul.plain
-      (for [{:diff/keys [collection status old new]} entries
+      (for [{:diff/keys [collection status old new]} (:items p)
             :let [e (or new old), kind? (= :kinds collection)]]
         [:li {:replicant/key (str collection (if kind? (:kind/name e) (own/id e)))}
          [:span {:class ["badge" (name status)]} (name status)] " "
@@ -174,7 +181,8 @@
          (when (= :changed status)
            [:ul.plain (for [[a was is] (if kind? (own/changed (:kind/attributes old) (:kind/attributes new)) (own/changed old new))]
                         [:li (name a) ": " (own-value s ix o was) " → " (own-value s ix o is)])])
-         (when (and kind? (= :changed status) (not= (:kind/merge old) (:kind/merge new))) [:div.muted "its merge function"])])]]))
+         (when (and kind? (= :changed status) (not= (:kind/merge old) (:kind/merge new))) [:div.muted "its merge function"])])]
+     (show-more s p)]))
 
 ;; ---------------------------------------------------------------------------
 ;; Projects
@@ -238,27 +246,28 @@
      (button "Cancel" [:log/cancel] {:class ["small"]})]))
 
 (defn- subject
-  "The first line of what change `c` says of itself, for a list, where a click
-  opens the change."
-  [c]
-  (if-let [{:keys [subject]} (marked/message (:change/description c))]
+  "The first line of `description`, what a change says of itself, for a list, where a
+  click opens the change."
+  [description]
+  (if-let [{:keys [subject]} (marked/message description)]
     (into [:span] (marked/inline subject {:links? false}))
     [:span.muted "(no description)"]))
 
 (defn- changes-pane
   "The left pane's change graph, newest first. A change clicked opens on
   the right (or, while picking, is the one picked)."
-  [{:keys [data route] :as s}]
+  [{:keys [route] :as s}]
   (let [k [:log (:project route)]
-        changes (graph/versions (:changes (get data k)))
-        rows (graph/rows changes)
+        {:keys [items more?] :as listed} (state/listed s k)
+        changes (graph/versions items)
+        rows (graph/rows changes more?)
         lanes (apply max 1 (map :lanes rows))
         by-node (into {} (map (juxt :node identity)) changes)
         current (when (route/change-route? route) (:change/id (state/change-of s)))]
     (list
      (pick-banner s)
-     (if-not (get data k)
-       (waiting s k)
+     (if-not listed
+       (waiting s (state/list-key s k))
        [:div.log
         (for [{node :change :as row} rows
               :let [c (by-node node), change (:change/id c), one-of? (not= node change)
@@ -271,9 +280,10 @@
            (graph-cell row c lanes)
            [:code.change (subs change 0 (min 8 (count change)))]
            (when one-of? [:span.badge {:title "This change is here in several versions, this being one"} "version " (subs node 0 (min 7 (count node)))])
-           [:span.desc (subject c)]
+           [:span.desc (subject d)]
            (for [b (:change/branches c)] [:span.badge.branch b])
-           (when (:change/conflicted? c) [:span.badge.conflict "conflict"])])]))))
+           (when (:change/conflicted? c) [:span.badge.conflict "conflict"])])
+        (show-more s listed)]))))
 
 (defn- with-project
   "The page of the route's project, once its role is known: `(f p role)`."
@@ -299,8 +309,7 @@
   [{:keys [data] :as s}]
   (with-project s
     (fn [p role]
-      (let [k [:log p]
-            {:keys [branches]} (get data k)]
+      (let [k [:branches p]]
         [:section
          [:h1 p " " (role-badge role)]
          [:p.note "Choose a change on the left: what it changed, its code, and what can be done to it open here."]
@@ -308,7 +317,7 @@
          [:h2 "Branches"]
          (if (get data k)
            [:ul.plain
-            (for [{:branch/keys [name change protected?]} (sort-by :branch/name branches)]
+            (for [{:branch/keys [name change protected?]} (sort-by :branch/name (get data k))]
               [:li {:replicant/key name} [:span.badge.branch name] " " (change-link s change)
                (when protected? [:span.muted " · protected"])])]
            (waiting s k))
@@ -318,10 +327,11 @@
 ;; ---------------------------------------------------------------------------
 ;; Operations
 
-(defn- ops-page [{:keys [data route] :as s}]
+(defn- ops-page [{:keys [route] :as s}]
   (let [p (:project route)
         ps (state/projects s)
-        k [:ops p]]
+        k [:ops p]
+        {:keys [items] :as listed} (state/listed s k)]
     (cond
       (nil? ps) (waiting s [:schema])
       (not (contains? ps p)) (unknown-project p)
@@ -330,11 +340,12 @@
        [:h1 "Operations " [:span.muted "of " p]]
        (when (state/admin? s)
          [:div.row (confirm-button s "Undo the last operation" [:ops/undo])])
-       (if-let [ops (get data k)]
+       (if listed
+         (list
          [:table.list.ops
           [:thead [:tr [:th "When"] [:th "Who"] [:th "What"] [:th "Branches after"] [:th]]]
           [:tbody
-           (for [{:op/keys [id kind description user time branches] :as op} ops]
+           (for [{:op/keys [id kind description user time branches] :as op} items]
              [:tr {:replicant/key id}
               [:td.muted (date time)]
               [:td user]
@@ -342,7 +353,8 @@
                (when (:op/undoes op) [:span.muted " (undoes " (subs (:op/undoes op) 0 8) ")"])]
               [:td (for [[b c] (sort branches)] [:span.branch-at [:span.badge.branch b] (change-link s c)])]
               [:td (when (state/admin? s) (confirm-button s "Restore" [:ops/restore id]))]])]]
-         (waiting s k))])))
+         (show-more s listed))
+         (waiting s (state/list-key s k)))])))
 
 ;; ---------------------------------------------------------------------------
 ;; A change
@@ -401,7 +413,7 @@
       (when (:change/conflicted? c) [:span.badge.conflict "conflicted"])
       (when (and mutable? writer? (not describing))
         (list " " (button "Describe" [:ui/set :describe (or (:change/description c) "")] {:class ["small"]})))]
-     (when writer? (change-actions s c (get-in s [:data [:log (:project (:route s))] :branches])))]))
+     (when writer? (change-actions s c (get-in s [:data [:branches (:project (:route s))]])))]))
 
 (defn- side-code
   "A unit of a diff side, its changes marked."
@@ -465,12 +477,14 @@
           [nid notes])))
 
 (defn- diff-body
-  "Diff `entries`, by kind: namespaces, renames, data and other files, then
-  each unit with its changed nodes marked."
-  [s ix entries]
+  "Diff `entries` of the change `at` names, by kind: namespaces, renames, data and other
+  files, then each unit with its changed nodes marked. The units are those `listed`, when
+  they come by themselves, `coming` the key of what is waited for."
+  [s ix at entries & [listed coming]]
   (let [of (fn [& colls] (filter #(contains? (set colls) (:diff/collection %)) entries))
         ix (code/with-vars ix (keep :diff/old (of :vars)))
-        units (of :definitions :methods :extensions)
+        {units :items :as listed} (or listed (when-not coming (state/part s [:units at] (of :definitions :methods :extensions))))
+        some-of (fn [k xs f] (let [p (state/part s [k at] xs)] (list [:ul.plain (map f (:items p))] (show-more s p))))
         renames (filter #(and (= :changed (:diff/status %)) (not= (:var/name (:diff/old %)) (:var/name (:diff/new %)))) (of :vars))
         namespaces (remove #(:ns/external? (or (:diff/new %) (:diff/old %))) (of :namespaces))
         {data true exports false} (group-by #(files/data? (or (:diff/new %) (:diff/old %))) (of :files))
@@ -487,7 +501,7 @@
         platforms (of :platforms)
         own (remove #(#{:namespaces :files :vars :definitions :methods :extensions :assets :decisions :platforms} (:diff/collection %)) entries)]
     (list
-     (when (every? empty? [units renames namespaces data assets decisions platforms own])
+     (when (and listed (every? empty? [units renames namespaces data assets decisions platforms own]))
        [:p.note "Nothing."])
      (when (seq decisions)
        [:div
@@ -498,7 +512,7 @@
                       (when (and old new (not= (:decision/name old) name)) [:span.muted " (was " (:decision/name old) ")"])
                       (when enforced? [:span.muted " · enforced"])
                       (when (seq why) [:div.muted why])])]])
-     (when (seq own) (own-diff s ix own))
+     (when (seq own) (own-diff s ix at own))
      (when (seq platforms)
        [:div
         [:h3 "Platforms"]
@@ -509,50 +523,49 @@
      (when (seq namespaces)
        [:div
         [:h3 "Namespaces"]
-        [:ul.plain (for [{:diff/keys [status old new] :as e} namespaces
-                         :let [nm (:ns/name (or new old))]]
+        (some-of :namespaces namespaces
+                 (fn [{:diff/keys [status old new] :as e}]
+                   (let [nm (:ns/name (or new old))]
                      [:li (if (= :export status) [:span.badge "export"] (status-badge status)) " "
                       (if (= :removed status) nm (link (in-change s {:page :ns :ns nm}) nm))
                       (when (and (= :changed status) (not= (:ns/name old) (:ns/name new)))
                         [:span.muted " (was " (:ns/name old) ")"])
                       (for [note (or (:notes e) (get notes (:ns/id (or new old))))]
-                        [:span.muted " · " note])])]])
+                        [:span.muted " · " note])])))])
      (when (seq renames)
        [:div
         [:h3 "Renamed"]
-        [:ul.plain (for [{:diff/keys [old new]} renames]
+        (some-of :renames renames
+                 (fn [{:diff/keys [old new]}]
                      [:li [:code (:var/name old)] " → " [:code (:var/name new)]
-                      [:span.muted " in " (:ns/name (code/ns-of-var ix new))]])]])
+                      [:span.muted " in " (:ns/name (code/ns-of-var ix new))]]))])
      (when (seq data)
        [:div
         [:h3 "Data files"]
-        [:ul.plain
-         (for [{:diff/keys [status old new]} data
-               :let [path (:file/path (or new old))]]
+        (some-of :data data
+          (fn [{:diff/keys [status old new]}]
+            (let [path (:file/path (or new old))]
            [:li (status-badge status) " "
-            (if (= :removed status) path (link (in-change s {:page :file :path path}) path))])]])
+            (if (= :removed status) path (link (in-change s {:page :file :path path}) path))])))])
      (when (seq assets)
        [:div
         [:h3 "Other files"]
-        [:ul.plain
-         (for [{:diff/keys [status old new]} assets
-               :let [path (:asset/path (or new old))]]
+        (some-of :assets assets
+          (fn [{:diff/keys [status old new]}]
+            (let [path (:asset/path (or new old))]
            [:li (status-badge status) " "
             (if (= :removed status) path (link (in-change s {:page :asset :path path}) path))
             (when (and (= :changed status) (not= (:asset/executable? old) (:asset/executable? new)))
               [:span.muted (if (:asset/executable? new) " · now executable" " · no longer executable")])
-            (when (= :changed status) (line-diff old new))])]])
-     (let [all? (get-in s [:ui :all-diff])
-           shown (if all? units (take 50 units))]
-       (list
-        (for [e shown] (diff-entry s ix e))
-        (when (< (count shown) (count units))
-          [:div.row (button (str "Show all " (count units) " definitions") [:ui/set :all-diff true])]))))))
+            (when (= :changed status) (line-diff old new))])))])
+     (if listed
+       (list (for [e units] (diff-entry s ix e)) (show-more s listed))
+       (waiting s coming)))))
 
-(defn- diff-section [s ix d]
+(defn- diff-section [s ix d units coming]
   [:section.diff
    [:h2 "What it changed" (when-let [b (:diff/base d)] (list [:span.muted " from "] (change-link s b)))]
-   (diff-body s ix (:diff/entries d))])
+   (diff-body s ix (:diff/change d) (:diff/entries d) units coming)])
 
 (defn- conflict-title [ix kind subject sides]
   (case kind
@@ -667,7 +680,8 @@
 (defn- tests-section [{:keys [data ui] :as s} p c]
   (when (state/runs-tests? s)
     (let [{:result/keys [counts by-platform failed-tests nowhere ignored unpinned passed?] :as r} (get data [:tests p c])
-          {:keys [unknown left]} counts]
+          {:keys [unknown left]} counts
+          failed (state/part s [:failed c] failed-tests)]
       [:section.tests
        [:h2 "Tests "
         (when r [:span {:class ["badge" (case passed? true "added" false "removed" "changed")]}
@@ -679,7 +693,8 @@
            (when (pos? left) [:span.muted (str " · " left (if (= 1 left) " asks" " ask") " the world: for the project's test command")])]
           (when by-platform
             (into [:ul.plain.platforms] (for [k [:clj :bb :cljs] :let [n (by-platform k)] :when n] [:li [:span.muted (platform-names k)] " " (counts-text n)])))
-          (map #(failed-test s (some? by-platform) %) failed-tests)
+          (map #(failed-test s (some? by-platform) %) (:items failed))
+          (show-more s failed)
           (when-let [names (seq (distinct (map :result/name nowhere)))]
             [:details [:summary (count names) " not run: the project is for no platform that takes them"] (by-namespace s names)])
           (when (seq unpinned)
@@ -690,19 +705,17 @@
          (let [on? (= c (:testing ui))]
            [:div.row (button (if on? "Running…" (str "Run " unknown (if (= 1 unknown) " test" " tests"))) [:tests/run c] {:disabled? (boolean (:testing ui))})]))])))
 
-(def ^:private most-untested "How many are named: of a first import it is all there is." 30)
-
 (defn- untested-section
   "What the change adds with no pure test: what asks the world is left out, a test
   of that is no test of its logic."
   [{:keys [data] :as s} p c]
-  (let [names (map :untested/name (remove :untested/impure? (get data [:untested p c]))), more (- (count names) most-untested)]
+  (let [names (map :untested/name (remove :untested/impure? (get data [:untested p c]))), part (state/part s [:not-tested c] names)]
     (when (seq names)
       [:section.untested
        [:h2 "Not tested " [:span.badge.changed (count names)]]
        [:p.muted "No pure test reaches these, which the change adds or makes do something else."]
-       (by-namespace s (take most-untested names))
-       (when (pos? more) [:p.muted (str "and " more " more")])])))
+       (by-namespace s (:items part))
+       (show-more s part)])))
 
 (defn- with-change
   "The page of a change, once the change and its code are here: `(f c ix)`."
@@ -718,6 +731,8 @@
       [:section [:h1 "Several versions of " [:code (short-id (:rev route))]]
        [:p.note "This change is here as " (str/join " and as " (map #(subs % 0 (min 7 (count %))) (state/versions-of-route s)))
         ": it was rewritten in one place while a branch in another kept what it was. Its id does not say which is meant, so neither can be opened."]]
+      ;; whether it is there in several versions, all changes say
+      (and (state/no-change? s) (not (contains? (:data s) [:log p]))) (waiting s [:log p])
       (state/no-change? s) [:section [:h1 "No change " [:code (:rev route)]] [:p.note "No branch or change is named so here."]]
       (nil? c) (waiting s [:change p (:rev route)])
       (nil? ix) (waiting s [:code p (:change/id c)])
@@ -734,7 +749,7 @@
          (conflicts-section s ix c cs)
          (tests-section s p id)
          (untested-section s p id)
-         (if d (diff-section s ix d) (waiting s [:diff p id]))]))))
+         (if d (diff-section s ix d (state/listed s [:diff-units p id]) (state/list-key s [:diff-units p id])) (waiting s [:diff p id]))]))))
 
 ;; ---------------------------------------------------------------------------
 ;; A namespace
@@ -906,7 +921,7 @@
             named (own/naming kind)
             shown (sort-by str (remove #{named} (keys (:kind/attributes kind))))
             es (sort-by (juxt (partial own/title kind) (comp str own/id)) (get by-kind k))
-            most (if (get-in s [:ui :all-own]) (count es) 200)
+            part (state/part s [:of-kind k] es)
             asked [:own (:project route) (:change/id c)]]
         [:section
          [:h1 nm]
@@ -919,13 +934,13 @@
            (list
             [:table.list
              [:thead [:tr [:th (when named (name named))] (for [a shown] [:th (name a)])]]
-             [:tbody (for [e (take most es)]
+             [:tbody (for [e (:items part)]
                        [:tr {:replicant/key (str (own/id e))}
                         [:td (link (in-change s {:page :entity :kind nm :id (str (own/id e))}) (own/title kind e))]
                         (for [a shown] [:td (when-some [v (get e a)] (cond (= a (own/parts kind)) (str (count v))
                                                                                    (= :text (get-in kind [:kind/attributes a :type])) (own/first-line v)
                                                                                    :else (own-value s ix o v)))])])]]
-            (when (< most (count es)) [:div.row (button (str "Show all " (count es)) [:ui/set :all-own true])])))]))))
+            (show-more s part)))]))))
 
 (defn- drawn
   "What view `v` drew, of the page's: {:page hiccup}, {:error} or {:waits key}."
@@ -1052,14 +1067,13 @@
   "The history of a var, a namespace, another file or something of the project's kinds, as seen from the
   route's change: each change that touched it, newest first, with what it
   did to it."
-  [{:keys [data route] :as s}]
+  [{:keys [route] :as s}]
   (with-change s
     (fn [c ix]
       (let [p (:project route)
             q (state/history-of s)
             k [:history p (:change/id c) q]
-            h (get data k)
-            by-id (into {} (map (juxt :change/id identity)) (get-in data [[:log p] :changes]))
+            {h :items :as listed} (when q (state/listed s k))
             {:keys [of ns name path kind id]} route
             [title back] (case of
                            :var [(list [:span.muted ns "/"] name) {:page :var :ns ns :name name}]
@@ -1075,16 +1089,17 @@
           (link (in-change s back) "now")]
          (cond
            (nil? q) [:p.note (if (= :asset of) "Loading…" "Nothing by this name in this change.")]
-           (nil? h) (waiting s k)
+           (nil? listed) (waiting s (state/list-key s k))
            (empty? h) [:p.note "No change before this one touched it."]
            :else
-           (for [{:history/keys [change entries]} h
-                 :let [ch (by-id change)]]
-             [:div.step {:replicant/key change}
-              [:h2 (change-link s change)
-               " " (subject ch)
-               (when ch [:span.meta " · " (get-in ch [:change/author :author/name]) " · " (date (:change/date ch))])]
-              (diff-body s ix entries)]))]))))
+           (list
+            (for [{:history/keys [change entries description author] at :history/date} h]
+              [:div.step {:replicant/key change}
+               [:h2 (change-link s change)
+                " " (subject description)
+                [:span.meta " · " (:author/name author) " · " (date at)]]
+               (diff-body s ix change entries)])
+            (show-more s listed)))]))))
 
 (defn- not-found-page [{:keys [route]}]
   [:section [:h1 "Not found"] [:p.note "Nothing is at " [:code (:path route)] "."]])

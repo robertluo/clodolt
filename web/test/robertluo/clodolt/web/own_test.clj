@@ -65,7 +65,7 @@
     (is (contains? (links (at "/p/t/c/main/v/a.b/f")) (str "/p/t/c/main/k/tickets/" b))))
   (testing "its history"
     (let [s (at (str "/p/t/c/main/h/k/tickets/" a))]
-      (is (contains? (:data s) [:history "t" "c1" {:entity/id a}]))
+      (is (contains? (:data s) [:history "t" "c1" {:entity/id a} {:first 50}]))
       (is (every? (partial str/includes? (text s)) ["History of" "Crash" "added"])))))
 
 (deftest what-a-change-did-to-them

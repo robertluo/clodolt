@@ -144,6 +144,13 @@ operation touches its paths (`reads/changed-paths`), its result is pushed
 again. Operations from anyone, the CLI and directory views included, show
 without reloading.
 
+**Long lists.** A list shows its first 50, and "Show more" 50 more. Of the changes,
+the operations, a history and the units of a diff, that is all that is asked for: a
+pattern takes as many and one, which says there is more, so the part shown stays live and
+grows from the top (`state/listed`). The other lists are here whole and are shown the same way
+(`state/part`). All changes are asked for only where all are needed: to squash down to one,
+and when the change of a page is not found, which one of several versions is not.
+
 ## 6. What the API grew
 
 1. **The web client beside it.** `robertluo.clodolt.web/handler`, given to
@@ -258,11 +265,11 @@ resolved by taking a side. No console errors.
 - No `#()` wrap key; methods and extensions are edited, but new units are
   definitions only.
 - Large changes: a change's namespaces, vars and files are pulled at
-  once (about 340 KB of transit for this repo), units per file; a diff of
-  a whole import is all its definitions (about 2.3 MB here), 50 drawn.
-- History is computed from each ancestor's diff, kept once made: the first
-  look at a long history loads every ancestor's code (about 0.4 s each
-  here).
+  once (about 340 KB of transit for this repo), units per file; of a diff
+  all is pulled but its units, so an import's names all come at once.
+- History is computed from the diffs of the changes that may have touched the
+  item, kept once made: the first look loads the code of each of these (about
+  0.4 s each here).
 - The file workflow (`clodolt export`, edit, `clodolt sync`) works, through
   a served API too, but: sync builds the view's classpath in the view, so a
   deps.edn with relative `:local/root` deps fails in a view exported

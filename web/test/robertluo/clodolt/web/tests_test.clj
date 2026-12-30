@@ -50,13 +50,13 @@
 
 (deftest what-is-not-tested
   (let [page (fn [xs] (shown (state/arrived (server :reader) [:untested "t" "c1"] {'u xs})))
-        many (for [i (range 32)] {:untested/name (str "a.b/f" i)})]
+        many (for [i (range 52)] {:untested/name (str "a.b/f" i)})]
     (is (= [:sub {:projects {:t {:untested {{:change/id "c1"} '?u}}}}] (state/request [:untested "t" "c1"])))
     (is (contains? (state/needs (server :reader)) [:untested "t" "c1"]) "whatever the server runs")
     (is (not (str/includes? (page []) "Not tested")))
     (is (not (str/includes? (page [{:untested/name "a.b/w" :untested/impure? true}]) "Not tested")))
     (is (= [true false] (map (partial str/includes? (page [{:untested/name "a.b/f"} {:untested/name "a.b/w" :untested/impure? true}])) ["/p/t/c/main/v/a.b/f" "a.b/w"])))
-    (is (= [true true false] (map (partial str/includes? (page many)) ["a.b/f29" "and 2 more" "a.b/f30"])))))
+    (is (= [true true false] (map (partial str/includes? (page many)) ["a.b/f49" "Show more" "a.b/f50"])))))
 
 (deftest running
   (let [s (state/arrived (server :admin :test-results) k {'t some-failed})

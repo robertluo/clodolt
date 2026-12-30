@@ -36,41 +36,42 @@
   lane, how many lanes the row spans, and its lines, each from a point to
   another, a point [lane y] with y 0 (the row's top), 0.5 (the change) or
   1 (its bottom). A parent not among `changes` ends its line at the
-  change."
-  [changes]
-  (let [shown (set (map :node changes))]
-    (loop [[c & more] changes, lanes [], out []]
-      (if-not c
-        out
-        (let [id (:node c)
-              ps (filterv shown (:on c))
-              hits (set (keep-indexed (fn [i l] (when (= l id) i)) lanes))
-              n (if (seq hits) (apply min hits) (count lanes))
-              above (if (seq hits) lanes (conj lanes id))
-              ;; below: the change's lane goes on with its first parent,
-              ;; unless another lane already does; its other parents get
-              ;; lanes of their own, at the end; other lanes reaching the
-              ;; change end there
-              [p0 & others] ps
-              taken (set (keep-indexed (fn [i l] (when-not (or (= i n) (hits i)) l)) above))
-              slots (vec (map-indexed (fn [i l]
-                                        (cond (= i n) (when (and p0 (not (taken p0))) p0)
-                                              (hits i) nil
-                                              :else l))
-                                      above))
-              extra (vec (distinct (remove (set slots) others)))
-              below (into (vec (remove nil? slots)) extra)
-              position (fn [i] (count (remove nil? (subvec slots 0 i))))
-              at-below (fn [l] (first (keep-indexed (fn [j x] (when (= x l) j)) below)))
-              lines (vec (concat
-                          ;; lanes passing by, maybe moving left
-                          (for [i (range (count above))
-                                :when (and (not= i n) (not (hits i)))]
-                            [[i 0] [(position i) 1]])
-                          ;; lanes reaching the change
-                          (for [i (range (count lanes)) :when (or (= i n) (hits i))]
-                            [[i 0] [n 0.5]])
-                          ;; the change to its parents
-                          (for [p ps :let [j (at-below p)] :when j]
-                            [[n 0.5] [j 1]])))]
-          (recur more below (conj out {:change id :lane n :lanes (max (count above) (count below) 1) :lines lines})))))))
+  change, or, when there are `more?` changes than these, goes on below them."
+  ([changes] (rows changes false))
+  ([changes more?]
+   (let [shown (if more? (constantly true) (set (map :node changes)))]
+     (loop [[c & more] changes, lanes [], out []]
+       (if-not c
+         out
+         (let [id (:node c)
+               ps (filterv shown (:on c))
+               hits (set (keep-indexed (fn [i l] (when (= l id) i)) lanes))
+               n (if (seq hits) (apply min hits) (count lanes))
+               above (if (seq hits) lanes (conj lanes id))
+               ;; below: the change's lane goes on with its first parent,
+               ;; unless another lane already does; its other parents get
+               ;; lanes of their own, at the end; other lanes reaching the
+               ;; change end there
+               [p0 & others] ps
+               taken (set (keep-indexed (fn [i l] (when-not (or (= i n) (hits i)) l)) above))
+               slots (vec (map-indexed (fn [i l]
+                                         (cond (= i n) (when (and p0 (not (taken p0))) p0)
+                                               (hits i) nil
+                                               :else l))
+                                       above))
+               extra (vec (distinct (remove (set slots) others)))
+               below (into (vec (remove nil? slots)) extra)
+               position (fn [i] (count (remove nil? (subvec slots 0 i))))
+               at-below (fn [l] (first (keep-indexed (fn [j x] (when (= x l) j)) below)))
+               lines (vec (concat
+                           ;; lanes passing by, maybe moving left
+                           (for [i (range (count above))
+                                 :when (and (not= i n) (not (hits i)))]
+                             [[i 0] [(position i) 1]])
+                           ;; lanes reaching the change
+                           (for [i (range (count lanes)) :when (or (= i n) (hits i))]
+                             [[i 0] [n 0.5]])
+                           ;; the change to its parents
+                           (for [p ps :let [j (at-below p)] :when j]
+                             [[n 0.5] [j 1]])))]
+           (recur more below (conj out {:change id :lane n :lanes (max (count above) (count below) 1) :lines lines}))))))))

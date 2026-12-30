@@ -100,14 +100,22 @@
   (in-project p (into {} (for [coll (keys code/unit-kinds)]
                            [coll (into {} (map-indexed (fn [i id] [{:change/id c (code/unit-attr coll "id") id} (unit-var coll i)]) ids))]))))
 
+(defn- first-of
+  "What binds list `v` in a pattern: as many as window `w` shows and one more, that says
+  there is more; without a window all of it."
+  {:examples '{[{:first 50} ?ops] [(?ops* :take 51) ?_*], [nil ?ops] ?ops}}
+  [w v]
+  (if-let [n (:first w)] [(list (symbol (str v "*")) :take (inc n)) '?_*] v))
+
 (defn request
   "The request for data `k`."
   [[kind p c x :as k]]
   (case kind
     :schema [:schema]
     :projects [:sub (projects-pattern (nth k 1))]
-    :log [:sub (in-project p '{:changes ?changes :branches ?branches})]
-    :ops [:sub (in-project p '{:operations ?ops})]
+    :log [:sub (in-project p {:changes (first-of c '?changes)})]
+    :branches [:sub (in-project p '{:branches ?branches})]
+    :ops [:sub (in-project p {:operations (first-of c '?ops)})]
     :change [:sub (in-project p {:changes {{:branch/name c} '?b {:change/id c} '?c}})]
     :code [:sub (in-project p {:namespaces {{:change/id c} '?ns} :vars {{:change/id c} '?vs} :files {{:change/id c} '?fs}})]
     :units [:sub (units-pattern p c (nth k 4))]
@@ -121,12 +129,56 @@
     :excerpts [:sub (in-project p {:excerpts {{:change/id c :excerpt/of x} '?x}})]
     :shown [:sub (in-project p (brought/asked x c))]
     :mentions [:sub (in-project p {:mentions {(assoc x :change/id c) '?ms}})]
-    :history [:sub (in-project p {:history {(assoc x :change/id c) '?h}})]
+    :history [:sub (in-project p {:history {(assoc x :change/id c) (first-of (nth k 4) '?h)}})]
     :asset [:sub (in-project p {:assets {{:change/id c :asset/path x} '?a}})]
-    :diff [:sub (in-project p {:diffs {{:change/id c} '?d}})]
+    :diff [:sub (in-project p {:diffs {{:change/id c :diff/units? false} '?d}})]
+    :diff-units [:sub (in-project p {:diffs {{:change/id c :diff/units? true} {:diff/entries (first-of x '?us)}}})]
     :conflicts [:sub (in-project p {:conflicts {{:change/id c} '?cs}})]
     :untested [:sub (in-project p {:untested {{:change/id c} '?u}})]
     :tests [:sub (in-project p {:test-results {{:change/id c} '?t}})]))
+
+;; ---------------------------------------------------------------------------
+;; Lists, as much of them as is shown
+
+(def ^:private at-once "How many of a list are shown at first, and how many more each time." 50)
+
+(defn- window
+  "The part shown of the list with key `k`, `more`, {key times}, saying how often more of it
+  was asked for: the key with its window."
+  {:examples {[{} [:ops "p"]] [:ops "p" {:first 50}], [{[:ops "p"] 2} [:ops "p"]] [:ops "p" {:first 150}]}}
+  [more k]
+  (conj k {:first (* at-once (inc (get more k 0)))}))
+
+(defn- same-list?
+  "Whether keys `a` and `b` are windows of one list."
+  {:examples {[[:ops "p" {:first 50}] [:ops "p" {:first 100}]] true, [[:ops "p" {:first 50}] [:ops "q" {:first 50}]] false
+              [[:mentions "p" {:var/id 1}] [:mentions "p" {:var/id 2}]] false, [[:schema] [:schema]] false}}
+  [a b]
+  (boolean (and (:first (peek a)) (:first (peek b)) (= (pop a) (pop b)))))
+
+(defn list-key "The key of what is asked for of the list with key `k`." [{:keys [ui]} k] (window (:more ui) k))
+
+(defn listed
+  "What is shown of the list with key `k`, {:items :more? :key}, `:key` that of its window;
+  while a wider one is asked for, what was, `:coming?`; nil when none of it is here."
+  [{:keys [data ui]} k]
+  (let [want (window (:more ui) k)
+        have (if (contains? data want) want (first (filter #(same-list? want %) (keys data))))]
+    (when have
+      (let [xs (get data have), n (min (:first (peek have)) (:first (peek want)))]
+        (cond-> {:items (vec (take n xs)) :more? (< n (count xs)) :key want}
+          (not= have want) (assoc :coming? true))))))
+
+(defn part
+  "As `listed`, of list `xs` that is all here, known as `k`."
+  [{:keys [ui]} k xs]
+  (let [want (window (:more ui) k), n (:first (peek want))]
+    {:items (take n xs) :more? (boolean (seq (drop n xs))) :key want}))
+
+(defn changes
+  "The project's changes: all, where the page needs all, else those shown."
+  [{:keys [route data] :as s}]
+  (let [k [:log (:project route)]] (or (get data k) (:items (listed s k)))))
 
 ;; ---------------------------------------------------------------------------
 ;; What a page needs
@@ -144,8 +196,8 @@
 
 (defn versions-of-route
   "The commits of the change the route names, when it is there in several versions."
-  [{:keys [route data]}]
-  (let [cs (for [{:change/keys [id commit]} (:changes (get data [:log (:project route)])) :when (= id (:rev route))] commit)]
+  [{:keys [route] :as s}]
+  (let [cs (for [{:change/keys [id commit]} (changes s) :when (= id (:rev route))] commit)]
     (when (next cs) (vec cs))))
 
 (defn code-of
@@ -259,12 +311,15 @@
         p (:project route)
         seen? (contains? ps p)
         c (:change/id (change-of s))
-        page (:page route)]
+        page (:page route)
+        shown (partial window (get-in s [:ui :more]))]
     (cond-> #{[:schema]}
       (and (seq ps) (= :projects page)) (conj [:projects (vec (keys ps))])
-      seen? (conj [:log p])
+      seen? (conj (shown [:log p]) [:branches p])
+      ;; all of them: to go down the line to one, and to find the versions of one
+      (and seen? (or (= :squash (get-in s [:ui :pick :kind])) (no-change? s))) (conj [:log p])
       (and seen? (= :log page)) (conj [:projects [p]])
-      (and seen? (= :ops page)) (conj [:ops p])
+      (and seen? (= :ops page)) (conj (shown [:ops p]))
       (and seen? (route/change-route? route)) (conj [:change p (:rev route)])
       (and seen? c (route/change-route? route)) (conj [:code p c] [:assets p c] [:kinds p c] (pages-key s))
       ;; what others are called is known with all of them here
@@ -272,8 +327,8 @@
       (and seen? c (= :entity page) (entity-of-route s)) (conj [:mentions p c (entity-of-route s)])
       (and seen? c (view-of-route s)) (into (cons [:projects [p]] (view-keys s)))
       (and seen? c (= :asset page)) (conj [:asset p c (:path route)])
-      (and seen? c (= :history page) (history-of s)) (conj [:history p c (history-of s)])
-      (and seen? c (= :change page)) (conj [:diff p c] [:conflicts p c] [:untested p c])
+      (and seen? c (= :history page) (history-of s)) (conj (shown [:history p c (history-of s)]))
+      (and seen? c (= :change page)) (conj [:diff p c] (shown [:diff-units p c]) [:conflicts p c] [:untested p c])
       (and seen? c (= :change page) (runs-tests? s)) (conj [:tests p c])
       (and seen? c (= :file page)) (conj [:text p c (:path route)])
       (and seen? c (= :ns page) (ns-of-route s) (not (:editor s)))
@@ -291,10 +346,11 @@
 
 (defn to-drop
   "The keys held or asked for that no page needs any more, the schema
-  aside: their subscriptions stop."
+  aside: their subscriptions stop. What is here of a list stays until more of it is."
   [{:keys [data pending] :as s}]
-  (let [n (needs s)]
-    (into #{} (remove #(or (n %) (= [:schema] %))) (concat (keys data) pending))))
+  (let [n (needs s), late (remove (partial contains? data) n)]
+    (into #{} (remove #(or (n %) (= [:schema] %) (and (contains? data %) (some (partial same-list? %) late))))
+          (concat (keys data) pending))))
 
 ;; ---------------------------------------------------------------------------
 ;; Data arriving
@@ -322,8 +378,9 @@
   (case (first k)
     :schema (:schema body)
     :projects (into (sorted-map) (for [[v p] body] [(name v) p]))
-    :log {:changes (get body 'changes) :branches (get body 'branches)}
-    :ops (get body 'ops)
+    :log (or (get body 'changes) [])
+    :branches (or (get body 'branches) [])
+    :ops (or (get body 'ops) [])
     :change (or (get body 'b) (get body 'c) ::none)
     :code (code/index {:namespaces (get body 'ns) :vars (get body 'vs) :files (get body 'fs)})
     :units (unit-entities k body)
@@ -340,6 +397,7 @@
     :history (or (get body 'h) [])
     :asset (get body 'a)
     :diff (get body 'd)
+    :diff-units (or (get body 'us) [])
     :conflicts (or (get body 'cs) [])
     :tests (get body 't)
     :untested (or (get body 'u) [])
@@ -349,7 +407,7 @@
   "Data for `k` arrived: `body`, the bindings (or the schema answer). Not
   kept when no page needs it any more."
   [s k body]
-  (if (and (not ((needs s) k)) (not= [:schema] k))
+  (if (and (not ((needs s) k)) (not (contains? (:data s) k)) (not= [:schema] k))
     (update s :pending disj k)
     (-> s
         (update :pending disj k)
@@ -370,10 +428,11 @@
   (assoc s :errors {}))
 
 (defn navigate
-  "Shows `route`. While editing, the namespace page shown is the file the
-  editor works in."
+  "Shows `route`; of the changes on the left as many as before. While editing, the
+  namespace page shown is the file the editor works in."
   [s route]
-  (cond-> (assoc s :route route :ui (select-keys (:ui s) [:search :pane :open :pick :testing]))
+  (cond-> (assoc s :route route :ui (-> (select-keys (:ui s) [:search :pane :open :pick :testing :more])
+                                        (update :more #(into {} (filter (fn [[k _]] (= :log (first k)))) %))))
     (and (:editor s) (= :ns (:page route)))
     (update :editor (fn [ed] (assoc ed :file (or (get-in ed [:ix :ns-by-name (:ns route) :ns/file]) (:file ed)))))))
 

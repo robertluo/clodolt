@@ -12,7 +12,7 @@
   [cs]
   (views/page (-> (assoc state/initial :route {:page :log :project "t"})
                   (state/arrived [:schema] {:schema [:map [:projects [:map [:t [:map [:changes :any]]]]]]})
-                  (state/arrived [:log "t"] {'branches [] 'changes (vec (for [[[id commit description & branches] [below]] (partition-all 2 1 cs)]
+                  (state/arrived [:log "t" {:first 50}] {'changes (vec (for [[[id commit description & branches] [below]] (partition-all 2 1 cs)]
                                                                          {:change/id id :change/commit commit :change/description description :change/branches (vec branches)
                                                                           :change/date #inst "2026-12-30" :change/parents (if below [below] [])}))}))))
 

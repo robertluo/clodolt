@@ -7,9 +7,9 @@
         ;; and only the project at the top can settle that. Until lasagna-sync
         ;; is released
         sg.flybot/lasagna-pattern {:git/url "https://github.com/flybot-sg/lasagna-pattern.git"
-                                   :git/sha "e29e6fb76935de10e2d79e094d1d27fb7b41b73b" :deps/root "pattern"}
+                                   :git/sha "c4678eb3f6a7ba70ba38500f3487078afafe12d1" :deps/root "pattern"}
         sg.flybot/lasagna-collection {:git/url "https://github.com/flybot-sg/lasagna-pattern.git"
-                                      :git/sha "e29e6fb76935de10e2d79e094d1d27fb7b41b73b" :deps/root "collection"}}
+                                      :git/sha "c4678eb3f6a7ba70ba38500f3487078afafe12d1" :deps/root "collection"}}
  :aliases
  {:test {:extra-paths ["test"]
          :jvm-opts ["-Dclodolt.data=target/test-data"]

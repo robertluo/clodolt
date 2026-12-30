@@ -12,7 +12,8 @@
     :remembered  (fn [what key f]), what `(f)` answers, asked once perhaps: it
                  is the same whenever `key` is
 
-  `collections` says how each is listed and looked up."
+  `collections` says how each is listed and looked up. What is a list is lazy: who
+  asks for the first of it has no more worked out."
   (:require [clojure.string :as str]
             [robertluo.clodolt.affected :as affected]
             [robertluo.clodolt.api.code :as code]
@@ -62,7 +63,7 @@
 
 (defn- list-changes [{:keys [state immutable] :as r}]
   (let [st (history-state r)]
-    (mapv #(change-entity r st (:commit %)) (changes/log state immutable))))
+    (map #(change-entity r st (:commit %)) (changes/log state immutable))))
 
 (defn- find-change [{:keys [state] :as r} {:change/keys [id commit] :branch/keys [name]}]
   (let [{:keys [dag] :as st} (history-state r)
@@ -72,13 +73,13 @@
     (when c (change-entity r st c))))
 
 (defn- list-branches [{:keys [state immutable]}]
-  (vec (for [[b h] (changes/heads state)
-             :when (not (changes/hidden? b))]
-         {:branch/name b
-          :branch/change (:change (changes/commit state h))
-          :branch/commit h
-          ;; a remote's branch is no one's to move here
-          :branch/protected? (or (contains? immutable b) (changes/remote-branch? b))})))
+  (for [[b h] (changes/heads state)
+        :when (not (changes/hidden? b))]
+    {:branch/name b
+     :branch/change (:change (changes/commit state h))
+     :branch/commit h
+     ;; a remote's branch is no one's to move here
+     :branch/protected? (or (contains? immutable b) (changes/remote-branch? b))}))
 
 (defn- find-commits
   "Commits as another CloDolt takes them: one, packed; or those a branch
@@ -87,12 +88,12 @@
   (if id
     (some-> ((changes/commits state) id) packed)
     (when-let [tip (when-not (changes/hidden? name) ((changes/heads state) name))]
-      (mapv exchange/commit-entity (exchange/missing state tip since)))))
+      (map exchange/commit-entity (exchange/missing state tip since)))))
 
 (defn list-operations
   "The operation log, newest first."
   [{:keys [state]}]
-  (for [{:keys [id kind description user time heads undoes restores change]} (take 1000 (force (:ops state)))]
+  (for [{:keys [id kind description user time heads undoes restores change]} (force (:ops state))]
     (cond-> {:op/id id :op/kind kind :op/description description :op/user user :op/time (some-> ^java.time.Instant time java.util.Date/from)
              :op/branches (into {} (for [[b h] heads :when (not (changes/hidden? b))]
                                      [b (:change (changes/commit state h))]))}
@@ -112,16 +113,16 @@
 
 (defn- references [g {var-id :var/id}]
   (let [placed (set (mapcat :units (vals (:files g))))]
-    (vec (for [u (vals (:units g))
-               :when (placed (:id u))
-               :let [n (count (for [i (:items u), x (tree-seq :children :children i)
-                                    :when (and (= :reference (:role x)) (some #{var-id} (graph/named x)))]
-                                x))]
-               :when (pos? n)]
-           {:reference/in (if (= :head (:kind u))
-                            {:file/path (get-in g [:files (:file u) :path])}
-                            (unit-key u))
-            :reference/count n}))))
+    (for [u (vals (:units g))
+          :when (placed (:id u))
+          :let [n (count (for [i (:items u), x (tree-seq :children :children i)
+                               :when (and (= :reference (:role x)) (some #{var-id} (graph/named x)))]
+                           x))]
+          :when (pos? n)]
+      {:reference/in (if (= :head (:kind u))
+                       {:file/path (get-in g [:files (:file u) :path])}
+                       (unit-key u))
+       :reference/count n})))
 
 (def ^:private code-keys
   "Per collection: the attributes of its entities a lookup may name."
@@ -173,7 +174,7 @@
           add (fn [e] (if-let [u (get-in g [:units (get e id-key)])]
                         (assoc e code-key (remembered :texts (text-key g u) #(code/unit-text g u)))
                         e))]
-      (if (sequential? es) (mapv add es) (some-> es add)))
+      (if (sequential? es) (map add es) (some-> es add)))
     es))
 
 (defn- find-code [k]
@@ -198,7 +199,7 @@
                  (when (get-in (graph-at c) [:kinds k])
                    (let [wanted (dissoc q :change/id)
                          has? (fn [e [a v]] (let [w (get e a)] (or (= v w) (and (vector? w) (some #{v} w)))))
-                         es (filterv (fn [e] (every? (partial has? e) wanted)) (entities-at r c k))]
+                         es (filter (fn [e] (every? (partial has? e) wanted)) (entities-at r c k))]
                      (if (kinds/id-in q) (first es) es)))))))
 
 (defn- mentions
@@ -209,7 +210,7 @@
                (let [link (dissoc q :change/id), {:keys [change]} (changes/commit state c)]
                  (when (= 1 (count link))
                    (some->> (kinds/mentions (graph-at c) link)
-                            (mapv (fn [[kind attributes e]]
+                            (map (fn [[kind attributes e]]
                                     {:mention/kind kind :mention/attributes attributes :mention/entity (shape/own-entity change (kinds/teller (graph-at c)) kind e)}))))))))
 
 (defn code-entities
@@ -241,17 +242,17 @@
     {:diff/change change
      :diff/base (:change (some->> p (changes/commit state)))
      :diff/entries
-     (vec (for [k (concat diffed (apply kinds/names (map graph-at (remove nil? [c p]))))
-                :let [by-key #(into {} (map (juxt (or (writes/code-key k) (fn [e] (get e (kinds/id-in e)))) identity)) %)
-                      now (by-key (entities-at r c k))
-                      was (if p (by-key (entities-at r p k)) {})]
-                id (distinct (concat (keys was) (keys now)))
-                :let [o (was id), n (now id)]
-                :when (not (and o n (same-entity? o n)))]
-            (cond-> {:diff/collection k
-                     :diff/status (cond (nil? o) :added (nil? n) :removed :else :changed)}
-              o (assoc :diff/old o)
-              n (assoc :diff/new n))))}))
+     (for [k (concat diffed (apply kinds/names (map graph-at (remove nil? [c p]))))
+           :let [by-key #(into {} (map (juxt (or (writes/code-key k) (fn [e] (get e (kinds/id-in e)))) identity)) %)
+                 now (by-key (entities-at r c k))
+                 was (if p (by-key (entities-at r p k)) {})]
+           id (distinct (concat (keys was) (keys now)))
+           :let [o (was id), n (now id)]
+           :when (not (and o n (same-entity? o n)))]
+       (cond-> {:diff/collection k
+                :diff/status (cond (nil? o) :added (nil? n) :removed :else :changed)}
+         o (assoc :diff/old o)
+         n (assoc :diff/new n)))}))
 
 (defn- diff-at
   "The diff of commit `c`, and where its namespaces' files are: {:diff :paths}."
@@ -303,14 +304,14 @@
   [{:keys [state] :as r} q]
   (at-change r q
              (fn [c]
-               (vec (for [a (before state c)
-                          :let [{:keys [change] [p] :parents} (changes/commit state a)
-                                {:keys [diff paths]} (diff-at r a)
-                                n (:ns/id q)
-                                paths (into (get paths n #{}) (when (and p n) (get-in (diff-at r p) [:paths n])))
-                                es (filterv #(about? q paths %) (:diff/entries diff))]
-                          :when (seq es)]
-                      {:history/change change :history/base (:diff/base diff) :history/entries es})))))
+               (for [a (before state c)
+                     :let [{:keys [change] [p] :parents} (changes/commit state a)
+                           {:keys [diff paths]} (diff-at r a)
+                           n (:ns/id q)
+                           paths (into (get paths n #{}) (when (and p n) (get-in (diff-at r p) [:paths n])))
+                           es (filter #(about? q paths %) (:diff/entries diff))]
+                     :when (seq es)]
+                 {:history/change change :history/base (:diff/base diff) :history/entries es}))))
 
 (defn- utf8 [^bytes bs]
   (when-not (some zero? bs)
@@ -372,7 +373,7 @@
                  (cond-> {:file/path path :diff/status (cond (nil? x) :added (nil? y) :removed :else :changed)}
                    x (assoc :text/old x)
                    y (assoc :text/new y)))]
-    (vec (sort-by :file/path (concat files assets beside)))))
+    (sort-by :file/path (concat files assets beside))))
 
 (defn- since-base
   "Calls `(f commit base)` for the change `q` names and what it is compared
@@ -388,7 +389,7 @@
   (since-base r q
               (fn [c base]
                 (cond->> (remembered :text-diffs [c base] #(text-diffs (if base (graph-at base) {}) (graph-at c)))
-                  path (filterv #(= path (:file/path %)))))))
+                  path (filter #(= path (:file/path %)))))))
 
 ;; ---------------------------------------------------------------------------
 ;; What it means
@@ -405,20 +406,20 @@
                 (remembered :affected [c base]
                             (fn []
                               (let [{:keys [changed direct reached tests decisions entities]} (affected/affected (if base (graph-at base) {}) (graph-at c))]
-                                {:affected/changed (mapv affected-entity changed) :affected/direct (mapv affected-entity direct)
-                                 :affected/reached (mapv affected-entity reached) :affected/tests tests
-                                 :affected/decisions (vec (for [{:keys [in name why about]} decisions]
-                                                            {:affected/in in :affected/name name :affected/why why :affected/about about}))
-                                 :affected/entities (vec (for [{:keys [in kind name about]} entities]
-                                                           {:affected/in in :affected/kind kind :affected/name name :affected/about about}))}))))))
+                                {:affected/changed (map affected-entity changed) :affected/direct (map affected-entity direct)
+                                 :affected/reached (map affected-entity reached) :affected/tests tests
+                                 :affected/decisions (for [{:keys [in name why about]} decisions]
+                                                       {:affected/in in :affected/name name :affected/why why :affected/about about})
+                                 :affected/entities (for [{:keys [in kind name about]} entities]
+                                                      {:affected/in in :affected/kind kind :affected/name name :affected/about about})}))))))
 
 (defn- find-dead-names [{:keys [graph-at remembered] :as r} q]
   (at-change r q
              (fn [c]
                (remembered :dead-names [c]
                            (fn []
-                             (vec (for [{:keys [in kind name attribute names]} (mentions/dead-names (graph-at c))]
-                                    {:dead/in in :dead/kind kind :dead/name name :dead/attribute attribute :dead/names names})))))))
+                             (for [{:keys [in kind name attribute names]} (mentions/dead-names (graph-at c))]
+                               {:dead/in in :dead/kind kind :dead/name name :dead/attribute attribute :dead/names names}))))))
 
 (defn- find-untested
   "What no pure test reaches, new since what the change sits on or `:diff/base`;
@@ -429,10 +430,10 @@
                 (let [base (when-not (and (contains? q :diff/base) (nil? b)) base)]
                   (remembered :untested [c base]
                               (fn []
-                                (vec (for [{:keys [in name file impure? connected?]} (if base (reach/untested (graph-at base) (graph-at c)) (reach/untested (graph-at c)))]
-                                       (cond-> {:untested/in in :untested/name name :untested/file file}
-                                         impure? (assoc :untested/impure? true)
-                                         connected? (assoc :untested/connected? true))))))))))
+                                (for [{:keys [in name file impure? connected?]} (if base (reach/untested (graph-at base) (graph-at c)) (reach/untested (graph-at c)))]
+                                  (cond-> {:untested/in in :untested/name name :untested/file file}
+                                    impure? (assoc :untested/impure? true)
+                                    connected? (assoc :untested/connected? true)))))))))
 
 (defn- find-stale-uses
   "Those in change `:change/id`, or of merging it with change `:change/with`."
@@ -441,9 +442,9 @@
              (fn [c]
                (let [other (some->> w (change-commit (changes/commits state)))]
                  (when (or other (nil? w))
-                   (vec (for [{:keys [in name file side uses]} (if other (stale-uses c other) (stale-uses-in c))]
-                          {:stale/in in :stale/name name :stale/file file :stale/side side
-                           :stale/uses (mapv affected-entity uses)})))))))
+                   (for [{:keys [in name file side uses]} (if other (stale-uses c other) (stale-uses-in c))]
+                     {:stale/in in :stale/name name :stale/file file :stale/side side
+                      :stale/uses (mapv affected-entity uses)}))))))
 
 (defn- find-violations
   "What in the change its decisions are against, and was not in what it sits on,
@@ -453,15 +454,15 @@
              (fn [c]
                (let [base (some->> b (change-commit (changes/commits state)))]
                  (when (or base (nil? b))
-                   (vec (for [{:keys [decision name why enforced? found error]}
-                              (if (contains? q :diff/base) (violations (when base [base]) c) (violations-in c))]
-                          (cond-> {:violation/decision {:decision/id decision} :violation/name name :violation/why why
-                                   :violation/enforced? enforced?
-                                   :violation/found (vec (for [{:keys [in name file with]} found]
-                                                           (cond-> {:violation/in in :violation/item name}
-                                                             file (assoc :violation/file file)
-                                                             with (assoc :violation/with with))))}
-                            error (assoc :violation/error error)))))))))
+                   (for [{:keys [decision name why enforced? found error]}
+                         (if (contains? q :diff/base) (violations (when base [base]) c) (violations-in c))]
+                     (cond-> {:violation/decision {:decision/id decision} :violation/name name :violation/why why
+                              :violation/enforced? enforced?
+                              :violation/found (for [{:keys [in name file with]} found]
+                                                 (cond-> {:violation/in in :violation/item name}
+                                                   file (assoc :violation/file file)
+                                                   with (assoc :violation/with with)))}
+                       error (assoc :violation/error error))))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Collections
@@ -490,8 +491,8 @@
           :untested {:one find-untested}
           :stale-uses {:one find-stale-uses}
           :violations {:one find-violations}
-          :assets/index {:one (of-graph (fn [g _] (vec (for [{:keys [path content executable?]} (sort-by :path (vals (:assets g)))]
-                                                        {:asset/path path :asset/size (alength ^bytes content) :asset/executable? (boolean executable?)}))))}}
+          :assets/index {:one (of-graph (fn [g _] (for [{:keys [path content executable?]} (sort-by :path (vals (:assets g)))]
+                                                   {:asset/path path :asset/size (alength ^bytes content) :asset/executable? (boolean executable?)})))}}
          (into {} (for [k (keys code-keys)] [k {:one (find-code k)}]))))
 
 (defn kinds-in

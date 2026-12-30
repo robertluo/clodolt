@@ -245,3 +245,17 @@
     (is (= r (one s :untested {:change/id x :diff/base main})))
     (is (< 1 (count all-there)))
     (is (nil? (one s :untested {:change/id x :diff/base "kzkz"})))))
+
+(deftest only-what-is-taken-is-worked-out
+  (let [[s c] (reduce (fn [[s on] i] (graphs/change s [on] #(renames % (str "h" i)))) [s0 "main"] (range 12))
+        asked (atom #{})
+        r (assoc (reader s)
+                 :remembered (fn [what k f] (when (= :diffs what) (swap! asked conj k)) (f))
+                 :conflicted? (fn [c] (swap! asked conj c) false))
+        read-of (fn [k q] (reset! asked #{}) (if q ((get-in reads/collections [k :one]) r q) ((get-in reads/collections [k :all]) r)))
+        took (fn [n xs] [(count (take n xs)) (count @asked)])]
+    (is (= [3 3] (took 3 (read-of :history {:change/id c :var/id helper}))))
+    (is (= [13 14] (took 99 (read-of :history {:change/id c :var/id helper}))))
+    (is (= [0 0] (took 0 (read-of :changes nil)))))
+  (let [ops (for [i (range 1200)] {:id (str i) :kind :new :heads {}})]
+    (is (= 1200 (count (all (assoc s0 :ops ops) :operations))) "all there are")))

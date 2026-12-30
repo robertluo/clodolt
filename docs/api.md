@@ -162,6 +162,15 @@ Its name finds its roles. What it writes is done on its behalf:
 | branch | its name | `"main"` |
 | file, asset | its path, relative to the project root | `"src/a/core.clj"` |
 
+A list is answered lazily: a pattern that takes a part of one has no more of it worked
+out, or sent, than that (since `:version` 30; a list is a sequence, not always a vector).
+
+```clojure
+{:operations [(?x* :take 20) ?_*]}                 ; the first 20
+{:operations [(?_ :skip 20) (?x* :take 20) ?_*]}   ; the next
+{:diffs {{:change/id c} {:diff/entries [(?x* :take 50) ?_*]}}}
+```
+
 Dates are `java.util.Date`, which transit and EDN carry natively (`#inst`);
 asset content is bytes, which transit carries natively too, and EDN as
 `#clodolt/bytes "…"`, base64, in answers and in what is sent.

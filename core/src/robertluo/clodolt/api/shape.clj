@@ -289,24 +289,24 @@
 ;; Entities of a graph, by collection
 
 (defn collection
-  "The entities of collection `k` of graph `g`, the content of `change`."
+  "The entities of collection `k` of graph `g`, the content of `change`: lazy."
   [k change g]
   (let [placed (set (mapcat :units (vals (:files g))))
         of (fn [kind] (filter #(and (placed (:id %)) (= kind (:kind %))) (vals (:units g))))]
     (case k
-      :namespaces (mapv #(namespace-entity change g %) (vals (:namespaces g)))
-      :vars (let [by-var (definitions-by-var g)] (mapv #(var-entity change g % by-var) (vals (:vars g))))
-      :definitions (mapv #(definition change g %) (of :def))
-      :methods (mapv #(method change g %) (of :method))
-      :extensions (mapv #(extension change g %) (of :extend))
-      :files (mapv #(file-entity change g %) (vals (:files g)))
-      :assets (mapv #(asset-entity change %) (vals (:assets g)))
-      :decisions (mapv #(decision-entity change %) (vals (:decisions g)))
-      :platforms (mapv #(platform-entity change %) (platforms/listed g))
-      :kinds (mapv #(kind-entity change (get-in g [:kinds %])) (kinds/names g))
-      :entities (into [] (mapcat #(collection % change g)) (kinds/names g))
-      :conflicts (mapv #(conflict-entity change g %) (vals (:conflicts g)))
-      (let [tell (kinds/teller g)] (mapv #(own-entity change tell k (val %)) (sort-by key (get-in g [:entities k])))))))
+      :namespaces (map #(namespace-entity change g %) (vals (:namespaces g)))
+      :vars (let [by-var (definitions-by-var g)] (map #(var-entity change g % by-var) (vals (:vars g))))
+      :definitions (map #(definition change g %) (of :def))
+      :methods (map #(method change g %) (of :method))
+      :extensions (map #(extension change g %) (of :extend))
+      :files (map #(file-entity change g %) (vals (:files g)))
+      :assets (map #(asset-entity change %) (vals (:assets g)))
+      :decisions (map #(decision-entity change %) (vals (:decisions g)))
+      :platforms (map #(platform-entity change %) (platforms/listed g))
+      :kinds (map #(kind-entity change (get-in g [:kinds %])) (kinds/names g))
+      :entities (mapcat #(collection % change g) (kinds/names g))
+      :conflicts (map #(conflict-entity change g %) (vals (:conflicts g)))
+      (let [tell (kinds/teller g)] (map #(own-entity change tell k (val %)) (sort-by key (get-in g [:entities k])))))))
 
 (defn entities
   "Every entity of graph `g`, the content of `change`, by collection, those of the kinds

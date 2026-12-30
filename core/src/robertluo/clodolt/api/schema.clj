@@ -12,7 +12,7 @@
             [robertluo.clodolt.platforms :as platforms]
             [sg.flybot.lasagna.pattern.malli :as pm]))
 
-(def version "29")
+(def version "30")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -206,7 +206,7 @@
                        [:violation/why :string]
                        [:violation/enforced? :boolean]
                        [:violation/found
-                        [:vector (closed [:violation/in [:or (closed [:definition/id :uuid]) (closed [:method/id :uuid])
+                        [:sequential (closed [:violation/in [:or (closed [:definition/id :uuid]) (closed [:method/id :uuid])
                                                          (closed [:extension/id :uuid]) (closed [:ns/id :uuid])
                                                          (closed [:file/path :string]) (closed [:var/id :uuid])]]
                                          [:violation/item :string]
@@ -229,7 +229,7 @@
                          (opt :conflict/sides [:map-of :keyword :any]))
    ::diff (closed [:diff/change change-id]
                   [:diff/base [:maybe change-id]]
-                  [:diff/entries [:vector [:ref ::diff-entry]]])
+                  [:diff/entries [:sequential [:ref ::diff-entry]]])
    ::diff-entry (closed [:diff/collection :keyword] ; one of these collections, or a kind of the project's
                         [:diff/status [:enum :added :removed :changed]]
                         (opt :diff/old [:or [:ref ::namespace] [:ref ::var] [:ref ::definition] [:ref ::method]
@@ -253,16 +253,16 @@
                         (closed [:extension/id :uuid]) (closed [:ns/id :uuid])
                         (closed [:file/path :string]) (closed [:asset/path :string]) (closed [:decision/id :uuid])
                         (closed [:platform/name declared])]
-                    entry (fn [& more] [:vector (apply closed [:affected/in in] [:affected/name :string]
+                    entry (fn [& more] [:sequential (apply closed [:affected/in in] [:affected/name :string]
                                                        [:affected/file :string] more)])]
                 (closed [:affected/changed (entry [:affected/how [:vector [:enum :added :removed :renamed :arguments
                                                                            :body :examples :requires :text]]])]
                         [:affected/direct (entry [:affected/uses [:vector :string]])]
                         [:affected/reached (entry)]
                         [:affected/tests [:vector :string]]
-                        [:affected/decisions [:vector (closed [:affected/in in] [:affected/name :string] [:affected/why :string]
+                        [:affected/decisions [:sequential (closed [:affected/in in] [:affected/name :string] [:affected/why :string]
                                                               [:affected/about [:vector :string]])]]
-                        [:affected/entities [:vector (closed [:affected/in own-id] [:affected/kind :keyword] [:affected/name :string]
+                        [:affected/entities [:sequential (closed [:affected/in own-id] [:affected/kind :keyword] [:affected/name :string]
                                                              [:affected/about [:vector :string]])]]))
    ;; names in a text that are said as those of the code are, and are nothing's
    ::dead-name (closed [:dead/in own-id] [:dead/kind :keyword] [:dead/name :string] [:dead/attribute :keyword]
@@ -281,7 +281,7 @@
   [k key-entries]
   [:map-of
    (apply closed [:change/id change-id] (for [[kk s] key-entries] (opt kk s)))
-   [:or [:ref k] [:vector [:ref k]]]])
+   [:or [:ref k] [:sequential [:ref k]]]])
 
 ;; ---------------------------------------------------------------------------
 ;; Writes
@@ -467,7 +467,7 @@
    [:branches [:listed (closed [:branch/name :string]) [:ref ::branch]]]
    [:commits [:map-of [:or (closed [:commit/id :string])
                                            (closed [:branch/name :string] (opt :commit/since [:vector :string]))]
-              [:or [:ref ::commit] [:vector [:ref ::commit]]]]]
+              [:or [:ref ::commit] [:sequential [:ref ::commit]]]]]
    [:operations [:listed (closed [:op/id :string]) [:ref ::operation]]]
    [:namespaces (code ::namespace [[:ns/id :uuid] [:ns/name :string]])]
    [:vars (code ::var [[:var/id :uuid] [:var/ns :string] [:var/name :string]])]
@@ -480,33 +480,33 @@
    [:platforms (code ::platform [[:platform/name declared]])]
    [:kinds (code ::kind [[:kind/name :keyword]])]
    [:conflicts (code ::conflict [[:conflict/id :uuid]])]
-   [:references [:map-of (closed [:change/id change-id] [:var/id :uuid]) [:vector [:ref ::reference]]]]
-   [:entities [:map-of (closed [:change/id change-id]) [:vector [:ref ::own]]]]
-   [:mentions [:map-of own-query [:vector [:ref ::mention]]]]
+   [:references [:map-of (closed [:change/id change-id] [:var/id :uuid]) [:sequential [:ref ::reference]]]]
+   [:entities [:map-of (closed [:change/id change-id]) [:sequential [:ref ::own]]]]
+   [:mentions [:map-of own-query [:sequential [:ref ::mention]]]]
    [:files/text [:map-of (closed [:change/id change-id] [:file/path :string]) :string]]
    [:diffs [:map-of (closed [:change/id change-id]) [:ref ::diff]]]
    [:files/diffs [:map-of (closed [:change/id change-id] (opt :diff/base change-id) (opt :file/path :string))
-                  [:vector (closed [:file/path :string]
+                  [:sequential (closed [:file/path :string]
                                    [:diff/status [:enum :added :removed :changed]]
                                    (opt :text/old :string)
                                    (opt :text/new :string)
                                    (opt :file/binary? :boolean))]]]
    [:affected [:map-of (closed [:change/id change-id] (opt :diff/base change-id)) [:ref ::affected]]]
-   [:dead-names [:map-of (closed [:change/id change-id]) [:vector [:ref ::dead-name]]]]
-   [:stale-uses [:map-of (closed [:change/id change-id] (opt :change/with change-id)) [:vector [:ref ::stale-use]]]]
+   [:dead-names [:map-of (closed [:change/id change-id]) [:sequential [:ref ::dead-name]]]]
+   [:stale-uses [:map-of (closed [:change/id change-id] (opt :change/with change-id)) [:sequential [:ref ::stale-use]]]]
    [:untested [:map-of (closed [:change/id change-id] (opt :diff/base [:maybe change-id]))
-               [:vector (closed [:untested/in (closed [:definition/id :uuid])] [:untested/name :string] [:untested/file :string]
+               [:sequential (closed [:untested/in (closed [:definition/id :uuid])] [:untested/name :string] [:untested/file :string]
                                 (opt :untested/impure? :boolean) (opt :untested/connected? :boolean))]]]
-   [:violations [:map-of (closed [:change/id change-id] (opt :diff/base [:maybe change-id])) [:vector [:ref ::violation]]]]
+   [:violations [:map-of (closed [:change/id change-id] (opt :diff/base [:maybe change-id])) [:sequential [:ref ::violation]]]]
    [:history [:map-of [:or (closed [:change/id change-id] [:var/id :uuid])
                                            (closed [:change/id change-id] [:ns/id :uuid])
                                            (closed [:change/id change-id] [:asset/path :string])
                                            (closed [:change/id change-id] [:entity/id :uuid])]
-              [:vector (closed [:history/change change-id]
+              [:sequential (closed [:history/change change-id]
                                [:history/base [:maybe change-id]]
-                               [:history/entries [:vector [:ref ::diff-entry]]])]]]
+                               [:history/entries [:sequential [:ref ::diff-entry]]])]]]
    [:assets/index [:map-of (closed [:change/id change-id])
-                   [:vector (closed [:asset/path :string] [:asset/size :int] [:asset/executable? :boolean])]]]])
+                   [:sequential (closed [:asset/path :string] [:asset/size :int] [:asset/executable? :boolean])]]]])
 
 (def ^:private role-taken
   "What each role may write, per collection; a server admin, in the registry.
@@ -545,7 +545,7 @@
                      update (conj [:update [:tuple query update]])
                      delete (conj [:delete [:tuple delete :nil]]))
                    answer]]
-    [k (if (= :listed type) [:or [:vector answer] looked-up] looked-up)]))
+    [k (if (= :listed type) [:or [:sequential answer] looked-up] looked-up)]))
 
 (defn- tree
   "A project's tree as `role` sees it, with collections `more`, {name schema},
@@ -553,7 +553,7 @@
   [role more own]
   (m/schema (into [:map {:closed true}]
                   (map (fn [[k :as c]] (entry c (when-not (contains? more k) (writes role k)))))
-                  (cond-> (into collections (for [k own :when (not (contains? more k))] [k [:map-of own-query [:or [:ref ::own] [:vector [:ref ::own]]]]]))
+                  (cond-> (into collections (for [k own :when (not (contains? more k))] [k [:map-of own-query [:or [:ref ::own] [:sequential [:ref ::own]]]]]))
                     (= :admin role) (conj [:grants [:listed (closed [:grant/user :string]) [:ref ::grant]]])
                     true (into (sort-by key more))))
             options))

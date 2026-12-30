@@ -486,6 +486,7 @@
     (cond (or (= o t) (= t b)) [o false]
           (= o b) [t false]
           (:ordered? (attributes a)) (let [[v clash?] (lists/merged b o t)] [(not-empty v) clash?])
+          (and (text? (attributes a)) (every? vector? [b o t])) (if-let [v (prose/merged b o t)] [v false] [o true])
           :else (if-let [[v] (by-rule (attributes a) b o t)] [v false] [o true]))))
 
 (defn- as-kind-keeps

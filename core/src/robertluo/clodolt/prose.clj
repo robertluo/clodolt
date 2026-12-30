@@ -6,7 +6,8 @@
   a link standing between backticks for the name of what it is to, so that a rename
   reaches the text. `:short` says that only so many of the last parts of the namespace's
   name are written, `util/helper`; without it that is `a.b.util/helper`, or `a.b.util`."
-  (:require [clojure.string :as str]))
+  (:require [clojure.string :as str]
+            [robertluo.clodolt.paragraphs :as paragraphs]))
 
 ;; ---------------------------------------------------------------------------
 ;; Values
@@ -169,6 +170,22 @@
                         (map-indexed (fn [i x] (if (even? i) x (there (parse-long x)))) (str/split p #"\u0000" -1))
                         [p]))]
     (made (mapcat apart (conj out (subs s at))))))
+
+;; ---------------------------------------------------------------------------
+;; Merging
+
+(defn merged
+  "Text `b` as sides `o` and `t` made it, block by block, nil where both wrote one."
+  {:examples '{[["a"] ["b"] ["c"]] nil
+               [["`" {:var/id 1} "`\n\nb"] ["`" {:var/id 1} "` a\n\nb"] ["`" {:var/id 1} "`\n\nb `" {:var/id 2} "`"]] ["`" {:var/id 1} "` a\n\nb `" {:var/id 2} "`"]
+               [["`" {:var/id 1} "`"] ["`" {:var/id 2} "`"] ["`" {:var/id 3} "`"]] nil}}
+  [b o t]
+  (let [there (into [] (comp cat (remove string?) (distinct)) [b o t])
+        at (zipmap there (range))
+        ;; a link, as something no text has
+        flat (fn [t] (apply str (map #(if (string? %) % (str "\u0000" (at %) "\u0000")) t)))]
+    (when-let [s (apply paragraphs/merged (map flat [b o t]))]
+      (made (map-indexed (fn [i x] (if (even? i) x (there (parse-long x)))) (str/split s #"\u0000" -1))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Telling

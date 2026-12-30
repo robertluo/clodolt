@@ -85,8 +85,8 @@ exactly. Of 3,053 sections that were there before an edit 3,024 were matched by 
 ## 5. Merging
 
 - **Sections merge each by itself**: two edits in different sections are no conflict. Two
-  in one section are, whole, as with a function. (Our longest has 169 lines. Merging by
-  paragraph could be a rule for text later.)
+  in one section are none either when they are in different paragraphs, items of a list or
+  rows of a table (data-model.md, Kinds); in the same one the section is, whole.
 - **The order merges too** (built, `:ordered?` of any kind): what either side added is there, after what it stood after;
   what either took out is not. Two that both added at one place are both there, ours first. One
   section moved to two places is a conflict of the page.

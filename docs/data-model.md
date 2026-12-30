@@ -590,8 +590,12 @@ a commit, in every change as it was then.
     It is worked out when asked, so what was so before is found too.
   - A name is looked up when the text is written. What something is called only later is
     found when the text is written again, or by a `:reread`.
-  - In the graph, and to a merge function, it is a vector of strings and links; two texts
-    written on both sides are a conflict, whole.
+  - In the graph, and to a merge function, it is a vector of strings and links.
+  - A text both sides wrote is merged by its blocks (`robertluo.clodolt.paragraphs`): a
+    paragraph, an item of a list, a row of a table, or what is fenced, whole. What both
+    added at one place is there, ours first. The text is a conflict, whole, where both
+    wrote one block, one wrote or moved what the other took out, both moved one to
+    different places, or the blocks together would read as others.
 - **Files may be the entities** (`robertluo.clodolt.formats`; formats.md). A kind with a
   `:kind/format`, `{:markdown ["README.md" "docs/*.md"]}`, has the files there, of that
   format, each an entity with its parts, of a second kind, `:kind/part-of` the first. Both

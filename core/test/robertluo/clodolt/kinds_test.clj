@@ -520,6 +520,12 @@
     (testing "deleted there, named here"
       (let [[s z :as m] (merge3 [deletes-helper] [(writes :tickets id2 {:ticket/text "As `util/helper`"})])]
         (is (= ["As `util/helper`" []] [(:ticket/text (ticket-in s z id2)) (conflicts m)]))))
+    (testing "written on both sides, other paragraphs of it"
+      (let [[s c] (graphs/change s3 [c3] (writes :tickets id2 {:ticket/text "It fails.\n\n- `util/helper`\n"}))
+            [s x] (graphs/change s [c] renames-helper (writes :tickets id2 {:ticket/text "It fails on nil.\n\n- `util/aid`\n"}))
+            [s y] (graphs/change s [c] (writes :tickets id2 {:ticket/text "It fails.\n\n- `util/helper`\n- `a.util`\n"}))
+            [s z :as m] (graphs/change s [x y])]
+        (is (= ["It fails on nil.\n\n- `util/aid`\n- `a.util`\n" []] [(said s z id2) (conflicts m)]))))
     (testing "written on both sides, one naming what the other deleted"
       (let [[s z :as m] (merge3 [deletes-helper (writes :tickets id2 {:ticket/text "ours, `a.util`"})] [(writes :tickets id2 {:ticket/text "theirs, `util/helper`"})])
             [c :as cs] (conflicts m), g (graphs/at s z)

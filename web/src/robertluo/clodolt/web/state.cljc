@@ -142,6 +142,12 @@
   [{:keys [route data]}]
   (= ::none (get data [:change (:project route) (:rev route)])))
 
+(defn versions-of-route
+  "The commits of the change the route names, when it is there in several versions."
+  [{:keys [route data]}]
+  (let [cs (for [{:change/keys [id commit]} (:changes (get data [:log (:project route)])) :when (= id (:rev route))] commit)]
+    (when (next cs) (vec cs))))
+
 (defn code-of
   "The index of the code of the route's change, once here."
   [{:keys [route] :as s}]

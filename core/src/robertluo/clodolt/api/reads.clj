@@ -35,20 +35,23 @@
   [{:keys [state immutable]}]
   (let [dag (changes/commits state), heads (changes/heads state)]
     {:dag dag
+     :several (into #{} (keep (fn [[c n]] (when (< 1 n) c))) (frequencies (map :change (vals dag))))
      :frozen (changes/immutable heads dag immutable)
      :branches (reduce (fn [m [b h]] (if (changes/hidden? b) m (update m h (fnil conj []) b))) {} heads)}))
 
-(defn- change-entity [{:keys [conflicted?]} {:keys [dag frozen branches]} c]
-  (let [x (dag c)]
-    {:change/id (:change x)
-     :change/parents (mapv #(:change (dag %)) (:parents x))
-     :change/description (:description x)
-     :change/author {:author/name (str (:author x)) :author/email (str (:email x))}
-     :change/date (:date x)
-     :change/commit c
-     :change/immutable? (contains? frozen c)
-     :change/branches (vec (sort (branches c)))
-     :change/conflicted? (conflicted? c)}))
+(defn- change-entity [{:keys [conflicted?]} {:keys [dag several frozen branches]} c]
+  (let [x (dag c), parents (mapv #(:change (dag %)) (:parents x))]
+    (cond-> {:change/id (:change x)
+             :change/parents parents
+             :change/description (:description x)
+             :change/author {:author/name (str (:author x)) :author/email (str (:email x))}
+             :change/date (:date x)
+             :change/commit c
+             :change/immutable? (contains? frozen c)
+             :change/branches (vec (sort (branches c)))
+             :change/conflicted? (conflicted? c)}
+      ;; which one it is on, of a change that is there twice
+      (some several parents) (assoc :change/parent-commits (vec (:parents x))))))
 
 (defn- change-commit
   "The commit of the change whose id starts with `prefix`, or nil."
@@ -184,8 +187,9 @@
                      (if (empty? wanted) es (some #(when (fits? %) %) es))))))))
 
 (defn- find-own
-  "A lookup of the entities of kind `k`, which the project declares: the one of an id, or
-  all that have what the lookup says, among several values too. Nil where the change has no such kind."
+  "A lookup of the entities of kind `k`, which the project declares: the one
+  of an id, or all that have what the lookup says, among several values too.
+  Nil where the change has no such kind."
   [k]
   (fn [{:keys [graph-at] :as r} q]
     (at-change r q
@@ -370,9 +374,9 @@
     (vec (sort-by :file/path (concat files assets beside)))))
 
 (defn- since-base
-  "Calls `(f commit base)` for the change `q` names and what it is compared with:
-  change `:diff/base`, or its first parent, nil for none. Answers nil when there
-  is no such change."
+  "Calls `(f commit base)` for the change `q` names and what it is compared
+  with: change `:diff/base`, or its first parent, nil for none. Answers nil
+  when there is no such change."
   [{:keys [state] :as r} {b :diff/base :as q} f]
   (at-change r q
              (fn [c]
@@ -490,8 +494,8 @@
          (into {} (for [k (keys code-keys)] [k {:one (find-code k)}]))))
 
 (defn kinds-in
-  "The kinds declared in any commit of state `s`, those CloDolt has a collection of the
-  name of aside."
+  "The kinds declared in any commit of state `s`, those CloDolt has a
+  collection of the name of aside."
   [s]
   (into (sorted-set) (comp (mapcat :kinds) (remove #(contains? collections %))) (vals (changes/commits s))))
 

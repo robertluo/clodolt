@@ -240,26 +240,27 @@
   the right (or, while picking, is the one picked)."
   [{:keys [data route] :as s}]
   (let [k [:log (:project route)]
-        {:keys [changes]} (get data k)
+        changes (graph/versions (:changes (get data k)))
         rows (graph/rows changes)
         lanes (apply max 1 (map :lanes rows))
-        by-id (into {} (map (juxt :change/id identity)) changes)
+        by-node (into {} (map (juxt :node identity)) changes)
         current (when (route/change-route? route) (:change/id (state/change-of s)))]
     (list
      (pick-banner s)
      (if-not (get data k)
        (waiting s k)
        [:div.log
-        (for [{:keys [change] :as row} rows
-              :let [c (by-id change)
+        (for [{node :change :as row} rows
+              :let [c (by-node node), change (:change/id c), one-of? (not= node change)
                     d (:change/description c)]]
-          [:div {:replicant/key change
+          [:div {:replicant/key node
                  :class (cond-> ["log-line"] (= change current) (conj "on"))
                  :title (str change "\n" (get-in c [:change/author :author/name]) " · " (date (:change/date c))
                              (when-not (str/blank? d) (str "\n\n" d)))
                  :on {:click [[:log/select change]]}}
            (graph-cell row c lanes)
            [:code.change (subs change 0 (min 8 (count change)))]
+           (when one-of? [:span.badge {:title "This change is here in several versions, this being one"} "version " (subs node 0 (min 7 (count node)))])
            [:span.desc (if (str/blank? d) [:span.muted "(no description)"] (first (str/split-lines d)))]
            (for [b (:change/branches c)] [:span.badge.branch b])
            (when (:change/conflicted? c) [:span.badge.conflict "conflict"])])]))))
@@ -654,6 +655,10 @@
     (cond
       (nil? ps) (waiting s [:schema])
       (not (contains? ps p)) (unknown-project p)
+      (state/versions-of-route s)
+      [:section [:h1 "Several versions of " [:code (short-id (:rev route))]]
+       [:p.note "This change is here as " (str/join " and as " (map #(subs % 0 (min 7 (count %))) (state/versions-of-route s)))
+        ": it was rewritten in one place while a branch in another kept what it was. Its id does not say which is meant, so neither can be opened."]]
       (state/no-change? s) [:section [:h1 "No change " [:code (:rev route)]] [:p.note "No branch or change is named so here."]]
       (nil? c) (waiting s [:change p (:rev route)])
       (nil? ix) (waiting s [:code p (:change/id c)])

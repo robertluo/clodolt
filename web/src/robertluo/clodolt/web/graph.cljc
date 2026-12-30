@@ -13,20 +13,37 @@
                                   (take-while some? (iterate #(let [[p & more] (parents %)] (when-not more p)) to)))]
     (when (and (seq above) (seq below)) (vec above))))
 
+(defn versions
+  "`changes`, each with the `:node` it is in the graph, its id, or, of one that is there
+  in several versions, its commit; and the nodes `:on` which it is, its parents'."
+  {:examples {[[{:change/id "b" :change/parents ["a"]} {:change/id "a" :change/parents []}]]
+              [{:change/id "b" :change/parents ["a"] :node "b" :on ["a"]} {:change/id "a" :change/parents [] :node "a" :on []}]
+              [[{:change/id "b" :change/commit "3" :change/parents ["a"] :change/parent-commits ["1"]}
+                {:change/id "a" :change/commit "2" :change/parents []} {:change/id "a" :change/commit "1" :change/parents []}]]
+              [{:change/id "b" :change/commit "3" :change/parents ["a"] :change/parent-commits ["1"] :node "b" :on ["1"]}
+               {:change/id "a" :change/commit "2" :change/parents [] :node "2" :on []}
+               {:change/id "a" :change/commit "1" :change/parents [] :node "1" :on []}]}}
+  [changes]
+  (let [times (frequencies (map :change/id changes))
+        node (fn [id commit] (if (< 1 (times id 0)) (or commit id) id))]
+    (mapv (fn [{:change/keys [id commit parents parent-commits] :as c}]
+            (assoc c :node (node id commit) :on (vec (map-indexed (fn [i p] (node p (get parent-commits i))) parents))))
+          changes)))
+
 (defn rows
-  "The rows of `changes` (newest first, each {:change/id :change/parents}).
-  A row is {:change c :lane i :lanes n :lines [[from to] ...]}: the change's
+  "The rows of `changes` (newest first, each {:node :on}, as `versions`
+  has them). A row is {:change node :lane i :lanes n :lines [[from to] ...]}: the change's
   lane, how many lanes the row spans, and its lines, each from a point to
   another, a point [lane y] with y 0 (the row's top), 0.5 (the change) or
   1 (its bottom). A parent not among `changes` ends its line at the
   change."
   [changes]
-  (let [shown (set (map :change/id changes))]
+  (let [shown (set (map :node changes))]
     (loop [[c & more] changes, lanes [], out []]
       (if-not c
         out
-        (let [id (:change/id c)
-              ps (filterv shown (:change/parents c))
+        (let [id (:node c)
+              ps (filterv shown (:on c))
               hits (set (keep-indexed (fn [i l] (when (= l id) i)) lanes))
               n (if (seq hits) (apply min hits) (count lanes))
               above (if (seq hits) lanes (conj lanes id))

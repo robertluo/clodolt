@@ -19,10 +19,17 @@
                       ;; for pages that projects bring (web/libraries.cljs)
                       dev.weavejester/medley {:mvn/version "1.8.1"}
                       org.babashka/sci {:mvn/version "0.15.60"}
-                      no.cjohansen/replicant {:mvn/version "2026.07.1"}}
+                      ;; 2026.07.1 forgets what a row became that moved and changed at once;
+                      ;; fixed here, unreleased. Not the commits after: 3a4a54b1 drops the
+                      ;; renderer after each render, so every second one fails
+                      no.cjohansen/replicant {:git/url "https://codeberg.org/cjohansen/replicant.git"
+                                              :git/sha "934686fce36f7bc7bbe3d2f3a2404501d4d2dbd3"}}
          :main-opts ["-m" "shadow.cljs.devtools.cli"]}
   :test {:extra-paths ["test"]
          :jvm-opts ["-Dclodolt.data=target/test-data"]
          :extra-deps {io.github.cognitect-labs/test-runner
-                      {:git/tag "v0.5.1" :git/sha "dfb30dd"}}
+                      {:git/tag "v0.5.1" :git/sha "dfb30dd"}
+                      ;; the client's, as above
+                      no.cjohansen/replicant {:git/url "https://codeberg.org/cjohansen/replicant.git"
+                                              :git/sha "934686fce36f7bc7bbe3d2f3a2404501d4d2dbd3"}}
          :exec-fn cognitect.test-runner.api/test}}}

@@ -67,7 +67,14 @@
     (testing "a divergent change is not one"
       (let [was (graphs/commit-of s x), s (assoc-in (does s (renames x "assist")) [:heads "old"] was)]
         (is (= 2 (count (filter #(= x (:change/id %)) (all s :changes)))))
-        (is (nil? (one s :changes {:change/id x})))))))
+        (is (nil? (one s :changes {:change/id x})))
+        (testing "and what is on it says on which"
+          (let [[s1 x] (graphs/change s0 ["main"]), [s1 y] (graphs/change s1 [x]), was (graphs/commit-of s1 x)
+                s (assoc-in (does s1 (renames x "assist")) [:heads "old"] was), on (fn [s] (one s :changes {:change/id y}))]
+            (is (nil? (:change/parent-commits (on s1))) "of one version there is nothing to say")
+            (is (= [(:commit (last (changes/versions s x)))] (:change/parent-commits (on s))))
+            (is (not= [was] (:change/parent-commits (on s))))
+            (is (fits? ::schema/change (on s)))))))))
 
 (deftest operations
   (let [s (graphs/operation s0 [[:changes nil {:change/parents ["main"] :change/description "W"}]])

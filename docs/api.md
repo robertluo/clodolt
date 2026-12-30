@@ -174,6 +174,7 @@ asset content is bytes, which transit carries natively too, and EDN as
 |---|---|---|
 | `:change/id` | change id | key |
 | `:change/parents` | `[change-id]` | one, or two for a merge |
+| `:change/parent-commits` | `[string]` | read-only: the parents' commits, there only when a parent is a change of several versions |
 | `:change/description` | string | |
 | `:change/author` | `{:author/name :author/email}` | read-only |
 | `:change/date` | instant | read-only |
@@ -182,7 +183,9 @@ asset content is bytes, which transit carries natively too, and EDN as
 | `:change/branches` | `[string]` | read-only: the named branches on it |
 | `:change/conflicted?` | boolean | read-only |
 
-`(seq changes)` is every change some branch reaches, newest first. Lookups:
+`(seq changes)` is every change some branch reaches, newest first. One that was
+rewritten here while a remote's branch still has what it was is there once per
+version, by its `:change/commit`, and is looked up as none. Lookups:
 `{:change/id c}`, and `{:branch/name b}` for the change a branch points at.
 
 | Write | Means |

@@ -12,7 +12,7 @@
             [robertluo.clodolt.platforms :as platforms]
             [sg.flybot.lasagna.pattern.malli :as pm]))
 
-(def version "27")
+(def version "28")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -124,6 +124,7 @@
    ::grant (closed [:grant/user :string] [:grant/role role])
    ::change (closed [:change/id change-id]
                     [:change/parents [:vector change-id]]
+                    (opt :change/parent-commits [:vector :string])
                     [:change/description :string]
                     [:change/author (closed [:author/name :string] [:author/email :string])]
                     [:change/date inst?]

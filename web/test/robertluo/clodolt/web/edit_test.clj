@@ -171,20 +171,29 @@
         (is (empty? fx))
         (is (= [[:live/delete k]] (second (editor/key-down s {:key "D"}))))))))
 
+(def ^:private rows-of (comp wgraph/rows wgraph/versions))
+
 (deftest the-change-graph
   (testing "a line of changes, one lane"
-    (let [rows (wgraph/rows [{:change/id "c" :change/parents ["b"]} {:change/id "b" :change/parents ["a"]} {:change/id "a" :change/parents []}])]
+    (let [rows (rows-of [{:change/id "c" :change/parents ["b"]} {:change/id "b" :change/parents ["a"]} {:change/id "a" :change/parents []}])]
       (is (= [0 0 0] (map :lane rows)))
       (is (every? #(= 1 (:lanes %)) rows))))
   (testing "two heads on one parent, then a merge"
-    (let [rows (wgraph/rows [{:change/id "m" :change/parents ["x" "y"]}
+    (let [rows (rows-of [{:change/id "m" :change/parents ["x" "y"]}
                              {:change/id "x" :change/parents ["a"]}
                              {:change/id "y" :change/parents ["a"]}
                              {:change/id "a" :change/parents []}])]
       (is (= [0 0 1 0] (map :lane rows)))
       (is (= 2 (:lanes (first rows))))
       (is (some #{[[0 0.5] [1 1]]} (:lines (first rows))) "the merge reaches its second parent")
-      (is (some #{[[1 0.5] [0 1]]} (:lines (nth rows 2))) "the second line joins the first, to their parent"))))
+      (is (some #{[[1 0.5] [0 1]]} (:lines (nth rows 2))) "the second line joins the first, to their parent")))
+  (testing "a change of two versions is two, and what is on it is on its own"
+    (let [rows (rows-of [{:change/id "c" :change/commit "3" :change/parents ["x"] :change/parent-commits ["1"]}
+                         {:change/id "x" :change/commit "2" :change/parents ["a"]}
+                         {:change/id "x" :change/commit "1" :change/parents ["a"]}
+                         {:change/id "a" :change/commit "0" :change/parents []}])]
+      (is (= [["c" 0] ["2" 1] ["1" 0] ["a" 0]] (map (juxt :change :lane) rows)))))
+  (doseq [[args expected] (:examples (meta #'wgraph/versions))] (is (= expected (apply wgraph/versions args)))))
 
 (deftest unknown-kinds-show-as-such
   (is (= "(f #<hologram>)"

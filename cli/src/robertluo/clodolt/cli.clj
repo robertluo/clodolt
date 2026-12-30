@@ -6,7 +6,8 @@
   (:require [clojure.java.io :as io]
             [robertluo.clodolt :as clodolt]
             [robertluo.clodolt.cli.command :as command]
-            [robertluo.clodolt.cli.text :as text])
+            [robertluo.clodolt.cli.text :as text]
+            [robertluo.clodolt.server :as server])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute))
   (:gen-class))
@@ -186,24 +187,21 @@
 (defn- backups
   "What backs up, as `main` is given it."
   [{:keys [backups]}]
-  (if backups (backups) (fail "There are no backups in this CloDolt: it has no `backup` component")))
+  (or backups (fail "There are no backups in this CloDolt: it has no `backup` component")))
 
 (defn- place-at [connect place] (if (command/address? place) (connect {:url place}) place))
 
 (defn- serve [{:keys [who connect served] :as with} {:keys [port backup takes-backups] :or {port 8080}}]
-  (let [start! (requiring-resolve 'robertluo.clodolt.server/start!)
-        port-of (requiring-resolve 'robertluo.clodolt.server/port)
-        join (requiring-resolve 'robertluo.clodolt.server/join)
-        {:keys [collections web]} (when served (served))
-        server (connect (cond-> {:registry nil :user @who :founder? true :collections collections}
+  (let [{:keys [collections web]} served
+        conn (connect (cond-> {:registry nil :user @who :founder? true :collections collections}
                           takes-backups (assoc :server-collections ((:collections (backups with)) takes-backups))))
         project (when-let [database (asked-database)]
-                  (or (some #(when (= database (:project/database %)) %) ('ps (clodolt/pull server '{:registry ?ps})))
-                      (:registry (clodolt/transact server [[:registry nil {:project/name database :project/admin (:user/name @who)}]]))))
-        _ (when backup ((:keep-up (backups with)) server (place-at connect backup) {:tell (comp println text/kept-up)}))
-        running (start! server {:port port :web web :user @who})]
-    (println (text/serving (port-of running) @who (:project/name project)))
-    (join running)
+                  (or (some #(when (= database (:project/database %)) %) ('ps (clodolt/pull conn '{:registry ?ps})))
+                      (:registry (clodolt/transact conn [[:registry nil {:project/name database :project/admin (:user/name @who)}]]))))
+        _ (when backup ((:keep-up (backups with)) conn (place-at connect backup) {:tell (comp println text/kept-up)}))
+        running (server/start! conn {:port port :web web :user @who})]
+    (println (text/serving (server/port running) @who (:project/name project)))
+    (server/join running)
     "Stopped"))
 
 (defn- server-here [{:keys [who connect]}] (connect {:registry nil :user @who :founder? true}))
@@ -292,7 +290,7 @@
    (let [{:keys [usage command args] {:keys [server project] :as opts} :opts} (command/asked args)
          who (delay (command/identity-of opts (System/getProperty "user.name") email-of))
          ;; formats are of what is here
-         connect #(clodolt/connect (cond-> % (and formats (not (:url %))) (assoc :formats (formats))))
+         connect #(clodolt/connect (cond-> % (and formats (not (:url %))) (assoc :formats formats)))
          conn (delay (connect {:user @who}))
          with {:who who
                :connect connect
@@ -309,13 +307,11 @@
 
 (defn main
   "Runs the command `args` and exits. `given` is what there is besides the API:
-  {:email-of, a function that tells the user's email, for any command; :formats, one that
-  answers what formats files may be in (see `clodolt/connect`); :backups, one that answers
-  what backs up, {:transact :points :point :source
-  :keep-up :collections}, as `robertluo.clodolt.backup` has them; :served,
-  a function called when a server is started, which answers what that is to
-  have: {:collections (see `clodolt/connect`) :web, a Ring handler}}, each
-  optional."
+  {:email-of, a function that tells the user's email; :formats files may be in (see
+  `clodolt/connect`); :backups, what backs up, {:transact :points :point :source
+  :keep-up :collections}, as `robertluo.clodolt.backup` has them; :served, what a
+  server is to have: {:collections (see `clodolt/connect`) :web, a Ring handler}},
+  each optional."
   [args given]
   (let [[code msg] (try (run args given)
                         (catch clojure.lang.ExceptionInfo e

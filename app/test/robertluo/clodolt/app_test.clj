@@ -11,9 +11,9 @@
 
 (deftest all-there
   (let [{:keys [email-of served formats]} app/given
-        {:keys [collections web]} (served)
+        {:keys [collections web]} served
         email (email-of)]
-    (is (= [:markdown] (map :format/name (formats))))
+    (is (= [:markdown] (map :format/name formats)))
     (is (= #{:evals :test-results :test-runs :excerpts} (set (keys collections))))
     (is (or (nil? email) (string? email)))
     (is (= 200

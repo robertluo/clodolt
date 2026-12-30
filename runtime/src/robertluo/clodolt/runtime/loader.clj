@@ -10,6 +10,8 @@
   (:require [clojure.edn :as edn]
             [clojure.string :as str]
             [clojure.test :as test]
+            [robertluo.clodolt.runtime.loader.examples :as examples]
+            [robertluo.clodolt.runtime.loader.pull :as pull]
             [robertluo.clodolt.runtime.loader.rules :as rules]
             [robertluo.clodolt.runtime.loader.tell :as tell])
   (:import (clojure.lang Compiler LineNumberingPushbackReader)
@@ -202,8 +204,7 @@
   "What is told of `value`: it, printed, or what `pattern`, [form], takes of it."
   [value [form :as pattern]]
   (if (seq pattern)
-    ;; loaded only here: evaluating does without
-    ((requiring-resolve 'robertluo.clodolt.runtime.loader.pull/pulled) form {:resolve resolve :eval-fn eval} value)
+    (pull/pulled form {:resolve resolve :eval-fn eval} value)
     {:value (tell/printed value)}))
 
 (defn- evaluate [ns code pattern]
@@ -235,8 +236,7 @@
   [{:keys [name examples?]}]
   (let [code (:code @state), out (StringWriter.), v (find-var (symbol name))
         run (cond (nil? v) (constantly {:passed? false :absent true})
-                  ;; loaded only here: evaluating does without
-                  examples? #((requiring-resolve 'robertluo.clodolt.runtime.loader.examples/result)
+                  examples? #(examples/result
                               (if (:macro (meta v)) (partial @v nil nil) @v) (partial rules/thrown code) (:examples (meta v)))
                   :else #(tell/told (partial rules/thrown code) :line (reported v)))
         r (binding [*out* out, *err* out, test/*test-out* out] (keeping-state run))]

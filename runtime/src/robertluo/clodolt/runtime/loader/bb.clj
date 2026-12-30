@@ -6,8 +6,11 @@
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.test :as test]
+            [robertluo.clodolt.runtime.loader.examples :as examples]
+            [robertluo.clodolt.runtime.loader.pull :as pull]
             [robertluo.clodolt.runtime.loader.rules :as rules]
-            [robertluo.clodolt.runtime.loader.tell :as tell])
+            [robertluo.clodolt.runtime.loader.tell :as tell]
+            [sci.core :as sci])
   (:import (java.io PushbackReader StringReader StringWriter)))
 
 (defn- told
@@ -16,8 +19,7 @@
   [t]
   (let [cause (last (take-while some? (iterate ex-cause t)))
         data (ex-data cause)
-        ;; of babashka only, so asked for when it runs
-        frames ((requiring-resolve 'sci.core/stacktrace) t)]
+        frames (sci/stacktrace t)]
     (cond-> {:message (or (ex-message cause) (str (class cause))) :type (.getName (class cause))
              :frames (into [] (comp (filter :file) (map (juxt (comp str :file) :line (comp nil? :name)))) frames)}
       (and (seq data) (not= :sci/error (:type data))) (assoc :data (tell/printed data)))))
@@ -43,7 +45,7 @@
   "What is told of `value`: it, printed, or what `pattern`, [form], takes of it."
   [value [form :as pattern]]
   (if (seq pattern)
-    ((requiring-resolve 'robertluo.clodolt.runtime.loader.pull/pulled) form {:resolve resolve :eval-fn eval} value)
+    (pull/pulled form {:resolve resolve :eval-fn eval} value)
     {:value (tell/printed value)}))
 
 (defn- evaluate [there ns text pattern ours]
@@ -93,7 +95,7 @@
   [ours {:keys [name examples?]}]
   (let [out (StringWriter.), v (find-var (symbol name))
         run (cond (nil? v) (constantly {:passed? false :absent true})
-                  examples? #((requiring-resolve 'robertluo.clodolt.runtime.loader.examples/result)
+                  examples? #(examples/result
                               (if (:macro (meta v)) (partial @v nil nil) @v) told (:examples (meta v)))
                   :else #(tell/told told (comp vector (juxt :file :line)) (reported v)))
         r (binding [*out* out, *err* out, test/*test-out* out] (keeping-state ours run))]

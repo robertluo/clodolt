@@ -9,6 +9,8 @@
     :packed      (fn [commit-map]), it as another machine takes it
     :stale-uses, :violations  (fn [a b]), (fn [bases commit]), and
     :stale-uses-in, :violations-in  (fn [commit]), as `findings` has them
+    :may-touch?  (fn [parent commit query]), whether what the query names may be
+                 other in the commit: true when that is not known
     :remembered  (fn [what key f]), what `(f)` answers, asked once perhaps: it
                  is the same whenever `key` is
 
@@ -301,12 +303,13 @@
   "The history of the item `q` names, as seen from its change: every change
   before it, itself included, that changed the item, newest first, with the
   entries of its diff about the item."
-  [{:keys [state] :as r} q]
+  [{:keys [state may-touch?] :as r} q]
   (at-change r q
              (fn [c]
                (for [a (before state c)
-                     :let [{:keys [change] [p] :parents} (changes/commit state a)
-                           {:keys [diff paths]} (diff-at r a)
+                     :let [{:keys [change] [p] :parents} (changes/commit state a)]
+                     :when (or (nil? p) (may-touch? p a q))
+                     :let [{:keys [diff paths]} (diff-at r a)
                            n (:ns/id q)
                            paths (into (get paths n #{}) (when (and p n) (get-in (diff-at r p) [:paths n])))
                            es (filter #(about? q paths %) (:diff/entries diff))]

@@ -15,6 +15,7 @@
             [datahike.versioning :as versioning]
             [hasch.core :as hasch]
             [konserve.core :as k]
+            [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.things :as things]
             [robertluo.clodolt.value :as value]))
 
@@ -213,6 +214,28 @@
     (merge-with merge
                 (update-vals (group-by :a (concat added removed)) (constantly {:added 0 :removed 0}))
                 (count-by :added added) (count-by :removed removed))))
+
+(defn- facts "What number `e` holds in `db`: [[attribute value]]." [db e]
+  (map (juxt :a :v) (d/datoms db :eavt e)))
+
+(defn touched
+  "What snapshot `b` may differ from snapshot `a` in, as `things/touched` has it. Reads
+  only what differs."
+  [conn a b]
+  (let [;; Datahike asks for the older first; which of them is a's says nothing here
+        [was is] (sort-by :max-tx (map (partial snapshot-db conn) [a b]))]
+    (things/touched (diff/diff was is) (partial facts was) (partial facts is))))
+
+(defn says
+  "What the thing with `id`, of a kind the project declares, holds in snapshot `s`:
+  [[attribute value]], a reference as the id it is to; nil when it is not there."
+  [conn s id]
+  (let [db (snapshot-db conn s)]
+    (when-let [e (some #(:e (first (d/datoms db :avet % id))) (filter kinds/own-id? (keys (:schema db))))]
+      (for [[a v] (facts db e)]
+        [a (if (= :db.type/ref (:db/valueType (get (:schema db) a)))
+             (some (fn [[a v]] (when (or (= "id" (name a)) (= :asset/path a)) v)) (facts db v))
+             v)]))))
 
 (defonce ^:private conflicted (atom {}))
 

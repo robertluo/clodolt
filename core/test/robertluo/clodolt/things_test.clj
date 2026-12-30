@@ -3,7 +3,7 @@
   back here by a database that is a map."
   (:require [clojure.string :as str]
             [clojure.walk :as walk]
-            [clojure.test :refer [deftest is testing]]
+            [clojure.test :refer [are deftest is testing]]
             [datahike.blob :as blob]
             [robertluo.clodolt.graphs :as graphs]
             [robertluo.clodolt.layout :as layout]
@@ -159,3 +159,24 @@
     (is (= (:items (get-in g [:units (graphs/unit-id g "x" "f")])) (:items (get-in there [:graph :units (graphs/unit-id g "x" "f")]))) "and it is read back")
     (is (some? (things/made there (update-in g [:units (graphs/unit-id g "x" "f") :items] (partial walk/postwalk #(if (map? %) (dissoc % :targets) %)))))
         "with one of them alone it is other code")))
+
+(deftest what-a-difference-is-about
+  (let [was {1 [[:ns/id :n] [:ns/name "a"]] 2 [[:file/id :f] [:file/path "a.clj"] [:file/ns 1]] 3 [[:var/id :v] [:var/ns 1] [:var/name "f"]]
+             4 [[:unit/id :u] [:unit/file 2] [:unit/var 3] [:unit/defines 3] [:unit/uses 5] [:unit/body "[1]"]] 5 [[:var/id :w] [:var/ns 6] [:var/name "g"]]
+             6 [[:ns/id :m] [:ns/name "b"]] 7 [[:asset/path "x"] [:asset/content :c]] 8 [[:ticket/id :t] [:ticket/title "T"]] 9 [[:conflict/id :k]] 10 [[:code/key :all]]}
+        told (fn [removed added is] (things/touched {:removed (for [[e a] removed] {:e e :a a}) :added (for [[e a] added] {:e e :a a})} was is))
+        gone (partial dissoc was)]
+    (are [ids removed added is] (= ids (told removed added is))
+      #{:u :f :n :v} [[4 :unit/body]] [[4 :unit/body]] was           ; not :w, which it uses
+      #{:v :n} [[3 :var/name]] [[3 :var/name]] was
+      #{:u :f :n :v} [[4 :unit/id] [4 :unit/body] [4 :unit/file]] [] (gone 4)
+      #{:n :told} [[1 :ns/name]] [[1 :ns/name]] was
+      #{"x"} [[7 :asset/content]] [[7 :asset/content]] was
+      #{:t} [] [[8 :ticket/title]] was
+      #{} [[10 :code/sum]] [[10 :code/sum]] was
+      :all [[2 :file/path]] [[2 :file/path]] was                     ; all in it is elsewhere
+      #{:f :n} [[2 :file/id] [2 :file/path]] [] (gone 2)
+      :all [[3 :var/id]] [[3 :unit/id]] (assoc was 3 [[:unit/id :z]]) ; its number is another's now
+      :all [] [[9 :conflict/id]] was
+      :all [] (repeat 5001 [4 :unit/uses]) was)))
+

@@ -34,7 +34,7 @@
 (def ^:private s1 (first start))
 (def ^:private c1 (second start))
 (defn- does [s c & edits] (first (graphs/does s (map #(% c) edits))))
-(defn- reader [s] {:state s :graph-at (partial graphs/graph-at s) :remembered (fn [_ _ f] (f))})
+(defn- reader [s] {:state s :graph-at (partial graphs/graph-at s) :may-touch? (constantly true) :remembered (fn [_ _ f] (f))})
 (defn- one [s k q] ((get-in (reads/collections-with (reads/kinds-in s)) [k :one]) (reader s) q))
 (defn- tickets [s c] (mapv #(dissoc % :change/id) (one s :tickets {:change/id c})))
 (defn- refusal [f] (try (f) nil (catch clojure.lang.ExceptionInfo e (ex-message e))))

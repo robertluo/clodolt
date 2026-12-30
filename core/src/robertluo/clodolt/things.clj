@@ -7,6 +7,7 @@
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.set :as set]
+            [clojure.string :as str]
             [datahike.blob :as blob]
             [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.layout :as layout]
@@ -615,3 +616,64 @@
         old (things (:graph existing) existing)
         new (into (apply dissoc old drop) put)]
     (made-of existing old new (graph-from new) code)))
+
+;; ---------------------------------------------------------------------------
+;; What a difference may be about, told without the graphs
+
+(def ^:private known-by #{:ns/id :var/id :file/id :unit/id :asset/path})
+(defn- id-of? [a] (or (contains? known-by a) (kinds/own-id? a)))
+
+(def ^:private towards
+  "The references by which what differs is about something else too."
+  #{:unit/var :unit/defines :unit/file :unit/ns :file/ns :var/ns :var/unit :require/ns})
+
+(defn- far-reaching?
+  "Whether datom `d`, of `{:added :removed}`, may change what the API tells of things that
+  have no datom there themselves."
+  [there? d]
+  (let [a (:a d)]
+    (or (= "conflict" (namespace a))
+        ;; of a file that is still there, or a number that is another thing's now
+        (and (or (id-of? a) (contains? #{:file/path :file/dialect :file/ns} a)) (there? (:e d))))))
+
+(defn- reached
+  "The ids of the things numbered `es` and of those they are about, as `facts`, `(fn
+  [number])`, has what each holds: [[attribute value]]."
+  [facts es]
+  (loop [[e & more] es, seen #{}, ids #{}]
+    (cond (nil? e) ids
+          (seen e) (recur more seen ids)
+          :else (let [held (facts e)]
+                  (recur (into more (keep (fn [[a v]] (when (towards a) v))) held) (conj seen e)
+                         (into ids (keep (fn [[a v]] (when (id-of? a) v))) held))))))
+
+(defn touched
+  "What two snapshots that differ by datoms `{:added :removed}` may differ in: the ids of
+  its namespaces, vars, files, units, assets (a path) and things of the project's own
+  kinds, and `:told` when that may be how any thing of these kinds is told; or `:all`, where
+  the datoms do not say it. `was` and `is` answer what a number holds in the one before and
+  the one after, [[attribute value]]."
+  [{:keys [added removed]} was is]
+  (let [all (concat added removed), es (distinct (map :e all))
+        there? (fn [e] (some (fn [[a _]] (id-of? a)) (is e)))]
+    (if (or (< 5000 (bounded-count 5001 all)) (some (partial far-reaching? there?) removed)
+            (some (partial far-reaching? (constantly false)) added))
+      :all
+      (cond-> (into (reached was es) (reached is es))
+        ;; how short a text names something, and what a kind has, is told of others
+        (some #(or (= :ns/name (:a %)) (= "kind" (namespace (:a %)))) all) (conj :told)))))
+
+(defn may-touch?
+  "Whether what is `touched` may be, or say something of, the thing with `id`. For one of
+  the project's own, whose texts have names of others in them, `says` is what it holds in
+  either snapshot, [[attribute value]], a reference as the id it is to."
+  {:examples {[:all 1 nil] true, [#{1} 1 nil] true, [#{2} 1 nil] false
+              [#{2 :told} 1 nil] false, [#{:told} 1 [[:t/id 1]]] true
+              [#{2} 1 [[:t/id 1] [:t/about 2]]] true, [#{2} 1 [[:t/id 1] [:t/text "[{:var/id 2}]"]]] true
+              [#{3} 1 [[:t/id 1] [:t/text "[{:var/id 2}]"]]] false}}
+  [touched id says]
+  (or (= :all touched)
+      (contains? touched id)
+      (boolean (and (seq says)
+                    (or (contains? touched :told)
+                        (some (fn [[_ v]] (or (contains? touched v) (and (string? v) (some #(str/includes? v (str %)) touched)))) says))))))

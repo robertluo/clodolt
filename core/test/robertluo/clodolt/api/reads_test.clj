@@ -30,6 +30,7 @@
      :stale-uses-in #(findings/stale-uses-in env s %)
      :violations #(findings/violations env s %1 %2)
      :violations-in #(findings/violations env s (:parents (changes/commit s %)) %)
+     :may-touch? (constantly true)
      :remembered (fn [_ _ f] (f))}))
 (defn- all [s k] ((get-in reads/collections [k :all]) (reader s)))
 (defn- one [s k q] ((get-in reads/collections [k :one]) (reader s) q))
@@ -256,6 +257,9 @@
         took (fn [n xs] [(count (take n xs)) (count @asked)])]
     (is (= [3 3] (took 3 (read-of :history {:change/id c :var/id helper}))))
     (is (= [13 14] (took 99 (read-of :history {:change/id c :var/id helper}))))
+    (testing "nor what cannot have changed it"
+      (let [r (assoc r :may-touch? (fn [_ to _] (= to (graphs/commit-of s c))))]
+        (is (= [c] (map :history/change ((get-in reads/collections [:history :one]) r {:change/id c :var/id helper}))))))
     (is (= [0 0] (took 0 (read-of :changes nil)))))
   (let [ops (for [i (range 1200)] {:id (str i) :kind :new :heads {}})]
     (is (= 1200 (count (all (assoc s0 :ops ops) :operations))) "all there are")))

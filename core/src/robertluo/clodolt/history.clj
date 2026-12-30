@@ -62,6 +62,15 @@
   [repo c]
   (store/graph-of (:conn repo) (snapshot-of repo c)))
 
+(defn may-touch?
+  "Whether commit `c` may have what lookup `q` of its history names other than commit `p`,
+  its parent; `remembered` as `robertluo.clodolt.api.reads` has it."
+  [{:keys [conn] :as repo} remembered p c q]
+  (let [[a b] (map (partial snapshot-of repo) [p c]), own (:entity/id q)]
+    (things/may-touch? (remembered :touched [p c] #(store/touched conn a b))
+                       (or own (:var/id q) (:ns/id q) (:asset/path q))
+                       (when own (mapcat #(store/says conn % own) [a b])))))
+
 (defn- world
   "What `findings` needs of the world, for `repo`, whose database is `db`."
   [repo db]

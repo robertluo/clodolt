@@ -42,10 +42,11 @@
 
 (defn asked
   "Commits `ids` as patterns asking for them with their packs, so many at once:
-  [[pattern {id symbol}]], the symbol being what its answer is bound to."
+  [[pattern [[id symbol]]]], in their order, the symbol being what its answer is bound to."
+  {:examples '{[["b" "a"]] [[{:commits {{:commit/id "b"} ?c0 {:commit/id "a"} ?c1}} [["b" c0] ["a" c1]]]]}}
   [ids]
   (for [part (partition-all at-once ids)
-        :let [vars (into {} (map-indexed (fn [i id] [id (symbol (str "c" i))])) part)]]
+        :let [vars (vec (map-indexed (fn [i id] [id (symbol (str "c" i))]) part))]]
     [{:commits (into {} (for [[id v] vars] [{:commit/id id} (symbol (str "?" v))]))} vars]))
 
 ;; ---------------------------------------------------------------------------

@@ -120,8 +120,8 @@
 (deftest asking-for-commits
   (let [ids (map str (range 20)), asked (exchange/asked ids)]
     (is (= [16 4] (map (comp count :commits first) asked)))
-    (is (= ids (mapcat (comp keys #(into (sorted-map-by (fn [a b] (compare (parse-long a) (parse-long b)))) %) second) asked)))
-    (is (= '[{:commits {{:commit/id "a"} ?c0}} {"a" c0}] (first (exchange/asked ["a"]))))))
+    (is (= ids (mapcat (comp (partial map first) second) asked)) "parents before children, as they were")
+    (is (= '[{:commits {{:commit/id "a"} ?c0}} [["a" c0]]] (first (exchange/asked ["a"]))))))
 
 (deftest what-another-machine-takes
   (let [c [:commits nil {}] b [:branches {:branch/name "b"} nil]]

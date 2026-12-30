@@ -96,10 +96,11 @@
 
 (defn for-node
   "The request `loader/node.js` reads, JavaScript: to load what was `compiled`, and
-  evaluate the forms of it; `pull` is what then takes of the value."
-  [{:keys [compiled js pull]} {:keys [ours]}]
+  evaluate the forms of it; `pull` is what then takes of the value,
+  told where it is no longer than `most`."
+  [{:keys [compiled js pull]} {:keys [ours most]}]
   (let [strings (fn [xs] (str "[" (str/join "," (map #(binding [*print-length* nil] (pr-str %)) xs)) "]"))]
-    (str "{nses: " (strings compiled) ", ours: " (strings ours) ", js: " (strings js) (when pull (str ", pull: " (binding [*print-length* nil] (pr-str pull)))) "}")))
+    (str "{nses: " (strings compiled) ", ours: " (strings ours) ", js: " (strings js) (when pull (str ", pull: " (binding [*print-length* nil] (pr-str pull)))) (when most (str ", most: " most)) "}")))
 
 (defn tests-asked
   "What the loader of babashka, or the compiler, is asked, to run `tests` of the code
@@ -148,8 +149,8 @@
 
 (defn in-two
   "The answer when `compiled` is that of compiling: that one, when it says what is
-  wrong, or `(run)`, what it printed told as others' is."
-  [compiled run]
+  wrong, or `(run)`, what it printed told as others' is, by `most`."
+  [compiled most run]
   (if (:js compiled)
-    (let [r (run)] (cond-> r (:out r) (tell/with-out (:out r))))
+    (let [r (run)] (cond-> r (:out r) (tell/with-out (:out r) most)))
     (assoc (or (without-compiler compiled) (dissoc compiled :compiled)) :out "" :loaded [])))

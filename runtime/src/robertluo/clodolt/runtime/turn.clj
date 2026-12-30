@@ -21,7 +21,7 @@
   run `tests`, of those, each for `limit` ms at most, in
   the code `sources`, of which `now` are the facts: {:request}, or {:restart why
   :p p'} when it takes a new one: `p'` is what it may still serve as, or nil."
-  [p sources now {:keys [nses ns text pattern tests limit]}]
+  [p sources now {:keys [nses ns text pattern most tests limit]}]
   (let [{:keys [restart] :as plan} (redo/plan (:held p) now)
         ;; what the text names in full is loaded too
         all (into (set nses) (filter #(and text (str/includes? (str text " " pattern) (str % "/")))) (keys (:spaces now)))
@@ -33,6 +33,7 @@
       {:request (cond-> (assoc plan :code (changed (:sent p) sources) :nses nses :ns ns :text text
                                :needs (update-vals (:spaces now) :needs))
                   pattern (assoc :pattern pattern)
+                  most (assoc :most most)
                   ;; one that does not load is told with its tests, and hinders no other
                   tests (assoc :nses [] :tests (mapv #(select-keys % [:name :examples?]) tests) :limit limit))})))
 

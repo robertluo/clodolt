@@ -37,7 +37,8 @@
   lasagna's: then `:value` is a map of what its variables took, or `:unmatched`
   {:message :path :found} where the value is not as it says. Nothing is held between
   calls, so the code runs again for it. What was printed is `:out`, alike whole or not
-  at all, `:too-big` {:out} saying so: what is wanted of it is a value.
+  at all, `:too-big` {:out} saying so: what is wanted of it is a value. Too big is what
+  is longer than 4,000 characters, or than `:most-chars`, for a program that wants more.
 
     (eval db change {:ns \"a.util\" :code \"(report)\"})
     => {:too-big {:value \"{:owners [:vector 214 {:name :string}]}\"} …}

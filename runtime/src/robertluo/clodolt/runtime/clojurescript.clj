@@ -29,7 +29,7 @@
 
 (defn- ask [{:keys [work ms request] :as there}]
   (let [out (io/file work "out"), start (System/currentTimeMillis), compiled (compile-it there out)]
-    (written/in-two compiled #(run-it there out (written/for-node compiled request) (written/left ms start (System/currentTimeMillis))))))
+    (written/in-two compiled (:most request) #(run-it there out (written/for-node compiled request) (written/left ms start (System/currentTimeMillis))))))
 
 (def ^:private clojurescript
   {:loader {"robertluo/clodolt/runtime/loader/cljs.clj" "cljs.clj", "robertluo/clodolt/runtime/loader/rules.clj" "rules.clj"

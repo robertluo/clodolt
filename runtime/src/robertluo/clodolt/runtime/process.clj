@@ -137,11 +137,11 @@
 
 (defn- turn!
   "Has process `p` do what `q` asks of graph `g`: [answer p'] (`turn/answered`)."
-  [p db rev g {:keys [ns text pattern timeout-ms tests limit]}]
+  [p db rev g {:keys [ns text pattern most timeout-ms tests limit]}]
   (let [sources (code/by-path (:roots p) (clodolt/sources db rev (partial code/wanted? :clj (:roots p))))
         all (code/all-in sources ns)
         now (redo/facts g sources)
-        {:keys [request restart] again :p} (turn/asked p sources now {:nses (cond ns [ns] tests (code/spaces-of tests) :else all) :ns ns :text text :pattern pattern :tests tests :limit limit})]
+        {:keys [request restart] again :p} (turn/asked p sources now {:nses (cond ns [ns] tests (code/spaces-of tests) :else all) :ns ns :text text :pattern pattern :most most :tests tests :limit limit})]
     (if restart
       [{:restart restart} again]
       (turn/answered p sources now request (ask! p request timeout-ms)))))
@@ -193,7 +193,8 @@
   now, `:again` the definitions evaluated again. With `pattern`, text, :value is what
   its variables take of the value. In place of :value
 
-    :too-big  {:value :out}, the shape of what is, printed: `code` did run
+    :too-big  {:value :out}, the shape of what is, printed: `code` did run. It is
+              longer than `most-chars`, `tell/answer-chars` unless said
     :unmatched {:message :path :found}, where the value is not as `pattern` says
     :failed   [{:name :id :kind :line :message :type}], definitions that do
               not load
@@ -202,5 +203,5 @@
               definitions it was thrown through
 
   and with `:restarted`, why the process kept could not be used."
-  [db rev {:keys [ns at pattern timeout-ms fresh] text :code :or {timeout-ms default-timeout-ms}}]
-  (with-process db rev (clodolt/graph db rev) :evals {:ns ns :at at :text text :pattern pattern :timeout-ms timeout-ms :fresh fresh}))
+  [db rev {:keys [ns at pattern most-chars timeout-ms fresh] text :code :or {timeout-ms default-timeout-ms}}]
+  (with-process db rev (clodolt/graph db rev) :evals {:ns ns :at at :text text :pattern pattern :most most-chars :timeout-ms timeout-ms :fresh fresh}))

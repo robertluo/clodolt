@@ -73,14 +73,14 @@
 
 (deftest whole-or-its-shape
   (doseq [v (mg/sample values {:size 150 :seed 8})]
-    (is (= v (back (:value (tell/answered v)))))
+    (is (= v (back (:value (tell/answered v 100000)))))
     (doseq [limit [40 2000]] (is (<= (count (pr-str (tell/shape v limit))) (max 60 limit)))))
   (testing "never a part: it is whole or there is none"
-    (is (= [[:value] [:too-big]] (map #(keys (tell/answered (apply str (repeat % "x")))) [(- tell/answer-chars 2) (dec tell/answer-chars)])))
+    (is (= [[:value] [:too-big]] (map #(keys (tell/answered (apply str (repeat % "x")) nil)) [(- tell/answer-chars 2) (dec tell/answer-chars)])))
     (is (= [{:out "x"} {:value "1" :too-big {:out ":string"}} {:too-big {:value ":int" :out ":string"}}]
            (let [much (apply str (repeat (inc tell/answer-chars) "x"))]
-             [(tell/with-out {} "x") (tell/with-out {:value "1" :out much} much) (tell/with-out {:too-big {:value ":int"}} much)]))))
-  (are [shape value] (= {:too-big {:value shape}} (tell/answered value))
+             [(tell/with-out {} "x" nil) (tell/with-out {:value "1" :out much} much nil) (tell/with-out {:too-big {:value ":int"}} much nil)]))))
+  (are [shape value] (= {:too-big {:value shape}} (tell/answered value nil))
     "[:sequential :int]" (range)
     "[:sequential :int]" (iterate inc 0)
     ":string" (apply str (repeat 90000 "\n"))
@@ -91,7 +91,7 @@
 
 (deftest a-pattern-takes-of-much
   (let [v {:xs (range 100000)}
-        took (future (map #(:value (pull/pulled % {} v)) '[{:xs [(?_ :skip 5) (?x* :take 3) ?_*]} {:xs [(?_ :skip 99998) ?more*]}]))]
+        took (future (map #(:value (pull/pulled % {} nil v)) '[{:xs [(?_ :skip 5) (?x* :take 3) ?_*]} {:xs [(?_ :skip 99998) ?more*]}]))]
     (is (= ["{x (5 6 7)}" "{more (99998 99999)}"] (deref took 20000 :late)))))
 
 (deftest examples-hold

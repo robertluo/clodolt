@@ -201,13 +201,13 @@
 (defn- expanded [form] (try (macroexpand-1 form) (catch Throwable _ form)))
 
 (defn- told-of
-  "What is told of `value`: it, or what `pattern`, [form], takes of it."
-  [value [form :as pattern]]
+  "What is told of `value`: it, or what `pattern`, [form], takes of it, no longer than `most`."
+  [value [form :as pattern] most]
   (if (seq pattern)
-    (pull/pulled form {:resolve resolve :eval-fn eval} value)
-    (tell/answered value)))
+    (pull/pulled form {:resolve resolve :eval-fn eval} most value)
+    (tell/answered value most)))
 
-(defn- evaluate [ns code pattern]
+(defn- evaluate [ns code pattern most]
   (binding [*ns* (find-ns (symbol ns))]
     (let [forms (read-all code)
           pattern (rules/one-pattern (some-> pattern read-all))
@@ -216,7 +216,7 @@
         {:failed failed}
         (if-let [d (some (partial rules/definition-in var-of expanded) (concat forms pattern))]
           (rules/refused d)
-          (keeping-state #(told-of (reduce (fn [_ f] (eval f)) nil forms) pattern)))))))
+          (keeping-state #(told-of (reduce (fn [_ f] (eval f)) nil forms) pattern most)))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Tests
@@ -278,7 +278,7 @@
   `:value` what `pattern` takes of it, when there is one, or :unmatched;
   with :failed (definitions that do not load), :refused or :thrown in place of
   :value, or :too-big; or {:restart why}. With `tests` it runs those (`run-tests`)."
-  [{:keys [nses ns text pattern tests limit] :as request}]
+  [{:keys [nses ns text pattern most tests limit] :as request}]
   (swap! state rules/asked request)
   (let [out (StringWriter.), before (threads)
         r (binding [*out* out, *err* out, test/*test-out* out]
@@ -287,12 +287,12 @@
               (let [failed (load-all nses)]
                 (cond (seq failed) {:failed failed}
                       tests (run-tests tests limit)
-                      text (try (evaluate ns text pattern)
+                      text (try (evaluate ns text pattern most)
                                 (catch Throwable t {:thrown (rules/thrown (:code @state) t)}))
                       :else {}))
               (catch Throwable t
                 (if (rules/restart? t) {:restart (ex-message t)} (throw t)))))]
-    (assoc (tell/with-out r (str out)) :loaded (:loaded @state) :done (:done @state) :busy (busy? before))))
+    (assoc (tell/with-out r (str out) most) :loaded (:loaded @state) :done (:done @state) :busy (busy? before))))
 
 (defn -main
   "Answers requests, EDN from standard input, on standard output, until there

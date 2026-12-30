@@ -76,10 +76,12 @@
 
 (deftest compiled-then-run
   (is (= "{nses: [\"a_b.c\"], ours: [\"a-b.c\",\"d\"], js: [\"f(\\\"x\\\")\"]}" (written/for-node {:compiled ["a_b.c"] :js ["f(\"x\")"]} {:ours ["a-b.c" "d"]})))
-  (is (= {:value "1" :out "o"} (written/in-two {:js [] :compiled []} (constantly {:value "1" :out "o"}))))
-  (is (= {:failed []} (written/in-two {:js []} (constantly {:failed []}))))
-  (is (= {:too-big {:out ":string"}} (written/in-two {:js []} (constantly {:out (apply str (repeat 30000 "x"))}))))
+  (is (= {:value "1" :out "o"} (written/in-two {:js [] :compiled []} nil (constantly {:value "1" :out "o"}))))
+  (is (= {:failed []} (written/in-two {:js []} nil (constantly {:failed []}))))
+  (is (= {:too-big {:out ":string"}} (written/in-two {:js []} nil (constantly {:out (apply str (repeat 30000 "x"))}))))
+  (is (= {:out "xx"} (written/in-two {:js []} 2 (constantly {:out "xx"}))))
+  (is (= {:too-big {:out ":string"}} (written/in-two {:js []} 1 (constantly {:out "xx"}))))
   (is (str/ends-with? (written/for-node {:compiled [] :js [] :pull "f(\"x\")"} {:ours []}) ", pull: \"f(\\\"x\\\")\"}"))
-  (is (re-find #"has no ClojureScript" (get-in (written/in-two {:ended true :thrown {:message "x Could not locate cljs/analyzer__init.class" :type "ended" :at []}} nil) [:thrown :message])))
-  (is (= "Other" (get-in (written/in-two {:ended true :thrown {:message "Other"}} nil) [:thrown :message])))
-  (is (= {:refused "R" :out "" :loaded []} (written/in-two {:refused "R"} #(throw (ex-info "Not run" {}))))))
+  (is (re-find #"has no ClojureScript" (get-in (written/in-two {:ended true :thrown {:message "x Could not locate cljs/analyzer__init.class" :type "ended" :at []}} nil nil) [:thrown :message])))
+  (is (= "Other" (get-in (written/in-two {:ended true :thrown {:message "Other"}} nil nil) [:thrown :message])))
+  (is (= {:refused "R" :out "" :loaded []} (written/in-two {:refused "R"} nil #(throw (ex-info "Not run" {}))))))

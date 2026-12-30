@@ -42,13 +42,13 @@
 (defn- expanded [form] (try (macroexpand-1 form) (catch Throwable _ form)))
 
 (defn- told-of
-  "What is told of `value`: it, or what `pattern`, [form], takes of it."
-  [value [form :as pattern]]
+  "What is told of `value`: it, or what `pattern`, [form], takes of it, no longer than `most`."
+  [value [form :as pattern] most]
   (if (seq pattern)
-    (pull/pulled form {:resolve resolve :eval-fn eval} value)
-    (tell/answered value)))
+    (pull/pulled form {:resolve resolve :eval-fn eval} most value)
+    (tell/answered value most)))
 
-(defn- evaluate [there ns text pattern ours]
+(defn- evaluate [there ns text pattern most ours]
   (binding [*ns* (find-ns (symbol ns))]
     (let [forms (read-all text)
           pattern (rules/one-pattern (some-> pattern read-all))
@@ -57,7 +57,7 @@
         {:failed failed}
         (if-let [d (some (partial rules/definition-in var-of expanded) (concat forms pattern))]
           (rules/refused d)
-          (told-of (reduce (fn [_ f] (eval f)) nil forms) pattern))))))
+          (told-of (reduce (fn [_ f] (eval f)) nil forms) pattern most))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Tests
@@ -116,15 +116,15 @@
   "Loads namespaces `nses`, and evaluates `text`, when there is one, in `ns`, `pattern`
   saying what to tell of its value, or runs
   `tests`; `ours` are the namespaces of the project."
-  [{:keys [nses ns text pattern ours tests limit]}]
+  [{:keys [nses ns text pattern most ours tests limit]}]
   (let [out (StringWriter.), there (into #{} (map str) (loaded-libs))
         r (binding [*out* out, *err* out, test/*test-out* out]
             (let [failed (load-all there nses)]
               (cond (seq failed) {:failed failed}
                     tests {:results (run-tests there ours tests limit)}
-                    text (tried #(evaluate there ns text pattern (into {} (map (fn [n] [n {:ns n}])) ours)))
+                    text (tried #(evaluate there ns text pattern most (into {} (map (fn [n] [n {:ns n}])) ours)))
                     :else {})))]
-    (assoc (tell/with-out r (str out))
+    (assoc (tell/with-out r (str out) most)
            :loaded (into [] (comp (map str) (filter (set ours)) (remove #(and (there %) (not (some #{%} nses))))) (sort (loaded-libs))))))
 
 (defn -main

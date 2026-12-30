@@ -10,6 +10,7 @@
 (deftest what-is-asked
   (is (= {:ns "a" :code "1" :fresh nil} (shape/options {:change/id "x" :eval/ns "a" :eval/code "1"})))
   (is (= {:ns nil :code nil :fresh true :timeout-ms 5} (shape/options {:eval/fresh? true :eval/timeout-ms 5})))
+  (is (= 9 (:most-chars (shape/options {:eval/most-chars 9}))))
   (is (= :bb (:platform (shape/options {:eval/platform :bb}))))
   (is (= [{:platform :clj} {:ns "a" :code "1" :platform :bb}] (map #(shape/checked % #{:clj :bb}) [{} {:ns "a" :code "1" :platform :bb}])))
   (is (= ["Code is evaluated in a namespace: give :ns" "No platform :cljr: there are :bb, :clj"]

@@ -185,7 +185,8 @@ time. Without code it says whether the change loads.
 
 An answer is a value, and is told whole or not at all (decided 2026-12-30): a part of
 it, cut where there was no more room, is what nobody asked for. A value that is longer
-than 20,000 characters printed is not told. The answer has its **shape** instead, and
+than 4,000 characters printed is not told, unless who asks says with `:most-chars` that
+it wants more, as a program may; one that reads it hardly does. The answer has its **shape** instead, and
 that says also that the code did run:
 
 ```clojure

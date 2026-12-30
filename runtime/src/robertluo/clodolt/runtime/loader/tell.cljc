@@ -177,23 +177,26 @@
 ;; ---------------------------------------------------------------------------
 ;; What an evaluation answers: a result, whole, or that it is too big
 
-(def answer-chars "What is longer printed is too big to answer." 20000)
+(def answer-chars "What is longer printed is too big to answer, unless who asks says `most`." 4000)
 
 (defn answered
   "What is told of value `x`: {:value}, it printed, whole; or, for one that is too big,
-  {:too-big {:value}}, its `shape`, printed: who asked is to say what of it to take."
-  {:examples {[[1 "a"]] {:value "[1 \"a\"]"}
-              [(vec (range 9000))] {:too-big {:value "[:vector 9000 :int]"}}}}
-  [x]
-  (if-let [text (whole x answer-chars)]
+  {:too-big {:value}}, its `shape`, printed: who asked is to say what of it to take.
+  `most` is how many characters are not too big, nil for `answer-chars`."
+  {:examples {[[1 "a"] nil] {:value "[1 \"a\"]"}
+              [[1 "a"] 5] {:too-big {:value "[:vector 2 [:or :int :string]]"}}
+              [(vec (range 9000)) nil] {:too-big {:value "[:vector 9000 :int]"}}}}
+  [x most]
+  (if-let [text (whole x (or most answer-chars))]
     {:value text}
     {:too-big {:value (binding [*print-length* nil *print-level* nil *print-namespace-maps* false] (pr-str (shape x 2000)))}}))
 
 (defn with-out
   "Answer `r` with what was printed, `text`, as `:out`: whole, or said to be too big."
-  {:examples {[{:value "1"} "hi"] {:value "1" :out "hi"}}}
-  [r text]
-  (if (<= (count text) answer-chars) (assoc r :out text) (-> r (dissoc :out) (assoc-in [:too-big :out] ":string"))))
+  {:examples {[{:value "1"} "hi" nil] {:value "1" :out "hi"}
+              [{:value "1"} "hi" 1] {:value "1" :too-big {:out ":string"}}}}
+  [r text most]
+  (if (<= (count text) (or most answer-chars)) (assoc r :out text) (-> r (dissoc :out) (assoc-in [:too-big :out] ":string"))))
 
 (defn by-fixture "The event that `t` is, thrown around a test and not in it." [t] {:type :error :message "Thrown by a fixture" :actual t})
 

@@ -58,6 +58,7 @@
           (opt :eval/pattern [:string {:min 1}])
           (opt :eval/platform platform)
           (opt :eval/fresh? :boolean)
+          (opt :eval/most-chars [:int {:min 1 :max 1000000}])
           (opt :eval/timeout-ms [:int {:min 1 :max 600000}])))
 
 (def tests-asked
@@ -68,8 +69,9 @@
 
 (defn options
   "The options of `robertluo.clodolt.runtime/eval` that query `q` of `:evals` gives."
-  [{:eval/keys [ns code pattern fresh? timeout-ms platform]}]
-  (cond-> {:ns ns :code code :fresh fresh?} pattern (assoc :pattern pattern) timeout-ms (assoc :timeout-ms timeout-ms) platform (assoc :platform platform)))
+  [{:eval/keys [ns code pattern most-chars fresh? timeout-ms platform]}]
+  (cond-> {:ns ns :code code :fresh fresh?} pattern (assoc :pattern pattern) most-chars (assoc :most-chars most-chars)
+    timeout-ms (assoc :timeout-ms timeout-ms) platform (assoc :platform platform)))
 
 (defn- unknown-platform
   "What is wrong with `platform`, when it is none of `platforms`."

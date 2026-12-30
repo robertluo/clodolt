@@ -76,6 +76,9 @@
         "what clojure.test prints is output, not the answer")
     (is (= {:too-big {:value "{:a [:vector 9000 :int]}" :out ":string"}}
            (select-keys (ev db "a.util" "(print (apply str (repeat 30000 1))) {:a (vec (range 9000))}") [:value :out :too-big])) "whole or not at all")
+    (is (= [18891 {:value "[:vector 4000 :int]"} {:value "{x [:sequential :int]}"}]
+           [(count (:value (ev db "a.util" "(vec (range 4000))" {:most-chars 20000}))) (:too-big (ev db "a.util" "(vec (range 4000))"))
+            (:too-big (ev db "a.util" "(vec (range 4000))" {:pattern "[?_ ?x*]"}))]) "unless one asks for as much")
     (is (= "1" (:value (ev db "a.util" "(.join (doto (Thread. #(clojure.test/with-test-out (println \"astray\"))) .start)) 1")))
         "in a thread of its own, too")
     (is (= ["{x 2, more (98 99)}" {:message "Predicate fail" :path "[:xs 0]" :found "0"} true]
@@ -114,6 +117,7 @@
     (is (= [["a.bad/h" 4]] (map (juxt :name :line) (:failed (runtime/eval db c {:platform :bb})))))
     (is (= ["7" ["user"]] ((juxt :value :loaded) (ev "user" "mine"))) "though there is a user already")
     (is (= {:too-big {:value "[:sequential :int]"}} (select-keys (ev "a.c" "(range)") [:value :too-big])))
+    (is (= [{:value "2"} {:value ":int"}] [(select-keys (ev "a.c" "2" {:most-chars 1}) [:value]) (:too-big (ev "a.c" "20" {:most-chars 1}))]))
     (is (= ["{x 4, more (98 99)}" "0"] ((juxt (comp :value first) (comp :found :unmatched second))
                                           (map #(ev "a.c" "{:n 4 :xs (range 100)}" {:pattern %}) ["{:n (?x :when #(= 4 %)) :xs [(?_ :skip 98) ?more*]}" "{:xs [1 ?_*]}"]))))
     (is (:refused (ev "a.c" "(let [x 1] (defn other [] x))")))
@@ -167,8 +171,9 @@
                      #(ev "a.c" "(through 1)") #(failed nil) #(ev "a.c" "(let [x 1] (defn other [] x))")
                      #(ev "a.c" "(js/Promise.resolve 3)") #(ev "a.c" "(nope)") #(ev "a.c" "(while true)" {:timeout-ms 15000})
                      #(ev "a.c" "{:n 4 :t \"6\" :xs (range 200)}" {:pattern "{:n (?n :when even?) :t (?t :when #(= [6 6] (g %))) :xs [(?_ :skip 98) (?x* :take 2) ?_*]}"})
-                     #(ev "a.c" "{:n 4}" {:pattern "{:n (?n :when odd?)}"}) #(ev "a.c" "(range)")])
-        [value through all refused promise unknown late pulled unmatched endless] (mapv deref asked)]
+                     #(ev "a.c" "{:n 4}" {:pattern "{:n (?n :when odd?)}"}) #(ev "a.c" "(range)")
+                     #(ev "a.c" "(print 123) 20" {:most-chars 2}) #(ev "a.c" "[1 2 3]" {:pattern "?x" :most-chars 5})])
+        [value through all refused promise unknown late pulled unmatched endless most-2 most-5] (mapv deref asked)]
     (is (= {:value "[[3 3] :a.my-u/x \"A\" :cljs]" :out "hi\n" :loaded ["a.c" "a.my-u"] :again [] :platform :cljs} value))
     (is (= ["Boom" "{:x 1}" [["a.my-u/boom" 4] ["a.c/through" 4]]] ((juxt :message :data (comp (partial map (juxt :name :line)) :at)) (:thrown through))))
     (is (= #{["a.bad/h" 4] ["a.syntax/h" 4]} (set all)))
@@ -179,7 +184,8 @@
     (is (= "timeout" (:type (:thrown late))))
     (is (= "{n 4, x (98 99), t \"6\"}" (:value pulled)) (pr-str pulled))
     (is (= ["[:n]" "4"] ((juxt :path :found) (:unmatched unmatched))) (pr-str unmatched))
-    (is (= {:too-big {:value "[:sequential :int]"}} (select-keys endless [:value :too-big])))))
+    (is (= {:too-big {:value "[:sequential :int]"}} (select-keys endless [:value :too-big])))
+    (is (= [["20" {:out ":string"}] [nil {:value "{x [:vector 3 :int]}"}]] (map (juxt :value :too-big) [most-2 most-5])))))
 
 (deftest testing-in-node
   (let [conn (project "clodolt_node_tests"

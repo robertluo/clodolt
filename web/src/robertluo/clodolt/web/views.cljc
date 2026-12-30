@@ -13,6 +13,7 @@
             [robertluo.clodolt.web.graph :as graph]
             [robertluo.clodolt.web.own :as own]
             [robertluo.clodolt.web.route :as route]
+            [robertluo.clodolt.web.search :as search]
             [robertluo.clodolt.web.state :as state]
             [robertluo.clodolt.web.views.code :as vc]))
 
@@ -1031,6 +1032,11 @@
 (defn- tree-node [on? & body]
   (into [:div {:class (cond-> ["tree-node"] on? (conj "on"))}] body))
 
+(defn- files-of
+  "The files of the route's change, those that are here."
+  [{:keys [route data] :as s}]
+  (files/listed (state/code-of s) (get data [:assets (:project route) (:change/id (state/change-of s))]) (get data (state/pages-key s))))
+
 (defn- file-node
   "A file in the tree: the page of what it holds, and, of code, its vars when open."
   [{:keys [route] :as s} ix here {:keys [name path ns asset] :as f}]
@@ -1081,7 +1087,7 @@
       (nil? ix) (waiting s [:code (:project route) (:change/id c)])
       :else
       (let [own (state/own-of s)
-            all (files/listed ix (get-in s [:data [:assets (:project route) (:change/id c)]]) (get-in s [:data (state/pages-key s)]))
+            all (files-of s)
             here (files/at all route)]
         [:div.tree
          (when-let [vs (seq (brought/views own))]
@@ -1127,23 +1133,13 @@
 
 (defn- search-box [s]
   (when-let [ix (and (route/change-route? (:route s)) (state/code-of s))]
-    (let [q (str/trim (or (get-in s [:ui :search]) ""))
-          hits (when (>= (count q) 2)
-                 (let [ql (str/lower-case q)]
-                   (take 12 (concat
-                             (for [ns (code/project-namespaces ix)
-                                   :when (str/includes? (str/lower-case (:ns/name ns)) ql)]
-                               [(:ns/name ns) "namespace" {:page :ns :ns (:ns/name ns)}])
-                             (for [v (sort-by :var/name (vals (:var-by-id ix)))
-                                   :when (and (not (:var/external? v)) (str/includes? (str/lower-case (:var/name v)) ql))
-                                   :let [ns (code/ns-of-var ix v)]]
-                               [(:var/name v) (:ns/name ns) {:page :var :ns (:ns/name ns) :name (:var/name v)}])))))]
+    (let [hits (search/found ix (files-of s) (get-in s [:ui :search]))]
       [:div.search
-       [:input.text {:type "search" :placeholder "Find a var or namespace" :value (or (get-in s [:ui :search]) "")
+       [:input.text {:type "search" :placeholder "Find a var, namespace or file" :value (or (get-in s [:ui :search]) "")
                      :on {:input [[:ui/set :search :event.target/value]]}}]
        (when (seq hits)
-         [:ul.hits (for [[label hint r] hits]
-                     [:li {:on {:click [[:ui/set :search ""]]}} (link (in-change s r) [:code label] " " [:span.muted hint])])])])))
+         [:ul.hits (for [{:keys [label hint route]} hits]
+                     [:li {:on {:click [[:ui/set :search ""]]}} (link (in-change s route) [:code label] " " [:span.muted hint])])])])))
 
 (defn- crumbs [{:keys [route] :as s}]
   (let [{:keys [project rev ns name page]} route]

@@ -104,8 +104,9 @@ resized by its corner.
 
 A change in a route is its id, a prefix of it, or a branch name
 (`/p/clodolt/c/main/…`), which follows the branch. Every reference in
-rendered code links to its var's page. The search box finds vars and
-namespaces of the change.
+rendered code links to its var's page. The search box finds vars,
+namespaces and files of the change (`web.search`): what is called so before
+what only has it in its path.
 
 ## 4. Showing code
 

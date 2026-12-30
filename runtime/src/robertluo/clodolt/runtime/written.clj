@@ -148,8 +148,8 @@
 
 (defn in-two
   "The answer when `compiled` is that of compiling: that one, when it says what is
-  wrong, or `(run)`, what it printed cut as others' is."
+  wrong, or `(run)`, what it printed told as others' is."
   [compiled run]
   (if (:js compiled)
-    (let [r (run)] (cond-> r (:out r) (update :out tell/cut 20000)))
+    (let [r (run)] (cond-> r (:out r) (tell/with-out (:out r))))
     (assoc (or (without-compiler compiled) (dissoc compiled :compiled)) :out "" :loaded [])))

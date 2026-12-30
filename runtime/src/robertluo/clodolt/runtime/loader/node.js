@@ -120,7 +120,7 @@ const main = async () => {
       if (q.pull) {
         goog.require('clodolt_loader.pull')
         Object.assign(r, cljs.core.clj__GT_js((0, eval)('(' + q.pull + ')')(clodolt_loader.pull.pulled, v)))
-      } else r.value = clodolt_loader.tell.printed(v)
+      } else Object.assign(r, cljs.core.clj__GT_js(clodolt_loader.tell.answered(v)))
     } catch (e) { r.thrown = told(e) }
   }
   r.out = printed

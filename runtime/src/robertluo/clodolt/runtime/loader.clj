@@ -201,11 +201,11 @@
 (defn- expanded [form] (try (macroexpand-1 form) (catch Throwable _ form)))
 
 (defn- told-of
-  "What is told of `value`: it, printed, or what `pattern`, [form], takes of it."
+  "What is told of `value`: it, or what `pattern`, [form], takes of it."
   [value [form :as pattern]]
   (if (seq pattern)
     (pull/pulled form {:resolve resolve :eval-fn eval} value)
-    {:value (tell/printed value)}))
+    (tell/answered value)))
 
 (defn- evaluate [ns code pattern]
   (binding [*ns* (find-ns (symbol ns))]
@@ -277,7 +277,7 @@
   `text`, when there is one, in namespace `ns`: {:value :out :loaded :done :busy},
   `:value` what `pattern` takes of it, when there is one, or :unmatched;
   with :failed (definitions that do not load), :refused or :thrown in place of
-  :value; or {:restart why}. With `tests` it runs those (`run-tests`)."
+  :value, or :too-big; or {:restart why}. With `tests` it runs those (`run-tests`)."
   [{:keys [nses ns text pattern tests limit] :as request}]
   (swap! state rules/asked request)
   (let [out (StringWriter.), before (threads)
@@ -292,7 +292,7 @@
                       :else {}))
               (catch Throwable t
                 (if (rules/restart? t) {:restart (ex-message t)} (throw t)))))]
-    (assoc r :out (tell/cut (str out) 20000) :loaded (:loaded @state) :done (:done @state) :busy (busy? before))))
+    (assoc (tell/with-out r (str out)) :loaded (:loaded @state) :done (:done @state) :busy (busy? before))))
 
 (defn -main
   "Answers requests, EDN from standard input, on standard output, until there

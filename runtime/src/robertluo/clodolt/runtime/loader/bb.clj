@@ -42,11 +42,11 @@
 (defn- expanded [form] (try (macroexpand-1 form) (catch Throwable _ form)))
 
 (defn- told-of
-  "What is told of `value`: it, printed, or what `pattern`, [form], takes of it."
+  "What is told of `value`: it, or what `pattern`, [form], takes of it."
   [value [form :as pattern]]
   (if (seq pattern)
     (pull/pulled form {:resolve resolve :eval-fn eval} value)
-    {:value (tell/printed value)}))
+    (tell/answered value)))
 
 (defn- evaluate [there ns text pattern ours]
   (binding [*ns* (find-ns (symbol ns))]
@@ -124,7 +124,7 @@
                     tests {:results (run-tests there ours tests limit)}
                     text (tried #(evaluate there ns text pattern (into {} (map (fn [n] [n {:ns n}])) ours)))
                     :else {})))]
-    (assoc r :out (tell/cut (str out) 20000)
+    (assoc (tell/with-out r (str out))
            :loaded (into [] (comp (map str) (filter (set ours)) (remove #(and (there %) (not (some #{%} nses))))) (sort (loaded-libs))))))
 
 (defn -main

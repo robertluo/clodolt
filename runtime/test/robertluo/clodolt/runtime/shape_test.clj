@@ -22,6 +22,7 @@
 (deftest what-is-answered
   (is (= {:eval/change "x" :eval/commit "c" :eval/value "2" :eval/platform :bb} (shape/evaluated change {:value "2" :platform :bb})))
   (is (= #:eval{:value "2" :out "" :loaded ["a"] :again [] :restarted "Why"} (told {:value "2" :out "" :loaded ["a"] :again [] :restarted "Why"})))
+  (is (= #:eval{:too-big #:eval{:value "[:vector 9 :int]" :out ":string"}} (told {:too-big {:value "[:vector 9 :int]" :out ":string"}})))
   (is (= #:eval{:unmatched #:eval{:message "M" :path "[:a]" :found "1"}} (told {:unmatched {:message "M" :path "[:a]" :found "1"}})))
   (is (= #:eval{:failed [#:eval{:name "a/f" :unit id :line 4 :message "M" :type "T"} #:eval{:name "a" :message "N"}]}
          (told {:failed [{:name "a/f" :id id :kind :def :line 4 :message "M" :type "T"} {:name "a" :message "N" :at []}]})))

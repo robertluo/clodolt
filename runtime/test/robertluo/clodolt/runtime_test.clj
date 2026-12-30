@@ -74,6 +74,8 @@
     (is (:refused (ev db "a.util" "(let [x 1] (defn other [] x))")))
     (is (= ["1" "of a test\n"] ((juxt :value :out) (ev db "a.util" "(clojure.test/with-test-out (println \"of a test\")) 1")))
         "what clojure.test prints is output, not the answer")
+    (is (= {:too-big {:value "{:a [:vector 9000 :int]}" :out ":string"}}
+           (select-keys (ev db "a.util" "(print (apply str (repeat 30000 1))) {:a (vec (range 9000))}") [:value :out :too-big])) "whole or not at all")
     (is (= "1" (:value (ev db "a.util" "(.join (doto (Thread. #(clojure.test/with-test-out (println \"astray\"))) .start)) 1")))
         "in a thread of its own, too")
     (is (= ["{x 2, more (98 99)}" {:message "Predicate fail" :path "[:xs 0]" :found "0"} true]
@@ -111,6 +113,7 @@
     (is (= ["Divide by zero" [["a.u/f" 3] ["a.c/g" 4]]] ((juxt :message (comp (partial map (juxt :name :line)) :at)) (:thrown (ev "a.c" "(g 0)")))))
     (is (= [["a.bad/h" 4]] (map (juxt :name :line) (:failed (runtime/eval db c {:platform :bb})))))
     (is (= ["7" ["user"]] ((juxt :value :loaded) (ev "user" "mine"))) "though there is a user already")
+    (is (= {:too-big {:value "[:sequential :int]"}} (select-keys (ev "a.c" "(range)") [:value :too-big])))
     (is (= ["{x 4, more (98 99)}" "0"] ((juxt (comp :value first) (comp :found :unmatched second))
                                           (map #(ev "a.c" "{:n 4 :xs (range 100)}" {:pattern %}) ["{:n (?x :when #(= 4 %)) :xs [(?_ :skip 98) ?more*]}" "{:xs [1 ?_*]}"]))))
     (is (:refused (ev "a.c" "(let [x 1] (defn other [] x))")))
@@ -176,7 +179,7 @@
     (is (= "timeout" (:type (:thrown late))))
     (is (= "{n 4, x (98 99), t \"6\"}" (:value pulled)) (pr-str pulled))
     (is (= ["[:n]" "4"] ((juxt :path :found) (:unmatched unmatched))) (pr-str unmatched))
-    (is (re-find #"^\(0 1 .* #clodolt/more \{:from \d+\}\)$" (str (:value endless))) "with the size of any answer")))
+    (is (= {:too-big {:value "[:sequential :int]"}} (select-keys endless [:value :too-big])))))
 
 (deftest testing-in-node
   (let [conn (project "clodolt_node_tests"

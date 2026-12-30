@@ -183,9 +183,46 @@ time. Without code it says whether the change loads.
 
 ### A big answer
 
-An answer is a value, so it is told as one form that reads back, whatever its size:
-no text is cut, and there are no pages. In 20,000 characters at most, what there is
-no room for is left out where it stands, with a mark in its place:
+An answer is a value, and is told whole or not at all (decided 2026-12-30): a part of
+it, cut where there was no more room, is what nobody asked for. A value that is longer
+than 20,000 characters printed is not told. The answer has its **shape** instead, and
+that says also that the code did run:
+
+```clojure
+{:eval/too-big {:eval/value "{:users [:vector 9000 {:id :int, :name :string}], :total :int}"} …}
+```
+
+A collection says how many it has, where that is known without going through them, and
+what its first eight are like, as one: of maps, every key that any of them has. Six
+levels at most, and as many as 2,000 characters have room for.
+
+What is printed is told by the same rule: `:eval/too-big` has `:eval/out ":string"`,
+and there is no `:eval/out`. Printing is no way to answer: who wants what is printed
+returns a value, or has `with-out-str` make it one.
+
+Who asked then says what is wanted, in code: a function of the value,
+`(map :id (take 5 (:users (report))))`. Or `eval` takes a **pattern**, lasagna's, in the shape of the value, and
+answers what its variables took. It is matched where the value is, and what it takes
+is told by the same rule:
+
+```clojure
+;; {:owners [:vector 12 {:name :string, :vars [:vector :symbol]}]}
+"{:owners [{:vars [(?_ :skip 2) (?vs* :take 9) ?_*]} ?_*]}"  ;=> {vs (c d …)}
+"{:owners [?_* {:name \"remote\" :vars ?vs} ?_*]}"        ; found by what it holds
+"{:by-id [(?_ :skip 64) (?es* :take 20) ?_*]}"           ; a map, as its entries
+```
+
+- The code is evaluated again, for a function as for a pattern: nothing is held from
+  one call to the next. Where that is slow, or does something, ask for what is wanted
+  in the first call.
+- Where the value is not as the pattern says, `:unmatched` has the path and what is there.
+- Functions, `(?x :when #(< % 3))`, are of the namespace the code is evaluated in. In
+  ClojureScript they are compiled beside the pattern, as nothing evaluates there.
+- A sequence pattern goes to the end, so an endless sequence is taken from in the code.
+
+What a failed test expected and got, what an exception holds, and what is there where a
+pattern does not match, are told in part when they are big, as there is no asking for
+more of them. What is left out has a mark in its place:
 
 | Mark | Is for |
 |---|---|
@@ -197,24 +234,6 @@ no room for is left out where it stands, with a mark in its place:
 
 The upper levels come first, as deep as there is room for eight items of each
 collection; then every collection has as many items as fit, a map four times those.
-
-To see more, `eval` takes a **pattern**, lasagna's, in the shape of the value, and
-answers what its variables took. It is matched where the value is, before anything is
-left out, and what it takes is told the same way:
-
-```clojure
-;; {:owners [{:name "sync" :vars [a b #clodolt/more {:from 2 :of 214}]} …]}
-"{:owners [{:vars [(?_ :skip 2) ?more*]} ?_*]}"          ;=> {more (c d …)}
-"{:owners [?_* {:name \"remote\" :vars ?vs} ?_*]}"        ; found by what it holds
-"{:by-id [(?_ :skip 64) (?es* :take 20) ?_*]}"           ; a map, as its entries
-```
-
-- The code is evaluated again for it: nothing is held from one call to the next.
-- Where the value is not as the pattern says, `:unmatched` has the path and what is there.
-- Functions, `(?x :when #(< % 3))`, are of the namespace the code is evaluated in. In
-  ClojureScript they are compiled beside the pattern, as nothing evaluates there.
-- A sequence pattern goes to the end, so an endless sequence is taken from in the code.
-- What code prints is text, and is cut as that.
 
 ### Platforms
 

@@ -13,6 +13,7 @@
            [:eval/commit :string]
            [:eval/platform platform]
            (opt :eval/value :string)
+           (opt :eval/too-big (closed (opt :eval/value :string) (opt :eval/out :string)))
            (opt :eval/unmatched (closed [:eval/message :string] [:eval/path :string] [:eval/found :string]))
            (opt :eval/failed [:vector (closed [:eval/name :string]
                                               (opt :eval/unit :uuid)
@@ -97,6 +98,7 @@
   "Answer `r` of `eval` on `change` as `:evals` answers it."
   [{:change/keys [id commit]} r]
   (cond-> (assoc (named r) :eval/change id :eval/commit commit)
+    (:too-big r) (assoc :eval/too-big (named (:too-big r)))
     (:unmatched r) (assoc :eval/unmatched (named (:unmatched r)))
     (:failed r) (assoc :eval/failed (mapv #(select-keys (named %) [:eval/name :eval/unit :eval/line :eval/message :eval/type])
                                           (:failed r)))

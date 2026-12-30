@@ -112,6 +112,89 @@
 
 (defn printed [x] (bounded x 20000))
 
+(defn- whole
+  "`x` printed, with nothing left out; nil when that takes more than `limit` characters."
+  [x limit]
+  (binding [*print-length* 50 *print-level* 5 *print-namespace-maps* false]
+    (let [r (write {:left limit :parts [] :marked? false} x {:depth 100 :width endless :chars endless})]
+      (when (and r (not (:marked? r))) (str/join (:parts r))))))
+
+;; ---------------------------------------------------------------------------
+;; The shape of a value: a node is {:is :int}, {:is :fields :in {key node}}, or of a
+;; collection {:is :vector :n 3 :of [node]}, one node for its items
+
+(declare joined)
+
+(defn- one-of "Nodes `a` and `b` as one: what is alike in kind is put together." [a b]
+  (cond (= a b) a
+        (= :fields (:is a)) (update a :in (partial merge-with joined) (:in b))
+        :else (-> a (assoc :n (when (= (:n a) (:n b)) (:n a)))
+                  (assoc :of (if (and (seq (:of a)) (seq (:of b))) (mapv joined (:of a) (:of b)) (or (seq (:of a)) (:of b)))))))
+
+(defn- joined "The node of what is as `a` or as `b`." [a b]
+  (let [each #(if (= :or (:is %)) (:of %) [%])
+        by-kind (reduce (fn [m n] (update m (:is n) #(if % (one-of % n) n))) {} (concat (each a) (each b)))]
+    (if (= 1 (count by-kind)) (val (first by-kind)) {:is :or :of (vec (vals by-kind))})))
+
+(defn- field? [k] (or (keyword? k) (symbol? k) (and (string? k) (<= (count k) 40))))
+
+(defn- node [depth x]
+  (let [of (fn [xs] (when (and (pos? depth) (seq xs)) [(reduce joined (map (partial node (dec depth)) (take 8 xs)))]))
+        n (when (counted? x) (count x))]
+    (cond (and (map? x) (pos? depth) (<= (count x) 40) (every? field? (keys x)))
+          {:is :fields :in (into {} (map (fn [[k v]] [k (node (dec depth) v)])) x)}
+          (map? x) {:is :map-of :n (count x) :of (into (vec (of (keys x))) (of (vals x)))}
+          (vector? x) {:is :vector :n n :of (of x)}
+          (set? x) {:is :set :n n :of (of x)}
+          (sequential? x) {:is :sequential :n n :of (of x)}
+          :else {:is (condp #(%1 %2) x
+                       nil? :nil, boolean? :boolean, int? :int, number? :number, string? :string, keyword? :keyword
+                       symbol? :symbol, uuid? :uuid, inst? :inst, fn? :fn, :any)})))
+
+(defn- drawn [{:keys [is in n of]}]
+  (cond in (update-vals in drawn)
+        (or n (seq of)) (-> [is] (cond-> n (conj n)) (into (map drawn) of))
+        (contains? #{:map-of :vector :set :sequential} is) [is]
+        :else is))
+
+(defn shape
+  "What `x` is like, as a value: for one who is to say what of it to take. A map of few
+  keys is one, and a collection says how many it has, where that is known, and what its
+  first eight are like, as one: of maps, every key that any has. As deep as `limit`
+  characters have room for, six levels at most."
+  {:examples {[{:users [{:id 1 :name "a"} {:id 2 :tags #{:x}}] :total 2} 2000]
+              {:users [:vector 2 {:id :int :name :string :tags [:set 1 :keyword]}] :total :int}
+              [{:a [[1 2] [3 "x" nil]]} 2000] {:a [:vector 2 [:vector [:or :int :string :nil]]]}
+              [{:a [[1 2] [3 "x" nil]]} 30] {:a [:vector 2 [:vector]]}
+              [{1 "a" 2 "b"} 2000] [:map-of 2 :int :string]
+              ["abc" 2000] :string
+              [[] 2000] [:vector 0]}}
+  [x limit]
+  (let [at (map #(drawn (node % x)) (range 7))
+        fits? #(<= (count (binding [*print-length* nil *print-level* nil *print-namespace-maps* false] (pr-str %))) limit)]
+    (or (last (take-while fits? at)) (first at))))
+
+;; ---------------------------------------------------------------------------
+;; What an evaluation answers: a result, whole, or that it is too big
+
+(def answer-chars "What is longer printed is too big to answer." 20000)
+
+(defn answered
+  "What is told of value `x`: {:value}, it printed, whole; or, for one that is too big,
+  {:too-big {:value}}, its `shape`, printed: who asked is to say what of it to take."
+  {:examples {[[1 "a"]] {:value "[1 \"a\"]"}
+              [(vec (range 9000))] {:too-big {:value "[:vector 9000 :int]"}}}}
+  [x]
+  (if-let [text (whole x answer-chars)]
+    {:value text}
+    {:too-big {:value (binding [*print-length* nil *print-level* nil *print-namespace-maps* false] (pr-str (shape x 2000)))}}))
+
+(defn with-out
+  "Answer `r` with what was printed, `text`, as `:out`: whole, or said to be too big."
+  {:examples {[{:value "1"} "hi"] {:value "1" :out "hi"}}}
+  [r text]
+  (if (<= (count text) answer-chars) (assoc r :out text) (-> r (dissoc :out) (assoc-in [:too-big :out] ":string"))))
+
 (defn by-fixture "The event that `t` is, thrown around a test and not in it." [t] {:type :error :message "Thrown by a fixture" :actual t})
 
 (defn told

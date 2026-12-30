@@ -71,11 +71,29 @@
   (is (back (tell/bounded (nth (iterate vector 1) 3000) 20000)) "however deep")
   (is (back (tell/bounded (nth (iterate (fn [x] {x x}) 1) 12) 500)) "keys that are big"))
 
+(deftest whole-or-its-shape
+  (doseq [v (mg/sample values {:size 150 :seed 8})]
+    (is (= v (back (:value (tell/answered v)))))
+    (doseq [limit [40 2000]] (is (<= (count (pr-str (tell/shape v limit))) (max 60 limit)))))
+  (testing "never a part: it is whole or there is none"
+    (is (= [[:value] [:too-big]] (map #(keys (tell/answered (apply str (repeat % "x")))) [(- tell/answer-chars 2) (dec tell/answer-chars)])))
+    (is (= [{:out "x"} {:value "1" :too-big {:out ":string"}} {:too-big {:value ":int" :out ":string"}}]
+           (let [much (apply str (repeat (inc tell/answer-chars) "x"))]
+             [(tell/with-out {} "x") (tell/with-out {:value "1" :out much} much) (tell/with-out {:too-big {:value ":int"}} much)]))))
+  (are [shape value] (= {:too-big {:value shape}} (tell/answered value))
+    "[:sequential :int]" (range)
+    "[:sequential :int]" (iterate inc 0)
+    ":string" (apply str (repeat 90000 "\n"))
+    "[:map-of 9000 :int [:vector 1 :string]]" (zipmap (range 9000) (repeat ["a"]))
+    "{:x [:sequential :int]}" (->Point (iterate inc 0))
+    "[:vector 1 [:vector 1 [:vector 1 [:vector 1 [:vector 1 [:vector 1 [:vector 1]]]]]]]" (nth (iterate vector 1) 3000))
+  (is (= [:vector 3 [:or {:a [:or :int :string]} :nil]] (tell/shape [{:a 1} nil {:a "x"}] 100)) "of one kind, together"))
+
 (deftest a-pattern-takes-of-much
   (let [v {:xs (range 100000)}
         took (future (map #(:value (pull/pulled % {} v)) '[{:xs [(?_ :skip 5) (?x* :take 3) ?_*]} {:xs [(?_ :skip 99998) ?more*]}]))]
     (is (= ["{x (5 6 7)}" "{more (99998 99999)}"] (deref took 20000 :late)))))
 
 (deftest examples-hold
-  (doseq [v [#'tell/bounded #'tell/cut #'pull/pulled #'rules/pulling #'rules/one-pattern]]
+  (doseq [v [#'tell/bounded #'tell/cut #'tell/shape #'tell/answered #'tell/with-out #'pull/pulled #'rules/pulling #'rules/one-pattern]]
     (is (= [] (:failures (examples/result @v (fn [t] {:type "" :message (ex-message t)}) (:examples (meta v))))))))

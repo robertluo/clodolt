@@ -193,6 +193,7 @@
   now, `:again` the definitions evaluated again. With `pattern`, text, :value is what
   its variables take of the value. In place of :value
 
+    :too-big  {:value :out}, the shape of what is, printed: `code` did run
     :unmatched {:message :path :found}, where the value is not as `pattern` says
     :failed   [{:name :id :kind :line :message :type}], definitions that do
               not load

@@ -5,7 +5,7 @@
             [sg.flybot.lasagna.pattern.impl :as lasagna]))
 
 (defn pulled
-  "What the variables of `pattern` take of `value`: {:value}, a map of them, printed; or
+  "What the variables of `pattern` take of `value`: a map of them, as `tell/answered` has it; or
   {:unmatched {:message :path :found}}, where `value` is not as it says, and what is
   there. `functions` has what functions the pattern names or writes, {:resolve :eval-fn}."
   {:examples {['{:a [?_ ?b*]} {} {:a [1 2 3]}] {:value "{b (2 3)}"}
@@ -18,4 +18,4 @@
   (let [r ((lasagna/compile-pattern pattern functions) (lasagna/vmr value))]
     (if (lasagna/failure? r)
       {:unmatched {:message (str (:reason r)) :path (tell/printed (vec (:path r))) :found (tell/bounded (:value r) 2000)}}
-      {:value (tell/printed (into {} (remove (comp #{'_} key)) (:vars r)))})))
+      (tell/answered (into {} (remove (comp #{'_} key)) (:vars r))))))

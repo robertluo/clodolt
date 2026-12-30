@@ -78,7 +78,7 @@
   (is (= "{nses: [\"a_b.c\"], ours: [\"a-b.c\",\"d\"], js: [\"f(\\\"x\\\")\"]}" (written/for-node {:compiled ["a_b.c"] :js ["f(\"x\")"]} {:ours ["a-b.c" "d"]})))
   (is (= {:value "1" :out "o"} (written/in-two {:js [] :compiled []} (constantly {:value "1" :out "o"}))))
   (is (= {:failed []} (written/in-two {:js []} (constantly {:failed []}))))
-  (is (= 20001 (count (:out (written/in-two {:js []} (constantly {:out (apply str (repeat 30000 "x"))}))))))
+  (is (= {:too-big {:out ":string"}} (written/in-two {:js []} (constantly {:out (apply str (repeat 30000 "x"))}))))
   (is (str/ends-with? (written/for-node {:compiled [] :js [] :pull "f(\"x\")"} {:ours []}) ", pull: \"f(\\\"x\\\")\"}"))
   (is (re-find #"has no ClojureScript" (get-in (written/in-two {:ended true :thrown {:message "x Could not locate cljs/analyzer__init.class" :type "ended" :at []}} nil) [:thrown :message])))
   (is (= "Other" (get-in (written/in-two {:ended true :thrown {:message "Other"}} nil) [:thrown :message])))

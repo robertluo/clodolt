@@ -31,12 +31,16 @@
     (eval db change {:ns \"a.util\" :code \"(helper 3)\"})
     => {:value \"4\" :out \"\" :loaded [\"a.util\"] :again []}
 
-  `:value` is one form, of 20,000 characters at most: what is left out for that is
-  marked where it stands, `#clodolt/more {:from 40 :of 214}`. `:pattern`, text, is
-  lasagna's, and takes what is wanted of the value before anything is left out: then
-  `:value` is a map of what its variables took, or `:unmatched` {:message :path
-  :found} where the value is not as it says.
+  `:value` is the whole value, printed. One that is too big is not told, nor a part of
+  it: `:too-big` {:value} has its shape in place of that. The code did run; ask for
+  what is wanted of it, by a function of the value in `:code`, or by `:pattern`, text,
+  lasagna's: then `:value` is a map of what its variables took, or `:unmatched`
+  {:message :path :found} where the value is not as it says. Nothing is held between
+  calls, so the code runs again for it. What was printed is `:out`, alike whole or not
+  at all, `:too-big` {:out} saying so: what is wanted of it is a value.
 
+    (eval db change {:ns \"a.util\" :code \"(report)\"})
+    => {:too-big {:value \"{:owners [:vector 214 {:name :string}]}\"} …}
     (eval db change {:ns \"a.util\" :code \"(report)\" :pattern \"{:owners [(?_ :skip 40) (?more* :take 9) ?_*]}\"})
     => {:value \"{more (…)}\" …}
 

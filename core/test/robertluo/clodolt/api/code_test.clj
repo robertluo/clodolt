@@ -95,6 +95,12 @@
                (code/unit-text g2 u)) "laid out"))
       (let [g2 (create g "(defn twice [x] (run (run x)))")]
         (is (= #{["clojure.core/defn" :core] ["a.core/run" :same-ns]} (refs g2 (unit-of g2 "a.core" "twice"))) "its own vars")))
+    (testing "a comment keeps its text, and its links are edges"
+      (let [text ";; as [[u/helper]]\n(defn run\n  [x]\n  ;; see [[run]], not [[nope]]\n  (u/helper x)) ; [[u/helper]]"
+            g2 (put g text), u #(get-in % [:units (:id run)])]
+        (is (= text (code/unit-text g2 (u g2))))
+        (is (= (u g2) (u (put g2 text))) "written again, nothing changes")
+        (is (str/includes? (code/unit-text (edit/rename-var g2 (:var (u g2)) "go") (u g2)) "see [[go]], not"))))
     (testing "a library's namespace is required by the reference"
       (let [g2 (create g "(defn tidy [xs] (clojure.set/union xs #{1}))")
             text (get (texts g2) "src/a/core.clj")]

@@ -34,6 +34,11 @@
   (let [g (build {"src/a/u.clj" "(ns a.u)\n\n(defn helper \"Helps. See [[helper]] and [[clojure.string/join]].\" [x] x)\n"})]
     (is (= (texts g) (texts (unshape/graph (shape/entities "c" g)))))))
 
+(deftest printing-links-in-comments
+  (let [text "(ns a.u)\n\n;; Like [[clojure.string/join]].\n(defn helper\n  [x]\n  ;; see [[helper]]\n  x) ; not [[nope]], [[helper]]\n"
+        g (build {"src/a/u.clj" text})]
+    (is (= {"src/a/u.clj" text} (texts g) (texts (unshape/graph (shape/entities "c" g)))))))
+
 (deftest printing-the-options-of-requires
   (doseq [r ["[b.c :refer-macros [d e]]" "[b.c :as b :refer [f] :include-macros true]" "[\"react\" :as r :default D]" "[b.c :refer [d] :rename {d e}]"
              "#?(:clj [clojure.test :refer :all] :cljs [cljs.test :refer-macros [is]])" "[b.c #?(:clj :refer :cljs :refer-macros) [d]]"]]

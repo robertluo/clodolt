@@ -233,6 +233,15 @@
     (is (= "(defn f [x] (s/go x))" (text "go")))
     (is (= "(defn f [x] (#?(:clj s/go :cljs s/run) x))" (text "run")))))
 
+(deftest links-in-comments
+  (let [[a f] (repeatedly random-uuid), user {:ns/id a :ns/name "a.b"}
+        ix (code/index {:namespaces [user] :vars [{:var/id f :var/ns a :var/name "f"}]})
+        text #(code/flat-text ix user (assoc % :node/kind :comment))]
+    (is (= "; plain" (text {:comment/text "; plain"})))
+    (is (= "; see [[f]], [[a.b]]"
+           (text {:comment/segments [{:doc/text "; see "} {:doc/link {:node/kind :ref :ref/var f :ref/spelling :same-ns}}
+                                     {:doc/text ", "} {:doc/link {:node/kind :ns-ref :ref/ns a :ref/spelling :qualified}}]})))))
+
 (deftest namespaces-of-one-name
   (let [[macros page library] (repeatedly random-uuid), twice (random-uuid)
         user {:ns/id (random-uuid) :ns/name "a.use" :ns/requires [{:require/ns page :require/as "m"}]}

@@ -203,7 +203,12 @@
   :name/new defines a var, noted in (:defined env). (:on env): the platforms that
   read it. With (:as-is? env) each reference has its spelling, and nothing is added."
   [{:keys [g ns defined on as-is?] :as env} {:node/keys [kind items form] :as n}]
-  (letfn [(spell [what spelling] (if as-is? spelling (spell! g ns (assoc what :spelling spelling :on on))))]
+  (letfn [(spell [what spelling] (if as-is? spelling (spell! g ns (assoc what :spelling spelling :on on))))
+          (segments [segs]
+            (vec (for [seg segs]
+                   (if (contains? seg :doc/text)
+                     {:tag :text :value (:doc/text seg)}
+                     (assoc (internal env (:doc/link seg)) :tag :link)))))]
     (case kind
       (:list :vector :set :map :fn) {:tag kind :children (internal-items env items)}
       (:quote :syntax-quote :unquote :unquote-splicing :var :deref :eval :discard)
@@ -253,11 +258,11 @@
                                 (vswap! defined assoc id {:id id :ns ns :name nm})
                                 {:tag :symbol :role :definition :target-var id}))
               :else (refuse "A :name names its var: :name/var or :name/new"))
-      :doc {:tag :doc :children (vec (for [seg (:doc/segments n)]
-                                       (if (contains? seg :doc/text)
-                                         {:tag :text :value (:doc/text seg)}
-                                         (assoc (internal env (:doc/link seg)) :tag :link))))}
-      :comment (cond-> {:tag :comment :value (:comment/text n)} (:comment/trailing? n) (assoc :trailing? true))
+      :doc {:tag :doc :children (segments (:doc/segments n))}
+      :comment (cond-> (cond (:comment/segments n) {:tag :comment :children (segments (:comment/segments n))}
+                             (:comment/text n) {:tag :comment :value (:comment/text n)}
+                             :else (refuse "A comment has its :comment/text, or its :comment/segments"))
+                 (:comment/trailing? n) (assoc :trailing? true))
     (refuse (str "Unknown node kind " kind)))))
 
 ;; ---------------------------------------------------------------------------

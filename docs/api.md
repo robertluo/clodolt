@@ -573,7 +573,7 @@ A node is a map with `:node/kind`, one closed shape per kind (a Malli `:multi`).
 | `:ns-ref` | `:ref/ns` (namespace id), `:ref/spelling` | a use of a namespace as a symbol |
 | `:name` | `:name/var`, or `:name/new` (a string) when writing; `:name/ns` for an `ns` form's name | where a definition names its var; prints the var's name |
 | `:doc` | `:doc/segments [{:doc/text s} or {:doc/link ref}]` | a docstring; `[[links]]` are references |
-| `:comment` | `:comment/text`, `:comment/trailing?` | `; …` |
+| `:comment` | `:comment/text`, or, when `[[links]]` in it are references, `:comment/segments` as those of a `:doc` (since `:version` 31); `:comment/trailing?` | `; …` |
 
 `:ref/spelling` is how a reference is printed: `:alias` (`s/join`), `:refer`
 (`join`), `:qualified` (`clojure.string/join`), `:same-ns` (`f`), `:core`

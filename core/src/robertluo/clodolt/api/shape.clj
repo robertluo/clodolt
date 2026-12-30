@@ -32,12 +32,13 @@
     (seq targets) (assoc :ref/targets targets)
     spelling (assoc :ref/spelling spelling)))
 
-(defn- doc-node [{:keys [children]}]
-  {:node/kind :doc
-   :doc/segments (vec (for [c children]
-                        (if (= :text (:tag c))
-                          {:doc/text (:value c)}
-                          {:doc/link (ref-node c)})))})
+(defn- segments
+  "Text with links, the children of a docstring or a comment."
+  [children]
+  (vec (for [c children]
+         (if (= :text (:tag c))
+           {:doc/text (:value c)}
+           {:doc/link (ref-node c)}))))
 
 (defn- keyword-node [{:keys [ns name auto-resolved? role target-ns]}]
   (cond-> {:node/kind :keyword :keyword/name name}
@@ -57,7 +58,7 @@
   [{:keys [tag children role value] :as n}]
   (cond
     (= :requires tag) nil
-    (= :doc tag) (doc-node n)
+    (= :doc tag) {:node/kind :doc :doc/segments (segments children)}
     (= :definition role) (cond (:target-var n) {:node/kind :name :name/var (:target-var n)}
                                (:new n) {:node/kind :name :name/new (:new n)}
                                :else {:node/kind :name :name/ns (:target-ns n)})
@@ -85,7 +86,9 @@
     (literal-kinds tag) {:node/kind tag :literal/text value}
     (= :boolean tag) {:node/kind :boolean :boolean/value (= "true" value)}
     (= :nil tag) {:node/kind :nil}
-    (= :comment tag) (cond-> {:node/kind :comment :comment/text value}
+    (= :comment tag) (cond-> (if children
+                               {:node/kind :comment :comment/segments (segments children)}
+                               {:node/kind :comment :comment/text value})
                        (:trailing? n) (assoc :comment/trailing? true))
     :else (throw (ex-info "No API shape for this syntax node" {:node n}))))
 

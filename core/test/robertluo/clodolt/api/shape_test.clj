@@ -32,6 +32,7 @@
 (set! *warn-on-reflection* true)
 
 ;; lead
+;; as [[helper]]
 (defn helper \"Helps. See [[other]].\" [x]
   (s/join [x ::s/k ::k :a/b #::s{:a 1} #:x{:b 2} #?(:clj 1 :cljs 2) #?@(:clj [3])
            #inst \"2020-01-01\" 0x10 \\a #\"re\" true nil #_ y ^:m z #^:old w
@@ -61,7 +62,7 @@
         (is (= 1 (count (:ns/after ns))) "set! is attached to the ns form"))
       (let [helper (some #(when (= "helper" (:var/name %)) %) (:vars es))
             d (some #(when (= (:var/definition helper) (:definition/id %)) %) (:definitions es))]
-        (is (= [{:node/kind :comment :comment/text ";; lead"}] (:definition/before d)))
+        (is (= {:node/kind :comment :comment/text ";; lead"} (first (:definition/before d))))
         (is (= {:node/kind :name :name/var (:var/id helper)} (get-in d [:definition/form :node/items 1])))
         (is (= :doc (get-in d [:definition/form :node/items 2 :node/kind]))))
       (let [r (some #(when (= "R" (:var/name %)) %) (:vars es))

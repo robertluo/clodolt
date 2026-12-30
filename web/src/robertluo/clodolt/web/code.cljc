@@ -111,16 +111,18 @@
       (get-in ix [:var-by-id var :var/name])
       "?"))
 
+(defn- segments-text
+  "Segments as written (their text escapes and all), links as [[name]]."
+  [ix ns segments]
+  (str/join (for [{:doc/keys [text link]} segments]
+              (if link
+                (str "[[" (if (= :ref (:node/kind link)) (ref-text ix ns link) (ns-ref-text ix ns link)) "]]")
+                text))))
+
 (defn doc-text
-  "A docstring as written: its segments (their text as written, escapes
-  and all), links as [[name]]."
+  "A docstring as written."
   [ix ns {:doc/keys [segments]}]
-  (str "\""
-       (str/join (for [{:doc/keys [text link]} segments]
-                   (if link
-                     (str "[[" (if (= :ref (:node/kind link)) (ref-text ix ns link) "?") "]]")
-                     text)))
-       "\""))
+  (str "\"" (segments-text ix ns segments) "\""))
 
 (defn token
   "How leaf `node` prints, in namespace `ns` (an entity) of index `ix`;
@@ -136,7 +138,7 @@
     :ns-ref (ns-ref-text ix ns node)
     :name (name-text ix node)
     :doc (doc-text ix ns node)
-    :comment (:comment/text node)
+    :comment (or (:comment/text node) (segments-text ix ns (:comment/segments node)))
     nil))
 
 (defn opening

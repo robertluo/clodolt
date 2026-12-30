@@ -12,7 +12,7 @@
             [robertluo.clodolt.platforms :as platforms]
             [sg.flybot.lasagna.pattern.malli :as pm]))
 
-(def version "30")
+(def version "31")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -24,6 +24,7 @@
 
 (def ^:private items [:node/items [:vector [:ref ::node]]])
 (def ^:private form [:node/form [:ref ::node]])
+(def ^:private segments [:vector [:or (closed [:doc/text :string]) (closed [:doc/link [:ref ::node]])]])
 
 (def ^:private node
   (into [:multi {:dispatch :node/kind}]
@@ -49,9 +50,9 @@
                    (opt :ref/targets [:map-of :keyword [:or :uuid :string]]) (opt :ref/spelling spelling))
           (node-of :ns-ref (opt :ref/ns :uuid) (opt :ref/ns-name :string) (opt :ref/spelling spelling))
           (node-of :name (opt :name/var :uuid) (opt :name/ns :uuid) (opt :name/new :string))
-          (node-of :doc [:doc/segments [:vector [:or (closed [:doc/text :string])
-                                                 (closed [:doc/link [:ref ::node]])]]])
-          (node-of :comment [:comment/text :string] (opt :comment/trailing? :boolean))])))
+          (node-of :doc [:doc/segments segments])
+          ;; its text, or, when it has links, its segments
+          (node-of :comment (opt :comment/text :string) (opt :comment/segments segments) (opt :comment/trailing? :boolean))])))
 
 (def ^:private nodes [:vector [:ref ::node]])
 

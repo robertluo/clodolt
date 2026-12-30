@@ -134,6 +134,16 @@
     (is (str/includes? core "(:require #?@(:clj [[a.util :refer [low]]] :cljs [[a.util :refer [low]] [a.text :refer [helper]]]))")
         "referred where it was")))
 
+(deftest what-never-runs-moves
+  (let [sources {"src/j/s.clj" "(ns j.s)\n\n(defn go [x] x)\n\n(defn stay [x] x)\n" "src/j/t.clj" "(ns j.t)\n"
+                 "src/a/one.cljc" "(ns a.one\n  (:require #?(:clj [j.s :as s])))\n\n(defn f [x] x)\n\n(comment (s/go 1))\n"
+                 "src/a/two.cljc" "(ns a.two)\n"}
+        flat #(str/trim (str/replace % #"\s+" " "))]
+    (is (= "(ns a.two (:require #?(:clj [j.s :as s]))) (defn f [x] x) (comment (s/go 1))"
+           (flat ((moved sources "a.one/f" "src/a/two.cljc") "src/a/two.cljc"))) "with what it needs, where it had it")
+    (is (= "(ns a.one (:require #?@(:clj [[j.s :as s] [j.t :as t]]))) (defn f [x] x) (comment (t/go 1))"
+           (flat ((moved sources "j.s/go" "src/j/t.clj") "src/a/one.cljc"))) "and what it uses")))
+
 (deftest one-of-two-moves
   (let [sources {"src/j/s.clj" "(ns j.s)\n\n(defn go [x] x)\n" "src/j/t.clj" "(ns j.t)\n"
                  "src/c/s.cljs" "(ns c.s)\n\n(defn go [x] x)\n"

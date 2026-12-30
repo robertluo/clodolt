@@ -210,6 +210,26 @@
       (is (str/includes? (flat (wrote "(defn f [x] (k.s/solo x))")) " k.s)) (defn f [x] (k.s/solo x))"))
       (is (= (:requires g) (:requires (wrote "(defn f [x] #?(:cljs (k.s/solo x)))")))))))
 
+(def ^:private on-clj
+  {"j/s.clj" "(ns j.s)\n(defn go [x] x)\n" "k/s.clj" "(ns k.s)\n(defn solo [x] x)\n"
+   "x.cljc" "(ns x\n  (:require #?(:clj [j.s :as s])))\n\n(defn f [x] x)\n"})
+
+(deftest what-never-runs-asks-no-other-platform
+  (let [g (graph/build (for [[p t] on-clj] {:path p :text t})), id (:unit (var-of g "f"))
+        wrote (fn [text] (does g [:definitions {} {:definition/code text} id]))
+        requires #(first (str/split (text % "x.cljc") #"\n\n"))]
+    (doseq [code ["(defn f [x] x)\n(comment (s/go 1))" "(defn f [x] #_(s/go 1) x)" "(defn f [x] (comment #?(:clj (s/go 1))) x)"
+                  ";; as [[s/go]]\n(defn f [x] x)" "(defn f \"As [[s/go]].\" [x] x)" "(defn f [x] #?(:clj (s/go x)))\n(comment (map s/go [1]))"]]
+      (testing code
+        (let [g2 (wrote code)]
+          (is (= (requires g) (requires g2)))
+          (is (str/includes? (code/unit-text g2 (get-in g2 [:units id])) "s/go")))))
+    (testing "a link asks for none at all"
+      (is (= (requires g) (requires (wrote ";; as [[k.s/solo]]\n(defn f \"As [[k.s/solo]] and [[k.s]].\" [x] x)")))))
+    (testing "what runs is asked for wherever it is read, and so is what none has"
+      (is (not= (requires g) (requires (wrote "(defn f [x] (s/go x))"))))
+      (is (str/includes? (requires (wrote "(defn f [x] x)\n(comment (k.s/solo 1))")) "k.s")))))
+
 (deftest a-rename-meets-no-other
   (let [g (graph/build [{:path "a.cljc" :text "(ns a)\n(defn f [] 1)\n(defn free [] 1)\n"} {:path "b.cljc" :text "(ns b)\n(defn g [] 1)\n"}
                         {:path "own.cljc" :text "(ns own (:require [a :refer [f]]))\n(defn h [] (f))\n"}

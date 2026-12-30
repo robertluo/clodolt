@@ -1002,4 +1002,5 @@ code as text (`:definition/code`), a change's patches (`:files/diffs`) and its t
 - **An alias of two namespaces** on two platforms names both in code, but none in a
   keyword (`::s/k`) or a `[[link]]`: those have one target.
 - **A require that new code needs** is added for the platforms that read the code: in a
-  branch of a conditional, on that branch.
+  branch of a conditional, on that branch. Code that never runs (`(comment …)`, `#_`) asks
+  no other platform for what one has, and a `[[link]]` asks for nothing.

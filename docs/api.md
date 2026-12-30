@@ -306,7 +306,8 @@ cannot be taken twice in a namespace, nor by a rename where one it refers has it
 Requires follow references: a reference to another namespace adds the require
 it needs (aliased by the namespace's last segment, unless that alias is
 taken), on the platforms that read it, and a derived require no reference needs any
-more is dropped.
+more is dropped. Code that never runs, in `(comment …)` or after `#_`, makes do with a
+require that one of its platforms has; a link in a docstring or a comment adds none.
 
 ### `:namespaces`
 

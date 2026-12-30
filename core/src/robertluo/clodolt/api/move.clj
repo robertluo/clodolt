@@ -37,12 +37,15 @@
 (defn- walk
   "`items` with `f` applied to each node, parents first: `(f node where)`,
   `where` holding :text? inside a docstring or a comment, :var? right
-  under a #', and :on, those of platforms `on` that read it."
-  ([items f] (walk nil items f))
-  ([on items f]
+  under a #', :on, those of platforms `on` that read it, and :idle? in code that
+  never runs, as graph `g` has it."
+  ([items f] (walk nil nil items f))
+  ([g on items f]
    (let [go (fn go [where n]
               (let [n (f n where)
-                    under {:text? (or (:text? where) (contains? #{:doc :comment} (:tag n))) :var? (= :var (:tag n)) :on (:on where)}
+                    head (when (= :list (:tag n)) (first (syntax/code-children n)))
+                    under {:idle? (or (:idle? where) (= :uneval (:tag n)) (boolean (and g head (edit/never-runs? g (:target-var head)))))
+                           :text? (or (:text? where) (contains? #{:doc :comment} (:tag n))) :var? (= :var (:tag n)) :on (:on where)}
                     [t l :as kids] (:children n)]
                 (cond
                   (nil? kids) n
@@ -269,28 +272,23 @@
     (= :refer spelling) (assoc n :spelling (refer! g* ns-id on target-var))
     :else (assoc n :spelling (edit/spell! g* ns-id {:var-id target-var :spelling (when (not= :same-ns spelling) spelling) :on on}))))
 
-(defn- in-text
-  "How a link in a docstring or comment names a var: it adds no require."
-  [g ns-id var spelling]
-  (let [target (get-in g [:vars var :ns])]
-    (cond (= target ns-id) :same-ns
-          (and (= :core spelling) (cores (ns-name-of g target))) :core
-          (requires/alias-of (get-in g [:requires ns-id]) target) :alias
-          :else :qualified)))
-
 (defn- respell-uses
   "The items of a unit of `ns-id` that stays, its references to `vars` spelled
-  as they are to be, now that those are elsewhere."
-  [g* ns-id vars items]
+  as they are to be, now that those are elsewhere than in namespace `from`."
+  [g* ns-id from vars items]
   (let [spell (fn [text?]
                 (fn [n where]
                   (cond
                     (not (and (= :reference (:role n)) (some vars (graph/named n)) (= text? (boolean (:text? where))))) n
-                    text? (assoc n :spelling (in-text @g* ns-id (:target-var n) (:spelling n)))
-                    :else (respelled! g* ns-id (:on where) n))))
+                    text? (assoc n :spelling (edit/link-spelling @g* ns-id (:target-var n) (:spelling n)))
+                    :else (respelled! g* ns-id
+                                      (cond->> (:on where)
+                                        (:idle? where) (edit/held-on @g* ns-id #(let [v (graph/named-on n %)]
+                                                                                 (if (some #{v} vars) from (get-in @g* [:vars v :ns])))))
+                                      n))))
         on (edit/platforms @g* ns-id)]
     ;; text last: it is spelled by the requires that code made
-    (as-> items $ (walk on $ (spell false)) (walk on $ (spell true)))))
+    (as-> items $ (walk @g* on $ (spell false)) (walk @g* on $ (spell true)))))
 
 (defn- respell-moved
   "The items of the unit moved from namespace `from` to `to`, saying there what
@@ -302,7 +300,9 @@
         spell (fn [text?]
                 (fn [n where]
                   (let [{:keys [role tag spelling target-var targets target-ns]} n
-                        on (:on where)
+                        ;; asked once the requires are there
+                        on #(cond->> (:on where)
+                              (:idle? where) (edit/held-on @g* to (fn [p] (or target-ns (get-in @g* [:vars (graph/named-on n p) :ns])))))
                         target (or target-ns (get-in @g* [:vars target-var :ns]))
                         edge (when target (edge-to before from target))]
                     (cond
@@ -314,19 +314,19 @@
                       (or (not= :reference role) (not= text? (boolean (:text? where)))) n
                       (and target-ns (= :symbol tag)) n
                       target-ns (do (when (and edge (not= to target)) (like-edge! g* to target edge)) n)
-                      text? (assoc n :spelling (in-text @g* to target-var spelling))
+                      text? (assoc n :spelling (edit/link-spelling @g* to target-var spelling))
                       (seq targets) (do (doseq [v (graph/named n), :let [t (get-in @g* [:vars v :ns]), edge (edge-to before from t)] :when (and edge (not= to t))]
                                           (like-edge! g* to t edge))
-                                        (respelled! g* to on n))
+                                        (respelled! g* to (on) n))
                       (= to target) (assoc n :spelling :same-ns)
                       (= :core spelling) n
-                      (= from target) (assoc n :spelling (edit/spell! g* to {:var-id target-var :on on}))
+                      (= from target) (assoc n :spelling (edit/spell! g* to {:var-id target-var :on (on)}))
                       ;; written in full, of what nothing here required
                       (nil? edge) (assoc n :spelling :qualified)
-                      (= :refer spelling) (assoc n :spelling (refer! g* to on target-var))
+                      (= :refer spelling) (assoc n :spelling (refer! g* to (on) target-var))
                       :else (do (like-edge! g* to target edge)
-                                (assoc n :spelling (edit/spell! g* to {:var-id target-var :spelling spelling :on on})))))))]
-    (as-> items $ (walk on $ (spell false)) (walk on $ (spell true)))))
+                                (assoc n :spelling (edit/spell! g* to {:var-id target-var :spelling spelling :on (on)})))))))]
+    (as-> items $ (walk @g* on $ (spell false)) (walk @g* on $ (spell true)))))
 
 (defn- written-apart
   "Graph `g` with the references of unit `uid` that are written otherwise on another
@@ -456,7 +456,7 @@
         moved (respell-moved g* g from to (get-in g2 [:units id :items]))
         _ (vswap! g* assoc-in [:units id :items] moved)
         _ (doseq [x users]
-            (let [items (respell-uses g* (ns-of g2 (get-in g2 [:units x])) vars (get-in g2 [:units x :items]))]
+            (let [items (respell-uses g* (ns-of g2 (get-in g2 [:units x])) from vars (get-in g2 [:units x :items]))]
               (vswap! g* assoc-in [:units x :items] items)))
         g3 (update @g* :units update-vals #(update % :items full-names moved-names))
         g4 (edit/finish g (place g3 id vars follows)

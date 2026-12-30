@@ -17,7 +17,6 @@
             [clojure.string :as str]
             [robertluo.clodolt.analysis :as analysis]
             [robertluo.clodolt.expansion :as expansion]
-            [robertluo.clodolt.folder :as folder]
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.libraries :as libraries])
@@ -41,11 +40,12 @@
 (defn project-files
   "Paths of the project's files under `root`, sorted. A view's own records
   (.clodolt/) and the Clojure CLI's cache (.cpcache/) are not among them.
-  When nothing else tells them, hidden files are left out, but for those in
-  `keep-hidden` (a view keeps the hidden files of its branch)."
-  ([root] (project-files root #{}))
-  ([root keep-hidden]
-   (->> (or (folder/files (io/file root)) (walked root "" (layout/shown? keep-hidden)))
+  When `files-of`, a function of `root`, does not tell them, hidden files are
+  left out, but for those in `keep-hidden` (a view keeps the hidden files of
+  its branch)."
+  ([root] (project-files root #{} nil))
+  ([root keep-hidden files-of]
+   (->> (or (when files-of (files-of (io/file root))) (walked root "" (layout/shown? keep-hidden)))
         (filter #(.isFile (io/file root %)))
         layout/projects)))
 
@@ -90,8 +90,8 @@
       (mapv second (:entries (libraries/answered [(merge ask (asked root ask))] File/pathSeparator))))))
 
 (defn- classpaths
-  "`libraries/answered` of the project at `root`: a few are asked at a time, each being
-  a JVM of its own the first time."
+  "`libraries/answered` of the project at `root`: a few are asked at a time,
+  each being a JVM of its own the first time."
   [root sources]
   (libraries/answered (into [] (mapcat (fn [asks] (mapv deref (mapv #(future (merge % (asked root %))) asks))))
                             (partition-all 4 (libraries/asks sources)))
@@ -102,9 +102,9 @@
 
 (defn externals
   "What is known about code outside the project at `root`: clojure.core and
-  clojure.test, and the vars that `sources` may name of those on the classpath,
-  `entries` [[dir entry]], outside its own files: directories under `root` are its
-  own, those of the components of a monorepo too."
+  clojure.test, and the vars that `sources` may name of those on the
+  classpath, `entries` [[dir entry]], outside its own files: directories
+  under `root` are its own, those of the components of a monorepo too."
   [root entries sources]
   (let [resolve (fn [[dir p]] (let [f (io/file p)] (.getCanonicalFile (if (.isAbsolute f) f (io/file root (or dir "") p)))))
         top (.toPath (.getCanonicalFile (io/file root)))
@@ -135,7 +135,8 @@
        :expansion (when expand? (expansion root (classpath root) sources))})))
 
 (defn known-of
-  "The `known` of files on no disk, `disk`: they are written to a directory for it."
+  "The `known` of files on no disk, `disk`: they are written to a directory
+  for it."
   [disk]
   (let [dir (.toFile (Files/createTempDirectory "clodolt-merge" (make-array FileAttribute 0)))]
     (run! (fn [[path file]] (write-file! dir path file)) disk)

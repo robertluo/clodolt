@@ -14,7 +14,7 @@
       (io/make-parents (io/file root path))
       (spit (io/file root path) ""))
     (is (= ["deps.edn" "docs/x.md" "src/a/core.clj"] (project/project-files root)) "all that is not hidden")
-    (is (= [".env" "deps.edn" "docs/x.md" "src/a/core.clj"] (project/project-files root #{".env"})))))
+    (is (= [".env" "deps.edn" "docs/x.md" "src/a/core.clj"] (project/project-files root #{".env"} nil)))))
 
 (deftest dependencies-are-known
   (let [root (str (Files/createTempDirectory "clodolt-deps" (make-array FileAttribute 0)))

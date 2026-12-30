@@ -7,6 +7,7 @@
             [clojure.test :refer [deftest is testing]]
             [robertluo.clodolt :as clodolt]
             [robertluo.clodolt.db :as db]
+            [robertluo.clodolt.http :as http]
             [robertluo.clodolt.server :as server])
   (:import (clojure.lang ExceptionInfo)
            (java.nio.file Files)
@@ -34,7 +35,7 @@
         _ (clodolt/transact projects [[:registry nil {:project/name "t" :project/database dbname :project/admin "ann"}]])
         _ (clodolt/transact (clodolt/connect {:project "t" :registry projects :user (who "ann")}) [[:grants nil {:grant/user "rita" :grant/role :reader}]])
         srv (server/start! projects {:port 0 :identity-of (fn [r] (some-> (get-in r [:headers "x-user"]) who))})]
-    (try (f (fn [u] (clodolt/connect {:url (str "http://127.0.0.1:" (server/port srv)) :project "t" :headers {"X-User" u}})) root)
+    (try (f (fn [u] (clodolt/connect {:reach http/pull :url (str "http://127.0.0.1:" (server/port srv)) :project "t" :headers {"X-User" u}})) root)
          (finally (server/stop! srv)))))
 
 (defn- show

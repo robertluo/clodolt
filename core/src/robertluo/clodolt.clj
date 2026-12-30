@@ -95,10 +95,15 @@
     they reach is not rewritten, and they only move forward;
   - `{:url url :project name}`: elsewhere, which another CloDolt serves,
     `:headers` being the credentials it takes, never stored (one of
-    `remotes` will do). Over HTTP that is with the `server` component on the
-    classpath; `:pull`, from a pattern to what the API there answers, is any other way.
+    `remotes` will do). `:reach` is how: a function of the url and {:headers} that
+    answers `:pull`, `robertluo.clodolt.http/pull` say, of the `server` component; or
+    `:pull` itself is given, from a pattern to what the API there answers.
 
-  A directory, `{:directory path}`, which need not exist yet. Or a server, what
+  A directory, `{:directory path}`, which need not exist yet. `:folder` is what else
+  keeps it, another version control say, as `robertluo.clodolt.git/folder`, each
+  optional: {:files, root -> the paths under it that are the project's, or nil when it
+  cannot tell; :linked, dir -> called when `dir` was made a view}. Without, a
+  directory's files are those that are not hidden. Or a server, what
   holds projects: `{:registry name}` here (nil is the configured one), or
   `{:url url}` elsewhere. With `:founder? true`, `:user` becomes the server's
   admin when it has none. A server here is made with `:from` too, what `stored` answers of
@@ -122,7 +127,7 @@
   says so (`:kind/format`; docs/formats.md), `[robertluo.clodolt.markdown/format]` say: of
   a project here, a server's projects, or a directory, which needs those of what it shows."
   ([] (connect {}))
-  ([{:keys [project database user url immutable founder? collections server-collections formats from] dir :directory :or {immutable #{"main"}} :as to}]
+  ([{:keys [project database user url immutable founder? collections server-collections formats folder from] dir :directory :or {immutable #{"main"}} :as to}]
    (when (and from (contains? to :registry))
      (from! (registry/parts (or (:registry to) (registry/database)) from)))
    (let [who (or user (me))
@@ -131,7 +136,7 @@
                    server-collections (assoc :server-collections server-collections) (contains? to :formats) (assoc :formats formats))]
      (cond
        (or url (:pull to)) (remote/connection-to to)
-       dir {:directory (.getCanonicalPath (io/file dir)) :formats formats}
+       dir {:directory (.getCanonicalPath (io/file dir)) :formats formats :folder folder}
        project (connect-project (reg) project who)
        (contains? to :registry) (connect-server (reg) who founder?)
        :else (connect-database database user immutable collections formats from)))))
@@ -156,7 +161,7 @@
   `outgoing`."
   [conn]
   (cond
-    (directory? conn) (directory/value (:directory conn) (:formats conn))
+    (directory? conn) (directory/value conn)
     (remote/remote? conn) (remote/value conn)
     (:server conn) (throw (ex-info "A server is not a value: pull from its connection" {:type :forbidden}))
     :else (assoc conn :conn (ops/value (:conn conn)) :role-of (constantly (role conn)))))
@@ -285,7 +290,7 @@
   (when (or (:files conn) (:branches conn))
     (throw (ex-info "A value does not change: transact effects to its connection" {:type :forbidden})))
   (cond
-    (directory? conn) (directory/transact (:directory conn) (:formats conn) effects)
+    (directory? conn) (directory/transact conn effects)
     (remote/remote? conn) (remote/transact conn effects)
     (:server conn) (remote/transact-server conn effects)
     :else (effects/transact conn (role conn) effects)))

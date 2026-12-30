@@ -35,7 +35,8 @@
 ;; Where code stands
 
 (defn platforms
-  "Those that code in a file of `dialect` is read on, of the two that are analysed."
+  "Those that code in a file of `dialect` is read on, of the two that are
+  analysed."
   {:examples {[:clj] [:clj], [:cljs] [:cljs], [:cljc] [:clj :cljs], [nil] [:clj :cljs]}}
   [dialect]
   ({:clj [:clj] :cljs [:cljs]} dialect [:clj :cljs]))
@@ -47,9 +48,9 @@
   ({:clj [:clj :bb] :cljs [:cljs]} dialect [:clj :cljs :bb]))
 
 (defn within
-  "Those of `platforms` that take branch `k` where branches `ks` come before it; the
-  branch itself when that is one of a platform not among them. One that nothing reads,
-  `:clj` in `:cljs`, stands where the conditional does."
+  "Those of `platforms` that take branch `k` where branches `ks` come before
+  it; the branch itself when that is one of a platform not among them. One
+  that nothing reads, `:clj` in `:cljs`, stands where the conditional does."
   {:examples {[[:clj :cljs] [] :cljs] [:cljs], [[:clj :cljs] [:clj] :default] [:cljs], [[:clj :cljs] [:bb] :default] [:clj :cljs]
               [[:clj :cljs] [] :bb] [:bb], [[:clj] [:bb] :clj] [:clj], [[:clj :cljs] [:clj :cljs] :default] [:default]
               [[:cljs] [] :clj] [:cljs], [[:cljs] [] :bb] [:cljs], [[:clj] [] :cljs] [:clj], [[:clj] [:clj] :default] [:clj], [[:clj] [] :bb] [:bb]}}
@@ -63,8 +64,9 @@
 (declare key-of)
 
 (defn standing
-  "On which of `platforms` each of `kids`, what is in the list of a conditional, is
-  read. `(kind kid)` is a branch's key, or :aside for what is no code."
+  "On which of `platforms` each of `kids`, what is in the list of a
+  conditional, is read. `(kind kid)` is a branch's key, or :aside for what is
+  no code."
   ([platforms kids] (standing platforms kids #(if (#{:comment :uneval} (:tag %)) :aside (key-of %))))
   ([platforms kids kind]
    (first (reduce (fn [[out k ks] kid]
@@ -81,8 +83,9 @@
   (when (and (= :keyword tag) (re-matches #":[^:].*" (str value))) (keyword (subs value 1))))
 
 (defn conditional
-  "What reader conditional `node` is made of: {:splicing? :branches [[key node]]};
-  nil when it is none, or has a comment, a branch twice or one that is never taken."
+  "What reader conditional `node` is made of: {:splicing? :branches [[key
+  node]]}; nil when it is none, or has a comment, a branch twice or one that
+  is never taken."
   [{:keys [tag children]}]
   (let [[{:keys [value]} {in :tag parts :children} & more] children
         pairs (partition-all 2 parts), ks (map (comp key-of first) pairs)]
@@ -102,8 +105,8 @@
              [n (mark {} (take i ks) k)])))))
 
 (defn read-by
-  "What `platform` reads of `node`, nodes: of each conditional the branch it takes,
-  which may be none, or several that are spliced."
+  "What `platform` reads of `node`, nodes: of each conditional the branch it
+  takes, which may be none, or several that are spliced."
   [platform {:keys [tag children] :as node}]
   (if (and (= :reader-macro tag) (#{"?" "?@"} (:value (first children))))
     (let [pairs (partition 2 (remove #(#{:comment :uneval} (:tag %)) (:children (second children))))
@@ -140,8 +143,8 @@
       (mapcat (partial around k) (:children node)))))
 
 (defn bared
-  "`text`, of `nodes`, with each branch `k` in place of its conditional, all of it
-  where it was: the rest is blank."
+  "`text`, of `nodes`, with each branch `k` in place of its conditional, all
+  of it where it was: the rest is blank."
   [text nodes k]
   (let [lines (str/split text #"\r\n|\r|\n|\f" -1)
         starts (vec (reductions + 0 (map (comp inc count) lines)))
@@ -165,7 +168,8 @@
                 {:tag :list :children (vec (mapcat (fn [[k nodes]] [(branch-key k) (if one? (first nodes) {:tag :vector :children (vec nodes)})]) branches))}]}))
 
 (defn- joined
-  "`branches` with node `n` of `at` in them; nil when it would hold elsewhere there."
+  "`branches` with node `n` of `at` in them; nil when it would hold elsewhere
+  there."
   [branches {:keys [on] :as at} n]
   (let [ks (mapv first branches), i (dec (count ks)), at (select-keys at [:on :unless])]
     (cond (= on (peek ks)) (when (= at (mark {} (pop ks) on)) (update-in branches [i 1] conj n))
@@ -173,8 +177,8 @@
           (= at (mark {} ks on)) (conj branches [on [n]]))))
 
 (defn together
-  "`items`, [[node {:on :unless}]], as nodes in the same order: neighbours that hold
-  somewhere only in one conditional, where they fit."
+  "`items`, [[node {:on :unless}]], as nodes in the same order: neighbours
+  that hold somewhere only in one conditional, where they fit."
   [items]
   (let [close (fn [{:keys [out open]}] (cond-> out open (conj (node open))))
         opened (fn [{:keys [on unless]} n] (conj (mapv #(vector % []) unless) [on [n]]))]
@@ -189,10 +193,10 @@
 ;; Taken apart
 
 (defn split-clause
-  "Conditional `clause` of an ns form, by what `(kind clause)` says of those in it: a
-  map for one that is wanted. {:entries [[node {:on :unless}]] :rest}: the entries of
-  those, that map in each, and the conditional that is left, or nil. Nil when it has
-  none, or they cannot be taken apart."
+  "Conditional `clause` of an ns form, by what `(kind clause)` says of those
+  in it: a map for one that is wanted. {:entries [[node {:on :unless}]]
+  :rest}: the entries of those, that map in each, and the conditional that is
+  left, or nil. Nil when it has none, or they cannot be taken apart."
   [clause kind]
   (let [ks (map first (:branches (conditional clause)))
         found (entries clause)
@@ -204,9 +208,9 @@
        :rest (first (together no))})))
 
 (defn inside
-  "Node `n` with conditionals in it, as one for each of their branches, and one for
-  those that take none: [[node {:on :unless}]]. Nil when it has none, or they are not
-  all of the same branches."
+  "Node `n` with conditionals in it, as one for each of their branches, and
+  one for those that take none: [[node {:on :unless}]]. Nil when it has none,
+  or they are not all of the same branches."
   [n]
   (let [conditionals (fn cs [n] (if (= :reader-macro (:tag n)) [(conditional n)] (mapcat cs (:children n))))
         found (conditionals n), ks (map first (:branches (first found)))

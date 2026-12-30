@@ -83,14 +83,14 @@
 (defn- var-name [g id] (let [{:keys [ns name]} (get-in g [:vars id])] (str (space g ns) "/" name)))
 
 (defn- open-name
-  "What symbol `node` says, when it is resolved to nothing: a local, a class, or a
-  name the analyzer does not follow."
+  "What symbol `node` says, when it is resolved to nothing: a local, a class,
+  or a name the analyzer does not follow."
   [node]
   (when (and (= :symbol (:tag node)) (not (:role node))) (:value node)))
 
 (defn- js-call
-  "What a call, `texts` being what it is made of as far as those are names, asks of
-  JavaScript: the time, or chance."
+  "What a call, `texts` being what it is made of as far as those are names,
+  asks of JavaScript: the time, or chance."
   {:examples {[["js/Date."]] "js/Date.", [["js/Date." nil]] nil, [["new" "js/Date"]] "js/Date.", [["new" "js/Date" nil]] nil
               [["js/Date" nil]] "js/Date", [[".now" "js/Date"]] "js/Date.now", [["." "js/Date" "now"]] "js/Date.now", [["." "js/Math" nil]] nil
               [[".random" "js/Math"]] "js/Math.random", [[".getTime" "js/Date"]] nil, [["instance?" "js/Date" "x"]] nil, [[]] nil}}
@@ -105,8 +105,8 @@
 (defn called "The head of `node`, a call." [node] (when (= :list (:tag node)) (first (syntax/code-children node))))
 
 (defn running
-  "Unit `u` without the code in it that never runs: `(comment …)`, and what the reader
-  leaves out."
+  "Unit `u` without the code in it that never runs: `(comment …)`, and what
+  the reader leaves out."
   [g u]
   (let [dead? (fn [n] (or (= :uneval (:tag n))
                           (contains? #{"clojure.core/comment" "cljs.core/comment"} (some->> (called n) :target-var (var-name g)))))
@@ -142,10 +142,10 @@
         (all-nodes u)))
 
 (defn names-of
-  "By namespace `ns`, what a symbol in it that is not resolved may name: answers
-  a function of its text, to vars: several where an alias is another on another
-  platform. With `bare?`, one without an alias too,
-  though it may be a local; one with an alias is none."
+  "By namespace `ns`, what a symbol in it that is not resolved may name:
+  answers a function of its text, to vars: several where an alias is another
+  on another platform. With `bare?`, one without an alias too, though it may
+  be a local; one with an alias is none."
   [g]
   (let [vars (into {} (for [[id v] (:vars g)] [[(:ns v) (:name v)] id]))
         spaces (twins/by-name g), homes (twins/homes g)
@@ -160,8 +160,9 @@
               in)))))
 
 (defn uses
-  "The vars unit `u` of namespace `ns` uses or may use: a name bound to nothing in
-  it is no local, and one that is may still be a use where names are not followed."
+  "The vars unit `u` of namespace `ns` uses or may use: a name bound to
+  nothing in it is no local, and one that is may still be a use where names
+  are not followed."
   [g named ns u]
   (let [loose (into #{} (comp (filter #(not-followed? g %)) (mapcat nodes) (keep open-name)) (all-nodes u))
         local? (into #{} (remove loose) (bound u))]
@@ -170,8 +171,8 @@
           (all-nodes u))))
 
 (defn- modules
-  "What names in namespace `ns` are of a module of Node that asks the world, required
-  by a string: {alias or name module}."
+  "What names in namespace `ns` are of a module of Node that asks the world,
+  required by a string: {alias or name module}."
   [g ns]
   (into {} (for [{:keys [literal]} (get-in g [:requires ns]) :when literal
                  {:keys [tag children]} (nodes literal) :when (= :vector tag)
@@ -182,9 +183,9 @@
              [(:value n) module])))
 
 (defn- asks
-  "What of the world unit `u` of namespace `ns`, which uses `vars`, asks itself:
-  [platform name], the platform being :jvm or :cljs where it is one for the other to
-  have nothing of, or nil."
+  "What of the world unit `u` of namespace `ns`, which uses `vars`, asks
+  itself: [platform name], the platform being :jvm or :cljs where it is one
+  for the other to have nothing of, or nil."
   [g ns vars u]
   (let [outside (for [v vars :let [x (get-in g [:vars v])] :when (:external? x)] [(space g (:ns x)) (:name x)])
         state (when (definition/defined-with? g u #{"def" "defonce"})
@@ -227,7 +228,8 @@
                                                    "UTF-8")))))
 
 (defn- code-hash
-  "The hash of what unit `u` does, what it refers to by names. Not of how it reads."
+  "The hash of what unit `u` does, what it refers to by names. Not of how it
+  reads."
   [g u]
   (digest (walk/postwalk (fn [x]
                            (if (and (map? x) (:tag x))
@@ -284,15 +286,16 @@
                    :asks (into (sorted-set) (mapcat :asks) (remove (comp false? :mark) parts)))))))
 
 (defn saying
-  "Of graph `g`: {var units}, the units that say what a var does, the methods of a
-  multimethod among them."
+  "Of graph `g`: {var units}, the units that say what a var does, the methods
+  of a multimethod among them."
   [g]
   (reduce (fn [m [id {:keys [own part]}]] (reduce #(update %1 %2 (fnil conj #{}) id) m (concat own part))) {} (affected/provided g)))
 
 (defn- facts
-  "Of graph `g`: `:units` {id facts}, `:users-of` a var, the units that say what it
-  does, and `:loading` {ns ids}, those that do something by being loaded: a method or
-  an extension of a library's, and forms beside a definition."
+  "Of graph `g`: `:units` {id facts}, `:users-of` a var, the units that say
+  what it does, and `:loading` {ns ids}, those that do something by being
+  loaded: a method or an extension of a library's, and forms beside a
+  definition."
   [g]
   (let [named (names-of g)
         units (into {} (for [f (vals (:files g)), id (:units f), :let [u (get-in g [:units id])] :when u]
@@ -323,9 +326,9 @@
 (defn- by-chance? [g vars] (boolean (some #(chance (space g (get-in g [:vars % :ns]))) vars)))
 
 (defn- of-tests
-  "The tests among the units known: [{:id :as :own :from}], `:as` the definition
-  that is one, in unit `:id`, `:own` the facts of its examples, when it is those,
-  and `:from` the units it begins with."
+  "The tests among the units known: [{:id :as :own :from}], `:as` the
+  definition that is one, in unit `:id`, `:own` the facts of its examples,
+  when it is those, and `:from` the units it begins with."
   [g {:keys [units of]}]
   (for [[id {:keys [beside] :as facts}] units
         {:keys [unit examples as]} (cons facts beside)
@@ -340,17 +343,19 @@
     (boolean (and (not (overruled? known id)) (or mark (seq (asked-on platform asks)))))))
 
 (defn tests
-  "The tests of graph `g` by name, each once for each platform it runs on: [{:in
-  :name :file :platform :key :reaches :impure}], with `:examples? true` for the
-  examples of a definition, and `:chance? true` for one that makes up what it tries.
-  `:reaches` are the names of the project's vars it may use; `:impure`, when there is
-  something, is why its result is not to be kept: [{:in :name :file :asks [name]}],
-  what it reaches that asks the world itself, `:asks` empty where only a mark says so.
+  "The tests of graph `g` by name, each once for each platform it runs on:
+  [{:in :name :file :platform :key :reaches :impure}], with `:examples? true`
+  for the examples of a definition, and `:chance? true` for one that makes up
+  what it tries. `:reaches` are the names of the project's vars it may use;
+  `:impure`, when there is something, is why its result is not to be kept:
+  [{:in :name :file :asks [name]}], what it reaches that asks the world
+  itself, `:asks` empty where only a mark says so.
 
-  `:directory` is where it is to run, when the project is for the platform only there.
+  `:directory` is where it is to run, when the project is for the platform
+  only there.
 
-  One that runs on no platform the project is for has `:nowhere? true`, and none of
-  what is about running it."
+  One that runs on no platform the project is for has `:nowhere? true`, and
+  none of what is about running it."
   [g]
   (let [{:keys [units] :as known} (facts g)
         hashes (update-vals units (comp (partial code-hash g) :unit))
@@ -404,8 +409,9 @@
     (subs path 0 i)))
 
 (defn- beside-tests
-  "The namespaces of graph `g` that are there for tests: those that hold some, `ids`,
-  and, where the code has directories without tests, all beside them."
+  "The namespaces of graph `g` that are there for tests: those that hold
+  some, `ids`, and, where the code has directories without tests, all beside
+  them."
   [g ids]
   (let [holding (into #{} (map #(get-in g [:files (get-in g [:units % :file]) :ns])) ids)
         roots (into {} (for [{:keys [path ns]} (vals (:files g)) :when ns] [ns (root-of path (get-in g [:namespaces ns :name]))]))
@@ -415,14 +421,16 @@
       (into holding (keep (fn [[ns root]] (when (theirs root) ns))) roots))))
 
 (defn untested
-  "The definitions of graph `g` that no pure test reaches, by file: [{:in :name
-  :file}], `:impure? true` on those that ask the world, or use what does, and
-  `:connected? true` on those that a test which asks the world reaches. Not those
-  that are there for tests, nor those of no platform the project is for. A test reaches
-  what it may use, so these are surely not tested, and others may not be either.
+  "The definitions of graph `g` that no pure test reaches, by file: [{:in
+  :name :file}], `:impure? true` on those that ask the world, or use what
+  does, and `:connected? true` on those that a test which asks the world
+  reaches. Not those that are there for tests, nor those of no platform the
+  project is for. A test reaches what it may use, so these are surely not
+  tested, and others may not be either.
 
-  One test is enough, on any of the platforms: it is to run on one, and to be pure
-  there. What asks the world on some only has logic to check on the others.
+  One test is enough, on any of the platforms: it is to run on one, and to be
+  pure there. What asks the world on some only has logic to check on the
+  others.
 
   With `before`, a graph, those that are new in `g`: not so there, or doing
   something else now."
@@ -451,9 +459,9 @@
      (filterv #(or (not (so (:in %))) (does-other (:in %))) (untested g)))))
 
 (defn libraries
-  "The libraries that code of graph `g` calls with no mark on it: whether any of
-  them asks the world is not known here. [{:name :by [{:in :name :file}]}]; not those
-  of Clojure itself."
+  "The libraries that code of graph `g` calls with no mark on it: whether any
+  of them asks the world is not known here. [{:name :by [{:in :name
+  :file}]}]; not those of Clojure itself."
   [g]
   (let [{:keys [units]} (facts g)]
     (vec (for [[library ids] (sort-by key (reduce (fn [m [library id]] (update m library (fnil conj #{}) id)) {}

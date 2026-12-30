@@ -25,8 +25,8 @@
 (defn pull
   "A pull function, from a pattern to its bindings or {:errors [...]}, of the API at
   `url` (e.g. http://127.0.0.1:8080/api), each request carrying `:headers`, the
-  credentials the server's authentication takes. `robertluo.clodolt/connect` finds it
-  for a `:url`."
+  credentials the server's authentication takes. `robertluo.clodolt/connect` takes it,
+  `:reach`, with a `:url`."
   [url {:keys [headers]}]
   (let [client (HttpClient/newHttpClient)
         media (format/media-type transit)]

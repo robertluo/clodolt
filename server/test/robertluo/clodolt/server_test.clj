@@ -135,7 +135,7 @@
         srv (server/start! server {:port 0 :identity-of (fn [r] (when-let [u (get-in r [:headers "x-user"])]
                                                                {:user/name u :user/email (str u "@example.com")}))})
         origin (:conn (clodolt/connect {:database dbname}))
-        there (fn [u] (clodolt/connect {:url (str "http://127.0.0.1:" (server/port srv)) :project "t" :headers {"X-User" u}}))]
+        there (fn [u] (clodolt/connect {:reach http/pull :url (str "http://127.0.0.1:" (server/port srv)) :project "t" :headers {"X-User" u}}))]
     (try
       (db/drop! a-db)
       (let [a (clodolt/connect {:database a-db})
@@ -146,7 +146,7 @@
         (testing "known by name from then on, without the credentials"
           (is (= #{:url :project} (set (keys (get (clodolt/remotes db-after) "origin")))))
           (is (= [] (:tx-data (clodolt/incoming db-after (clodolt/db (clodolt/connect (assoc (get (clodolt/remotes db-after) "origin")
-                                                                                           :headers {"X-User" "rita"}))))))))
+                                                                                           :reach http/pull :headers {"X-User" "rita"}))))))))
         (rename a "main" "helper" "assist")
         (clodolt/transact a [[:branches nil {:branch/name "topic" :branch/change "main"}]])
         (testing "roles there say who sends what"
@@ -158,10 +158,10 @@
             (is (= (head a "main") (get (ops/heads origin) "main")))
             (is (= (head a "main") (head (:db-after (clodolt/transact a (clodolt/incoming (clodolt/db a) db-after))) "main@origin")))))
         (testing "a project that is not there, or not one's to see"
-          (is (thrown? ExceptionInfo (clodolt/db (clodolt/connect {:url (str "http://127.0.0.1:" (server/port srv)) :project "nope" :headers {"X-User" "ann"}}))))
+          (is (thrown? ExceptionInfo (clodolt/db (clodolt/connect {:reach http/pull :url (str "http://127.0.0.1:" (server/port srv)) :project "nope" :headers {"X-User" "ann"}}))))
           (is (thrown? ExceptionInfo (clodolt/db (there "zed")))))
         (testing "what serves it, its projects and registry"
-          (let [at (fn [u] (clodolt/connect {:url (str "http://127.0.0.1:" (server/port srv)) :headers {"X-User" u}}))]
+          (let [at (fn [u] (clodolt/connect {:reach http/pull :url (str "http://127.0.0.1:" (server/port srv)) :headers {"X-User" u}}))]
             (is (= "u" (:project/name (:registry (clodolt/transact (at "root") [[:registry nil {:project/name "u" :project/database b-db :project/admin "max"}]])))))
             (is (= #{:t :u} (set (keys ('ps (clodolt/pull (at "max") '{:projects ?ps}))))))
             (is (thrown? ExceptionInfo (clodolt/transact (at "max") [[:registry nil {:project/name "v"}]]))))))

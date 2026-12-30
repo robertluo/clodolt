@@ -240,9 +240,9 @@ holds no graph yet, as one new change, its code sent as entities. An export is
 
 - **What a project is**: every file outside hidden directories, unless
   something else keeps the folder and tells its files
-  (`robertluo.clodolt.folder`): with the git-interop component on the
-  classpath, those git tracks or would track (`git ls-files`, `.gitignore`
-  respected). Paths are stored relative to the root.
+  (`:folder` of `connect`): with the git-interop component's,
+  `robertluo.clodolt.git/folder`, as the command has it, those git tracks or would
+  track (`git ls-files`, `.gitignore` respected). Paths are stored relative to the root.
 - **Which go into the graph**: every Clojure file (`.clj .cljc .cljs .edn`),
   where ever it is: in the source paths or not (`.clj-kondo/` hooks and
   configs, scripts). A fact has one record, and a Clojure file's is its code:

@@ -13,6 +13,7 @@
   "What the command has here besides the API (see `cli/main`)."
   {:email-of git/email
    :formats [markdown/format]
+   :folder git/folder
    :backups {:transact backup/transact
              :points backup/points
              :point backup/point-at

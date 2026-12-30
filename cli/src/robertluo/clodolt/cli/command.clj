@@ -139,6 +139,17 @@
       (and (= "describe" command) (not message)) {:usage usage}
       :else {:command command :args args :opts (dissoc opts :positional)})))
 
+(defn to-connect
+  "`to`, as `robertluo.clodolt/connect` takes it, with what it needs of
+  `has`: how what is elsewhere is reached, or what formats and what keeps a
+  folder are here."
+  {:examples {[{:reach 1 :formats [2] :folder 3} {:url "http://h"}] {:url "http://h" :reach 1}
+              [{:reach 1 :formats [2] :folder 3} {:directory "d"}] {:directory "d" :formats [2] :folder 3}
+              [{:reach 1 :formats [2] :folder nil} {:database "d"}] {:database "d" :formats [2]}
+              [{:reach 1} {}] {}}}
+  [has to]
+  (into to (filter val) (select-keys has (cond (:url to) [:reach] (:directory to) [:formats :folder] :else [:formats]))))
+
 (defn address?
   "Whether a place for backups is told by an address, not a directory."
   {:examples {["http://h:1"] true, ["/a/b"] false, ["C:/x"] false}}

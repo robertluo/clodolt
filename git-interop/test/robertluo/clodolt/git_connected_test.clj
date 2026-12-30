@@ -1,12 +1,13 @@
 (ns robertluo.clodolt.git-connected-test
-  "That core finds git's part (`clodolt/folder.edn`): a folder that is a Git
+  "That core works beside git, given `git/folder`: a folder that is a Git
   repository, imported, exported and linked. Makes anew database
   clodolt_git_import."
   (:require [clojure.java.io :as io]
             [clojure.java.shell :as shell]
             [clojure.test :refer [deftest is testing]]
             [robertluo.clodolt :as clodolt]
-            [robertluo.clodolt.db :as db])
+            [robertluo.clodolt.db :as db]
+            [robertluo.clodolt.git :as git])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
 
@@ -38,7 +39,7 @@
 
 (defn- show
   [conn path rev]
-  (let [dir (clodolt/connect {:directory path})]
+  (let [dir (clodolt/connect {:directory path :folder git/folder})]
     (:written (clodolt/transact
                 dir
                 (clodolt/view (clodolt/db dir) (clodolt/db conn) rev)))))
@@ -46,7 +47,7 @@
 (deftest a-git-repository
   (let [root (repo)
         conn (do (db/drop! "clodolt_git_import") (clodolt/connect {:database "clodolt_git_import"}))
-        here (clodolt/connect {:directory root})
+        here (clodolt/connect {:directory root :folder git/folder})
         bring (fn [] (let [effects (clodolt/edits (clodolt/db here) (clodolt/db conn))]
                        (merge (:report effects) (clodolt/transact conn effects))))
         files #{"conf.edn" ".gitignore" "README.md" "core/src/a/util.clj" "web/src/a/page.cljs" "web/public/index.html"}]

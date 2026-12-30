@@ -1,4 +1,0 @@
-;; how a project elsewhere is reached, by the scheme of its address
-;; (robertluo.clodolt.remote)
-{"http" robertluo.clodolt.http/pull
- "https" robertluo.clodolt.http/pull}

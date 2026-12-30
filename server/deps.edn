@@ -1,5 +1,5 @@
 ;; Serving the API over HTTP with Jetty, subscriptions to it and live editing.
-{:paths ["src" "resources"]
+{:paths ["src"]
  :deps {org.clojure/clojure {:mvn/version "1.12.6"}
         robertluo/clodolt-core {:local/root "../core"}
         ring/ring-jetty-adapter {:mvn/version "1.15.3"}

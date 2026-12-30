@@ -1,6 +1,6 @@
 ;; Working beside git: which files of a folder are the project's, as git has
-;; it, and views in clones. On the classpath it is used; core needs no git.
-{:paths ["src" "resources"]
+;; it, and views in clones. `connect` is given it; core needs no git.
+{:paths ["src"]
  :deps {org.clojure/clojure {:mvn/version "1.12.6"}
         robertluo/clodolt-core {:local/root "../core"}
         ;; core's lasagna, from the same commit: remote asks for a published one,

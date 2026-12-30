@@ -6,39 +6,24 @@
   Where the branches of a remote (`origin` by convention) were when last seen
   is kept as branches here, `main@origin`, which only a `:fetch` moves. What
   they reach others have, so it is immutable."
-  (:require [clojure.string :as str]
-            [robertluo.clodolt.exchange :as exchange]
+  (:require [robertluo.clodolt.exchange :as exchange]
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.ops :as ops]
-            [robertluo.clodolt.provided :as provided]
             [robertluo.clodolt.store :as store]
             [robertluo.clodolt.working-copy :as working-copy]
             [robertluo.clodolt.writes :as writes]))
 
-(defn scheme
-  "The scheme of address `url`."
-  {:examples '{["http://h/api"] "http" ["HTTPS://h"] "https" ["h/api"] nil}}
-  [url]
-  (some-> (re-find #"^[A-Za-z][A-Za-z0-9+.-]*(?=:)" url) str/lower-case))
-
-(defn- pull-of
-  "The pull function of the API at `url`, by what on the classpath reaches such an
-  address: a library says so in a resource `clodolt/remote.edn`, {scheme function}, the
-  function taking the url and {:headers}. The `server` component does, for HTTP."
-  [url opts]
-  (if-let [f (first (provided/functions "clodolt/remote.edn" (scheme url)))]
-    (f url opts)
-    (throw (ex-info (str "Nothing on the classpath reaches " url ": the server component does over HTTP, or give :pull")
-                    {:type :not-found :url url}))))
-
 (defn connection-to
-  "A connection to project `:project` at `:url`, or, with none, to what serves
-  it: its projects and its registry. `:headers` are the credentials it takes;
-  `:pull`, a function from a pattern to what its API answers, is how it is reached, where
-  that is not told by its address."
-  [{:keys [url project headers pull]}]
+  "A connection to project `:project` at `:url`, or, with none, to what
+  serves it: its projects and its registry. `:headers` are the credentials it
+  takes; it is reached by `:pull`, a function from a pattern to what its API
+  answers, or by what `:reach` answers, of the url and {:headers}."
+  [{:keys [url project headers pull reach]}]
   (let [url (when url (writes/api-url url))
-        pull (or pull (pull-of url {:headers headers}))]
+        pull (cond pull pull
+                   reach (reach url {:headers headers})
+                   :else (throw (ex-info (str "No way to reach " url ": give :reach (robertluo.clodolt.http/pull of the server component, say) or :pull")
+                                         {:type :not-found :url url})))]
     (if project
       {:remote {:url url :project project}
        :pull (fn [tree] (pull (working-copy/in-project project tree)))}

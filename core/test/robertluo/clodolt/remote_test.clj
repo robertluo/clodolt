@@ -113,8 +113,8 @@
     (is (true? (api/receive! server good)))
     (is (false? (api/receive! server good)) "twice is once")))
 
-(deftest reached-by-scheme
-  (doseq [[args expected] (:examples (meta #'remote/scheme))]
-    (is (= expected (apply remote/scheme args))))
-  (is (thrown-with-msg? ExceptionInfo #"Nothing on the classpath reaches" (clodolt/connect {:url "http://h" :project "p"}))
+(deftest how-it-is-reached
+  (is (= [:asked "http://h/api" {:headers {"a" "b"}} {:projects {"p" 1}}]
+         ((:pull (remote/connection-to {:url "http://h" :headers {"a" "b"} :reach (fn [url opts] (fn [pattern] [:asked url opts pattern]))})) {:projects {"p" 1}})))
+  (is (thrown-with-msg? ExceptionInfo #"No way to reach" (clodolt/connect {:url "http://h" :project "p"}))
       "core alone knows no HTTP"))

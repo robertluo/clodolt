@@ -7,6 +7,7 @@
             [robertluo.clodolt :as clodolt]
             [robertluo.clodolt.cli.command :as command]
             [robertluo.clodolt.cli.text :as text]
+            [robertluo.clodolt.http :as http]
             [robertluo.clodolt.server :as server])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute))
@@ -43,8 +44,8 @@
 
 (defn- elsewhere
   "The connection to remote `remote` of project `db`."
-  [db remote]
-  (clodolt/connect (or (get (clodolt/remotes db) remote) (fail (str "No remote " remote)))))
+  [connect db remote]
+  (connect (or (get (clodolt/remotes db) remote) (fail (str "No remote " remote)))))
 
 ;; ---------------------------------------------------------------------------
 ;; Commands: each takes what there is to do it with, {:who :conn :db :source}
@@ -60,8 +61,8 @@
     (text/rewritten verb (clodolt/change db-after id) (stale-in db-before id) (stale-in db-after id))))
 
 (defn- made
-  "Does `effects`, which make change `:new`; says so with `verb`, and what there is
-  to look at in it."
+  "Does `effects`, which make change `:new`; says so with `verb`, and what
+  there is to look at in it."
   [{:keys [conn]} verb effects]
   (let [{:keys [db-after] {id :new} :tempids} (clodolt/transact @conn effects)]
     (text/done verb (clodolt/change db-after id) (text/open-lines (open-in db-after id)))))
@@ -163,13 +164,13 @@
     (clodolt/transact conn effects)
     (text/lines (str "Cloned " project " into database " dbname) (text/fetched "origin" report))))
 
-(defn- fetch [{:keys [conn db]} {:keys [remote] :or {remote "origin"}}]
-  (let [effects (clodolt/incoming @db (clodolt/db (elsewhere @db remote)) {:remote remote})]
+(defn- fetch [{:keys [connect conn db]} {:keys [remote] :or {remote "origin"}}]
+  (let [effects (clodolt/incoming @db (clodolt/db (elsewhere connect @db remote)) {:remote remote})]
     (clodolt/transact @conn effects)
     (text/fetched remote (:report effects))))
 
-(defn- push [{:keys [conn db]} {:keys [remote branch] :or {remote "origin" branch "main"}}]
-  (let [there (elsewhere @db remote)
+(defn- push [{:keys [connect conn db]} {:keys [remote branch] :or {remote "origin" branch "main"}}]
+  (let [there (elsewhere connect @db remote)
         {:keys [report tx-data] :as effects} (clodolt/outgoing @db (clodolt/db there) {:branches [branch]})]
     (if (empty? tx-data)
       "Nothing to push"
@@ -221,8 +222,8 @@
 (defn- ^:impure delete-all! [dir] (run! #(io/delete-file % true) (reverse (file-seq (io/file dir)))))
 
 (defn- from-directory
-  "`(f dir)` of a directory that has the point `id` of `place`: `place`, or one it is
-  brought to for that, when it is elsewhere."
+  "`(f dir)` of a directory that has the point `id` of `place`: `place`, or
+  one it is brought to for that, when it is elsewhere."
   [{:keys [connect] :as with} place id f]
   (if (command/address? place)
     (let [dir (str (Files/createTempDirectory "clodolt-backup" (make-array FileAttribute 0)))]
@@ -286,11 +287,10 @@
 (defn run
   "Runs a command; answers [exit-code message]. `given` is as for `main`."
   ([args] (run args {}))
-  ([args {:keys [email-of served formats backups]}]
+  ([args {:keys [email-of served formats folder backups]}]
    (let [{:keys [usage command args] {:keys [server project] :as opts} :opts} (command/asked args)
          who (delay (command/identity-of opts (System/getProperty "user.name") email-of))
-         ;; formats are of what is here
-         connect #(clodolt/connect (cond-> % (and formats (not (:url %))) (assoc :formats formats)))
+         connect (comp clodolt/connect (partial command/to-connect {:reach http/pull :formats formats :folder folder}))
          conn (delay (connect {:user @who}))
          with {:who who
                :connect connect
@@ -306,12 +306,13 @@
          (if (string? said) [0 said] said))))))
 
 (defn main
-  "Runs the command `args` and exits. `given` is what there is besides the API:
-  {:email-of, a function that tells the user's email; :formats files may be in (see
-  `clodolt/connect`); :backups, what backs up, {:transact :points :point :source
-  :keep-up :collections}, as `robertluo.clodolt.backup` has them; :served, what a
-  server is to have: {:collections (see `clodolt/connect`) :web, a Ring handler}},
-  each optional."
+  "Runs the command `args` and exits. `given` is what there is besides the
+  API: {:email-of, a function that tells the user's email; :formats files may
+  be in (see `clodolt/connect`); :folder, what else keeps a directory (there
+  too); :backups, what backs up, {:transact :points :point :source :keep-up
+  :collections}, as `robertluo.clodolt.backup` has them; :served, what a
+  server is to have: {:collections (see `clodolt/connect`) :web, a Ring
+  handler}}, each optional."
   [args given]
   (let [[code msg] (try (run args given)
                         (catch clojure.lang.ExceptionInfo e

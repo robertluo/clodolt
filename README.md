@@ -33,7 +33,7 @@ A monorepo: each component has its own directory, `deps.edn`, sources and tests,
 | Directory | What it is | Needs |
 |---|---|---|
 | `core/` | the graph, the database, history, clone/fetch/push and the API, asked in process: a program embeds it, and nothing in it is over HTTP | |
-| `git-interop/` | working beside git: a clone's files as git has them, views in clones. Core uses it when it is on the classpath, and needs no git | core |
+| `git-interop/` | working beside git: a clone's files as git has them, views in clones. `connect` to a folder takes it (`:folder`); core needs no git | core |
 | `markdown/` | Markdown files as pages of sections: a format, for `connect` (docs/formats.md); the `clodolt` program has it | |
 | `runtime/` | running a project's code: `eval` in a change, and its tests. A server offers them when it is given `robertluo.clodolt.runtime/collections`; `clodolt serve` is | core |
 | `backup/` | backups of projects: points in time to make one anew from (docs/backup.md) | core |
@@ -139,7 +139,7 @@ when it has none).
 Projects on other machines, by the API they serve (docs/data-model.md, Other machines):
 
 ```clojure
-(def origin (clodolt/connect {:url "https://code.example.com" :project "clodolt"
+(def origin (clodolt/connect {:url "https://code.example.com" :reach robertluo.clodolt.http/pull :project "clodolt"
                               :headers {"Authorization" "…"}}))    ; if its server asks; never stored
 ;; what is new there: a clone, on a new project; :report says :moved, :ahead, :diverged …
 (clodolt/transact conn (clodolt/incoming (clodolt/db conn) (clodolt/db origin)))
@@ -147,7 +147,7 @@ Projects on other machines, by the API they serve (docs/data-model.md, Other mac
 (clodolt/transact origin (clodolt/outgoing (clodolt/db conn) (clodolt/db origin)))
 ```
 
-A library user depends on `core/`, on `server/` to serve it with Jetty, subscriptions or live editing, and on `git-interop/` where project folders are Git clones: without it a
+A library user depends on `core/`, on `server/` to serve it with Jetty, subscriptions or live editing, and on `git-interop/` where project folders are Git clones, given to `connect`: without it a
 folder's files are all that are not hidden, what `.gitignore` names too.
 
 The lasagna libraries come from one commit of [lasagna-pattern](https://github.com/flybot-sg/lasagna-pattern)

@@ -4,7 +4,7 @@
   reach others through it: a change exported into a clone is committed and
   pushed there, and what a pull brought is synced into a change.
 
-  Core finds it through `clodolt/folder.edn` (`robertluo.clodolt.folder`)."
+  `folder` is what `robertluo.clodolt/connect` takes of it."
   (:require [clojure.java.io :as io]
             [clojure.java.shell :as shell]
             [clojure.string :as str]))
@@ -39,6 +39,10 @@
       (when-let [text (excluding (when (.isFile f) (slurp f)))]
         (io/make-parents f)
         (spit f text)))))
+
+(def folder
+  "How git keeps a folder, for `robertluo.clodolt/connect` to a directory."
+  {:files files :linked exclude-view!})
 
 (defn email
   "git's user.email, or nil."

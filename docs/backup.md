@@ -121,7 +121,7 @@ then what a directory is elsewhere here, for `transact`, `points` and `keep-up`:
 ;; there
 (clodolt/connect {:registry nil :user ann :server-collections (backup/collections "/Volumes/disk/clodolt")})
 ;; here
-(def place (clodolt/connect {:url "http://air:8080"}))
+(def place (clodolt/connect {:url "http://air:8080" :reach robertluo.clodolt.http/pull}))
 (backup/transact place [[:backups nil {:backup/of server}]])
 ;; to restore, a point is brought to a directory first: from any place to any other
 (backup/transact "/tmp/back" [[:backups nil {:backup/from place :backup/id id}]])

@@ -12,7 +12,6 @@
             [robertluo.clodolt.changes :as changes]
             [robertluo.clodolt.checkout :as checkout]
             [robertluo.clodolt.decisions :as decisions]
-            [robertluo.clodolt.folder :as folder]
             [robertluo.clodolt.formats :as formats]
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.kinds :as kinds]
@@ -27,31 +26,34 @@
 (defn- refuse [type message] (throw (ex-info message {:type type})))
 
 (defn value
-  "What directory `dir` holds now, some of its files being in `formats`, by name
-  (`robertluo.clodolt.formats`): {:directory :formats :files {path {:text} or
-  {:content :executable?}} :view :base :bare?}. `:view` is what it is a view
-  of, `:base` the entities that showed, both nil when it is none; `:bare?`
-  whether there is nothing in it, or no directory yet."
-  [dir formats]
-  (let [d (.getCanonicalFile (io/file dir))
+  "What directory `:directory` holds now, some of its files being in
+  `:formats`, by name (`robertluo.clodolt.formats`), and `:folder` telling
+  which are the project's (`robertluo.clodolt/connect`): these and {:files
+  {path {:text} or {:content :executable?}} :view :base :bare?}. `:view` is
+  what it is a view of, `:base` the entities that showed, both nil when it is
+  none; `:bare?` whether there is nothing in it, or no directory yet."
+  [{:keys [directory formats folder]}]
+  (let [d (.getCanonicalFile (io/file directory))
         _ (when (and (.exists d) (not (.isDirectory d))) (refuse :invalid-mutation (str "Not a directory: " d)))
         view (when (.isFile (io/file d wc/state-path)) (wc/read-state d))
         base (when view (wc/read-base d))]
     {:directory (str d)
      :formats formats
+     :folder folder
      :view view
      :base base
      :bare? (empty? (.list d))
      :files (if (.exists d)
               (project/read-files d (project/project-files d (set (concat (map :file/path (:files base)) (map :asset/path (:assets base))
-                                                                 (kinds/paths-told base)))))
+                                                                 (kinds/paths-told base)))
+                                                     (:files folder)))
               {})}))
 
 (def ^:private last-read (atom nil))   ; [files graph]
 
 (defn- graph-of
-  "What the files of directory `d` say, as a project of its own. The last is kept:
-  more than one thing is asked of it."
+  "What the files of directory `d` say, as a project of its own. The last is
+  kept: more than one thing is asked of it."
   [{:keys [directory formats files]}]
   (let [[of g] @last-read]
     (if (identical? of files)
@@ -113,11 +115,11 @@
 
 (defn view
   "The effects on directory `d` that make it show the change at `rev` in `db`."
-  [{:keys [directory] :as d} db rev opts]
+  [{:keys [directory folder] :as d} db rev opts]
   (let [shown (shown-at db rev)
         hidden (checkout/unlisted d shown)
         ;; where git tells what is the project's, it told these are not
-        found (when (seq hidden) (filter hidden (project/project-files directory hidden)))]
+        found (when (seq hidden) (filter hidden (project/project-files directory hidden (:files folder))))]
     (checkout/view (project/known directory) (update d :files merge (project/read-files directory found)) shown opts)))
 
 (defn with [d effects] (checkout/applied d effects))
@@ -128,24 +130,25 @@
   (let [path (.getCanonicalPath (io/file dir))]
     (get (swap! locks update path #(or % (Object.))) path)))
 
-(defn- do! [^File d [step a b]]
+(defn- do! [^File d {:keys [linked]} [step a b]]
   (case step
     :file (project/write-file! d a b)
     :base (wc/write-base! d a)
     :state (wc/write-state! d a)
-    :linked (folder/linked! (str d))
+    :linked (when linked (linked (str d)))
     :no-view (.delete (io/file d wc/state-path))))
 
 (defn transact
-  "Does `effects` to directory `dir`: all are checked against what it holds
-  first; then its files are written, one after the other, and last what it
-  shows. Should that be cut short, the files written are edits of the view."
-  [dir formats effects]
-  (let [lock (lock-of dir)]
+  "Does `effects` to the directory at `conn`, as `value` takes it: all are
+  checked against what it holds first; then its files are written, one after
+  the other, and last what it shows. Should that be cut short, the files
+  written are edits of the view."
+  [conn effects]
+  (let [lock (lock-of (:directory conn))]
    (locking lock
-    (let [before (value dir formats)
+    (let [before (value conn)
           d (io/file (:directory before))
           r (checkout/applied before effects)]
       (checkout/check-unread r (project/read-files d (checkout/unread r)))
-      (run! #(do! d %) (checkout/steps r))
+      (run! (partial do! d (:folder conn)) (checkout/steps r))
       r))))

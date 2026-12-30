@@ -805,7 +805,7 @@ well. What goes between it and one here is what each has and the other has
 not:
 
 ```clojure
-(def origin (clodolt/connect {:url "https://code.example.com" :project "alpha" :headers {…}}))
+(def origin (clodolt/connect {:url "https://code.example.com" :reach robertluo.clodolt.http/pull :project "alpha" :headers {…}}))
 
 ;; a clone: into a new project. Later on, what is new there (a fetch)
 (clodolt/transact conn (clodolt/incoming (clodolt/db conn) (clodolt/db origin)))

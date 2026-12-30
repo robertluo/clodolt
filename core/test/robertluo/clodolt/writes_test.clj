@@ -152,6 +152,7 @@
     (is (= {:test-command ["true"]} (settings {:project/test-command ["true"]})))
     (is (= {:test-command nil} (settings {:project/test-command nil})))
     (is (= {:remotes {"origin" {:url "http://h/api" :project "p"}}} (settings {:project/remotes {"origin" {:url "http://h/" :project "p"}}})))
+    (is (= [{:trusted? false} {:trusted? nil}] (map #(settings {:project/trusted? %}) [false true])) "kept is only that it is not")
     (is (empty? (:entries (:state (does start (set-to {:project/test-command ["true"]}))))) "outside its history")
     (is (= [:not-found 0] (refusal :admin start [:project {:project/name "u"} {:project/test-command nil}])))
     (is (= [:forbidden 0] (refusal :admin start (set-to {:project/description "x"}))) "the registry's")

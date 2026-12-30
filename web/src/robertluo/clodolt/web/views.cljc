@@ -273,6 +273,11 @@
         [:section
          [:h1 p " " (role-badge role)]
          [:p.note "Choose a change on the left: what it changed, its code, and what can be done to it open here."]
+         (when (false? (state/trusted? s))
+           [:div.banner
+            [:span "This project is from another server. "
+             "Pages it brings run once it is trusted: they may do what you may."]
+            (if (state/server-admin? s) (confirm-button s "Trust this project" [:project/trust]) [:span.muted "A server admin can say so."])])
          [:h2 "Branches"]
          (if (get data k)
            [:ul.plain

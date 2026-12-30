@@ -115,6 +115,9 @@
 
 (defmethod act* :tree/open [s [_ nm open?]] [(assoc-in s [:ui :open nm] open?) []])
 
+(defmethod act* :project/trust [s _]
+  [s [(write s "Trust the project" {:project {[{:project/name (project s)} {:project/trusted? true}] '?project}})]])
+
 (defmethod act* :log/cancel [s _] [(update s :ui dissoc :pick :describe :confirm) []])
 
 (defmethod act* :history/new

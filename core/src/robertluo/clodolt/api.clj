@@ -331,14 +331,17 @@
   "Watches the operation log of project `project` of registry `reg`, every
   `interval` ms (1000 by default), and calls `(f {:op op :changes paths})`
   for each operation done since, oldest first, in this process or any
-  other, `paths` as `reads/changed-paths` answers. Answers a function that stops watching. An exception
-  from `f` or the database is passed to `on-error` (printed by default)
+  other, `paths` as `reads/changed-paths` answers. What no operation records,
+  the project's description and settings, is told without `:op`. Answers a
+  function that stops watching. An exception from `f` or the database is passed to `on-error` (printed by default)
   and watching goes on; an operation whose `f` threw is told again."
   ([reg project f] (watch reg project f {}))
   ([reg project f {:keys [interval on-error] :or {interval 1000 on-error #(.printStackTrace ^Throwable %)}}]
    (let [repo (or (registry/repo reg project) (throw (ex-info (str "No project " project) {:project project})))
          running (atom true)
          seen (atom (:id (first (ops/since (:conn repo) nil))))
+         described #(when (registry/repo reg project) (project-entity reg project))
+         last-described (atom (described))
          t (Thread.
             (fn []
               (while @running
@@ -347,6 +350,10 @@
                           :let [dag (delay (history/commits (:conn repo)))]]
                     (f {:op op :changes (reads/changed-paths project op #(:change (@dag %)) (concat (keep (fn [[k c]] (when (:follows-code? c) k)) (:collections reg)) (own-kinds repo)))})
                     (reset! seen (:id op)))
+                  (let [now (described)]
+                    (when (not= now @last-described)
+                      (f {:changes [[:projects (keyword project) :project]]})
+                      (reset! last-described now)))
                   (catch Throwable e (on-error e)))
                 (try (Thread/sleep (long interval)) (catch InterruptedException _))))
             (str "clodolt-watch-" project))]

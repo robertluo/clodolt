@@ -11,6 +11,7 @@
             [robertluo.clodolt.db :as db]
             [robertluo.clodolt.files :as files]
             [robertluo.clodolt.history :as history]
+            [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.registry :as registry]
             [sg.flybot.lasagna.pattern.schema :as pattern-schema]))
 
@@ -141,7 +142,12 @@
                  (take 3 (:changes (nth @seen 2)))))
           (is (some #{[:projects :t :definitions {:change/id main}]}
                     (:changes (nth @seen 2)))
-              "the code of the change a named branch moved to")))
+              "the code of the change a named branch moved to"))
+        (testing "and what no operation records"
+          (ops/set-setting! (:conn repo) :trusted? false)
+          (wait 4)
+          (ops/set-setting! (:conn repo) :trusted? nil)
+          (is (= {:changes [[:projects :t :project]]} (nth @seen 3 nil)))))
       (finally (stop)))))
 
 (defn- collections-a-server-is-given [repo]

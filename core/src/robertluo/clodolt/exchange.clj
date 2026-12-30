@@ -68,7 +68,8 @@
 (defn incoming
   "The effects bringing a project here what the branches of `there`, an end, hold
   and it does not. It is told as {:project :state :remotes :immutable :admin?},
-  the last whether its remotes may be set."
+  the last whether its remotes may be set. One with nothing in it yet is made a
+  clone: its code is from outside, not trusted until someone says so."
   [{:keys [project state remotes immutable admin?]} {:keys [branches missing packed at]} {:keys [remote] :or {remote "origin"}}]
   (let [known (get remotes remote)
         _ (when (and known at (not= known at))
@@ -77,6 +78,9 @@
         commit-here #(changes/commit state %)
         heads (changes/heads state)
         was (changes/seen state remote)
+        clone? (and (seq branches) (every? #(empty? (:parents (commit-here %))) (vals heads)))
+        settings (when (and at admin?)
+                   (cond-> {} (not known) (assoc :project/remotes (assoc remotes remote at)) clone? (assoc :project/trusted? false)))
         have (distinct (for [[b h] heads :when (not (changes/hidden? b))] h))
         ;; what is new, parents first: {:ids [id] :by-id {id {:parents}}}
         {:keys [ids by-id]}
@@ -96,8 +100,7 @@
         done (vec (for [[b h] (sort branches)] {:branch b :commit h :local (followed immutable commit b (heads b) (was b) h)}))
         moves (into {} (for [{:keys [branch commit local]} done :when (= :moved local)] [branch {:from (heads branch) :to commit}]))]
     {:tx-data (-> []
-                  (cond-> (and at (not known) admin?)
-                    (conj [:project {:project/name project} {:project/remotes (assoc remotes remote at)}]))
+                  (cond-> (seq settings) (conj [:project {:project/name project} settings]))
                   (into (map (fn [c] [:commits nil c])) (packed ids))
                   (cond-> (or (seq moves) (not= was branches))
                     (conj [:operations nil (cond-> {:op/kind :fetch :op/remote remote :op/seen branches}

@@ -5,8 +5,9 @@
 
 (deftest entities
   (let [p {:name "t" :db "d" :description "T" :created 1 :deleted? false}]
-    (is (= {:project/name "t" :project/description "T" :project/created 1} (projects/entity p {})))
-    (is (= {:project/name "t" :project/description "T" :project/created 1 :project/directory "/d" :project/test-command "x" :project/remotes {}}
+    (is (= {:project/name "t" :project/description "T" :project/created 1 :project/trusted? true} (projects/entity p {})))
+    (is (false? (:project/trusted? (projects/entity p {:trusted? false}))))
+    (is (= {:project/name "t" :project/description "T" :project/created 1 :project/trusted? true :project/directory "/d" :project/test-command "x" :project/remotes {}}
            (projects/entity p {:directory "/d" :test-command "x" :remotes {}})))
     (is (= {:project/name "t" :project/description "T" :project/created 1 :project/database "d" :project/deleted? false :project/directory "/d"}
            (projects/registered p {:directory "/d" :test-command "x"})))))

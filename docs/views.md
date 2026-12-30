@@ -168,7 +168,7 @@ name, when the view is asked for, and not by a page that breaks.
 
 ## 8. Order of work
 
-1. **Trust**: the setting, a clone's default, the button.
+1. ✔ **Trust**: the setting, a clone's default, the button (on the project's page).
 2. **A view's code out of the graph**: what is reached, what is missing.
 3. **Drawing**: the kind, the interpreter, the page and the menu, `[:ui/set]`, links.
    From here on an extension can bring its own pages, to be read.

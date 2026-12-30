@@ -330,7 +330,8 @@
   here; otherwise merge `main@origin` into it.
 
   `:remote` is what `there` is called here (\"origin\"); the first time, that is
-  kept (`remotes`). On a new project, this makes a clone. Answers {:tx-data
+  kept (`remotes`). On a new project, this makes a clone, not trusted until a
+  server admin says so (`:project/trusted?`). Answers {:tx-data
   :report}: `:tx-data` is empty when there is nothing new; `:report` is
   {:commits n :branches [{:branch :commit :local}]}, `:local` being :same,
   :moved, :ahead, :diverged, or :untracked when there is no such branch here."
@@ -620,7 +621,8 @@
 
 (defn settings
   "What is set for project `db` that no operation records: {:directory
-  :test-command :remotes}, those there are."
+  :test-command :remotes}, those there are, and `:trusted? false` when its code
+  is from outside and no one has said it may run."
   [db]
   (here! db "The settings of a project elsewhere are not read")
   (ops/settings (:conn db)))
@@ -657,7 +659,8 @@
 (defn watch
   "Calls `(f {:op op :changes paths})` for each operation done to project
   `project` of server `conn` from now on, by any process, `paths` being where
-  the API's data changed, as lasagna-sync's `notify` takes them. Reads the log
+  the API's data changed, as lasagna-sync's `notify` takes them; without `:op`
+  when it is the project's description or settings. Reads the log
   every `:interval` ms (1000). Answers a function that stops watching."
   ([conn project f] (watch conn project f {}))
   ([conn project f opts] (api/watch (:reg conn) project f opts)))

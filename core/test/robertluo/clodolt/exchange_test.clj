@@ -40,6 +40,11 @@
     (is (= {:commits 1 :branches [{:branch "main" :commit (main start) :local :moved}]} report))
     (is (= [:project :commits :operations] (map first tx-data)))
     (is (= {"origin" at} (:project/remotes (peek (first tx-data)))) "where it is from is kept")
+    (testing "it is not trusted"
+      (is (false? (:project/trusted? (peek (first tx-data)))))
+      (is (= [:project {:project/name "here"} {:project/trusted? false}] (first (:tx-data (in root start)))) "with its remote set before")
+      (is (= [:project {:project/name "here"} {:project/remotes {"origin" at}}] (first (:tx-data (exchange/incoming (here start {:remotes {}}) (end (more start 1 :g "g2")) {})))) "one with code of its own stays as it is")
+      (is (not-any? #{:project} (map first (:tx-data (in (fetched root start) (more start 1 :g "g2"))))) "nor does a later fetch take trust away"))
     (is (= [:commits :operations] (map first (:tx-data (exchange/incoming (here root {:remotes {} :admin? false}) (end start) {})))) "by who may")
     (is (= [:commits :operations] (map first (:tx-data (exchange/incoming (here root {:remotes {}}) (dissoc (end start) :at) {})))) "it has no URL to keep")
     (let [s (done root e)]

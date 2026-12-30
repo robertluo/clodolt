@@ -66,7 +66,7 @@
   [[kind :as k]]
   (case kind
     :schema [true {:schema (served-schema {"alpha" :admin "beta" :reader} false)}]
-    :projects [true {'alpha {:project/name "alpha" :project/description "First" :project/created created}
+    :projects [true {'alpha {:project/name "alpha" :project/description "First" :project/created created :project/trusted? false}
                      'beta {:project/name "beta" :project/description "" :project/created created}}]
     :log [true {'changes [{:change/id main :change/parents [] :change/description "Import" :change/immutable? true
                            :change/branches ["main"] :change/author {:author/name "ann"}}]
@@ -166,7 +166,16 @@
     (let [s (page-at "/p/alpha/c/main/ns/a.core")
           s (state/navigate s (route/parse "/p/alpha"))]
       (is (contains? (state/to-drop s) [:code "alpha" main]))
-      (is (= #{[:schema] [:log "alpha"]} (set (keys (:data (run s))))))))
+      (is (= #{[:schema] [:log "alpha"] [:projects ["alpha"]]} (set (keys (:data (run s))))))))
+  (testing "a project from outside, until it is trusted"
+    (let [s (page-at "/p/alpha")
+          admin (assoc-in s [:data [:schema]] (served-schema {"alpha" :admin} true))
+          trusted (assoc-in admin [:data [:projects ["alpha"]] "alpha" :project/trusted?] true)]
+      (is (str/includes? (texts (views/page s)) "A server admin can"))
+      (is (str/includes? (texts (views/page admin)) "Trust this project"))
+      (is (not (str/includes? (texts (views/page trusted)) "another server")))
+      (is (= {:projects {:alpha {:project {[{:project/name "alpha"} {:project/trusted? true}] '?project}}}}
+             (:pattern (second (first (second (actions/act admin [:project/trust])))))))))
   (testing "files: a namespace's is how it exports, told with the namespace; EDN is data"
     (let [f {:file/path "src/a/core.clj" :file/dialect :clj :file/ns ns-id :file/head [] :file/order [ns-id def-id]}
           edn {:file/path "deps.edn" :file/dialect :edn :file/head []}

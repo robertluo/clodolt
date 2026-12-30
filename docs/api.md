@@ -96,7 +96,7 @@ protected is data, not shape).
 
 The project itself, a collection like any other holding one entity,
 `{:project/name :project/description :project/created :project/directory
-:project/test-command :project/remotes}`: listed, `{:project ?ps}`, or looked up,
+:project/test-command :project/remotes :project/trusted?}`: listed, `{:project ?ps}`, or looked up,
 `{:project {{:project/name n} ?p}}`. An admin describes it with
 `[{:project/name n} {:project/description d}]` and deletes it with
 `[{:project/name n} nil]`: a deleted project is no one's to see, grants and
@@ -105,7 +105,9 @@ all, until a server admin restores or purges it. `:project/directory`
 `:project/test-command` (an argv, `["clojure" "-X:test"]` by default) are
 how its tests run (`:test-runs`). `:project/remotes`, `{name {:url :project}}`,
 are the projects elsewhere it exchanges changes with; the server itself never
-goes there. A server admin sets all three, nil removes one. They are settings, outside history: undo does not touch them.
+goes there. `:project/trusted?` is true unless the project was cloned from another
+server and no one has said yet that its code may run by itself, as a view's does (views.md).
+A server admin sets these, nil removes one of the first three. They are settings, outside history: undo does not touch them.
 
 ### `:grants` (admin)
 
@@ -628,7 +630,8 @@ not having them.
   `[:projects p :operations]` when any branch moved, and `[:projects p
   <collection> {:change/id c}]` for the code of each change rewritten,
   rebased descendants included, and of each change a named branch moved to
-  (`:references`, `:files/text` and `:diffs` too). A
+  (`:references`, `:files/text` and `:diffs` too). `[:projects p :project]`, its
+  description and settings, comes without an operation: none records them. A
   code lookup covered is one by the full change id: a subscription naming
   a change by a prefix of its id is not told.
 - **Editing live** (`:replica` mode, `robertluo.clodolt.live`) works on one
@@ -813,6 +816,7 @@ not:
 - `incoming` moves `main@origin`, and `main` along with it when nothing was
   added here; `:report` says which. Diverged, merge: a change whose parents are
   `["main" "main@origin"]`.
+- A clone is not trusted (`:project/trusted?`, section 2); a later fetch changes nothing of that.
 - The first `incoming` keeps the URL as remote `origin` (`:remote` names
   another): `(clodolt/connect (get (clodolt/remotes db) "origin"))`, with
   `:headers`, which are never kept.

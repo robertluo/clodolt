@@ -69,6 +69,7 @@
       (let [db (:db-after (clodolt/with before effects))]
         (is (= #{"helper" "run"} (names db "main")))
         (is (= {"origin" {:url "http://in.process/api" :project dbname}} (clodolt/remotes db)))
+        (is (false? (:trusted? (clodolt/settings db))))
         (is (empty? (clodolt/remotes (clodolt/db a))))
         (is (nil? (ops/commit (:conn a) ((heads server) "main"))))))
     (testing "brought"

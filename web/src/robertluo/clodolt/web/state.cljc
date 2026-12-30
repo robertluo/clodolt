@@ -70,6 +70,15 @@
 
 (defn writer? [s] (contains? #{:member :admin} (role s)))
 (defn admin? [s] (= :admin (role s)))
+(defn server-admin?
+  "Whether the caller is one: the registry is in their schema only."
+  [{:keys [data]}]
+  (some? (some-> (get data [:schema]) (entry :registry))))
+
+(defn trusted?
+  "Whether code of the route's project may run by itself; nil while not known."
+  [{:keys [route data]}]
+  (let [p (:project route)] (:project/trusted? (get-in data [[:projects [p]] p]))))
 
 ;; ---------------------------------------------------------------------------
 ;; Patterns
@@ -186,6 +195,7 @@
     (cond-> #{[:schema]}
       (and (seq ps) (= :projects page)) (conj [:projects (vec (keys ps))])
       seen? (conj [:log p])
+      (and seen? (= :log page)) (conj [:projects [p]])
       (and seen? (= :ops page)) (conj [:ops p])
       (and seen? (route/change-route? route)) (conj [:change p (:rev route)])
       (and seen? c (route/change-route? route)) (conj [:code p c] [:assets p c] [:kinds p c])

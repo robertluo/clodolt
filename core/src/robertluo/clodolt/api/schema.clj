@@ -12,7 +12,7 @@
             [robertluo.clodolt.platforms :as platforms]
             [sg.flybot.lasagna.pattern.malli :as pm]))
 
-(def version "26")
+(def version "27")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -111,7 +111,7 @@
 (def registry
   "Every shape of the schema, by name."
   {::node node
-   ::project (closed [:project/name :string] [:project/description :string] [:project/created inst?]
+   ::project (closed [:project/name :string] [:project/description :string] [:project/created inst?] [:project/trusted? :boolean]
                      (opt :project/directory :string)
                      (opt :project/test-command [:vector :string])
                      (opt :project/remotes remotes))
@@ -406,7 +406,8 @@
    :update (closed (opt :project/description :string)
                    (opt :project/directory [:maybe [:string {:min 1}]])
                    (opt :project/test-command [:maybe [:vector {:min 1} [:string {:min 1}]]])
-                   (opt :project/remotes [:maybe remotes]))})
+                   (opt :project/remotes [:maybe remotes])
+                   (opt :project/trusted? :boolean))})
 
 (def ^:private grant-writes
   {:query (closed [:grant/user :string])

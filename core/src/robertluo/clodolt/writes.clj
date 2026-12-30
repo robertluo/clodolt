@@ -43,7 +43,7 @@
 
 (def settings
   "Project attributes kept as settings, outside its history, by setting."
-  {:project/directory :directory :project/test-command :test-command :project/remotes :remotes})
+  {:project/directory :directory :project/test-command :test-command :project/remotes :remotes :project/trusted? :trusted?})
 
 (defn api-url
   "`url`, with the API's path when it names a server alone. Refused when it
@@ -60,17 +60,22 @@
 
 (defn kept
   "Project attributes `v`, those that are settings, as they are kept: {setting
-  value}, nil for one removed."
+  value}, nil for one removed. Of trust only that there is none is kept."
   [v]
   (into {} (for [[k setting] settings :when (contains? v k), :let [x (get v k)]]
-             [setting (if (= :remotes setting)
-                        (not-empty (into (sorted-map) (for [[remote {:keys [url project]}] x]
-                                                        (do (check-remote-name remote)
-                                                            [remote {:url (api-url url) :project project}]))))
+             [setting (case setting
+                        :remotes (not-empty (into (sorted-map) (for [[remote {:keys [url project]}] x]
+                                                                 (do (check-remote-name remote)
+                                                                     [remote {:url (api-url url) :project project}]))))
+                        :trusted? (when (false? x) false)
                         x)])))
 
+(def not-yours
+  "Why a setting is not set."
+  "A project's settings are a server admin's to set")
+
 (defn- set-project [{:keys [project server-admin?]} s q v]
-  (when-not server-admin? (refuse :forbidden "A project's directory, test command and remotes are a server admin's to set"))
+  (when-not server-admin? (refuse :forbidden not-yours))
   (let [{:keys [query update]} (schema/writes :admin :project)]
     (when-not (and q v (m/validate query q) (m/validate update v))
       (refuse :invalid-mutation "The project is only updated: [:project {:project/name n} {attribute value}]")))

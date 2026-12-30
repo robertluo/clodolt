@@ -8,8 +8,8 @@
 
 (defn entity
   "A project of the registry with its settings, as its roles see it."
-  [{:keys [name description created]} {:keys [directory test-command remotes]}]
-  (cond-> {:project/name name :project/description description :project/created created}
+  [{:keys [name description created]} {:keys [directory test-command remotes trusted?]}]
+  (cond-> {:project/name name :project/description description :project/created created :project/trusted? (not (false? trusted?))}
     directory (assoc :project/directory directory)
     test-command (assoc :project/test-command test-command)
     remotes (assoc :project/remotes remotes)))
@@ -24,15 +24,15 @@
 (defn grant [{:keys [user role]}] {:grant/user user :grant/role role})
 
 (defn project-steps
-  "Describe project `name`, set where it lives and how its tests run (a server
-  admin: they run commands on the server's machine), or delete it."
+  "Describe project `name`, set where it lives, how its tests run and whether it
+  is trusted (a server admin: code runs by that), or delete it."
   [name server-admin? q v]
   (cond
     (nil? q) (refuse :invalid-mutation "Projects are created in the registry")
     (not= name (:project/name q)) (refuse :not-found (str "No project " (:project/name q)))
     (nil? v) [[:delete name]]
     (and (some writes/settings (keys v)) (not server-admin?))
-    (refuse :forbidden "A project's directory, test command and remotes are a server admin's to set")
+    (refuse :forbidden writes/not-yours)
     :else (cond-> (mapv (fn [[k x]] [:set name k x]) (writes/kept v))
             (contains? v :project/description) (conj [:describe name (:project/description v)]))))
 

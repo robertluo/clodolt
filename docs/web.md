@@ -239,6 +239,7 @@ resolved by taking a side. No console errors.
 
 ## 10. Not yet
 
+- Pages that a project brings for its own kinds: a design, views.md.
 - Refusals show the API's message, not the places it names marked on the
   nodes.
 - A merge's diff is against its first parent only.

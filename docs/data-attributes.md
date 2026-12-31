@@ -1,6 +1,6 @@
 # `:data`: values of a project's kinds that are data
 
-Status: agreed 2026-12-31, built in the order of section 8; step 1 is done. A project
+Status: agreed 2026-12-31, built in the order of section 8; steps 1 and 2 are done. A project
 declares kinds of things of its own (data-model.md, Kinds). Their attributes are strings, numbers, keywords, references; none is
 a map or a vector. This adds one that is.
 
@@ -94,11 +94,15 @@ By its parts, with no rule to declare:
 - **A map** key by key, and so on within. A key one side took out and the other changed stays.
 - **A set**: what either side added is there, what either took out is not.
 - **A vector** by its stretches, as lines of a text are: what the two sides wrote at
-  different places is all there; what both added at one place is there, ours first. An
-  element that both changed is merged within when both sides kept as many elements there.
+  different places is all there; what both added at one place is there, ours first, and once
+  if it is the same. What one side took out and the other changed stays. An element that
+  both changed is merged within when both sides kept as many elements there.
 - **Anything else** both wrote differently is a conflict of the attribute, ours standing there
-  and all else merged. The conflict tells the paths, `:conflict/paths`; taking a side takes the
-  attribute, as it does now.
+  and all else merged. The conflict tells the paths, `:conflict/paths`. Taking a side takes
+  those parts of that side, and leaves what else was merged; what was written to the
+  attribute since is not kept, as with any other.
+- **Where one side took out the whole attribute** and the other changed it, that is a
+  conflict of all of it, as with any other.
 
 A kind's `:kind/merge` is given the values as data, and may decide otherwise.
 

@@ -678,11 +678,24 @@
 
 (deftest data-both-sides-wrote
   (let [[s c] knowing
-        [s x] (graphs/change s [c] (learns #{1})), [s y] (graphs/change s [c] (learns #{2})), [s z] (graphs/change s [x y])
-        [k] (conflicts [s z]), g (graphs/at s z)]
-    (is (= [#{1} {:base learnt :ours #{1} :theirs #{2}}] [(learnt-in s z) (update-vals (:conflict/sides k) :ticket/learnt)]))
-    (is (= (:conflicts g) (told g)))
-    (is (= #{2} (learnt-in (does s z (fn [z] [:conflicts {:change/id z :conflict/id (:conflict/id k)} {:conflict/take :theirs}])) z)))))
+        both (fn [a b] (let [[s x] (graphs/change s [c] (learns a)), [s y] (graphs/change s [c] (learns b))] (graphs/change s [x y])))
+        in-first (fn [k v] (assoc-in learnt [:checks 0 k] v))
+        took (fn [[s z] side] (learnt-in (does s z (fn [z] [:conflicts {:change/id z :conflict/id (:conflict/id (first (conflicts [s z])))} {:conflict/take side}])) z))]
+    (testing "what is of different parts of it is all there"
+      (let [[s z :as m] (both (update learnt :checks conj {:expr "3"}) (-> (in-first :is "4") (dissoc :owner)))]
+        (is (= [(-> (in-first :is "4") (dissoc :owner) (update :checks conj {:expr "3"})) []] [(learnt-in s z) (conflicts m)]))))
+    (testing "of one part, that part is in conflict"
+      (let [[s z :as m] (both (assoc (in-first :is "3") :new 1) (assoc (in-first :is "4") :newer 2))
+            [k] (conflicts m), g (graphs/at s z), as (fn [is] (assoc (in-first :is is) :new 1 :newer 2))]
+        (is (= [(as "3") [[:ticket/learnt :checks 0 :is]] [:ticket/learnt]]
+               [(learnt-in s z) (:conflict/paths k) (:entity/attributes (:conflict/subject k))]))
+        (is (m/validate (schema/schema ::schema/conflict) k))
+        (is (= (:conflicts g) (told g)))
+        (is (= [(as "3") (as "4") (as "2")] (map (partial took m) [:ours :theirs :base])) "a side is taken of that part alone")))
+    (testing "one side took all of it out"
+      (let [m (both nil (in-first :is "4"))]
+        (is (= [[:ticket/learnt]] (:conflict/paths (first (conflicts m)))))
+        (is (= [nil (in-first :is "4") learnt] (map (partial took m) [:ours :theirs :base])))))))
 
 (deftest data-is-in-the-file
   (let [[s c] knowing, d (graphs/shown graphs/empty-directory s c)

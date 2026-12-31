@@ -538,6 +538,7 @@ says, and a write that does not fit it is refused.
 | `:conflict/sides` | `{:base :ours :theirs}` | each the side's definition (its full shape) or nil, the side's name, decision, entity or kind |
 | `:conflict/definitions` | `[{:definition/id}]`, of `:order` only | what both sides moved, together; each of `:conflict/sides` is what the first stands after there, `{:definition/id}`, nil when it is the first |
 | `:conflict/labels` | `{:ours :theirs}` | |
+| `:conflict/paths` | `[[:ticket/learnt :checks 1 :is]]`, absent otherwise | where in a `:data` attribute both sides wrote something differently, the attribute first, as `get-in` takes it on the entity as it is with ours standing |
 | `:conflict/error` | string, absent otherwise | why the kind's merge function decided nothing |
 
 Writes: update `{:conflict/take :base|:ours|:theirs}` resolves a unit,

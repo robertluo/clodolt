@@ -230,6 +230,7 @@
                                              (closed [:kind/name :keyword] (opt :entity/id :uuid) [:entity/attributes [:vector :keyword]])]]
                          [:conflict/labels (closed [:ours :string] [:theirs :string])]
                          (opt :conflict/error :string)
+                         (opt :conflict/paths [:vector [:vector {:min 1} :any]])
                          (opt :conflict/definitions [:vector (closed [:definition/id :uuid])])
                          (opt :conflict/sides [:map-of :keyword :any]))
    ::diff (closed [:diff/change change-id]

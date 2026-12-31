@@ -601,8 +601,8 @@ a commit, in every change as it was then.
 - **A `:data` is any plain value** (`robertluo.clodolt.data`; data-attributes.md): maps,
   vectors and sets of strings, numbers, keywords and the like, read back equal. What is no
   such value is refused, with its place. It is one value, opaque to code: nothing in it is a
-  reference. Equal ones are written alike, since a commit's id is a hash of them. What
-  both sides wrote differently is a conflict, whole.
+  reference. Equal ones are written alike, since a commit's id is a hash of them. It
+  is merged by its parts (`robertluo.clodolt.parts`; data-attributes.md, 4).
 - **Files may be the entities** (`robertluo.clodolt.formats`; formats.md). A kind with a
   `:kind/format`, `{:markdown ["README.md" "docs/*.md"]}`, has the files there, of that
   format, each an entity with its parts, of a second kind, `:kind/part-of` the first. Both

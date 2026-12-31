@@ -23,6 +23,7 @@
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.functions :as functions]
             [robertluo.clodolt.lists :as lists]
+            [robertluo.clodolt.parts :as parts]
             [robertluo.clodolt.prose :as prose]))
 
 (defn- refuse [type & s] (throw (ex-info (apply str s) {:type type})))
@@ -501,11 +502,17 @@
             [(into {} (for [[k [v]] all :when (some? v)] [k v]))
              (vec (for [[k [_ clash?]] all :when clash?] k))])))
 
+(defn- merged-data
+  "`parts/merged` of data that both sides wrote; where one took all of it out, that
+  is what they do not agree on."
+  [b o t side]
+  (if (and (some? o) (some? t)) (parts/merged b o t side) {:value (case side :ours o :theirs t :base b) :paths [[]]}))
+
 (defn- merged-value [attributes]
   (fn [a b o t]
     (cond (or (= o t) (= t b)) [o false]
           (= o b) [t false]
-          (data? (attributes a)) [o true]
+          (data? (attributes a)) (let [{:keys [value paths]} (merged-data b o t :ours)] [value (boolean (seq paths))])
           (:ordered? (attributes a)) (let [[v clash?] (lists/merged b o t)] [(not-empty v) clash?])
           (and (text? (attributes a)) (every? vector? [b o t])) (if-let [v (prose/merged b o t)] [v false] [o true])
           :else (if-let [[v] (by-rule (attributes a) b o t)] [v false] [o true]))))
@@ -663,12 +670,23 @@
        (when (seq attributes) (str ", " (str/join " " attributes)))
        (when error (str " (" error ")"))))
 
+(defn clashing-paths
+  "Where in the data of the entity that conflict `c` of graph `g` is about both sides
+  wrote something differently: [[attribute & path]], as it is with ours standing."
+  [g {:keys [of attributes detail]}]
+  (let [in-data (set (data-in (get-in g [:kinds of])))]
+    (vec (for [a attributes :when (in-data a)
+               p (:paths (apply merged-data (conj (mapv #(get (detail %) a) [:base :ours :theirs]) :ours)))]
+           (into [a] p)))))
+
 (defn take-side
   "Graph `g` with what conflict `c` is about as `side` has it: the attributes in
-  conflict, the others staying. An entity deleted since is there again. Refused when
+  conflict, the others staying, and of data the parts in conflict. An entity deleted since is there again. Refused when
   something would not fit."
   [g {:keys [kind of entity attributes detail]} side]
-  (let [there (get detail side)
+  (let [in-data (when (= :entity kind) (filter (set (data-in (the-kind g of))) attributes))
+        there (reduce (fn [e a] (assoc e a (:value (apply merged-data (conj (mapv #(get (detail %) a) [:base :ours :theirs]) side)))))
+                      (get detail side) in-data)
         with (fn [m said] (reduce (fn [m a] (if-some [v (get said a)] (assoc m a v) (dissoc m a))) m attributes))]
     (if (= :kind kind)
       (let [k (update (the-kind g of) :attributes with (:attributes there))]

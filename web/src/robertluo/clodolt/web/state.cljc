@@ -352,13 +352,61 @@
 
 (def ^:private codes-in "`marked/codes`, once for a text." (memoize marked/codes))
 
+(defn data-files "The files among diff `entries` that are data." [entries]
+  (filter #(and (= :files (:diff/collection %)) (files/data? (or (:diff/new %) (:diff/old %)))) entries))
+
+(defn- path-of [{:diff/keys [old new]}] (let [f (or new old)] (or (:asset/path f) (:file/path f))))
+
+(defn file-open?
+  "Whether what a change, `at`, did to a file, diff entry `e`, is unfolded: what it
+  changed is, until folded."
+  [{:keys [ui]} at {:diff/keys [status] :as e}]
+  (get-in ui [:open [:file at (path-of e)]] (= :changed status)))
+
+(defn- diffs-shown
+  "The diffs on the page, {:at :base :entries} each."
+  [{:keys [route data] :as s}]
+  (let [p (:project route)]
+    (case (:page route)
+      :change (let [{:diff/keys [base change entries]} (get data [:diff p (:change/id (change-of s))])]
+                [{:at change :base base :entries entries}])
+      :history (for [{:history/keys [change entries]} (:items (listed s [:history p (:change/id (change-of s)) (history-of s)]))]
+                 {:at change :entries entries})
+      nil)))
+
+(defn- open-files
+  "Of diff `d`, the files listed and unfolded."
+  [s {:keys [at entries]}]
+  (for [[k es] {:assets (filter #(= :assets (:diff/collection %)) entries) :data (data-files entries)}
+        e (:items (part s [k at] es)) :when (file-open? s at e)]
+    e))
+
+(defn- text-keys
+  "The keys of the texts of data file `e`, before and after: [old new]."
+  [{:keys [route]} {:keys [at base]} {:diff/keys [old new] :as e}]
+  (let [key (fn [f c] (when (and f c) [:text (:project route) c (path-of e)]))]
+    [(key old base) (key new at)]))
+
+(defn texts-of
+  "The texts of file entry `e` of diff `d`, before and after: [old new], nil where
+  there is none, or none here yet."
+  [{:keys [data] :as s} d {:diff/keys [collection old new] :as e}]
+  (if (= :assets collection) (mapv :asset/text [old new]) (mapv #(get data %) (text-keys s d e))))
+
+(defn data-text-keys
+  "The keys of the texts that say what the change shown did to files of data."
+  [s]
+  (when (= :change (:page (:route s)))
+    (for [d (diffs-shown s), e (open-files s d) :when (= :files (:diff/collection e)), k (text-keys s d e) :when k] k)))
+
 (defn texts-shown
   "The texts of the page that have a syntax, [language text] each."
   [{:keys [route data] :as s}]
   (let [{:keys [page path project]} route, c (:change/id (change-of s))
         text (case page :file (get data [:text project c path]) :asset (:asset/text (get data [:asset project c path])) nil)]
-    (when text
-      (keep (fn [[l t]] (colours/colourable l t))
+    (keep (fn [[l t]] (colours/colourable l t))
+          (if-not text
+            (for [d (diffs-shown s), e (open-files s d), t (texts-of s d e)] [(colours/language (path-of e)) t])
             (if (and (content/markdown? path) (not (source? s))) (codes-in text) [[(colours/language path) text]])))))
 
 (defn to-colour "The texts of the page not asked about yet." [s]
@@ -396,6 +444,7 @@
       (and seen? c (= :asset page)) (into (cons [:asset p c (:path route)] (picture-keys s)))
       (and seen? c (= :history page) (history-of s)) (conj (shown [:history p c (history-of s)]))
       (and seen? c (= :change page)) (conj [:diff p c] (shown [:diff-units p c]) [:conflicts p c] [:untested p c])
+      (and seen? c) (into (data-text-keys s))
       (and seen? c (= :change page) (runs-tests? s)) (conj [:tests p c])
       (and seen? c (= :file page)) (conj [:text p c (:path route)])
       (and seen? c (= :ns page) (ns-of-route s))
@@ -439,6 +488,11 @@
              :when e]
          [coll e])))
 
+(defn- readable
+  "Diff `entries`, the other files among them as `content/shown` has them."
+  [entries]
+  (mapv (fn [e] (if (= :assets (:diff/collection e)) (-> e (update :diff/old content/shown) (update :diff/new content/shown)) e)) entries))
+
 (defn- shaped
   "What arrived for `k`, as the views read it."
   [k body]
@@ -462,9 +516,9 @@
     :mentions (or (get body 'ms) [])
     :excerpts (get body 'x)
     :shown (brought/data body)
-    :history (or (get body 'h) [])
+    :history (mapv #(update % :history/entries readable) (get body 'h))
     :asset (content/shown (get body 'a))
-    :diff (get body 'd)
+    :diff (some-> (get body 'd) (update :diff/entries readable))
     :diff-units (or (get body 'us) [])
     :conflicts (or (get body 'cs) [])
     :tests (get body 't)

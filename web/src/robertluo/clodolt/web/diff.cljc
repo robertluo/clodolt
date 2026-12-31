@@ -36,10 +36,22 @@
           (vec (concat (map same (subvec xs 0 p)) mid (map same (subvec xs (- (count xs) q))))))))))
 
 (defn lines
-  "Text `a` against text `b`, line by line, as `aligned` has it; nil when what
-  differs is too large to compare here."
+  "Text `a` against text `b`, line by line, as `aligned` has it, either nil where
+  there is none; nil when what differs is too large to compare here."
+  {:examples {["a" "a\nb"] [[:same "a"] [:add "b"]], [nil "a\nb"] [[:add "a"] [:add "b"]], ["" nil] [[:del ""]]}}
   [a b]
-  (aligned (vec (str/split-lines a)) (vec (str/split-lines b)) 4000000))
+  (let [of #(if % (str/split-lines %) [])] (aligned (of a) (of b) 4000000)))
+
+(defn numbered
+  "Line diff `ls`, each line with its number in the old and in the new text, nil
+  where it is not in it."
+  {:examples {[[[:same "a"] [:del "b"] [:add "c"] [:same "d"]]] [[:same "a" 1 1] [:del "b" 2 nil] [:add "c" nil 2] [:same "d" 3 3]]}}
+  [ls]
+  (loop [[[op x] & more :as ls] (seq ls), i 1, j 1, out []]
+    (if-not ls
+      out
+      (let [old? (not= :add op), new? (not= :del op)]
+        (recur more (cond-> i old? inc) (cond-> j new? inc) (conj out [op x (when old? i) (when new? j)]))))))
 
 (defn hunks
   "What of line diff `ls` to show: the lines that differ with `context`

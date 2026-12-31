@@ -135,14 +135,18 @@ the namespace page links it as "exported to <path>", printed as it would
 be. An EDN file has no namespace: all of it is its head, so it is data,
 listed as a data file. Other files (assets) are stored whole: listed by
 path (`:assets/index`, without their bytes), each viewable as text when it
-is UTF-8 (else downloaded), a changed one shown line by line on its
-change's page.
+is UTF-8, or as the picture it is (else downloaded).
 
 A file's text, and code in Markdown that says its language, is coloured by
 highlight.js. It is in `resources/public/vendor/highlight` as published, so the build
 needs no npm, and is loaded once a page has a text for it. What it answers is read
 (`web.colours`), not put in the page as it is; a text of over 200,000 characters, or in a
 language it has not, stays plain.
+
+What a change did to a file that is no code is told by lines, each with its number
+before and after, in the colours above; of a picture by both, and of others by their size.
+One that was added or taken out is folded. Data has no text of its own in a diff: that of
+each side is asked for (`:files/text`).
 
 ## 5. Pages that change under you
 

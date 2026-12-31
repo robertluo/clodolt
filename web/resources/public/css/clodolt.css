@@ -295,11 +295,17 @@ ul.tree ul.tree { padding-left: 1.1rem; }
 .tree .row input.text { flex: 1; min-width: 0; font-size: 0.85rem; }
 
 /* other files: a line diff */
-pre.lines span { display: block; white-space: pre-wrap; }
-pre.lines .l-add { background: rgba(47, 125, 50, 0.12); }
-pre.lines .l-del { background: rgba(176, 46, 38, 0.10); }
-pre.lines .gap { color: var(--muted); font-style: italic; }
-ul.plain li pre.lines { margin: 0.4rem 0 0.8rem; }
+.compared { font-family: var(--mono); font-size: 13px; line-height: 1.5; margin: 0.4rem 0 0.8rem; padding: 0.3rem 0;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+.compared > div { display: grid; grid-template-columns: 3.4rem 3.4rem 1.4rem minmax(0, 1fr); }
+.compared .no { text-align: right; padding-right: 0.6rem; color: var(--muted); user-select: none; }
+.compared .no a { color: inherit; }
+.compared .sign { color: var(--muted); user-select: none; }
+.compared .line { white-space: pre-wrap; overflow-wrap: anywhere; }
+.compared .l-add { background: rgba(47, 125, 50, 0.12); }
+.compared .l-del { background: rgba(176, 46, 38, 0.10); }
+.compared > .gap { display: block; padding: 0.1rem 0 0.1rem 7.2rem; color: var(--muted); font-style: italic; }
+button.twisty { border: 0; background: none; padding: 0 0.3rem 0 0; color: var(--muted); }
 
 /* history */
 a.history { font-size: 0.85rem; padding: 0.05rem 0.5rem; border: 1px solid var(--line); border-radius: 999px; }

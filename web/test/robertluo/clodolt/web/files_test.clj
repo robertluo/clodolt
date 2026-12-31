@@ -101,3 +101,35 @@
         (is (= [["clojure" "(f)"]] (state/to-colour s)))
         (is (some #{[:pre.code ["(" [:span {:class "c-x"} "f"] ")"]]} (parts (state/coloured s {["clojure" "(f)"] [[nil "("] ["c-x" "f"] [nil ")"]]}))))
         (is (= [["md" md]] (state/to-colour (at "b.md#L1"))))))))
+
+(deftest what-a-change-did-to-files
+  (let [asset (fn [p x] {:asset/path p :asset/content (if (string? x) (.getBytes ^String x) (byte-array x)) :asset/executable? false})
+        entry (fn [status old new] (cond-> {:diff/collection :assets :diff/status status} old (assoc :diff/old old) new (assoc :diff/new new)))
+        edn {:file/path "deps.edn" :file/dialect :edn}
+        es [(entry :changed (asset "a.json" "[1,\n2]") (asset "a.json" "[1,\n3]")) (entry :changed (asset "p.png" [1]) (asset "p.png" [2]))
+            (entry :changed (asset "x.bin" [0]) (asset "x.bin" [0 1])) (entry :added nil (asset "n.txt" "new")) (entry :removed (asset "o.txt" "old") nil)
+            {:diff/collection :files :diff/status :changed :diff/old edn :diff/new edn}]
+        s (-> (on {} "/p/t/c/main") (state/arrived [:diff "t" "c1"] {'d {:diff/change "c1" :diff/base "b1" :diff/entries es}}))
+        text (fn [s] (apply str (filter string? (parts s))))
+        lines (fn [s] (for [x (parts s) :when (and (vector? x) (= :div.compared (first x))), l (second x)] (apply str (filter string? (tree-seq sequential? seq (drop 2 l))))))
+        fold (fn [s p] (first (actions/act s (some #(when (and (vector? %) (= :button.twisty (first %)) (= p (get-in % [1 :on :click 0 1 2]))) (get-in % [1 :on :click 0])) (parts s)))))]
+    (testing "a text by its lines, numbered, those there now links"
+      (is (= ["11 [1," "2-2]" "2+3]"] (lines s)))
+      (is (contains? (hrefs s) "/p/t/c/main/a/a.json#L2")))
+    (testing "coloured, each side by its own text"
+      (is (= #{["json" "[1,\n2]"] ["json" "[1,\n3]"]} (set (state/to-colour s))))
+      (is (some #{[:span {:class "c-n"} "2"]} (parts (state/coloured s {["json" "[1,\n2]"] [[nil "[1,\n"] ["c-n" "2"] [nil "]"]]})))))
+    (testing "a picture before and after; of others how big they are"
+      (is (= ["data:image/png;base64,AQ==" "data:image/png;base64,Ag=="] (keep #(when (map? %) (:src %)) (parts s))))
+      (is (str/includes? (text s) "Not text: 1 B → 2 B")))
+    (testing "one added or removed is folded, and can be opened; one changed the other way"
+      (is (not (str/includes? (text s) "1+new")))
+      (is (= ["1+new"] (remove (set (lines s)) (lines (fold s "n.txt")))))
+      (is (= ["1-old"] (remove (set (lines s)) (lines (fold s "o.txt")))))
+      (is (= [] (lines (fold s "a.json"))))
+      (is (= #{["txt" "new"]} (into #{} (filter #(= "txt" (first %))) (state/to-colour (fold s "n.txt"))))))
+    (testing "data: its texts are asked for, of this change and the one before"
+      (let [ks [[:text "t" "b1" "deps.edn"] [:text "t" "c1" "deps.edn"]], here (reduce (fn [s [k t]] (state/arrived s k {'t t})) s (map vector ks ["{:a 1}\n" "{:a 2}\n"]))]
+        (is (every? (state/needs s) ks))
+        (is (not-any? (state/needs (fold s "deps.edn")) ks) "not when folded")
+        (is (= ["1-{:a 1}" "1+{:a 2}"] (remove (set (lines s)) (lines here))))))))

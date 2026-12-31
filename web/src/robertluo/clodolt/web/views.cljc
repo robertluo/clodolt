@@ -474,21 +474,29 @@
           [:div.side [:div.side-label "before"] (side-code s ix collection old o "del")]
           [:div.side [:div.side-label "after"] (side-code s ix collection new n "add")]]))]))
 
+(def ^:private lines-compared "The lines of two texts compared, once for the two."
+  (memoize (fn [old new] (some-> (diff/lines old new) diff/numbered))))
+
 (defn- line-diff
-  "A changed other file, line by line: what changed, with some context."
-  [old new]
-  (let [a (content/text (:asset/content old))
-        b (content/text (:asset/content new))
-        ls (when (and a b) (diff/lines a b))]
+  "Text `old` against `new`, those of the file at `path`, line by line: what
+  changed, with some context, coloured. A line there is now is a link to it, by
+  `href` of its number."
+  [s path old new href]
+  (let [ls (lines-compared old new)
+        by-line (fn [t] (colours/by-line (get-in s [:colours [(colours/language path) t]])))
+        [olds news] (map by-line [old new])]
     (cond
-      (not (and a b)) nil
       (nil? ls) [:p.note "Too large to compare here."]
       (every? #(= :same (first %)) ls) nil
-      :else [:pre.code.text.lines
-             (for [[op x] (diff/hunks ls 3)]
-               (if (= :gap op)
-                 [:span.gap (str "⋯ " x (if (= 1 x) " line" " lines"))]
-                 [:span {:class [(str "l-" (name op))]} (case op :add "+ " :del "- " "  ") x]))])))
+      :else
+      [:div.compared
+       (for [[op x i j] (diff/hunks ls 3)]
+         (if (= :gap op)
+           [:div.gap (str "⋯ " x (if (= 1 x) " line" " lines"))]
+           [:div {:class [(str "l-" (name op))]}
+            [:span.no (str i)] [:span.no (when j (if href [:a {:href (href j)} (str j)] (str j)))]
+            [:span.sign (case op :add "+" :del "-" " ")]
+            [:span.line (colours/shown x (if j (get news (dec j)) (get olds (dec i))))]]))])))
 
 (defn- status-badge [status] [:span {:class ["badge" (name status)]} (name status)])
 
@@ -513,12 +521,38 @@
               :when (seq notes)]
           [nid notes])))
 
+(defn- file-entry
+  "What diff `d`, {:at :base}, did to a file that is no code, entry `e`: its
+  lines, or its picture, before and after."
+  [s {:keys [at] :as d} {:diff/keys [status collection old new] :as e}]
+  (let [asset? (= :assets collection), path ((if asset? :asset/path :file/path) (or new old))
+        r (in-change s {:page (if asset? :asset :file) :path path}), open? (state/file-open? s at e)
+        [a b :as texts] (state/texts-of s d e), pictures (map :asset/picture [old new])
+        size (fn [f] (some-> (:asset/content f) content/size content/size-label))]
+    [:li {:replicant/key path}
+     [:button.twisty {:title (if open? "Fold" "Show what is in it") :on {:click [[:tree/open [:file at path] (not open?)]]}} (if open? "▾" "▸")]
+     (status-badge status) " " (if (= :removed status) path (link r path))
+     (when (and (= :changed status) (not= (:asset/executable? old) (:asset/executable? new)))
+       [:span.muted (if (:asset/executable? new) " · now executable" " · no longer executable")])
+     (when open?
+       (list
+        (when (and (some some? pictures) (apply not= (map (comp vec :asset/content) [old new])))
+          [:div.sides
+           (for [[label f] [["before" old] ["after" new]] :when f]
+             [:div.side [:div.side-label label " · " (size f)] [:div.picture [:img {:src (:asset/picture f) :alt (str path ", " label)}]]])])
+        (cond
+          ;; both, or the only one there is
+          (and (some some? texts) (or (not old) a) (or (not new) b))
+          (line-diff s path a b (when new #(route/path (assoc r :at (str "L" %)))))
+          (not asset?) [:p.note "Loading…"]
+          (not-any? some? pictures) [:p.note "Not text: " (str/join " → " (keep size [old new]))])))]))
+
 (defn- diff-body
   "Diff `entries` of the change `at` names, by kind: namespaces, renames, data
   and other files, then each unit with its changed nodes marked. The units are
   those `listed`, when they come by themselves, `coming` the key of what is
-  waited for."
-  [s ix at entries & [listed coming]]
+  waited for; `base` is the change that this one is compared with."
+  [s ix at entries & [listed coming base]]
   (let [of (fn [& colls] (filter #(contains? (set colls) (:diff/collection %)) entries))
         ix (code/with-vars ix (keep :diff/old (of :vars)))
         {units :items :as listed} (or listed (when-not coming (state/part s [:units at] (of :definitions :methods :extensions))))
@@ -577,25 +611,8 @@
                  (fn [{:diff/keys [old new]}]
                      [:li [:code (:var/name old)] " → " [:code (:var/name new)]
                       [:span.muted " in " (:ns/name (code/ns-of-var ix new))]]))])
-     (when (seq data)
-       [:div
-        [:h3 "Data files"]
-        (some-of :data data
-          (fn [{:diff/keys [status old new]}]
-            (let [path (:file/path (or new old))]
-           [:li (status-badge status) " "
-            (if (= :removed status) path (link (in-change s {:page :file :path path}) path))])))])
-     (when (seq assets)
-       [:div
-        [:h3 "Other files"]
-        (some-of :assets assets
-          (fn [{:diff/keys [status old new]}]
-            (let [path (:asset/path (or new old))]
-           [:li (status-badge status) " "
-            (if (= :removed status) path (link (in-change s {:page :asset :path path}) path))
-            (when (and (= :changed status) (not= (:asset/executable? old) (:asset/executable? new)))
-              [:span.muted (if (:asset/executable? new) " · now executable" " · no longer executable")])
-            (when (= :changed status) (line-diff old new))])))])
+     (for [[k title es] [[:data "Data files" data] [:assets "Other files" assets]] :when (seq es)]
+       [:div [:h3 title] (some-of k es (fn [e] (file-entry s {:at at :base base} e)))])
      (if listed
        (list (for [e units] (diff-entry s ix e)) (show-more s listed))
        (waiting s coming)))))
@@ -603,7 +620,7 @@
 (defn- diff-section [s ix d units coming]
   [:section.diff
    [:h2 "What it changed" (when-let [b (:diff/base d)] (list [:span.muted " from "] (change-link s b)))]
-   (diff-body s ix (:diff/change d) (:diff/entries d) units coming)])
+   (diff-body s ix (:diff/change d) (:diff/entries d) units coming (:diff/base d))])
 
 (defn- conflict-title [ix kind subject sides]
   (case kind

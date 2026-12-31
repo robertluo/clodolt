@@ -196,8 +196,8 @@
           page (texts (views/page (run (state/navigate state/initial (route/parse "/p/alpha/c/main"))
                                        #(if (= :diff (first %)) diff (answer %)))))]
       (is (str/includes? page "a.core · definitions reordered"))
-      (is (str/includes? page "Data filesadded deps.edn"))
-      (is (str/includes? page "changed devenv.nix · now executable  a- b+ c") "a changed text file, by lines")
+      (is (str/includes? page "Data files▸added deps.edn"))
+      (is (str/includes? page "changed devenv.nix · now executable11 a2-b2+c") "a changed text file, by lines, numbered")
       (is (not (str/includes? page "src/a/core.clj")))))
   (testing "other files: listed by path without their bytes, each viewable"
     (is (str/includes? (texts (views/page (page-at "/p/alpha/c/main/ns/a.core"))) "devenv.nix"))

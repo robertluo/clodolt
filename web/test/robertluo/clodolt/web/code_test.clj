@@ -36,6 +36,10 @@
       (is (= [["c" 0] ["2" 1] ["1" 0] ["a" 0]] (map (juxt :change :lane) rows)))))
   (doseq [[args expected] (:examples (meta #'wgraph/versions))] (is (= expected (apply wgraph/versions args)))))
 
+(deftest the-examples-hold
+  (doseq [v (vals (ns-interns 'robertluo.clodolt.web.diff)), [args expected] (:examples (meta v))]
+    (is (= expected (apply @v args)) (str v " " args))))
+
 (deftest unknown-kinds-show-as-such
   (is (= "(f #<hologram>)"
          (layout/text (layout/layout {:node/kind :list :node/items [{:node/kind :symbol :symbol/name "f"} {:node/kind :hologram}]} {})))))

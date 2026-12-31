@@ -41,10 +41,11 @@
 
 (defn shown
   "File `a` with its `:asset/text`, where it is text, and its `:asset/picture`,
-  an address that holds it, where it is one: a script in it does not run there."
+  an address that holds it, where it is one: a script in it does not run there. Of
+  pictures only an SVG is text too."
   [{:asset/keys [path content] :as a}]
   (when a
-    (let [t (text content), p (picture-type path)]
+    (let [p (picture-type path), t (when (contains? #{nil "image/svg+xml"} p) (text content))]
       (cond-> a t (assoc :asset/text t) p (assoc :asset/picture (str "data:" p ";base64," (base64 content)))))))
 
 (defn lines

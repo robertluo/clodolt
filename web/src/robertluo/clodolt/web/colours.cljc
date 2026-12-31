@@ -45,6 +45,16 @@
             :else (recur (conj! out [(first within) (written all)]) within (next more)))
       (persistent! out))))
 
+(defn by-line
+  "`parts` a line of the text each, as many as it has."
+  {:examples {[[[nil "a "] ["c-x" "b\n\nc"] [nil "\n"]]] [[[nil "a "] ["c-x" "b"]] [] [["c-x" "c"]] []], [nil] nil}}
+  [parts]
+  (when (seq parts)
+    (reduce (fn [out [c t]]
+              (let [[x & more] (str/split t #"\r?\n" -1), of #(if (seq %) [[c %]] [])]
+                (into (update out (dec (count out)) into (of x)) (map of) more)))
+            [[]] parts)))
+
 (defn shown
   "Text `text` as hiccup, by its `parts`, where they are known."
   {:examples {["ab" nil] ["ab"], ["ab" [[nil "a"] ["c-x" "b"]]] ["a" [:span {:class "c-x"} "b"]]}}

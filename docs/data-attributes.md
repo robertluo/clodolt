@@ -1,6 +1,6 @@
 # `:data`: values of a project's kinds that are data
 
-Status: agreed 2026-12-31, built in the order of section 8; steps 1 to 4 are done. A project
+Status: agreed 2026-12-31, built in the order of section 8; all of it is done. A project
 declares kinds of things of its own (data-model.md, Kinds). Their attributes are strings, numbers, keywords, references; none is
 a map or a vector. This adds one that is.
 
@@ -121,9 +121,10 @@ A kind's `:kind/merge` is given the values as data, and may decide otherwise.
 
 ## 6. The web interface
 
-It shows data folded, part by part, already (web.md). What it now finds out by reading a
-string, it would be told. A change's page then says what differs within, by its path, in
-place of the old and the new value. A table asks with `:entity/only` for no data at all.
+It shows data folded, part by part (web.md). A change's page says what differs within, by
+its path, in place of the old and the new value. What is asked for of all entities is
+without data, by `:entity/only`: a table has no column of it, and an entity's page asks
+for that one whole.
 
 ## 7. From a string to data
 

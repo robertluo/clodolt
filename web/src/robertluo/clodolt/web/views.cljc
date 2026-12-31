@@ -18,7 +18,8 @@
             [robertluo.clodolt.web.route :as route]
             [robertluo.clodolt.web.search :as search]
             [robertluo.clodolt.web.state :as state]
-            [robertluo.clodolt.web.views.code :as vc]))
+            [robertluo.clodolt.web.views.code :as vc]
+            [robertluo.clodolt.web.within :as within]))
 
 ;; ---------------------------------------------------------------------------
 ;; Bits
@@ -179,6 +180,22 @@
         (string? v) (folded s [:value at] (of-text v))
         :else (own-value s ix o v)))
 
+(defn- data-diff
+  "What differs between `was` and `is`, data, `at` telling them from others: each
+  part by its path."
+  [s at was is]
+  (let [p (state/part s [:within at] (within/changes was is))
+        shown (fn [c side] (folded s [:value (conj at (:path c) side (side c))] (of-data (side c))))]
+    [:div
+     [:ul.plain
+      (for [[i {:keys [path] :as c}] (map-indexed vector (:items p))]
+        [:li {:replicant/key i}
+         (when (seq path) [:code.muted (within/place path)]) " "
+         (cond (not (contains? c :was)) (list [:span.badge.added "added"] " " (shown c :is))
+               (not (contains? c :is)) (list [:span.badge.removed "removed"] " " (shown c :was))
+               :else (list (shown c :was) " → " (shown c :is)))])]
+     (show-more s p)]))
+
 (defn- own-parts
   "Entity `e`, a file, as it reads: its parts, the `links`, in order, each what it is
   called, and its texts."
@@ -208,7 +225,10 @@
                :else (list [:span.muted (name collection) " "] (entity-link s o e)))
          (when (= :changed status)
            [:ul.plain (for [[a was is] (if kind? (own/changed (:kind/attributes old) (:kind/attributes new)) (own/changed old new))]
-                        [:li (name a) ": " (own-said s ix o (conj at a :was) a was) " → " (own-said s ix o (conj at a :is) a is)])])
+                        [:li (name a) ": "
+                         (if (and (not kind?) (own/data? o a) (some? was) (some? is))
+                           (data-diff s (conj at a) was is)
+                           (list (own-said s ix o (conj at a :was) a was) " → " (own-said s ix o (conj at a :is) a is)))])])
          (when (and kind? (= :changed status) (not= (:kind/merge old) (:kind/merge new))) [:div.muted "its merge function"])])]
      (show-more s p)]))
 
@@ -949,10 +969,10 @@
       (let [{:keys [kinds by-kind] :as o} (state/own-of s)
             k (keyword nm), kind (get kinds k)
             named (own/naming kind)
-            shown (sort-by str (remove #{named} (keys (:kind/attributes kind))))
+            shown (sort-by str (remove #(or (= named %) (own/data? o %)) (keys (:kind/attributes kind))))
             es (sort-by (juxt (partial own/title kind) (comp str own/id)) (get by-kind k))
             part (state/part s [:of-kind k] es)
-            asked [:own (:project route) (:change/id c)]]
+            asked (state/own-key s)]
         [:section
          [:h1 nm]
          (cond
@@ -969,7 +989,6 @@
                         [:td (link (in-change s {:page :entity :kind nm :id (str (own/id e))}) (own/title kind e))]
                         (for [a shown] [:td (when-some [v (get e a)] (cond (= a (own/parts kind)) (str (count v))
                                                                                    (= :text (get-in kind [:kind/attributes a :type])) (own/first-line v)
-                                                                                   (own/data? o a) (let [{:keys [text code brief]} (of-data v)] (if text (own/first-line text) [:code (or brief code)]))
                                                                                    :else (if (string? v) (or (:brief (of-text v)) (own/first-line v)) (own-value s ix o v))))])])]]
             (show-more s part)))]))))
 
@@ -1030,7 +1049,7 @@
     (view-page s v)
     (with-change s
       (fn [c _]
-        (let [k (some #(when-not (contains? (:data s) %) %) (for [k [:kinds :own]] [k (:project route) (:change/id c)]))]
+        (let [k (some #(when-not (contains? (:data s) %) %) [[:kinds (:project route) (:change/id c)] (state/own-key s)])]
           [:section (if k (waiting s k) [:p.note "This change has no such view."])])))))
 
 (defn- entity-page
@@ -1039,8 +1058,8 @@
   (with-change s
     (fn [c ix]
       (let [{:keys [kinds of] :as o} (state/own-of s)
-            p (:project route), l (state/entity-of-route s), e (get of l), its-parts (own/parts (get kinds (keyword (:kind route))))
-            asked [:own p (:change/id c)]]
+            p (:project route), l (state/entity-of-route s), all (state/entity-key s), e (if all (get data all) (get of l)), its-parts (own/parts (get kinds (keyword (:kind route))))
+            asked (or all (state/own-key s))]
         [:section
          (cond
            (nil? o) (waiting s [:kinds p (:change/id c)])

@@ -23,6 +23,16 @@
      :of (into {} (map (juxt link identity)) entities)
      :by-kind (group-by (comp kind-of id-attribute) entities)}))
 
+(defn but-data
+  "Per kind of `kinds`, by name, the attributes that hold no data; nil when none
+  of them has any that does."
+  {:examples {[[{:kind/name :t :kind/attributes {:t/b {:type :int} :t/a {:type :data}}} {:kind/name :u :kind/attributes {:u/a {:type :int}}}]] {:t [:t/b] :u [:u/a]}
+              [[{:kind/name :u :kind/attributes {:u/a {:type :int}}}]] nil, [nil] nil}}
+  [kinds]
+  (let [holds? (fn [[_ {:keys [type]}]] (= :data type))]
+    (when (some (comp (partial some holds?) :kind/attributes) kinds)
+      (into {} (for [{:kind/keys [name attributes]} kinds] [name (vec (sort (map key (remove holds? attributes))))])))))
+
 (defn data?
   "Whether attribute `a` of `index`'s kinds has data, a value of any shape."
   {:examples {[{:kinds {:t {:kind/attributes {:t/a {:type :data} :t/b {:type :int}}}}} :t/a] true

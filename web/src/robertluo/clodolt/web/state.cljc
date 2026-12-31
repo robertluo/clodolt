@@ -125,7 +125,11 @@
     :assets [:sub (in-project p {:assets/index {{:change/id c} '?ai}})]
     :kinds [:sub (in-project p {:kinds {{:change/id c} '?ks}})]
     :pages [:sub (in-project p (into {} (for [n x] [n {{:change/id c} (symbol (str "?" (name n)))}])))]
-    :own [:sub (in-project p {:entities {{:change/id c} '?es}})]
+    ;; all there is of the kinds, but for data, which may be big
+    :own [:sub (in-project p (if x
+                               (into {} (for [[n as] x] [n {{:change/id c :entity/only as} (symbol (str "?" (name n)))}]))
+                               {:entities {{:change/id c} '?es}}))]
+    :entity [:sub (in-project p {x {(assoc (nth k 4) :change/id c) '?e}})]
     :excerpts [:sub (in-project p {:excerpts {{:change/id c :excerpt/of x} '?x}})]
     :shown [:sub (in-project p (brought/asked x c))]
     :mentions [:sub (in-project p {:mentions {(assoc x :change/id c) '?ms}})]
@@ -222,12 +226,20 @@
   (when-let [f (get-in (code-of s) [:file-by-path (:ns/file ns)])]
     [:units p c (:file/path f) (:file/order f)]))
 
+(defn own-key
+  "The key of what there is of the project's kinds in the route's change, data
+  aside; nil while the kinds are not here, or when there are none."
+  [{:keys [route data] :as s}]
+  (let [p (:project route), c (:change/id (change-of s))]
+    (when-let [kinds (seq (get data [:kinds p c]))]
+      (let [only (own/but-data kinds)] (cond-> [:own p c] only (conj only))))))
+
 (defn own-of
   "What the project declares, in the route's change, as `own/index` has it: its kinds,
   and their entities once a page asked for them. Nil while the kinds are not here."
   [{:keys [route data] :as s}]
   (let [p (:project route), c (:change/id (change-of s)), kinds (get data [:kinds p c])]
-    (when kinds (own/index kinds (get data [:own p c])))))
+    (when kinds (own/index kinds (get data (own-key s))))))
 
 (defn entity-of-route
   "What the entity the route names is known by, {:ticket/id id}, once its kind is here."
@@ -235,6 +247,14 @@
   (when-let [{:keys [kind-of]} (own-of s)]
     (when-let [a (some (fn [[a n]] (when (= (:kind route) (name n)) a)) kind-of)]
       {a (parse-uuid (:id route))})))
+
+(defn entity-key
+  "The key of all there is of the entity the route names, where its kind has data."
+  [{:keys [route] :as s}]
+  (when-let [l (entity-of-route s)]
+    (let [n (keyword (:kind route))]
+      (when (some (fn [[_ {:keys [type]}]] (= :data type)) (get-in (own-of s) [:kinds n :kind/attributes]))
+        [:entity (:project route) (:change/id (change-of s)) n l]))))
 
 (defn view-of-route
   "The view that the page is: the one the route names, or, unless the plain
@@ -323,7 +343,8 @@
       (and seen? (route/change-route? route)) (conj [:change p (:rev route)])
       (and seen? c (route/change-route? route)) (conj [:code p c] [:assets p c] [:kinds p c] (pages-key s))
       ;; what others are called is known with all of them here
-      (and seen? c (or (#{:kind :entity :view :change} page) (= [:history :entity] [page (:of route)])) (seq (get data [:kinds p c]))) (conj [:own p c])
+      (and seen? c (or (#{:kind :entity :view :change} page) (= [:history :entity] [page (:of route)]))) (conj (own-key s))
+      (and seen? c (= :entity page)) (conj (entity-key s))
       (and seen? c (= :entity page) (entity-of-route s)) (conj [:mentions p c (entity-of-route s)])
       (and seen? c (view-of-route s)) (into (cons [:projects [p]] (view-keys s)))
       (and seen? c (= :asset page)) (conj [:asset p c (:path route)])
@@ -389,7 +410,8 @@
     :text (get body 't)
     :assets (or (get body 'ai) [])
     :kinds (or (get body 'ks) [])
-    :own (or (get body 'es) [])
+    :own (into [] cat (vals body))
+    :entity (get body 'e)
     :pages (into {} (for [[n es] body] [(keyword (name n)) es]))
     :mentions (or (get body 'ms) [])
     :excerpts (get body 'x)

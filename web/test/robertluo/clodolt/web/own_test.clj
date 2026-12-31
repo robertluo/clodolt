@@ -6,7 +6,8 @@
             [robertluo.clodolt.web.own :as own]
             [robertluo.clodolt.web.route :as route]
             [robertluo.clodolt.web.state :as state]
-            [robertluo.clodolt.web.views :as views]))
+            [robertluo.clodolt.web.views :as views]
+            robertluo.clodolt.web.within))
 
 (def ^:private a #uuid "0000000a-0000-0000-0000-000000000000")
 (def ^:private b #uuid "0000000b-0000-0000-0000-000000000000")
@@ -43,7 +44,7 @@
 (defn- links [s] (set (keep :href (filter map? (parts s)))))
 
 (deftest the-examples-hold
-  (doseq [v (vals (ns-interns 'robertluo.clodolt.web.own)), [args expected] (:examples (meta v))]
+  (doseq [v (mapcat (comp vals ns-interns) '[robertluo.clodolt.web.own robertluo.clodolt.web.within]), [args expected] (:examples (meta v))]
     (is (= expected (apply @v args)) (str v " " (pr-str args)))))
 
 (deftest what-it-is-called
@@ -135,11 +136,23 @@
       (is (and (str/includes? t "{:owner :evidence}") (not (str/includes? t "It was so."))) "in a table, what it holds"))))
 
 (deftest data-is-shown-by-its-parts
-  (let [learnt {:owner "a.b" :evidence (vec (repeat 40 "It was so.")) 1 {:var/id v}}
-        with (assoc crash :ticket/learnt learnt)
-        answers (-> answers (assoc-in [:kinds 'ks 0 :kind/attributes :ticket/learnt] {:type :data}) (assoc :own {'es [with (assoc slow :ticket/learnt {})]})
-                    (assoc-in [:diff 'd :diff/entries] [{:diff/collection :tickets :diff/status :changed :diff/old crash :diff/new with}]))]
-    (doseq [path ["/p/t/c/main" "/p/t/c/main/k/tickets" (str "/p/t/c/main/k/tickets/" a)] :let [t (text (at path answers))]]
-      (is (re-find #"\{(:owner|:evidence|1)( (:owner|:evidence|1)){2}\}" t) path)
-      (is (not (str/includes? t "It was so.")) path))
-    (is (str/includes? (text (at "/p/t/c/main/k/tickets" answers)) "{}"))))
+  (let [learnt {:owner "a.b" :evidence (vec (repeat 40 "It was so.")) 1 {:var/id v} :checks [{:is "2"}]}
+        with (fn [e learnt] (assoc e :ticket/learnt learnt))
+        entry (fn [old new] {:diff/collection :tickets :diff/status :changed :diff/old old :diff/new new})
+        answers (-> answers (assoc-in [:kinds 'ks 0 :kind/attributes :ticket/learnt] {:type :data}) (assoc :own {'tickets [crash slow]} :entity {'e (with crash learnt)})
+                    (assoc-in [:diff 'd :diff/entries] [(entry crash (with crash learnt))
+                                                        (entry (with slow learnt) (with slow (-> learnt (assoc-in [:checks 0 :is] "3") (dissoc :owner) (update :checks conj {:is "new"}))))]))
+        only (vec (sort (keys (:kind/attributes kind))))
+        one (at (str "/p/t/c/main/k/tickets/" a) answers), change (at "/p/t/c/main" answers), table (at "/p/t/c/main/k/tickets" answers)]
+    (testing "what is of all of them is asked for without it, and one with it"
+      (is (contains? (:data table) [:own "t" "c1" {:tickets only}]))
+      (is (= [:sub {:projects {:t {:tickets {{:change/id "c1" :entity/only only} '?tickets}}}}] (state/request [:own "t" "c1" {:tickets only}])))
+      (is (= [:sub {:projects {:t {:tickets {{:change/id "c1" :ticket/id a} '?e}}}}] (state/request [:entity "t" "c1" :tickets {:ticket/id a}])))
+      (is (not-any? #{[:th "learnt"]} (parts table)))
+      (is (some #{[:th "labels"]} (parts table))))
+    (doseq [s [one change]]
+      (is (re-find #"\{(:?\w+ ?){4}\}" (text s)) "folded")
+      (is (not (str/includes? (text s) "It was so."))))
+    (testing "a change says what differs in it, by its path"
+      (is (re-find #"(?s):checks 0 :is.*2.* → .*3.*:checks 1.*added.*\{:is \"new\"\}.*:owner.*removed.*a\.b" (text change))))
+    (is (str/includes? (text (at (str "/p/t/c/main/k/tickets/" a) (assoc answers :entity {'e nil}))) "None of"))))

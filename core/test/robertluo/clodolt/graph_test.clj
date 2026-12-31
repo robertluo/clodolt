@@ -66,6 +66,22 @@
    "a comment before the parameters" "(defn mk [c] (reify P (m ; why\n [_ x] (f c x))))"
    "in a let" "(defn mk [c] (let [d {:c c}] (reify P (m [_ x] (f d x)))))"})
 
+(deftest a-conditional-head-is-its-branches
+  (let [within (fn [head]
+                 (let [g (build "x/y.clj" lib
+                                "a/b.cljc" (a "(ns a.b (:require #?@(:clj [[x.y :as xy] [lib.b :as b]] :cljs [[lib.c :as c]])))"
+                                              (str "(defn f [x] (" head " (dec x)))")))]
+                   (if (contains? (literal-symbols g "a/b.cljc") "dec") :literal :resolved)))]
+    (doseq [[head what] {"#?(:clj xy/mac :cljs str)" :literal
+                         "#?(:clj str :cljs c/x)" :literal
+                         "#?(:clj b/x :cljs c/x)" :literal
+                         "#?(:clj #?(:bb str :default xy/mac) :cljs str)" :literal
+                         "#?(;; why\n :clj xy/mac :cljs str)" :literal
+                         "#?(:clj xy/thing :cljs str)" :resolved
+                         "#?(:clj str :cljs :k)" :resolved
+                         "#?(:cljs str)" :resolved}]
+      (is (= what (within head)) head))))
+
 (deftest methods-are-no-calls
   (let [head "(ns a.b (:require [x.y :as xy]))\n(defprotocol P (m [_ x]))\n(defn f [c x] x)\n"
         in (fn [ext code] (build "x/y.clj" lib (str "a/b." ext) (str head code)))

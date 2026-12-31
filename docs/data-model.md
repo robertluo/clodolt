@@ -116,7 +116,9 @@ A symbol becomes a reference edge only when all of these hold:
   counterparts `cljs.core`, `cljs.test`), whose semantics the analyzer knows
   natively, and test.check's `defspec`, which is like `deftest`: a test that nobody
   hears of is worse than an exception to the rule. Any other macro, or a call head whose macro-ness is unknown,
-  leaves every symbol in its arguments literal. Macro-ness of external vars
+  leaves every symbol in its arguments literal. So does a head that is a reader
+  conditional, `(#?(:clj a/x :cljs b/x) …)`, with one such name among its
+  branches. Macro-ness of external vars
   comes from analyzing the dependencies on the classpath.
 - Inside syntax-quote, a symbol is a reference when the reader would resolve it
   to an existing var, whatever macro is around: the reader, not the macro,

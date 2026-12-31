@@ -232,10 +232,13 @@
 (defn- head-status
   ":fine when the arguments of a call with this head are code the analyzer
   understands; :unknown when the head is (or may be) a macro it does not know, or is
-  one on another platform."
+  one on another platform. A reader conditional is what its branches are."
   [env file head]
   (if (not= :symbol (:tag head))
-    :fine
+    (if (some #(and (= :symbol (:tag %)) (= :unknown (head-status env file %)))
+              (when head (mapcat #(take 1 (branches/read-by % head)) [:clj :cljs :bb])))
+      :unknown
+      :fine)
     (let [p (syntax/position head)
           {:keys [locals classes]} (:index file)
           [u & more] (remove special-usage? (usages-at file p))

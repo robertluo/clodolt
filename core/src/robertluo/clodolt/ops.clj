@@ -121,12 +121,6 @@
   [conn id]
   (changes/commit (current conn) id))
 
-(defn versions
-  "The commits change `change` has had here, whether a branch reaches them or
-  not, in the order they got here."
-  [conn change]
-  (changes/versions (current conn) change))
-
 ;; ---------------------------------------------------------------------------
 ;; Settings
 
@@ -271,16 +265,6 @@
            [after op] (finish before state who nil)]
        (when-not (identical? before after) (record! conn before after op))
        result)))
-
-(defn undo!
-  "`changes/undo` on the database at `conn`, on behalf of `who` (see `op!`)."
-  ([conn] (undo! conn nil))
-  ([conn who] (op! conn who (fn [_ s] (changes/undo s)))))
-
-(defn restore!
-  "`changes/restore` on the database at `conn`, on behalf of `who`."
-  ([conn prefix] (restore! conn prefix nil))
-  ([conn prefix who] (op! conn who (fn [_ s] (changes/restore s prefix)))))
 
 ;; ---------------------------------------------------------------------------
 ;; A project's database

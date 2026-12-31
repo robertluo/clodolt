@@ -36,11 +36,6 @@
   [conn]
   (changes/commits (ops/state conn)))
 
-(defn immutable
-  "The commits of `repo` that cannot be rewritten."
-  [repo dag]
-  (changes/immutable (ops/heads (:conn repo)) dag (:immutable repo)))
-
 (defn resolve-rev
   "The commit `rev` names in `repo` (`changes/resolve-rev`)."
   [repo dag rev]
@@ -180,18 +175,8 @@
   (ops/op! conn (:user/name author) (fn [db s] (f (env repo db) s))))
 
 (defn new! [repo revs {:keys [description]}] (op! repo #(changes/new-change %1 %2 revs description)))
-(defn amend!
-  ([repo rev f] (amend! repo rev f {}))
-  ([repo rev f {:keys [description]}] (op! repo #(changes/amend %1 %2 rev f description))))
 (defn describe! [repo rev description] (op! repo #(changes/describe %1 %2 rev description)))
-(defn rebase! [repo rev dest] (op! repo #(changes/rebase %1 %2 rev dest)))
-(defn edit! [repo change description dest] (op! repo #(changes/edit %1 %2 change description dest)))
-(defn abandon! [repo rev] (op! repo #(changes/abandon %1 %2 rev)))
-(defn squash! [repo rev] (op! repo #(changes/squash %1 %2 rev)))
 (defn set-branch! [repo branch rev] (op! repo #(changes/set-branch %1 %2 branch rev)))
-(defn delete-branch! [repo branch] (op! repo #(changes/delete-branch %1 %2 branch)))
-(defn push! [repo moves protected?] (op! repo #(changes/push %1 %2 moves protected?)))
-(defn fetch! [repo remote there moves] (op! repo #(changes/fetch %1 %2 remote there moves)))
 
 (defn log
   "The changes some branch reaches, newest first (`changes/log`)."

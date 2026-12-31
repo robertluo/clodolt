@@ -95,11 +95,6 @@
   [dir path f]
   (swap! dir update-in [:files path :text] f))
 
-(defn text
-  "What the file at `path` of held directory `dir` says, nil when it is not there."
-  [dir path]
-  (get-in @dir [:files path :text]))
-
 (defn- to-directory
   "Does `(effects value)` to directory `dir`, a path or one held."
   [dir effects]

@@ -85,8 +85,12 @@
     (when (roles user)
       {:message (str "Revoke " user " in " name " (" by ")") :tx [[:db/retractEntity [:grant/id (str name " " user)]]]})))
 
-(defn add-admin [r user]
-  (when-not ((:admins r) user) {:message (str "Server admin " user) :tx [{:admin/user user}]}))
+(defn add-admin [r user by]
+  (when-not ((:admins r) user) {:message (str "Server admin " user " (" by ")") :tx [{:admin/user user}]}))
 
-(defn remove-admin [r user]
-  (when ((:admins r) user) {:message (str "No longer server admin: " user) :tx [[:db/retractEntity [:admin/user user]]]}))
+(defn remove-admin
+  "A server keeps one: with none, the next to found it would be."
+  [{:keys [admins]} user by]
+  (when (admins user)
+    (when (= #{user} admins) (refuse :invalid-mutation "The server needs an admin"))
+    {:message (str "No longer server admin: " user " (" by ")") :tx [[:db/retractEntity [:admin/user user]]]}))

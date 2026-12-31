@@ -52,6 +52,7 @@
   (is (:tx (roles/revoke (assoc-in r [:grants "t" "max"] :admin) "t" "ann" "max")) "another is left"))
 
 (deftest server-admins
-  (is (= [{:admin/user "ann"}] (:tx (roles/add-admin r "ann"))))
-  (is (= [[:db/retractEntity [:admin/user "root"]]] (:tx (roles/remove-admin r "root"))))
-  (is (= [nil nil] [(roles/add-admin r "root") (roles/remove-admin r "ann")])))
+  (is (= {:message "Server admin ann (root)" :tx [{:admin/user "ann"}]} (roles/add-admin r "ann" "root")))
+  (is (= [[:db/retractEntity [:admin/user "root"]]] (:tx (roles/remove-admin (update r :admins conj "ann") "root" "ann"))))
+  (is (= [nil nil] [(roles/add-admin r "root" "root") (roles/remove-admin r "ann" "root")]))
+  (refused #"needs an admin" (roles/remove-admin r "root" "root")))

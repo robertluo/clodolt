@@ -160,6 +160,14 @@
           (is (= :not-found (:type (refusal #(project ann "ann")))))
           (clodolt/transact ann [[:registry {:project/name "t"} {:project/deleted? false}]])
           (is (= :admin (clodolt/role (project ann "ann")))))))
+    (testing "its admins say who else is one"
+      (is (refusal #(clodolt/transact max [[:admins nil {:admin/user "max"}]])))
+      (is (= {:admin/user "max"} (:admins (clodolt/transact ann [[:admins nil {:admin/user "max"}]]))))
+      (is (= [{:admin/user "ann"} {:admin/user "max"}] ('as (clodolt/pull max '{:admins ?as}))))
+      (clodolt/transact max [[:admins {:admin/user "ann"} nil]])
+      (is (:errors (clodolt/pull ann '{:admins ?as})) "it is one no more")
+      (is (= :invalid-mutation (:type (refusal #(clodolt/transact max [[:admins {:admin/user "max"} nil]])))))
+      (clodolt/transact max [[:admins nil {:admin/user "ann"}]]))
     (testing "it is no value"
       (is (= :forbidden (:type (refusal #(clodolt/db ann)))))
       (is (= :invalid-mutation

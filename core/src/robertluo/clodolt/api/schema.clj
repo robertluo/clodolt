@@ -12,7 +12,7 @@
             [robertluo.clodolt.platforms :as platforms]
             [sg.flybot.lasagna.pattern.malli :as pm]))
 
-(def version "33")
+(def version "34")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -125,6 +125,7 @@
                         [:project/deleted? :boolean]
                         (opt :project/directory :string))
    ::grant (closed [:grant/user :string] [:grant/role role])
+   ::admin (closed [:admin/user :string])
    ::change (closed [:change/id change-id]
                     [:change/parents [:vector change-id]]
                     (opt :change/parent-commits [:vector :string])
@@ -434,6 +435,10 @@
    :update (closed (opt :project/description :string)
                    (opt :project/deleted? [:= false]))})
 
+(def ^:private admin-writes
+  {:query (closed [:admin/user :string])
+   :create (closed [:admin/user [:string {:min 1}]])})
+
 (defn- role-writes
   "What `role` may write in a project, per collection, as Malli forms."
   [role]
@@ -531,7 +536,7 @@
   (update-vals {:reader (role-writes :reader)
                 :member (role-writes :member)
                 :admin (role-writes :admin)
-                :server-admin {:registry registry-writes}}
+                :server-admin {:registry registry-writes :admins admin-writes}}
                (fn [writes]
                  (into {} (for [[k w] writes]
                             [k (update-vals (cond-> w (and (:query w) (not= :vars k)) (assoc :delete (:query w)))
@@ -544,7 +549,7 @@
                #(m/schema % options)))
 
 (defn writes
-  "The writes `role` (:server-admin for the registry) may make on collection
+  "The writes `role` (:server-admin for the server's own) may make on collection
   `k`: its :query :create :update :delete, those there are, as Malli schemas.
   Nil when it takes none."
   [role k]
@@ -600,10 +605,14 @@
   (entry [:registry [:listed (closed [:project/name :string]) [:ref ::registered]]]
          (writes :server-admin :registry)))
 
+(def ^:private admins-entry
+  (entry [:admins [:listed (closed [:admin/user :string]) [:ref ::admin]]]
+         (writes :server-admin :admins)))
+
 (defn root
   "A caller's schema: `projects`, {project-name role}, the projects it can
   see, each with its role's tree; and, for a server admin, the registry of
-  every project. `more` are the collections a server has besides, {name
+  every project, and the server's admins. `more` are the collections a server has besides, {name
   schema}, Malli forms; `own` the kinds each project declares, {project-name kinds};
   `servers` the collections of the server itself, a server admin's, as `more`."
   ([projects server-admin?] (root projects server-admin? nil nil nil))
@@ -612,5 +621,5 @@
    (m/schema (cond-> [:map {:closed true :version version}
                      [:projects (into [:map {:closed true}]
                                       (for [[p r] (sort-by key projects)] [(keyword p) (if (or (seq more) (seq (get own p))) (tree-with r more (get own p)) (role-trees r))]))]]
-              server-admin? (-> (conj registry-entry) (into (sort-by key servers))))
+              server-admin? (-> (conj registry-entry admins-entry) (into (sort-by key servers))))
             options))))

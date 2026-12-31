@@ -228,7 +228,7 @@
   of a project in docs/api.md: `(pull db '{:changes ?cs})` answers {cs [...]}.
   Answers {:errors [...]} for a pattern the schema does not allow. A project
   elsewhere is asked by its connection, for what it holds now; a server too,
-  for its `:projects` and, a server admin, its `:registry`."
+  for its `:projects` and, a server admin, its `:registry` and `:admins`."
   [db pattern]
   (cond
     (:server db) ((:pull db) pattern)
@@ -287,7 +287,8 @@
   On a project elsewhere they are commits, then one effect at most, as
   `outgoing` answers them. Answers {:db-before :db-after :operation}. On a
   server, one effect, on `:registry`: a project made, described, restored or
-  purged. Answers {:registry entity}. A project's `:grants` and description,
+  purged, or on `:admins`: who is a server admin. Answers {:registry entity}, or
+  {:admins entity}. A project's `:grants` and description,
   which its registry keeps, are effects on the project, each alone too."
   [conn effects]
   (when (or (:files conn) (:branches conn))

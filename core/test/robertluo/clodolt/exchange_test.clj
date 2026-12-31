@@ -133,4 +133,5 @@
     (refused #"are a vector" (exchange/taken nil)))
   (let [e [:registry nil {}]]
     (is (= e (exchange/taken-by-server [e])))
+    (is (= [:admins nil {:admin/user "a"}] (exchange/taken-by-server [[:admins nil {:admin/user "a"}]])))
     (doseq [bad [[e e] [[:changes nil {}]] [] 1]] (refused #"one effect" (exchange/taken-by-server bad)))))

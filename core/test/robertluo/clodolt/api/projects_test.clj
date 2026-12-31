@@ -29,6 +29,14 @@
     (refused #"ann holds a role in t" (steps nil {:grant/user "ann" :grant/role :reader}))
     (refused #"max holds no role in t" (steps {:grant/user "max"} nil))))
 
+(deftest server-admins-are-written
+  (let [steps (partial projects/admin-steps #{"root"})]
+    (is (= [[:add-admin "ann"]] (steps nil {:admin/user "ann"})))
+    (is (= [[:remove-admin "root"]] (steps {:admin/user "root"} nil)))
+    (refused #"root is a server admin" (steps nil {:admin/user "root"}))
+    (refused #"ann is no server admin" (steps {:admin/user "ann"} nil))
+    (refused #"added or removed" (steps {:admin/user "root"} {:admin/user "ann"}))))
+
 (deftest the-registry-is-written
   (let [steps (partial projects/registry-steps #{"t"})]
     (is (= [[:create {:name "n" :database "d" :description nil :admin "ann"}]] (steps nil {:project/name "n" :project/database "d" :project/admin "ann"})))

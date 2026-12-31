@@ -47,6 +47,19 @@
       v [[:grant name who (:grant/role v)]]
       :else [[:revoke name who]])))
 
+(defn admin [user] {:admin/user user})
+
+(defn admin-steps
+  "Name a server admin, `admins` being those there are, or take that away."
+  [admins q v]
+  (let [who (:admin/user (or q v))]
+    (cond
+      (and q v) (refuse :invalid-mutation "A server admin is added or removed")
+      (and v (admins who)) (refuse :invalid-mutation (str who " is a server admin"))
+      (and q (not (admins who))) (refuse :not-found (str who " is no server admin"))
+      v [[:add-admin who]]
+      :else [[:remove-admin who]])))
+
 (defn registry-steps
   "Create a project, describe or restore one, purge a deleted one. `known?` says
   whether there is one of a name."

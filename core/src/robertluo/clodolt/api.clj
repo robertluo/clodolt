@@ -190,6 +190,8 @@
     :purge (registry/purge! reg x user)
     :grant (registry/grant! reg x (first more) (second more) user)
     :revoke (registry/revoke! reg x (first more) user)
+    :add-admin (registry/add-server-admin! reg x user)
+    :remove-admin (registry/remove-server-admin! reg x user)
     :set (ops/set-setting! (:conn (registry/repo reg x)) (first more) (second more))))
 
 (defn- stepper
@@ -239,6 +241,11 @@
     (coll/wrap-mutable (listed #(map registered-entity (registry/projects reg)) one)
                        (stepper reg user (partial projects/registry-steps (partial registry/project reg)) one))))
 
+(defn- the-admins [reg user]
+  (let [one (fn [{who :admin/user}] (when (registry/server-admin? reg who) (projects/admin who)))]
+    (coll/wrap-mutable (listed #(map projects/admin (registry/server-admins reg)) one)
+                       (stepper reg user (fn [q v] (projects/admin-steps (set (registry/server-admins reg)) q v)) one))))
+
 ;; ---------------------------------------------------------------------------
 ;; The API
 (defn- servers-own
@@ -266,7 +273,7 @@
   context -> {:data :schema}. The context's :user is who asks, an
   identity, {:user/name :user/email} (`schema/identity`): the data and the
   schema hold the projects the user holds a role in, each as the role has
-  it, and the registry for a server admin; what it writes is done on its
+  it, and the registry and who else is one for a server admin; what it writes is done on its
   behalf. Nothing for no user.
 
   `:collections` of `reg` are what each project holds besides, looked up:
@@ -284,7 +291,7 @@
           admin? (registry/server-admin? reg user)]
       {:data (cond-> {:projects (into {} (for [[name role] visible]
                                             [(keyword name) (project-tree reg name role who)]))}
-               admin? (-> (assoc :registry (the-registry reg user)) (merge (servers-own (:server-collections reg)))))
+               admin? (-> (assoc :registry (the-registry reg user) :admins (the-admins reg user)) (merge (servers-own (:server-collections reg)))))
        :schema (schema/root visible admin? (update-vals (:collections reg) :schema)
                             (into {} (for [[name] visible] [name (own-kinds (registry/repo reg name))]))
                             (update-vals (:server-collections reg) :schema))})))

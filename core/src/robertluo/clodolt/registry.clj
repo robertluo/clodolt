@@ -123,8 +123,19 @@
 ;; ---------------------------------------------------------------------------
 ;; Writing
 
-(defn add-server-admin! [reg user] (write! reg (roles/add-admin (value reg) user)))
-(defn remove-server-admin! [reg user] (write! reg (roles/remove-admin (value reg) user)))
+(defn- change!
+  "Writes what `f` of `roles` makes of the registry as it is, with no other
+  change between."
+  [reg f & args]
+  (db/with-lock (:db reg) #(write! reg (apply f (value reg) args))))
+
+(defn add-server-admin!
+  "Makes `user` a server admin, on behalf of `by`, itself by default."
+  ([reg user] (add-server-admin! reg user user))
+  ([reg user by] (change! reg roles/add-admin user by)))
+
+(defn remove-server-admin! "Takes that from `user`: not from the last one." [reg user by]
+  (change! reg roles/remove-admin user by))
 
 (defn- holds [db]
   (when (db/exists? db) (if (ops/project-database? (db/connect db)) :project :other)))
@@ -170,11 +181,11 @@
 (defn grant!
   "Gives `user` `role` in project `name`, in place of any it held."
   [reg name user role by]
-  (write! reg (roles/grant (value reg) name user role by))
+  (change! reg roles/grant name user role by)
   {:user user :role role})
 
 (defn revoke!
   "Takes `user`'s role in project `name` away."
   [reg name user by]
-  (write! reg (roles/revoke (value reg) name user by))
+  (change! reg roles/revoke name user by)
   true)

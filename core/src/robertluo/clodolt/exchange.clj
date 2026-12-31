@@ -151,10 +151,10 @@
     (vec effects)))
 
 (defn taken-by-server
-  "The one effect in `effects`, on `:registry`, as a server elsewhere takes it."
+  "The one effect in `effects`, on `:registry` or `:admins`, as a server elsewhere takes it."
   [effects]
   (let [effects (if (map? effects) (:tx-data effects) effects)
         [[k :as effect] & more] (when (sequential? effects) effects)]
-    (when (or more (not= :registry k) (not= 3 (count effect)))
-      (refuse "A server takes one effect in a transaction, on :registry"))
+    (when (or more (not (#{:registry :admins} k)) (not= 3 (count effect)))
+      (refuse "A server takes one effect in a transaction, on :registry or :admins"))
     effect))

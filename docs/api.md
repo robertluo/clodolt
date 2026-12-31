@@ -62,7 +62,7 @@ data shapes, not operations.
                     :assets/index … :history …
                     :grants …}         ; an admin's tree only
             :beta  {…}}
- :registry …}                          ; a server admin's root only
+ :registry … :admins …}                ; a server admin's root only
 ```
 
 A project is one database: its code, its files, its history and its
@@ -130,8 +130,14 @@ Every project, deleted ones too: `{:project/name :project/description
 | `[{:project/name n} nil]` | purges a deleted project: drops its databases |
 
 A server admin holds no role in a project by being one: to see one, it is
-granted a role like anyone. Server admins are named in the registry
-(`connect` with `:founder? true`).
+granted a role like anyone.
+
+### `:admins` (server admin)
+
+Who is a server admin, since `:version` 34: `{:admin/user u}`, looked up by the same.
+`[nil {:admin/user u}]` makes `u` one, `[{:admin/user u} nil]` takes that away. The first
+is who connects first with `:founder? true`. A server keeps one: to remove the last is
+`:invalid-mutation`.
 
 ### A server's own collections (server admin)
 

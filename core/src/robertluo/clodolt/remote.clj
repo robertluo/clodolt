@@ -98,8 +98,9 @@
      :operation (when (= :operations (first (peek effects))) (get r 'written))}))
 
 (defn transact-server
-  "Does the one effect in `effects`, on `:registry`, to the server at `conn`:
-  a project made, described, restored or purged."
+  "Does the one effect in `effects`, on `:registry` or `:admins`, to the
+  server at `conn`: a project made, described, restored or purged, or who is a
+  server admin."
   [{:keys [pull]} effects]
-  (let [[_ q v] (exchange/taken-by-server effects)]
-    {:registry (get (working-copy/ask pull (working-copy/write :registry q v)) 'written)}))
+  (let [[k q v] (exchange/taken-by-server effects)]
+    {k (get (working-copy/ask pull (working-copy/write k q v)) 'written)}))

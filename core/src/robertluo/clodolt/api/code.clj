@@ -25,6 +25,7 @@
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.branches :as branches]
             [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.idle :as idle]
             [robertluo.clodolt.requires :as requires]
             [robertluo.clodolt.twins :as twins]
             [robertluo.clodolt.syntax :as syntax]
@@ -72,6 +73,8 @@
      :spaces (twins/by-name g)
      :path (get (twins/homes g) ns-id)
      :vars vars
+     ;; of its own names, those that only a comment defines
+     :idle (delay (idle/names g (for [[[at] v] vars :when (= ns-id at)] (:id v))))
      :edges (keep :edge items)
      :aliases (requires/aliases items)
      ;; of a JavaScript library, `["http" :as http]`: no namespace of the graph
@@ -353,6 +356,14 @@
       (when-not (and u (some-> (:target-var h) (#(full-name cx {:var %})) declarers))
         {:kind :ref :target {:var (:id v)} :spelling :same-ns}))))
 
+(defn- defined-idly
+  "What name `nm` is where code that never runs defines it: a use of the var there is
+  without it, else text. A graph read long ago has a var of such a name."
+  [cx nm]
+  (if-let [v (var-at cx (:ns cx) nm)]
+    (if (contains? @(:idle cx) (:id v)) {:kind :name} {:kind :ref :target {:var (:id v)} :spelling :same-ns})
+    {:kind :literal}))
+
 (defn- same-ref?
   "Whether decision `d` is a reference to `var`, and to `targets` elsewhere."
   [cx d var targets]
@@ -371,6 +382,7 @@
          (let [{:keys [missing] :as r} (reference cx q name)]
            (if missing {:kind :missing :name missing} (assoc r :kind :ref)))
          {:kind :literal})
+    (and (:idle? ctx) (contains? (:names ctx) n)) (defined-idly cx name)
     (contains? (:names ctx) n) (or (when (:declare? ctx) (declared-elsewhere cx name)) {:kind :name})
     (or (special-forms name) (contains? (:bound ctx) name) (contains? (:several cx) [:refer name])) {:kind :literal}
     :else (if-let [[sp t] (plain cx name)]
@@ -426,7 +438,8 @@
                        call? (and (#{:list :fn} (:tag n)) (not= :quote mode))
                        code (when call? (code-of n))
                        head (when call? (head-target cx #(decide base %) (first code)))
-                       base (cond-> base call? (update :bound (fnil into #{}) (binds head code (:impl? ctx))))]
+                       base (cond-> base call? (update :bound (fnil into #{}) (binds head code (:impl? ctx)))
+                                    (#{"clojure.core/comment" "cljs.core/comment"} (first head)) (assoc :idle? true))]
                    (if (and call? (nil? mode))
                      (let [ht (first head)
                            impl? (impl-heads ht)

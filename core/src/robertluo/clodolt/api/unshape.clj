@@ -8,6 +8,7 @@
   were expanded. Printing does not need them."
   (:require [robertluo.clodolt.api.edit :as edit]
             [robertluo.clodolt.decisions :as decisions]
+            [robertluo.clodolt.idle :as idle]
             [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.platforms :as platforms]
             [robertluo.clodolt.prose :as prose]))
@@ -24,16 +25,17 @@
      (when form (count before))]))
 
 (defn- with-derived
-  "Items whose first :definition node carries `derived`, the vars it
-  defines that the form does not name (a defrecord's constructors)."
-  [items derived]
+  "Items whose definitions carry those of `derived`, vars that no form names, that
+  are theirs: a record its constructors, by `name-of` a var; the first the others."
+  [items derived name-of]
   (if (empty? derived)
     items
-    (let [done (volatile! false)
+    (let [defines (filter #(and (= :definition (:role %)) (:target-var %)) (mapcat #(tree-seq :children :children %) items))
+          by-name (into {} (map (juxt (comp name-of :target-var) :target-var)) (reverse defines))
+          owned (group-by #(get by-name (some-> (name-of %) idle/record-of) (:target-var (first defines))) derived)
           walk (fn walk [n]
-                 (if (and (not @done) (= :definition (:role n)) (:target-var n))
-                   (do (vreset! done true) (assoc n :derived (vec derived)))
-                   (cond-> n (:children n) (update :children #(mapv walk %)))))]
+                 (let [own (when (= :definition (:role n)) (owned (:target-var n)))]
+                   (cond-> n own (assoc :derived (vec own)) (:children n) (update :children #(mapv walk %)))))]
       (mapv walk items))))
 
 (defn- named-vars [items]
@@ -49,7 +51,7 @@
   (let [[kind prefix] (unit-kinds k)
         a #(get e (keyword prefix %))
         [its anchor] (items g* ns (a "before") (a "form") (a "after"))
-        its (if (= :def kind) (with-derived its (remove (named-vars its) (rest (a "vars")))) its)]
+        its (if (= :def kind) (with-derived its (remove (named-vars its) (rest (a "vars"))) #(get-in @g* [:vars % :name])) its)]
     (cond-> {:id (a "id") :file fid :kind kind :anchor anchor :items its}
       (seq (a "macros")) (assoc :macros (set (a "macros")))
       (= :def kind) (assoc :var (first (a "vars")))

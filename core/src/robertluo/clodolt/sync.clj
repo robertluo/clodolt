@@ -9,6 +9,7 @@
   (:require [clojure.set :as set]
             [clojure.string :as str]
             [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.idle :as idle]
             [robertluo.clodolt.twins :as twins]
             [robertluo.clodolt.view :as view]))
 
@@ -123,6 +124,47 @@
         new-ids (fn [kind id] (when id (get (case kind :var var-map :ns ns-map :file file-map) id id)))
         old-keys (into {} (unit-keys old old-ids))]
     (into {} (keep (fn [[k id]] (when-let [o (old-keys k)] [id o]))) (unit-keys new new-ids))))
+
+(defn- grouped-as
+  "The units of file `f` of `new` with its forms in the groups that `units`, those
+  of a file of `old` which says the same, have; nil when a name of theirs is not
+  in `new`."
+  [old new f units]
+  (let [var-in (into {} (for [v (vals (:vars new))] [(qualified new (:id v)) (:id v)]))
+        mine (map #(get-in new [:units %]) (:units f))
+        macros (into #{} (mapcat :macros) mine)
+        named (map #(some->> (:var %) (qualified old) var-in) units)]
+    (when (every? true? (map #(= (some? (:var %1)) (some? %2)) units named))
+      (first (reduce (fn [[made items] [u v]]
+                       (let [[its more] (split-at (count (:items u)) items)]
+                         [(conj made (cond-> (-> (select-keys u [:kind :anchor]) (assoc :id (random-uuid) :file (:id f) :items (vec its)))
+                                       v (assoc :var v)
+                                       (:ns u) (assoc :ns (:ns f))
+                                       (seq macros) (assoc :macros macros)))
+                          more]))
+                     [[] (mapcat :items mine)]
+                     (map vector units named))))))
+
+(defn- regrouped
+  "Graph `new` with the forms of each file that says what it said in `old` in the units
+  they were in: which form goes with which is not what an unedited file changes."
+  [old new]
+  (let [old-files (into {} (map (juxt :path identity)) (vals (:files old)))
+        units-in (fn [g f] (map #(get-in g [:units %]) (:units f)))
+        groups (partial map (juxt :kind :anchor (comp count :items)))
+        says (fn [g f] (map #(view/node-text g (:ns f) %) (mapcat :items (units-in g f))))]
+    (reduce (fn [new {:keys [id path] :as f}]
+              (let [o (old-files path)
+                    units (when (and o (not= (groups (units-in old o)) (groups (units-in new f))) (= (says old o) (says new f)))
+                            (grouped-as old new f (units-in old o)))]
+                (if-not units
+                  new
+                  (let [home (into {} (for [u units, n (nodes-of u) :when (= :definition (:role n)), v (graph/named n)] [v (:id u)]))]
+                    (-> new
+                        (update :units #(into (apply dissoc % (:units f)) (map (juxt :id identity)) units))
+                        (assoc-in [:files id :units] (mapv :id units))
+                        (update :vars #(reduce (fn [vs [v u]] (cond-> vs (vs v) (assoc-in [v :unit] u))) % home)))))))
+            new (vals (:files new)))))
 
 ;; ---------------------------------------------------------------------------
 ;; Renames
@@ -274,7 +316,10 @@
                  edges only `old` has"
   ([old new] (reconcile old new {}))
   ([old new {:keys [open re-resolve again?] :or {open #{} re-resolve #{}}}]
-  (let [open-conflicts (select-keys (:conflicts old) open)
+  (let [;; what is read again has no names that only comments define
+        old (cond-> old again? (idle/as-text (idle/names old (keys (:vars old)))))
+        new (cond->> new (not again?) (regrouped old))
+        open-conflicts (select-keys (:conflicts old) open)
         forced (set (for [c (vals open-conflicts) :when (= :unit (:kind c))
                           id (cons (:unit c) (vals (:sides c)))
                           :when id]
@@ -292,9 +337,10 @@
         old-free (set (remove forced-defs
                               (filter (partial project-var? old)
                                       (set/difference (set (keys (:vars old))) (set (vals direct))))))
+        idle (idle/names old old-free)
         new-free (set (filter (partial project-var? new) (set/difference (set (keys (:vars new))) (set (keys direct)))))
         unit-map0 (match-units old new ns-map file-map direct)
-        {:keys [renames ambiguous]} (infer-renames old new unit-map0 old-free new-free)
+        {:keys [renames ambiguous]} (infer-renames old new unit-map0 (set/difference old-free idle) new-free)
         var-map (merge direct renames)
         unit-map (match-units old new ns-map file-map var-map)
         ids (fn [kind id] (get (case kind :var var-map :ns ns-map :file file-map :unit unit-map) id id))
@@ -302,7 +348,7 @@
         unchanged? (fn [nu ou] (= (view/unit-text old (get-in old [:units ou]))
                                   (view/unit-text new (get-in new [:units nu]))))
         ;; vars that are no more: code that says what it said may mean another's now
-        lost (into #{} (remove (set (vals var-map))) old-free)
+        lost (into #{} (remove (into idle (vals var-map))) old-free)
         kept0 (set (keep (fn [[nu ou]]
                            (when (and (unchanged? nu ou) (not (another? lost (get-in old [:units ou]) (get-in new [:units nu])))) nu))
                          unit-map))
@@ -367,7 +413,9 @@
                                                      (get-in old [:files id :units]))]]
                          [id (cond-> (assoc f :id id :units (place-after order (get-in old [:files id :units]) open-here))
                                (:ns f) (update :ns #(ids :ns %)))]))
-        deleted (remove vars (filter (partial project-var? old) (keys (:vars old))))
+        ;; a name that only a comment defined goes with it, its uses being text
+        units (let [dead (into #{} (remove vars) idle)] (cond-> units (seq dead) (update-vals (partial idle/unit-as-text (assoc old :files files) dead))))
+        deleted (remove #(or (vars %) (idle %)) (filter (partial project-var? old) (keys (:vars old))))
         names (delay (by-name (vals (apply dissoc (:units new) kept)) (into #{} (map #(get-in old [:vars % :name])) deleted)))
         used (when (seq deleted)
                (let [deleted? (set deleted)]

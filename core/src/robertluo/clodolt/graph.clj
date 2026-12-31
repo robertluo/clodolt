@@ -58,6 +58,8 @@
   "Heads of forms whose lists are methods: a name, parameters and code, no call."
   (into extend-heads (in-core ["reify" "deftype" "defrecord" "proxy" "specify" "specify!"])))
 
+(def ^:private idle-heads "Heads of calls whose code never runs." (in-core ["comment"]))
+
 (def default-externals
   "What is known without analyzing any dependency: the vars of clojure.core
   and clojure.test, read from this process."
@@ -306,7 +308,8 @@
                        ;; a branch of a reader conditional, whose vector may be spliced
                        (and (:methods? ctx) (= :keyword (:tag head))) (assoc :methods? true :spliced? true)
                        (and proto? (= :list (:tag c))) (assoc :proto-sig? true)
-                       (and unknown? (not= i head-i)) (assoc :literal? true)))
+                       (and unknown? (not= i head-i)) (assoc :literal? true)
+                       (idle-heads target) (assoc :idle? true)))
                    children))))
 
 (defn- child-contexts [env file ctx {:keys [tag children]}]
@@ -336,13 +339,13 @@
 (defn- live? [ctx] (not (or (:quoted? ctx) (:literal? ctx) (:sq? ctx))))
 
 (defn- live-symbols
-  "Positions of the symbols of a file in code the analyzer understands, with
-  the symbol at each."
+  "Positions of the symbols of a file in code that runs and the analyzer
+  understands, with the symbol at each."
   [env file]
   (let [acc (volatile! (transient {}))]
     (doseq [n (:nodes file)]
       (visit env file (fn [node ctx]
-                        (when (and (= :symbol (:tag node)) (live? ctx))
+                        (when (and (= :symbol (:tag node)) (live? ctx) (not (:idle? ctx)))
                           (vswap! acc assoc! (syntax/position node) node))
                         node)
              {} n))
@@ -510,6 +513,14 @@
           (edge-node node (cond-> {:role :definition :target-var (:id v)}
                             (seq derived) (assoc :derived (vec derived)))))))))
 
+(defn- defined-again
+  "The edge of a name that code that never runs defines at `node`: to the var of
+  that name that is there without it, or nil, as it makes none."
+  [env file node defs]
+  (when-let [d (and (nil? (:ns node)) (first (filter #(= (:name node) (str (:name %))) defs)))]
+    (when-let [v (get @(:vars env) (def-key env file d))]
+      (edge-node node {:role :reference :target-var (:id v) :spelling :same-ns}))))
+
 (defn- same-lib?
   "Whether namespaces `a` and `b` are one, or ClojureScript's own for Clojure's:
   clojure.test is cljs.test there."
@@ -563,7 +574,9 @@
   [env file node ctx]
   (let [p (syntax/position node)]
     (or (when (live? ctx)
-          (when-let [ds (get-in file [:live-defs p])] (definition env file node ds)))
+          (if (:idle? ctx)
+            (some->> (get-in file [:index :defs p]) (defined-again env file node))
+            (some->> (get-in file [:live-defs p]) (definition env file node))))
         (when (or (:sq? ctx) (not (or (:quoted? ctx) (:literal? ctx))))
           (when-let [us (get-in file [:index :usages p])] (reference env file node us)))
         (when-not (or (:quoted? ctx) (:sq? ctx))
@@ -696,8 +709,19 @@
     (qualified-name env (:target-var node))
     (when (= :symbol (:tag node)) (:value node))))
 
-(defn- anchor-of [env node]
-  (when (= :list (:tag node))
+(defn- branch-forms
+  "The forms in the branches of `node`, a reader conditional; nil for another."
+  [{:keys [tag children]}]
+  (let [[{:keys [value]} branches] children]
+    (when (and (= :reader-macro tag) (#{"?" "?@"} value))
+      (cond->> (take-nth 2 (rest (syntax/code-children branches))) (= "?@" value) (mapcat syntax/code-children)))))
+
+(defn- anchor-of
+  "What `node`, a top-level form, is the anchor of, nil for none. A reader
+  conditional is one where a branch has a definition: of the first."
+  [env node]
+  (if-not (= :list (:tag node))
+    (first (filter #(= :def (:kind %)) (keep (partial anchor-of env) (branch-forms node))))
     (let [[head a] (syntax/code-children node)
           a (some-> a syntax/strip-meta)
           h (resolved-name env head)]

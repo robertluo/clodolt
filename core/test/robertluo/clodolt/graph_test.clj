@@ -176,3 +176,31 @@
   (let [g (build "deps.edn" "{:deps {a/b {:mvn/version \"1\"}}}" "script.clj" "(require '[x.y :as xy])\n(xy/thing)")]
     (is (empty? (refs g "deps.edn")))
     (is (empty? (refs g "script.clj")))))
+
+(deftest definitions-in-conditionals
+  (let [units (fn [& forms]
+                (let [g (build "a/b.cljc" (apply a "(ns a.b)" "(defn f [x] x)" forms))]
+                  (for [u (:units (canon-file g "a/b.cljc")) :let [{:keys [kind var]} (:identity u)] :when (not= :ns kind)] [kind var (count (:items u))])))
+        f [:def "a.b/f" 1]]
+    (is (= [f [:def "a.b/g" 1]] (units "#?(:clj (defn g [x] (f x)))")) "each a unit of its own, like any")
+    (is (= [f [:def "a.b/g" 1]] (units "#?(:clj (defn g [] 1) :cljs (defn g [] 2))")))
+    (is (= [f [:def "a.b/g" 1]] (units "#?(:cljs 1 :clj (def g 1) :bb (def h 2))")) "about the first")
+    (is (= [f [:def "a.b/g" 1]] (units "#?@(:clj [(def g 1) (def h 2)])")))
+    (is (= [f [:def "a.b/g" 1]] (units "#?(:clj #?(:bb 1 :clj (def g 1)))")))
+    (is (= [f [:def "a.b/g" 3]] (units ";; why" "#?(;; so" " :clj (def g 1))" "(comment (f 1))")) "with what is attached to it")
+    (is (= [[:def "a.b/f" 2]] (units "#?(:clj (do (def g 1)))")) "no other goes by itself")
+    (is (= [[:def "a.b/f" 2]] (units "#?(:clj (set! *warn-on-reflection* true))")))
+    (is (= [[:def "a.b/f" 2]] (units "#?(:clj (extend-protocol P String))")))))
+
+(deftest a-comment-defines-nothing
+  (let [of (fn [& forms] (apply build ["a/b.clj" (apply a "(ns a.b)" forms)]))
+        own (fn [g] (set (map :name (remove :external? (vals (:vars g))))))
+        used (fn [g nm] (count (filter #{[(str "a.b/" nm) :same-ns]} (refs g "a/b.clj"))))]
+    (let [g (of "(defn f \"Of [[conn]].\" [conn] conn)" "^:rct/test" "(comment (def conn 1) (defn- g [] (f conn)) (defrecord R []) (->R) (g))" "(comment (def conn 2) conn)")]
+      (is (= #{"f"} (own g)))
+      (is (= 1 (used g "f")) "what it uses is known")
+      (is (contains? (literal-symbols g "a/b.clj") "conn")))
+    (let [g (of "(def state 1)" "(comment (def state 2) (inc state))")]
+      (is (= #{"state"} (own g)))
+      (is (= 2 (used g "state")) "a name that is there is that one's, and a rename reaches it"))
+    (is (= #{"f" "g"} (own (of "(defn f [] (def g 1))"))) "what runs does")))

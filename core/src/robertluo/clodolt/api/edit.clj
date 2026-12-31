@@ -13,6 +13,7 @@
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.branches :as branches]
             [robertluo.clodolt.decisions :as decisions]
+            [robertluo.clodolt.idle :as idle]
             [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.platforms :as platforms]
             [robertluo.clodolt.graph :as graph]
@@ -305,6 +306,10 @@
               (:name/var n) (if (get-in @g [:vars (:name/var n)])
                               {:tag :symbol :role :definition :target-var (:name/var n)}
                               (refuse (str "No var " (:name/var n))))
+              ;; code that never runs makes no name
+              (and idle? (:name/new n)) (if-let [v (var-named @g ns (:name/new n))]
+                                          {:tag :symbol :role :reference :target-var (:id v) :spelling :same-ns}
+                                          (symbol-leaf nil (:name/new n)))
               (:name/new n) (let [nm (:name/new n)]
                               (when (or (var-named @g ns nm) (some #(= nm (:name %)) (vals @defined)))
                                 (refuse (str "A var named " nm " exists")))
@@ -335,9 +340,13 @@
                       :var (str (get-in g [:namespaces (get-in g [:vars v :ns]) :name]) "/" (get-in g [:vars v :name]))})))))
 
 (defn- remove-vars
-  "Graph `g` without vars `ids`, refused while units other than `except` use them."
-  [g ids except]
-  (let [used (uses g ids except)]
+  "Graph `g` without vars `ids` of `before`, refused while units other than `except`
+  use them; the uses of one that only a comment defined become text."
+  [g before ids except]
+  (let [idle (idle/names before ids)
+        g (idle/as-text before g idle)
+        ids (remove idle ids)
+        used (uses g ids except)]
     (when (seq used)
       (refuse (str "Vars still used: " (str/join ", " (distinct (map :var used)))) {:uses used}))
     (-> (apply update g :vars dissoc ids)
@@ -532,13 +541,14 @@
         was (set (when old (shape/defined-vars old)))
         now (set (remove nil? (shape/defined-vars u)))
         by-var (shape/definitions-by-var g)
-        claimed (for [x now :when (and (not (was x)) (not (new-ids x)) (by-var x) (not= id (by-var x)))] x)]
+        claimed (for [x now :when (and (not (was x)) (not (new-ids x)) (by-var x) (not= id (by-var x)))] x)
+        claimed (remove (idle/names g claimed) claimed)]
     (when (seq claimed) (refuse "A var is defined once: it is defined elsewhere" {:vars (vec claimed)}))
     (-> g2
         (assoc-in [:units id] u)
         (as-> g (reduce #(assoc-in %1 [:vars (:id %2)] %2) g new-vars))
         (as-> g (reduce #(assoc-in %1 [:vars %2 :unit] id) g (remove new-ids now)))
-        (remove-vars (remove now was) #{id})
+        (remove-vars g (remove now was) #{id})
         (cond-> (or (nil? old) (contains? v (k "follows")))
           (place (:id file) id (get v (k "follows"))))
         (->> (finish g)))))
@@ -546,7 +556,7 @@
 (defn delete-unit [g prefix id]
   (let [u (the-unit g id (unit-kinds prefix))]
     (-> g
-        (remove-vars (shape/defined-vars u) #{id})
+        (remove-vars g (shape/defined-vars u) #{id})
         (update :units dissoc id)
         (update-in [:files (:file u) :units] (fn [us] (vec (remove #{id} us))))
         (->> (finish g)))))
@@ -664,7 +674,7 @@
     (when (seq required-by)
       (refuse (str "Namespace " (:name n) " is required by " (str/join ", " (sort required-by)))))
     (-> g
-        (remove-vars vars own)
+        (remove-vars g vars own)
         (update :units #(apply dissoc % own))
         (update :files dissoc (:id file))
         (update :requires dissoc id)

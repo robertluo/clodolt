@@ -64,12 +64,11 @@
                         :when (= :vector (:tag a))]
                     a))))))
 
-(defn- arguments
-  "What the callers of what `unit` defines must pass, or nil when it is no
+(defn- passed
+  "What the callers of what `form` defines must pass, or nil when it is no
   definition known to take arguments."
-  [g unit]
-  (let [form (definition/anchor unit)
-        [_ _ & more] (when form (syntax/code-children form))]
+  [g form]
+  (let [[_ _ & more] (when form (syntax/code-children form))]
     (case (definition/name-of-head g form)
       ("defn" "defn-" "defmacro" "definline") (arities false more)
       ("defrecord" "deftype") (arities true more)
@@ -78,6 +77,14 @@
                            [(:target-var (syntax/strip-meta n))
                             (set (for [p (map syntax/strip-meta ps) :when (= :vector (:tag p))] (parameters false p)))]))
       nil)))
+
+(defn- arguments
+  "`passed` of what `unit` is about; of a conditional, by what its branches define."
+  [g unit]
+  (let [form (definition/anchor unit)]
+    (if (= :reader-macro (:tag form))
+      (not-empty (into #{} (keep (fn [{:keys [var items on]}] (when-let [ps (passed g (first items))] [var on ps]))) (definition/beside g unit)))
+      (passed g form))))
 
 (defn- asked-requires
   "The requires of namespace `ns` that its code does not account for."

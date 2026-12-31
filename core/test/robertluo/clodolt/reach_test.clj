@@ -194,7 +194,7 @@
     (testing "and so are examples"
       (is (= [["a.b/f" true]] (map (juxt :name :examples?) (vals (of "#?(:clj (defn f {:examples {[1] 1}} [x] x))"))))))
     (testing "each of its own key, though of one unit"
-      (let [key (fn [t & more] (:key ((apply of (concat more ["#?(:clj (deftest t (is 1)))" "#?(:clj (deftest u (is 1)))"])) t)))]
+      (let [key (fn [t & more] (:key ((apply of (concat more ["#?(:clj (do (deftest t (is 1)) (deftest u (is 1))))"])) t)))]
         (is (distinct? (key "a.b/t") (key "a.b/u")))
         (is (= (key "a.b/t") (key "a.b/t")))
         (is (not= (key "a.b/t" "(defn f [] 1)") (key "a.b/t" "(defn f [] 2)")) "what it stands with counts")))))
@@ -202,14 +202,15 @@
 (deftest what-is-in-a-conditional-asks
   (let [why (fn [beside & [f]] (into {} (map (juxt :name :asks))
                                      (:impure ((tests {"a/b.cljc" (str "(ns a.b (:require [clojure.test :refer [deftest is]]))\n(deftest t (is (f)))\n" (or f "(defn f [] 1)") "\n" beside "\n")}) "a.b/t"))))]
-    (is (= {} (why "#?(:clj (defn g [] 1))")))
-    (is (= {"a.b/f" ["clojure.core/slurp"]} (why "#?(:clj (defn g [] (slurp \"x\")))")) "it goes with the unit above it")
-    (is (= {"a.b/f" []} (why "#?(:clj (defn ^:impure g [] 1))")) "its mark counts")
-    (is (= {"a.b/f" ["state"]} (why "#?(:clj (def g (atom 1)))")))
-    (is (= {} (why "#?(:clj (def ^{:impure false} g (atom 1)))")))
-    (is (= {} (why "#?(:clj (defn ^{:impure false} g [] (slurp \"x\")))")) "nor does what it asks")
-    (is (= {"a.b/f" ["clojure.core/slurp"]} (why "#?(:clj (def ^{:impure false} g (atom 1)))" "(defn f [] (slurp \"x\"))")) "for itself alone")
-    (is (= {"a.b/f" ["clojure.core/slurp"]} (why "#?(:clj (defn g [] (slurp \"x\")))" "(defn ^{:impure false} f [] (rand))")))))
+    (is (= {} (why "#?(:clj (defn g [] (slurp \"x\")))")) "a definition of its own is none of f's")
+    (is (= {} (why "#?(:clj (do (defn g [] 1)))")))
+    (is (= {"a.b/f" ["clojure.core/slurp"]} (why "#?(:clj (do (defn g [] (slurp \"x\"))))")) "it goes with the unit above it")
+    (is (= {"a.b/f" []} (why "#?(:clj (do (defn ^:impure g [] 1)))")) "its mark counts")
+    (is (= {"a.b/f" ["state"]} (why "#?(:clj (do (def g (atom 1))))")))
+    (is (= {} (why "#?(:clj (do (def ^{:impure false} g (atom 1))))")))
+    (is (= {} (why "#?(:clj (do (defn ^{:impure false} g [] (slurp \"x\"))))")) "nor does what it asks")
+    (is (= {"a.b/f" ["clojure.core/slurp"]} (why "#?(:clj (do (def ^{:impure false} g (atom 1))))" "(defn f [] (slurp \"x\"))")) "for itself alone")
+    (is (= {"a.b/f" ["clojure.core/slurp"]} (why "#?(:clj (do (defn g [] (slurp \"x\"))))" "(defn ^{:impure false} f [] (rand))")))))
 
 (deftest property-tests
   (doseq [[required head] {"[clojure.test.check.clojure-test :refer [defspec]]" "defspec", "[clojure.test.check.clojure-test :as tc]" "tc/defspec"}

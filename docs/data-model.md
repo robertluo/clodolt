@@ -224,8 +224,16 @@ History reads per unit: "`my.ns/f` changed".
 - An anchor is a top-level form of a known definition macro. It defines one or
   more vars (`defprotocol` defines the protocol and its methods; `defrecord` its
   constructors); the unit's primary var names it.
+- A top-level reader conditional with a definition in a branch,
+  `#?(:clj (defn f ...))`, is an anchor too, about the first its branches have.
 - Any other top-level form (`(comment ...)`, `(set! ...)`, `(declare ...)`, a call
-  to an unknown macro, a bare `#?(...)`) **attaches to the unit above it**.
+  to an unknown macro, another `#?(...)`) **attaches to the unit above it**.
+- Which forms are one unit is worked out when code is read, and then kept: a file that
+  says what it said keeps the units it has, however they came to be.
+- Code in a `(comment ...)` never runs and **defines nothing**: in `(comment (def x 1)
+  (f x))`, `f` is a reference and `x` text, or a reference to the `x` that is there
+  without it. A project read before that was so has such names as vars: one goes, its
+  uses becoming text, with the comment that defines it, or by a `:reread`.
 - A standalone **comment attaches to the next item**; a trailing comment stays
   with the previous item.
 - Anything before the first anchor (or in a file with none, such as EDN) goes

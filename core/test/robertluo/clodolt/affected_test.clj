@@ -98,6 +98,13 @@
     (let [g (code "{:examples {[(made 1)] 1}}" "x")]
       (is (= {:changed #{"a.b/helper"} :direct #{"a.b/made"} :reached #{"a.b/f"}} (by-name (affected/affected g (after g (code "{:examples {[(made 1)] 1}}" "(inc x)")))))))))
 
+(deftest parameters-in-conditionals
+  (let [how (fn [was is] (let [g (graphs/graph {"a/b.cljc" (str "(ns a.b)\n" was "\n")})]
+                           (map :how (:changed (affected/affected g (:graph (sync/reconcile g (graphs/graph {"a/b.cljc" (str "(ns a.b)\n" is "\n")}))))))))]
+    (is (= [#{:arguments}] (how "#?(:clj (defn f [x] x))" "#?(:clj (defn f [x y] x))")))
+    (is (= [#{:arguments}] (how "#?(:clj (defn f [x] x) :cljs (defn f [x] 1))" "#?(:clj (defn f [x] x) :cljs (defn f [] 1))")) "on one platform")
+    (is (= [#{:body}] (how "#?(:clj (defn f [x] x))" "#?(:clj (defn f [x] 1))")))))
+
 (deftest tests-in-conditionals
   (let [files {"a/b.cljc" "(ns a.b (:require [clojure.test :refer [deftest is]]))\n#?(:clj (deftest t (is true)))\n"
                "a/c.cljc" "(ns a.c (:require [clojure.test :refer [deftest is]]))\n#?(:cljs (deftest t (is true)))\n"

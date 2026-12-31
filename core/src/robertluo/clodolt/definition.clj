@@ -86,8 +86,8 @@
                                             more))))))
 
 ;; ---------------------------------------------------------------------------
-;; Definitions that are no unit of their own: a conditional at the top of a file
-;; goes with the unit above it, whatever it defines
+;; Definitions in conditionals at the top of a file: one is a unit, about the first
+;; of what its branches define; one with a `do` goes with the unit above it
 
 (defn- defined "The id of the var that `form` defines, when that is all it is for." [form]
   (when (= :list (:tag form))
@@ -107,11 +107,11 @@
       (and (= :list tag) (= "do" head)) (mapcat (partial standing-in platforms) (rest children)))))
 
 (defn beside
-  "What is defined in conditionals of `unit` of `g` beside what it is about, each
-  as a unit of its own would be, `:on` the platforms that read it."
+  "What is defined in conditionals of `unit` of `g`, each as a unit of its own
+  would be, `:on` the platforms that read it."
   [g {:keys [items file] at :anchor :as unit}]
   (let [platforms (branches/readers (get-in g [:files file :dialect]))]
-    (vec (for [[i item] (map-indexed vector items) :when (not= i at)
+    (vec (for [[i item] (map-indexed vector items) :when (or (not= i at) (= :reader-macro (:tag item)))
                [form on] (standing-in platforms item)]
            (assoc (select-keys unit [:id :file]) :kind :def :anchor 0 :items [form] :var (defined form) :on on)))))
 

@@ -9,6 +9,7 @@
   (:require [clojure.set :as set]
             [clojure.string :as str]
             [datalog.parser :as parser]
+            [robertluo.clodolt.definition :as definition]
             [robertluo.clodolt.syntax :as syntax]))
 
 (def ^:private vocabulary
@@ -144,7 +145,9 @@
 ;; ---------------------------------------------------------------------------
 ;; Finding
 
-(defn- private? [{:keys [items anchor]}]
+(defn- private?
+  "[head flagged?] of the form that defines what the unit is about."
+  [{:keys [items anchor]}]
   (let [[head nm] (some-> anchor (->> (nth items)) syntax/code-children)
         flagged? (fn flagged? [n]
                    (when (#{:meta :meta*} (:tag n))
@@ -161,7 +164,7 @@
   (set (for [[id {:keys [unit]}] (:vars g)
              :when unit
              :let [u (get-in g [:units unit])
-                   [head flagged?] (when (= :def (:kind u)) (private? u))]
+                   [head flagged?] (when (= :def (:kind u)) (private? (or (first (filter #(= id (:var %)) (definition/beside g u))) u)))]
              :when (or flagged? (= "defn-" (or (get-in g [:vars (:target-var head) :name]) (:value head))))]
          id)))
 

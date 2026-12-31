@@ -243,7 +243,7 @@
                        (into {} (map (fn [[k v]] [k (if (and (id? k) (keyword? v)) (ids v v) v)])) x)
                        x))]
     (into {} (for [[a x] v]
-               [a (cond (id? a) (get (resolved {a x} ids) a) (vector? x) (mapv link x) :else (link x))]))))
+               [a (cond (id? a) (get (resolved {a x} ids) a) (vector? a) x (vector? x) (mapv link x) :else (link x))]))))
 
 (defn- unmoved
   "Query `q` without the commit it was computed from, having checked that what
@@ -270,8 +270,11 @@
         given (get v key)
         temp (when (keyword? given) given)
         _ (when (contains? ids temp) (refuse :invalid-mutation (str "Two effects create " temp)))
-        q (some->> (resolved q ids) (unmoved before))
-        v ((if (kinds/own? k) (fn [v ids] (some-> v (resolved-in-own ids))) resolved) (cond-> v (or temp (uuid? given)) (dissoc key)) ids)]
+        own #(some-> % (resolved-in-own ids))
+        was (when (and (kinds/own? k) (map? q)) (find q :entity/was))
+        q (some->> (resolved (cond-> q was (dissoc :entity/was)) ids) (unmoved before))
+        q (cond-> q was (assoc :entity/was (cond-> (val was) (map? (val was)) own)))
+        v ((if (kinds/own? k) own #(resolved % ids)) (cond-> v (or temp (uuid? given)) (dissoc key)))]
     (if (= :project k)
       (when-not (schema/writes role k) (refuse :forbidden (str "No effects on " k " here")))
       (check-write role [k q v]))

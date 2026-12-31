@@ -516,6 +516,18 @@ lookup it is found by all of it:
 {:tickets {{:change/id c :ticket/id id} {:ticket/learnt {:checks ?checks}}}}
 ```
 
+In a write a path into a `:data` stands where an attribute does, and only that part is
+written; nil takes it out. Places in a vector are those before the write, and the next
+after its last adds one. And of any kind `:entity/was` says what was read, by attribute or
+path: when it is something else by now, the write is refused (`:conflict`), and all of the
+transaction with it. A nil there says that there was none:
+
+```clojure
+[:tickets {:change/id c :ticket/id id} {[:ticket/learnt :checks 0 :is] "3" [:ticket/learnt :runs] nil}]
+[:tickets {:change/id c :ticket/id id :entity/was {[:ticket/learnt :checks] read :ticket/state :open}}
+          {[:ticket/learnt :checks] (conj read another)}]
+```
+
 What is referred to is told by its id, `{:var/id id}`, `{:ns/id id}` or `{:ticket/id id}`,
 and found from either end:
 

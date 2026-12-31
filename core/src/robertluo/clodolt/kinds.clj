@@ -413,19 +413,45 @@
         (seq (get-in g [:entities n])) (refuse :invalid-mutation "Kind " n " has entities: delete them first")
         :else (with-kinds (settled g #(= n (:of %))) (dissoc (:kinds g) n) (:entities g))))
 
+(defn- unchanged
+  "Throws unless entity `e` of kind `k` has what `was` says a write read of it, by
+  attribute or path into one; `as-kept` is how `e` keeps what is said of an attribute."
+  [k e was as-kept]
+  (when-not (and (map? was) (every? #(or (keyword? %) (and (vector? %) (seq %))) (keys was)))
+    (refuse :invalid-mutation ":entity/was says what was read, by attribute or by path: {[:ticket/learnt :checks] […]}"))
+  (doseq [[p v] was, :let [[a & path] (if (vector? p) p [p])
+                           spec (or (get-in k [:attributes a]) (refuse :invalid-mutation "Kind " (:name k) " has no attribute " a))]]
+    (when (and path (not (data? spec))) (refuse :invalid-mutation "No parts are in " a ", which is no :data"))
+    (when-not (if path (= (data/at (get e a) path) (data/made v)) (= (get e a) (kept a spec (as-kept a v))))
+      (refuse :conflict "One of " (:name k) " has something else at " (pr-str p) " by now: " (get e (id-key k))))))
+
+(defn- by-attribute
+  "What write `v` says of entity `e` of kind `k`, each attribute whole: a path
+  into one, `[:ticket/learnt :checks]`, writes that part of what `e` has there."
+  [k e v]
+  (let [paths (group-by (comp first key) (filter (comp vector? key) v))]
+    (reduce (fn [v [a parts]]
+              (when-not (data? (get-in k [:attributes a])) (refuse :invalid-mutation "No parts are in " (pr-str a) ", which is no :data of " (:name k)))
+              (when (contains? v a) (refuse :invalid-mutation a " is written whole, and a part of it"))
+              (assoc v a (data/with-parts (get e a) (map (fn [[p x]] [(subvec p 1) x]) parts))))
+            (into {} (remove (comp vector? key)) v) paths)))
+
 (defn edited
   "Graph `g` with write `[q v]` on the entities of kind `n` done, `id` being which it
-  is about: attributes `v` says are as it says, nil taking one out."
+  is about: attributes `v` says are as it says, nil taking one out, and so are parts
+  of one that is data, by their paths. It is refused when what `:entity/was` in
+  `q` says is not so."
   [g n q v id]
   (let [k (the-kind g n)
         there (get-in g [:entities n id])
         find (prose/finder g)
-        stated (into {} (for [[a v] (dissoc v :change/id)]
-                          [a (if (and (text? (get-in k [:attributes a])) (prose/text? v)) (prose/linked find v) v)]))]
+        as-kept (fn [a v] (if (and (text? (get-in k [:attributes a])) (prose/text? v)) (prose/linked find v) v))
+        stated (into {} (for [[a v] (by-attribute k there (dissoc v :change/id))] [a (as-kept a v)]))]
     (when-let [a (id-in (or q v))]
       (when (not= a (id-key k)) (refuse :invalid-mutation "One of " n " is known by " (id-key k) ", not " a)))
     (when (and q (not there)) (refuse :not-found "None of " n " is " id))
     (when (and (nil? q) there) (refuse :invalid-mutation "One of " n " is " id " already"))
+    (when (contains? q :entity/was) (unchanged k there (:entity/was q) as-kept))
     (when (and q (contains? stated (id-key k))) (refuse :invalid-mutation "The id of an entity stays"))
     (if (nil? v)
       (pruned (with-kinds (settled g #(= id (:entity %))) (:kinds g) (update (:entities g) n dissoc id)) g)

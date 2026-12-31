@@ -58,6 +58,9 @@
         (inst? x) (date x)
         :else x))
 
+;; ---------------------------------------------------------------------------
+;; Written
+
 (def ^:private by-print #(compare (printed %1) (printed %2)))
 
 (defn ordered
@@ -89,3 +92,52 @@
           (map? x) (over "{" "}" (for [[k v] (ordered x), :let [k (printed k)]] (str k " " (laid v (+ at (count k) 2)))))
           (set? x) (over "#{" "}" (map #(laid % (+ at 2)) (ordered x)))
           :else (over "[" "]" (map #(laid % (inc at)) x)))))
+
+;; ---------------------------------------------------------------------------
+;; A part of it, by its path
+
+(defn at
+  "What is at `path` in data `x`; nil when nothing is."
+  {:examples {[{:a [1 {:b 2}]} [:a 1 :b]] 2, [{:a [1]} [:a 1]] nil, [#{1} [1]] nil, [{:a 1} []] {:a 1}, [nil [:a]] nil, ["ab" [0]] nil}}
+  [x path]
+  (reduce (fn [x k] (when (or (map? x) (vector? x)) (get x k))) x path))
+
+(defn- no-part [path why] (throw (ex-info (str "No part of the data to write is at " (pr-str (vec path)) ": " why) {:type :invalid-mutation})))
+
+(defn- put
+  "Data `x` with `v` at the last of path `all`, the first of it that are not in
+  `path` being where `x` is; nil takes out what is there."
+  [x all [k & more :as path] v]
+  (let [in (fn [x] (put x all more v)), no (partial no-part all)]
+    (cond (empty? path) v
+          (nil? x) (when (some? v) {k (in nil)})
+          (map? x) (if (and (nil? more) (nil? v))
+                     (dissoc x k)
+                     (let [is (in (get x k))] (if (and (nil? is) (not (contains? x k))) x (assoc x k is))))
+          (set? x) (no "a set has no places")
+          (not (vector? x)) (no "what is there has no parts")
+          (not (and (int? k) (<= 0 k (count x)) (or more (some? v) (< k (count x))))) (no (str "a vector of " (count x)))
+          (or more (some? v)) (assoc x k (in (get x k)))
+          :else (into (subvec x 0 k) (subvec x (inc k))))))
+
+(defn- within? "Whether path `b` is `a`, or in what is there." [a b] (= a (take (count a) b)))
+
+(defn with-parts
+  "Data `x`, nil for none, with `parts` written, {path value}, all at once: places in
+  a vector are those it had. Nil takes a part out; maps missing on the way are
+  made."
+  {:examples {[{:a 1} {[:b :c] 2 [:a] nil}] {:b {:c 2}}
+              [[1 2 3] {[0] nil [1] nil [2] 9}] [9]
+              [[1] {[2] 3 [1] 2}] [1 2 3]
+              [nil {[:a] [1]}] {:a [1]}, [nil {[:a] nil}] nil, [{:a {}} {[:a :b :c] nil}] {:a {}}
+              [{:a [{:b 1}]} {[:a 0 :b] 2 [:a 1] {:b 3}}] {:a [{:b 2} {:b 3}]}}}
+  [x parts]
+  (let [parts (into [] (map (fn [[p v]] [(made p) (made v)])) parts)
+        place (fn [k] (if (int? k) [0 k ""] [1 0 (printed (ordered k))]))
+        in-order (fn [[a] [b]] (or (first (remove zero? (map #(compare (place %1) (place %2)) a b))) (compare (count a) (count b))))
+        ;; what is taken out last, and from the end, moves nothing still to be found
+        [out in] ((juxt filter remove) (comp nil? second) (sort in-order parts))]
+    ;; in order, one that has others within it is right before them
+    (doseq [[[a] [b]] (partition 2 1 (sort in-order parts)) :when (within? a b)]
+      (no-part b (str "it is in " (pr-str a) ", which is written too")))
+    (reduce (fn [x [p v]] (put x p p v)) x (concat in (reverse out)))))

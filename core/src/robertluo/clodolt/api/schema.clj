@@ -533,7 +533,7 @@
 (def ^:private own-writes
   "What entities of a kind the project declares may be written with. What they are is
   for the kind to say, in the change written (`robertluo.clodolt.kinds`)."
-  (update-vals {:query own-query :delete own-query :create own-query :update [:map-of :keyword :any]}
+  (update-vals {:query own-query :delete own-query :create own-query :update [:map-of [:or :keyword [:vector {:min 1} :any]] :any]}
                #(m/schema % options)))
 
 (defn writes

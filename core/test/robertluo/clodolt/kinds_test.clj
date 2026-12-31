@@ -697,6 +697,35 @@
         (is (= [[:ticket/learnt]] (:conflict/paths (first (conflicts m)))))
         (is (= [nil (in-first :is "4") learnt] (map (partial took m) [:ours :theirs :base])))))))
 
+(deftest a-part-of-data-is-written
+  (let [[s c] knowing, of (fn [v] (learnt-in (does s c (writes :tickets id v)) c))]
+    (is (= (-> learnt (assoc-in [:checks 0 :is] "3") (dissoc :owner) (assoc :a {:b {:ticket/id :t}}))
+           (of {[:ticket/learnt :checks 0 :is] "3" [:ticket/learnt :owner] nil [:ticket/learnt :a :b] {:ticket/id :t}})))
+    (is (= [7] (of {[:ticket/learnt] [7]})) "the path of all of it")
+    (testing "with what else is written, of one that had none"
+      (let [s (does s c (writes :tickets id2 {[:ticket/learnt :runs] [1] :ticket/title "Two"}))]
+        (is (= ["Two" {:runs [1]}] ((juxt :ticket/title :ticket/learnt) (ticket-in s c id2))))))
+    (doseq [[re v] [[#"at \[:checks 5\]: a vector of 2" {[:ticket/learnt :checks 5] 1}] [#"no places" {[:ticket/learnt :seen 1] 2}]
+                    [#"no parts" {[:ticket/learnt :owner :x] 2}] [#"no :data" {[:ticket/title 0] "x"}] [#"no :data" {[:ticket/lost 0] "x"}]
+                    [#"written whole" {:ticket/learnt 1 [:ticket/learnt :a] 2}]
+                    [#"which is written too" {[:ticket/learnt :a] 1 [:ticket/learnt :a :b] 2}]
+                    [#"Not data in" {[:ticket/learnt :a] 1/2}]]]
+      (is (re-find re (or (refusal #(of v)) "")) (pr-str v)))))
+
+(deftest a-write-says-what-it-read
+  (let [[s c] knowing
+        after (fn [was v] (fn [c] [:tickets {:change/id c :ticket/id id :entity/was was} v]))
+        why (fn [was] (try (does s c (writes :tickets id2 {:ticket/title "Two"}) (after was {[:ticket/learnt :owner] "b"})) nil (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))
+        now (ticket-in s c id)]
+    (is (every? nil? (map why [{} {[:ticket/learnt :checks] (:checks learnt)} {:ticket/learnt learnt} (select-keys now [:ticket/title :ticket/about :ticket/learnt])
+                               {[:ticket/learnt :runs] nil} {:ticket/blocks nil} {[:ticket/learnt :checks 1 :throws] true}])))
+    (is (= #{:conflict} (set (map why [{[:ticket/learnt :checks] []} {:ticket/learnt nil} {:ticket/title "Other"} {:ticket/about []} {[:ticket/learnt :runs] 1}]))))
+    (is (= #{:invalid-mutation} (set (map why [{[:ticket/title 1] "a"} {:ticket/lost 1} [1] {[] 1}]))))
+    (testing "what an effect before it wrote is what it finds"
+      (is (= "c" (:owner (learnt-in (does s c (after {[:ticket/learnt :owner] "a.util"} {[:ticket/learnt :owner] "b"}) (after {[:ticket/learnt :owner] "b"} {[:ticket/learnt :owner] "c"})) c)))))
+    (testing "a deletion may say so too"
+      (is (= [nil :conflict] (for [t [(:ticket/title now) "Other"]] (try (does s c (after {:ticket/title t} nil)) nil (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))))))
+
 (deftest data-is-in-the-file
   (let [[s c] knowing, d (graphs/shown graphs/empty-directory s c)
         synced (fn [d] (first (graphs/does s (graphs/typed d))))]

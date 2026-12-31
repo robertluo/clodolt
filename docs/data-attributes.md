@@ -1,6 +1,6 @@
 # `:data`: values of a project's kinds that are data
 
-Status: agreed 2026-12-31, built in the order of section 8; steps 1 and 2 are done. A project
+Status: agreed 2026-12-31, built in the order of section 8; steps 1 to 3 are done. A project
 declares kinds of things of its own (data-model.md, Kinds). Their attributes are strings, numbers, keywords, references; none is
 a map or a vector. This adds one that is.
 
@@ -72,7 +72,9 @@ In a write, a path stands where an attribute does, as `assoc-in` takes it:
 ```
 
 - Maps that are missing on the way are made. A number is a place in a vector, which is
-  there, or the one after its last. A path through anything else is refused.
+  there, or the one after its last; nil takes that element out. Places are those before the
+  write, however many are written. A path through anything else is refused.
+- What is made anew is written whole.
 - To write one attribute whole and by a path at once, or by two paths of which one is
   within the other, is refused: which is first would not be said.
 

@@ -18,7 +18,15 @@ databases and build graphs."
           (not [?ns :ns/name "robertluo.clodolt.wire"])
           (not (test ?unit))
           (not (in-ns ?unit ?n) (test ?n))]
-  :enforced? true}
+  :enforced? true
+  :reports [{"web/src/w.clj" [(ns w (:require [robertluo.clodolt.graph :as t])) (defn f [] (t/x))]
+             "core/src/g.clj" [(ns robertluo.clodolt.graph) (defn x [])]}]
+  :passes [{"web/src/w.clj" [(ns w (:require [robertluo.clodolt :as t])) (defn f [] (t/x))]
+            "core/src/c.clj" [(ns robertluo.clodolt) (defn x [])]}
+           {"core/src/w.clj" [(ns w (:require [robertluo.clodolt.graph :as t])) (defn f [] (t/x))]
+            "core/src/g.clj" [(ns robertluo.clodolt.graph) (defn x [])]}
+           {"web/test/w_test.clj" [(ns w-test (:require [robertluo.clodolt.graph :as t] [clojure.test :refer [deftest]])) (deftest f (t/x))]
+            "core/src/g.clj" [(ns robertluo.clodolt.graph) (defn x [])]}]}
 
  {:name "datahike"
   :why "Datahike is the database (2026-12-26; it was Dolt): Datalog asks the
@@ -45,7 +53,10 @@ Nothing public in it ends in !."
           (named ?var ?name)
           [(ends-with? ?name "!")]
           (not (private ?var))]
-  :enforced? true}
+  :enforced? true
+  :reports [{"core/src/c.clj" [(ns robertluo.clodolt) (defn save! [])]}]
+  :passes [{"core/src/c.clj" [(ns robertluo.clodolt) (defn- save! []) (defn transact [])]}
+           {"core/src/s.clj" [(ns robertluo.clodolt.store) (defn save! [])]}]}
 
  {:name "embedded"
   :why "A CloDolt server can be embedded: asking it does not depend on a remote protocol
@@ -80,7 +91,15 @@ to core affects elsewhere is seen."
   :where [(uses-ns ?unit ?ns)
           (or (under ?unit "core/") (under ?unit "server/") (under ?unit "cli/"))
           (or (under ?ns "git-interop/") (under ?ns "runtime/") (under ?ns "web/") (under ?ns "app/") (under ?ns "markdown/") (under ?ns "backup/"))]
-  :enforced? true}
+  :enforced? true
+  :reports [{"server/src/s.clj" [(ns s (:require [r :as t])) (defn f [] (t/x))]
+             "runtime/src/r.clj" [(ns r) (defn x [])]}
+            {"cli/src/s.clj" [(ns s (:require [r :as t])) (defn f [] (t/x))]
+             "backup/src/r.clj" [(ns r) (defn x [])]}]
+  :passes [{"app/src/s.clj" [(ns s (:require [r :as t])) (defn f [] (t/x))]
+            "runtime/src/r.clj" [(ns r) (defn x [])]}
+           {"cli/src/s.clj" [(ns s (:require [r :as t])) (defn f [] (t/x))]
+            "server/src/r.clj" [(ns r) (defn x [])]}]}
 
  {:name "no-git-in-core"
   :why "CloDolt is the version control, a replacement for git.
@@ -90,7 +109,11 @@ does without. The rule sees the namespaces used, not what a shell is told to run
   :where [(uses-ns ?unit ?ns)
           (under ?unit "core/")
           (under ?ns "git-interop/")]
-  :enforced? true}
+  :enforced? true
+  :reports [{"core/src/s.clj" [(ns s (:require [r :as t])) (defn f [] (t/x))]
+             "git-interop/src/r.clj" [(ns r) (defn x [])]}]
+  :passes [{"server/src/s.clj" [(ns s (:require [r :as t])) (defn f [] (t/x))]
+            "git-interop/src/r.clj" [(ns r) (defn x [])]}]}
 
  {:name "no-runtime-in-core"
   :why "Core is kept thin: the graph, its history and the API. Running a project's
@@ -100,7 +123,11 @@ The rule sees the namespaces used, not what a shell is told to run."
   :where [(uses-ns ?unit ?ns)
           (under ?unit "core/")
           (under ?ns "runtime/")]
-  :enforced? true}
+  :enforced? true
+  :reports [{"core/src/s.clj" [(ns s (:require [r :as t])) (defn f [] (t/x))]
+             "runtime/src/r.clj" [(ns r) (defn x [])]}]
+  :passes [{"app/src/s.clj" [(ns s (:require [r :as t])) (defn f [] (t/x))]
+            "runtime/src/r.clj" [(ns r) (defn x [])]}]}
 
  {:name "one-operation-a-step"
   :why "The log had become too noisy: one piece of work made over 100 operations,

@@ -233,14 +233,16 @@
 (defn asset-entity [change {:keys [path content executable?]}]
   {:change/id change :asset/path path :asset/content content :asset/executable? (boolean executable?)})
 
-(defn decision-entity [change {:keys [id name why about where enforced?]}]
+(defn decision-entity [change {:keys [id name why about where enforced? reports passes]}]
   (cond-> {:change/id change
            :decision/id id
            :decision/name name
            :decision/why why
            :decision/about (vec (for [[kind id] (sort-by str about)] {(case kind :var :var/id :ns :ns/id) id}))}
     where (assoc :decision/where (decisions/rule-text where))
-    enforced? (assoc :decision/enforced? true)))
+    enforced? (assoc :decision/enforced? true)
+    reports (assoc :decision/reports (decisions/examples-text reports 0))
+    passes (assoc :decision/passes (decisions/examples-text passes 0))))
 
 (defn platform-entity [change {:keys [name in]}]
   (cond-> {:change/id change :platform/name name}

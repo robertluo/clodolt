@@ -7,6 +7,7 @@
             [robertluo.clodolt.api.views :as views]
             [robertluo.clodolt.changes :as changes]
             [robertluo.clodolt.checkout :as checkout]
+            [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.findings :as findings]
             [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.toy :as toy]
@@ -35,7 +36,7 @@
                      :merge (partial layout/merged (constantly known))
                      :reread (partial layout/reread (constantly known))
                      :units-at (fn [s c ids] (let [g (graph-at s c)] (select-keys (:units g) (filter (set (mapcat :units (vals (:files g)))) ids))))
-                     :found (constantly #{})
+                     :found (constantly #{}) :found-in (constantly [])
                      :edit edits/edited :left-out edits/left-out :synced views/synced :new-id random-uuid
                      :new-change-id #(apply str (repeatedly 32 (fn [] (rand-nth "klmnopqrstuvwxyz"))))
                      :project "t" :server-admin? true)]
@@ -44,7 +45,9 @@
 (defn finding
   "`env`, its rules finding what `(found graph where)` says."
   [found]
-  (let [world (assoc env :found (fn [s c where] (found (graph-at s c) where)))]
+  (let [world (assoc env :found (fn [s c where] (found (graph-at s c) where))
+                         :found-in (fn [where example]
+                                     (let [g (graph (into {} (map (juxt :path :text)) (decisions/sources example)))] (map :name (findings/told-of g (found g where))))))]
     (assoc world :violations (partial findings/violations world))))
 
 (defn start

@@ -21,8 +21,8 @@
 
 (defn- violation-lines [violations]
   (for [{:keys [name why found error]} violations
-        line (if error
-               [(str "the rule of \"" name "\" does not run: " error)]
+        line (concat
+               (when error [(str "the rule of \"" name "\" is wrong: " error)])
                (for [{:keys [file with] item :name} found]
                  (str item (when file (str " (" file ")")) " is against \"" name "\"" (when with (str ", by " (str/join ", " with)))
                       (when-not (str/blank? why) (str ": " (first (str/split-lines why)))))))]

@@ -70,6 +70,7 @@
          [:decision/about :ref :many]    ; vars and namespaces
          [:decision/where :string]       ; its rule, as EDN
          [:decision/enforced? :boolean]
+         [:decision/reports :string] [:decision/passes :string] ; examples of the rule, as EDN
 
          [:platform/name :keyword :id] [:platform/in :string :many] ; directories
 
@@ -281,7 +282,8 @@
       :asset/path {:asset/content (blob/blob-id (:content thing)) :asset/executable? (boolean (:executable? thing))}
       :decision/id {:decision/name (:name thing) :decision/why (:why thing)
                     :decision/about (into #{} (map (fn [[kind id]] (->Ref (case kind :var :var/id :ns :ns/id) id))) (:about thing))
-                    :decision/where (some-> (:where thing) write-edn) :decision/enforced? (when (:enforced? thing) true)}
+                    :decision/where (some-> (:where thing) write-edn) :decision/enforced? (when (:enforced? thing) true)
+                    :decision/reports (some-> (:reports thing) write-edn) :decision/passes (some-> (:passes thing) write-edn)}
       :platform/name {:platform/in (:in thing)}
       :kind/name {:kind/item (write-edn thing)}
       :conflict/id {:conflict/kind (:kind thing) :conflict/unit (ref-to :unit/id (:unit thing))
@@ -417,11 +419,13 @@
         [ns-id var-id file-id unit-id] (map id-of [:ns/id :var/id :file/id :unit/id])
         units-in (group-by :unit/file (sort-by :unit/pos (filter :unit/pos (having :unit/id))))
         conflicts (into {} (map (fn [c] [(:conflict/id c) (edn/read-string (:conflict/item c))])) (having :conflict/id))
-        decisions (into {} (for [{:decision/keys [id name why about where enforced?]} (having :decision/id)]
+        decisions (into {} (for [{:decision/keys [id name why about where enforced? reports passes]} (having :decision/id)]
                              [id (cond-> {:id id :name name :why why
                                           :about (into #{} (map #(if-let [v (var-id %)] [:var v] [:ns (ns-id %)])) about)}
                                    where (assoc :where (edn/read-string where))
-                                   enforced? (assoc :enforced? true))]))
+                                   enforced? (assoc :enforced? true)
+                                   reports (assoc :reports (edn/read-string reports))
+                                   passes (assoc :passes (edn/read-string passes)))]))
         platforms (into {} (for [{:platform/keys [name in]} (having :platform/name)]
                              [name (cond-> {:name name} in (assoc :in in))]))
         refs (for [[a {:keys [type]}] own :when (= :ref type)] a)

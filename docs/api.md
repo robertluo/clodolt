@@ -453,11 +453,13 @@ Why the project is as it is (data-model.md, Decisions).
 | `:decision/about` | `[{:var/id} or {:ns/id}]` | what is gone from the change is gone from here |
 | `:decision/where` | string, absent for none | a rule, its clauses as text: what must not be |
 | `:decision/enforced?` | `true`, absent otherwise | only with a rule |
+| `:decision/reports` | string, absent for none | examples of the rule (since `:version` 32): code it is to find something in, `[{path [form …]} …]` as text |
+| `:decision/passes` | string, absent for none | the same, of code it is to find nothing in |
 
 Writes: create (`:decision/name` at least), update, delete.
-`{:decision/where nil}` takes the rule out. A rule that is none is refused. It is text because a
+`{:decision/where nil}` takes the rule out, and its examples. A rule that is none is refused. It is text because a
 pattern takes no variable, as a `?unit` in it would be, in a key; an effect, in
-process, may hold the clauses themselves.
+process, may hold the clauses themselves; so it is with the examples.
 
 ### `:platforms`
 

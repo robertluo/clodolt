@@ -23,7 +23,8 @@
                                 [:changes nil {:change/id :b :change/parents ["main"]}]
                                 [:definitions nil {:change/id :b :definition/file "src/a/core.clj" :definition/code "(defn twice [x] (u/helper (u/helper x)))"}]
                                 [:decisions nil {:change/id :b :decision/name "r" :decision/why "" :decision/about [{:var/id (graphs/var-id g "a.util" "helper")}]
-                                                 :decision/where '[(uses ?unit ?v) (named ?v "helper")]}]
+                                                 :decision/where '[(uses ?unit ?v) (named ?v "helper")]
+                                                 :decision/passes '[{"a.clj" [(ns a) (defn helper []) (defn f [] (helper))]}]}]
                                 [:changes nil {:change/id :m :change/parents [:a :b]}]])
         db (clodolt/db conn)
         ask (fn [k q] ('x (clodolt/pull db {k {q '?x}})))
@@ -47,6 +48,7 @@
       (let [[v :as vs] (ask :violations {:change/id b})]
         (is (valid? ::schema/violation v))
         (is (= ["a.core/twice"] (map :violation/item (:violation/found v))))
+        (is (= "it finds a/f in example 1 of :passes" (:violation/error v)))
         (is (= vs (ask :violations {:change/id b :diff/base (:change/id (clodolt/change db "main"))})))
         (is (= 2 (count (:violation/found (first (ask :violations {:change/id b :diff/base nil}))))))
         (is (= ["r"] (map :name (clodolt/violations db b)) (map :name (clodolt/violations db nil b))))

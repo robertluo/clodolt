@@ -5,9 +5,11 @@
   `env` is that of `changes`, and
     :units-at (fn [state commit ids]) {id unit}, those of them that are there
     :found    (fn [state commit where]) what a rule finds in a commit's code, a
-              set, as `robertluo.clodolt.rules/found` answers"
+              set, as `robertluo.clodolt.rules/found` answers
+    :found-in (fn [where example]) the names of what it finds in an example of it"
   (:require [robertluo.clodolt.affected :as affected]
-            [robertluo.clodolt.changes :as changes]))
+            [robertluo.clodolt.changes :as changes]
+            [robertluo.clodolt.decisions :as decisions]))
 
 ;; ---------------------------------------------------------------------------
 ;; Stale uses
@@ -77,12 +79,9 @@
 ;; ---------------------------------------------------------------------------
 ;; Decisions, and what is against them
 
-(defn against-decisions
-  "What in graph `g` its decisions are against, `find` answering what a rule
-  finds: [{:decision :name :why :enforced? :found [{:in :name :file :with}]}],
-  those of which something was found, or whose rule does not run, `:error`
-  saying why."
-  [g find]
+(defn told-of
+  "What a rule `found` in graph `g`: [{:in :name :file :with}]."
+  [g found]
   (let [named (fn [[kind id]]
                 (case kind
                   :unit (affected/entry g (get-in g [:units id]))
@@ -95,20 +94,33 @@
         entry (fn [x]
                 (let [[one & more] (for [[kind k] kinds :when (x k)] (named [kind (x k)]))]
                   (cond-> one (seq more) (assoc :with (mapv :name more)))))]
-    (vec (for [{:keys [id name why where enforced?]} (sort-by :name (vals (:decisions g)))
-               :when where
-               :let [r (try {:found (find where)}
-                            (catch Exception e {:found [] :error (or (ex-message e) (str (class e)))}))]
-               :when (or (:error r) (seq (:found r)))]
-           (assoc r :decision id :name name :why why :enforced? (boolean enforced?)
-                  :found (vec (sort-by (juxt (comp str :file) :name (comp str :with)) (map entry (:found r)))))))))
+    (vec (sort-by (juxt (comp str :file) :name (comp str :with)) (map entry found)))))
+
+(defn against-decisions
+  "What in graph `g` its decisions are against, `find` answering what a rule
+  finds: [{:decision :name :why :enforced? :found [{:in :name :file :with}]}],
+  those of which something was found, or whose rule is wrong, `:error` saying
+  why: it does not run, or is not as its examples say, which `(unlike
+  decision)` tells."
+  [g find unlike]
+  (vec (for [{:keys [id name why where enforced?] :as d} (sort-by :name (vals (:decisions g)))
+             :when where
+             :let [{:keys [found error]} (try {:found (find where) :error (unlike d)}
+                                              (catch Exception e {:error (or (ex-message e) (str (class e)))}))]
+             :when (or error (seq found))]
+         (cond-> {:decision id :name name :why why :enforced? (boolean enforced?) :found (told-of g found)}
+           error (assoc :error error)))))
 
 (defn violations
   "What in commit `c` the decisions there are against (`against-decisions`), and
-  is in none of the commits `bases` by the same rules."
-  [{:keys [graph-at found no-code]} s bases c]
+  is in none of the commits `bases` by the same rules; nor is it told of a rule
+  that is not as its examples say, where one of those has it so."
+  [{:keys [graph-at found found-in no-code]} s bases c]
   (let [found-at (fn [c where] (if (= no-code (:code (changes/commit s c))) #{} (found s c where)))]
     (against-decisions (graph-at s c)
                        (fn [where]
                          (reduce (fn [left b] (if (seq left) (reduce disj left (found-at b where)) left))
-                                 (found-at c where) bases)))))
+                                 (found-at c where) bases))
+                       (fn [{:keys [id where] :as d}]
+                         (when-not (some #(some-> (get-in (graph-at s %) [:decisions id]) (decisions/same-rule? d)) bases)
+                           (decisions/disagreement (partial found-in where) d))))))

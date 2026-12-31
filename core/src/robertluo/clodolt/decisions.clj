@@ -3,13 +3,17 @@
   Decisions). In a graph, under :decisions, by id (no key when there are
   none):
 
-    {:id :name :why :about #{[:var id] [:ns id]} :where [clause …] :enforced? true}
+    {:id :name :why :about #{[:var id] [:ns id]} :where [clause …] :enforced? true
+     :reports [{path [form-text …]} …] :passes [{path [form-text …]} …]}
 
-  `:where`, which it may have, is a rule (`robertluo.clodolt.rules`). In a
+  `:where`, which it may have, is a rule (`robertluo.clodolt.rules`);
+  `:reports` and `:passes` are examples of it, each the files of a small project:
+  code the rule is to find something in, and code it is to find nothing in. In a
   directory they are the file at `path`, which names what they are about."
   (:require [clojure.edn :as edn]
             [clojure.set :as set]
             [clojure.string :as str]
+            [clojure.walk :as walk]
             [robertluo.clodolt.rules :as rules]))
 
 (def path "Where the decisions are in a directory." "clodolt/decisions.edn")
@@ -40,6 +44,79 @@
     (try (edn/read-string x) (catch Exception e (refuse :invalid-mutation "A rule does not read: " (ex-message e))))
     x))
 
+;; ---------------------------------------------------------------------------
+;; Examples of a rule
+
+(def ^:private example-keys [:reports :passes])
+
+(defn- form-text
+  "Form `x` as text, with the metadata that was written, and not where."
+  {:examples {['(defn f [x] (g x))] "(defn f [x] (g x))", ['(def ^:private a "b")] "(def ^{:private true} a \"b\")"}}
+  [x]
+  (binding [*print-length* nil, *print-level* nil, *print-namespace-maps* false, *print-meta* true]
+    (pr-str (walk/prewalk (fn [x] (if (instance? clojure.lang.IObj x)
+                                    (with-meta x (not-empty (dissoc (meta x) :line :column :end-line :end-column)))
+                                    x))
+                          x))))
+
+(defn examples-of
+  "Examples `x`, text or data, [{path [form …]} …], as a decision keeps them."
+  [x]
+  (let [bad (fn [& s] (apply refuse :invalid-mutation "Examples of a rule are [{\"src/a.clj\" [form …]} …]: " s))
+        x (if (string? x) (try (edn/read-string x) (catch Exception e (bad "they do not read: " (ex-message e)))) x)]
+    (when-not (and (vector? x) (seq x)) (bad "not " (pr-str x)))
+    (vec (for [example x]
+           (do (when-not (and (map? example) (seq example)) (bad "not " (pr-str example)))
+               (into (sorted-map)
+                     (for [[file forms] example]
+                       (do (when-not (and (string? file) (re-find #"[^/]\.clj[cs]?$" file)) (bad (pr-str file) " is no path of a file of code"))
+                           (when-not (and (sequential? forms) (seq forms) (every? seq? forms)) (bad file " holds a vector of forms, lists"))
+                           [file (mapv form-text forms)]))))))))
+
+(defn sources
+  "The files of `example`, as `graph/build` takes them."
+  {:examples {[{"a.clj" ["(ns a)" "(def x 1)"]}] [{:path "a.clj" :text "(ns a)\n\n(def x 1)\n"}]}}
+  [example]
+  (vec (for [[file forms] example] {:path file :text (str (str/join "\n\n" forms) "\n")})))
+
+(defn examples-text
+  "`examples` as text, forms as they are written, lines after the first `indent`
+  further in."
+  {:examples {[[{"a.clj" ["(ns a)" "(def x 1)"] "b.clj" ["(ns b)"]} {"c.clj" ["(ns c)"]}] 1]
+              "[{\"a.clj\" [(ns a)\n            (def x 1)]\n   \"b.clj\" [(ns b)]}\n  {\"c.clj\" [(ns c)]}]"}}
+  [examples indent]
+  (let [in (fn [n] (str "\n" (str/join (repeat (+ indent n) " "))))]
+    (str "[" (str/join (in 1) (for [example examples]
+                                (str "{" (str/join (in 2) (for [[file forms] example]
+                                                            (str (pr-str file) " [" (str/join (in (+ 4 (count (pr-str file)))) forms) "]")))
+                                     "}")))
+         "]")))
+
+(defn disagreement
+  "How the rule of a decision is not as its examples say, nil when it is:
+  `found-in` answers the names of what the rule finds in one."
+  {:examples {[{["a"] ["x"], ["b"] []} {:reports [["a"]] :passes [["b"]]}] nil
+              [{["a"] ["x"], ["b"] []} {:reports [["a"] ["b"]] :passes [["b"] ["a"]]}]
+              "it finds nothing in example 2 of :reports; it finds x in example 2 of :passes"
+              [{} {}] nil}}
+  [found-in {:keys [reports passes]}]
+  (let [nth-of (fn [k i] (str " in example " (inc i) " of " k))]
+    (not-empty
+      (str/join "; " (concat (for [[i x] (map-indexed vector reports) :when (empty? (found-in x))]
+                               (str "it finds nothing" (nth-of :reports i)))
+                             (for [[i x] (map-indexed vector passes), :let [names (seq (found-in x))] :when names]
+                               (str "it finds " (str/join ", " names) (nth-of :passes i))))))))
+
+(defn same-rule?
+  "Whether decisions `a` and `b` have one rule, and the same examples of it."
+  [a b]
+  (= (select-keys a (cons :where example-keys)) (select-keys b (cons :where example-keys))))
+
+(defn- ruled
+  "Decision `d`, without what is only for a rule when it has none."
+  [d]
+  (if (:where d) d (apply dissoc d :enforced? example-keys)))
+
 (defn as-side
   "Decision `d` as a conflict holds it: what it is about in one order."
   [d]
@@ -55,11 +132,14 @@
 
 (defn- made
   "A decision of these, checked, with nothing in it that says nothing."
-  [{:keys [id name why about where enforced?]}]
+  [{:keys [id name why about where enforced? reports passes]}]
   (when (str/blank? name) (refuse :invalid-mutation "A decision has a name"))
   (when (and enforced? (nil? where)) (refuse :invalid-mutation "Only a decision with a rule (where) is enforced: " name))
+  (when (and (or reports passes) (nil? where)) (refuse :invalid-mutation "Only a decision with a rule (where) has examples of it: " name))
   (cond-> {:id id :name name :why (or why "") :about (set about)}
     where (assoc :where (rules/check where))
+    reports (assoc :reports reports)
+    passes (assoc :passes passes)
     enforced? (assoc :enforced? true)))
 
 ;; ---------------------------------------------------------------------------
@@ -67,8 +147,9 @@
 
 (defn put
   "Graph `g` with decision `id` made, or changed, as `v` says, attributes of the
-  API. A nil `:decision/where` takes the rule out."
-  [g id {:decision/keys [name why about where enforced?] :as v}]
+  API. A nil `:decision/where` takes the rule out, and its examples; those, nil,
+  only them."
+  [g id {:decision/keys [name why about where enforced? reports passes] :as v}]
   (let [old (get-in g [:decisions id])
         about (map link about)
         d (cond-> (or old {:id id})
@@ -76,7 +157,9 @@
             (contains? v :decision/why) (assoc :why why)
             (contains? v :decision/about) (assoc :about about)
             (contains? v :decision/where) (assoc :where (rule-of where))
-            (and (contains? v :decision/where) (nil? where)) (dissoc :enforced?)
+            (and (contains? v :decision/where) (nil? where)) ruled
+            (contains? v :decision/reports) (assoc :reports (some-> reports examples-of))
+            (contains? v :decision/passes) (assoc :passes (some-> passes examples-of))
             (contains? v :decision/enforced?) (assoc :enforced? enforced?))]
     (doseq [[_ x :as link] about] (when-not (there? g link) (refuse :not-found "Nothing " x " to be about")))
     (when (some #(and (= (:name d) (:name %)) (not= id (:id %))) (vals (:decisions g)))
@@ -107,13 +190,13 @@
                   (nil? o) [t]
                   (nil? t) [o]
                   :else
-                  (let [ks [:name :why :where :enforced?]
+                  (let [ks [:name :why :where :enforced? :reports :passes]
                         clash (filter (fn [k] (and (not= (k o) (k t)) (not= (k o) (k b)) (not= (k t) (k b)))) ks)
                         d (reduce (fn [d k] (let [v (if (= (k o) (k b)) (k t) (k o))] (if (some? v) (assoc d k v) (dissoc d k)))) o ks)
                         about (let [[ab ao at] (map #(set (:about %)) [b o t])]
                                 (set/union (set/intersection ao at) (set/difference ao ab) (set/difference at ab)))
                         d (assoc d :about about)]
-                    [(if (:where d) d (dissoc d :enforced?))
+                    [(ruled d)
                      (when (seq clash)
                        {:id (id-fn) :kind :decision :decision id :labels labels :detail (update-vals {:base b :ours o :theirs t} #(some-> % as-side))})]))))
         all (for [id (sort (set (mapcat keys [bs os ts]))) :let [[d c] (one id)] :when d] [d c])
@@ -171,8 +254,8 @@
   [g tag-of]
   (when (seq (:decisions g))
     (let [conflicts (group-by :decision (filter #(= :decision (:kind %)) (vals (:conflicts g))))
-          plain (fn [d] (cond-> (select-keys d [:name :why :where :enforced?]) (seq (:about d)) (assoc :about (vec (names g d)))))
-          one (fn [{:keys [id name why where enforced?] :as d}]
+          plain (fn [d] (cond-> (select-keys d [:name :why :where :enforced? :reports :passes]) (seq (:about d)) (assoc :about (vec (names g d)))))
+          one (fn [{:keys [id name why where enforced? reports passes] :as d}]
                 (str (str/join (for [{:keys [id labels detail]} (sort-by (comp str :id) (conflicts id))]
                                  (str "\n ;; " (tag-of id) ": written on both sides, this is as on " (:ours labels) "; on " (:theirs labels)
                                       ": " (pr-str (plain (:theirs detail))) "; delete this line once resolved\n ")))
@@ -181,6 +264,8 @@
                      (when (seq (:about d)) (str "\n  :about [" (str/join " " (names g d)) "]"))
                      (when where (str "\n  :where [" (str/join "\n          " (map pr-str where)) "]"))
                      (when enforced? "\n  :enforced? true")
+                     (when reports (str "\n  :reports " (examples-text reports 11)))
+                     (when passes (str "\n  :passes " (examples-text passes 10)))
                      "}"))]
       (binding [*print-length* nil, *print-level* nil, *print-namespace-maps* false]
         (str ";; Why this project is as it is, and what it keeps to: its decisions,\n"
@@ -188,19 +273,20 @@
              "[" (str/join "\n\n " (map one (sort-by :name (vals (:decisions g))))) "]\n")))))
 
 (defn- parsed
-  "The decisions a file holding `text` says, `:about` being symbols."
+  "The decisions a file holding `text` says, `:about` being symbols, and
+  examples as a decision keeps them."
   [text]
   (let [bad (fn [& s] (apply refuse :invalid-mutation path ": " s))
         ds (try (edn/read-string text) (catch Exception e (bad "does not read: " (ex-message e))))]
     (when-not (and (vector? ds) (every? map? ds)) (bad "is a vector of maps"))
     (doseq [{:keys [name why about where enforced?] :as d} ds]
-      (when-let [k (first (remove #{:name :why :about :where :enforced?} (keys d)))] (bad "no " k " in a decision"))
+      (when-let [k (first (remove #{:name :why :about :where :enforced? :reports :passes} (keys d)))] (bad "no " k " in a decision"))
       (when-not (string? name) (bad "a decision has a :name, a string"))
       (when-not (and (or (nil? why) (string? why)) (or (nil? about) (and (vector? about) (every? symbol? about)))
                      (or (nil? where) (vector? where)) (or (nil? enforced?) (boolean? enforced?)))
-        (bad "decision " name " is {:name string :why string :about [symbol] :where [clause] :enforced? boolean}")))
+        (bad "decision " name " is {:name string :why string :about [symbol] :where [clause] :enforced? boolean :reports [{path [form]}] :passes [{path [form]}]}")))
     (when-let [[n] (first (filter #(> (val %) 1) (frequencies (map :name ds))))] (bad "two decisions are named " n))
-    ds))
+    (mapv (fn [d] (reduce (fn [d k] (cond-> d (some? (k d)) (update k examples-of))) d example-keys)) ds)))
 
 (defn same-text?
   "Whether files holding `a` and `b` say the same, layout aside."

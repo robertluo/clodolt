@@ -461,7 +461,7 @@
   (when-let [broken (when (and from (not= from to) (not= no-code (:code (commit s from)))) (seq (filter :enforced? (violations s [from] to))))]
     (let [told (fn [{:keys [name found error]}]
                  (if error
-                   (str "the rule of \"" name "\" does not run (" error ")")
+                   (str "the rule of \"" name "\" is wrong (" error ")")
                    (str "\"" name "\" is against " (str/join ", " (map :name (take 5 found)))
                         (when (< 5 (count found)) (str " and " (- (count found) 5) " more")))))]
       (throw (ex-info (str "Branch " branch " keeps to what is decided: " (str/join "; " (map told broken)))

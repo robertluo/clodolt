@@ -25,7 +25,7 @@
              (text/status {:violations [against]})))
       (is (= [0 "Nothing is against what is decided"] (text/checked [] [])))
       (is (= [0 "Decided: c is against \"n\""] (text/checked [{:name "n" :why "" :found [{:name "c"}]}] [])) "told only")
-      (is (= [1 "Decided: the rule of \"n\" does not run: Bad"] (text/checked [{:name "n" :error "Bad" :enforced? true}] []))))))
+      (is (= [1 "Decided: the rule of \"n\" is wrong: Bad"] (text/checked [{:name "n" :error "Bad" :enforced? true}] []))))))
 
 (deftest what-a-change-made-stale
   (let [change {:change/id x :change/commit c1}

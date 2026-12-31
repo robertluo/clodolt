@@ -12,7 +12,7 @@
             [robertluo.clodolt.platforms :as platforms]
             [sg.flybot.lasagna.pattern.malli :as pm]))
 
-(def version "31")
+(def version "32")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -204,7 +204,9 @@
                          [:decision/why :string]
                          [:decision/about about]
                          (opt :decision/where :string)
-                         (opt :decision/enforced? :boolean))
+                         (opt :decision/enforced? :boolean)
+                         (opt :decision/reports :string)
+                         (opt :decision/passes :string))
    ::platform (in-change [:platform/name declared] (opt :platform/in [:vector :string]))
    ::violation (closed [:violation/decision (closed [:decision/id :uuid])]
                        [:violation/name :string]
@@ -395,10 +397,12 @@
               :update (closed (opt :asset/content bytes?) (opt :asset/executable? :boolean))}
      :decisions {:query (q [:decision/id :uuid])
                  :create (closed [:change/id change-id] [:decision/name [:string {:min 1}]] (opt :decision/why :string)
-                                 (opt :decision/about about) (opt :decision/where rule) (opt :decision/enforced? :boolean))
+                                 (opt :decision/about about) (opt :decision/where rule) (opt :decision/enforced? :boolean)
+                                 (opt :decision/reports rule) (opt :decision/passes rule))
                  :update (closed (opt :decision/name [:string {:min 1}]) (opt :decision/why :string)
                                  (opt :decision/about about) (opt :decision/where [:maybe rule])
-                                 (opt :decision/enforced? :boolean))}
+                                 (opt :decision/enforced? :boolean)
+                                 (opt :decision/reports [:maybe rule]) (opt :decision/passes [:maybe rule]))}
      :platforms {:query (q [:platform/name declared])
                  :create (closed [:change/id change-id] [:platform/name declared] (opt :platform/in [:vector [:string {:min 1}]]))
                  :update (closed [:platform/in [:maybe [:vector [:string {:min 1}]]]])}

@@ -3,9 +3,11 @@
   project `repo` ({:conn :immutable :author}); and what is told of its
   changes: stale uses, and what is against its decisions."
   (:require [robertluo.clodolt.changes :as changes]
+            [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.exchange :as exchange]
             [robertluo.clodolt.findings :as findings]
             [robertluo.clodolt.formats :as formats]
+            [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.project :as project]
@@ -71,6 +73,17 @@
                        (or own (:var/id q) (:ns/id q) (:asset/path q))
                        (when own (mapcat #(store/says conn % own) [a b])))))
 
+(def ^:private found-in
+  "The names of what rule `where` finds in `example` of it, `(found-in where
+  example)`: always the same, so asked once."
+  (let [known (atom {})]
+    (fn [where example]
+      (or (@known [where example])
+          (let [g (graph/build (decisions/sources example))
+                names (mapv :name (findings/told-of g (rules/found (store/asking (store/memory-db g)) g where)))]
+            (swap! known #(assoc (if (> (count %) 512) {} %) [where example] names))
+            names)))))
+
 (defn- world
   "What `findings` needs of the world, for `repo`, whose database is `db`."
   [repo db]
@@ -85,6 +98,7 @@
      :reread (partial layout/reread project/known-of)
      :units-at (fn [s c ids] (store/units-of (value/->Value db s) (snapshot-of (at s) c) ids))
      :found (fn [s c where] (rules/found (store/asking (store/snapshot-db (value/->Value db s) (snapshot-of (at s) c))) (graph-at (at s) c) where))
+     :found-in found-in
      :no-code things/no-code
      :new-change-id new-change-id
      :author {:name (or name user) :email (or email (str user "@localhost"))}
@@ -147,7 +161,7 @@
   against."
   [g]
   (let [ask (delay (store/asking (store/memory-db g)))]
-    (findings/against-decisions g #(rules/found @ask g %))))
+    (findings/against-decisions g #(rules/found @ask g %) (fn [d] (decisions/disagreement (partial found-in (:where d)) d)))))
 
 (defn packed
   "`exchange/commit-entity` of `c` with what another machine needs to make it:

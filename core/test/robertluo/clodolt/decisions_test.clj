@@ -57,6 +57,40 @@
     (is (= [util] (:decision/about (get (at (does s (unused c) (remove-helper c)) c) "layers"))) "what is gone is not what it is about")
     (is (= g0 (graphs/at (does s ((redecide id nil) c)) c)) "deleted, there is no trace of it")))
 
+(deftest the-examples-hold
+  (doseq [v (vals (ns-interns 'robertluo.clodolt.decisions)), [args expected] (:examples (meta v))]
+    (is (= expected (apply @v args)) (str v " " args))))
+
+(def ^:private reports '[{"src/b/app.clj" [(ns b.app (:require [a.util :as u])) (def ^:private x (u/f))] "src/a/util.clj" [(ns a.util) (defn f [])]}])
+(def ^:private reports-text
+  "[{\"src/a/util.clj\" [(ns a.util)\n                    (defn f [])]\n  \"src/b/app.clj\" [(ns b.app (:require [a.util :as u]))\n                   (def ^{:private true} x (u/f))]}]")
+
+(deftest examples-of-a-rule
+  (let [[s c] (graphs/change s0 ["main"] (decide {:decision/name "layers" :decision/where layers :decision/reports reports :decision/passes '[{"a.clj" [(ns a)]}]}))
+        id (:decision/id (get (at s c) "layers"))
+        now (fn [v] (select-keys (get (at (does s ((redecide id v) c)) c) "layers") [:decision/where :decision/reports :decision/passes]))
+        passes {:decision/passes "[{\"a.clj\" [(ns a)]}]"}]
+    (is (= (assoc passes :decision/reports reports-text :decision/where (pr-str layers)) (now {})) "they are data, and told as text")
+    (is (= (now {}) (now {:decision/reports reports-text})) "which may be written")
+    (is (= (assoc passes :decision/where (pr-str layers)) (now {:decision/reports nil})))
+    (is (= {} (now {:decision/where nil})) "none without a rule")
+    (testing "what are none"
+      (doseq [[bad says] [["[]" #"not \[\]"] ['[{}] #"not"] ['[{"a.txt" [(ns a)]}] #"a.txt"] ['[{"a.clj" "(ns a)"}] #"vector of forms"] ['[{"a.clj" [a]}] #"lists"] ["[{" #"do not read"]]]
+        (refused says (now {:decision/reports bad})))
+      (refused #"has examples" (does s ((decide {:decision/name "x" :decision/reports reports}) c))))
+    (testing "in a directory"
+      (let [d (graphs/shown graphs/empty-directory s c)
+            typed (fn [from to] (let [text (get-in d [:files decisions/path :text])]
+                                  (assert (str/includes? text from))
+                                  (get (at (does s (first (graphs/typed (assoc-in d [:files decisions/path :text] (str/replace text from to))))) c) "layers")))]
+        (is (= [] (graphs/typed d)) "a view is what it shows")
+        (is (str/includes? (:decision/reports (typed "(def ^{:private true} x" "(def x")) "(def x (u/f))") "metadata is part of it")
+        (is (= [id nil] ((juxt :decision/id :decision/passes) (typed ":passes [{\"a.clj\" [(ns a)]}]" ""))))))
+    (testing "merged, each as its own"
+      (let [[s a] (graphs/change s [c] (redecide id {:decision/reports nil})), [s b] (graphs/change s [c] (redecide id {:decision/passes '[{"b.clj" [(ns b)]}]}))
+            [s m] (graphs/change s [a b])]
+        (is (= {:decision/passes "[{\"b.clj\" [(ns b)]}]"} (select-keys (get (at s m) "layers") [:decision/reports :decision/passes])))))))
+
 (deftest what-is-affected-is-read-again
   (let [[s c] (graphs/change s0 ["main"] (decide {:decision/name "one" :decision/about [helper]}) (decide {:decision/name "all" :decision/about [util]})
                              (decide {:decision/name "other" :decision/about [{:ns/id (graphs/ns-id g0 "b.app")}]}))

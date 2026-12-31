@@ -70,10 +70,12 @@
   (cond-> (edit/internal-require g* ns r)
     (and (:require/origin r) (not (:require/form r))) (assoc-in [:edge :origin] (:require/origin r))))
 
-(defn- decision [{:decision/keys [id name why about where enforced?]}]
+(defn- decision [{:decision/keys [id name why about where enforced? reports passes]}]
   (cond-> {:id id :name name :why why :about (set (map decisions/link about))}
     where (assoc :where (decisions/rule-of where))
-    enforced? (assoc :enforced? true)))
+    enforced? (assoc :enforced? true)
+    reports (assoc :reports (decisions/examples-of reports))
+    passes (assoc :passes (decisions/examples-of passes))))
 
 (defn- conflict [side-unit spec-of {:conflict/keys [id kind subject labels sides error definitions]}]
   (cond-> {:id id :kind kind :labels labels}

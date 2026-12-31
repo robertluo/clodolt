@@ -548,7 +548,8 @@
     [{:decision id :name :why :enforced? :found [{:in :name :file :with}]}]
 
   `:in` is what a rule's ?unit is, or else its ?var or ?ns, `:with` the names of
-  the others it has. Of a rule that does not run, `:error` says why. With
+  the others it has. Of a rule that does not run, or
+  is not as its examples say, `:error` says why. With
   `base`, a revision, what was not in that; with nil, all there is.
 
   Nothing is refused for them when a change is written; a protected branch

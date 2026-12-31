@@ -150,6 +150,20 @@
       (let [[s z] (graphs/change s ["main"] (decide {:decision/name "r" :decision/where '[(macro ?var)]}))]
         (is (= [["r" "No such rule"]] (against s [] z)))))))
 
+(deftest a-rule-is-as-its-examples-say
+  (let [s0 (graphs/start sources)
+        code (fn [n] {"a.clj" ['(ns a.util) '(defn helper [x] x)] "b.clj" ['(ns b.app (:require [a.util :as u])) (list 'defn 'main [] (list n 1))]})
+        does (fn [s & effects] (first (graphs/does env s effects)))
+        [s good] (graphs/change s0 ["main"] (decide {:decision/name "r" :decision/where layers :decision/reports [(code 'u/helper)] :decision/passes [(code 'inc)]}))
+        [s bad] (graphs/change s ["main"] (decide {:decision/name "r" :decision/where layers :decision/enforced? true :decision/reports [(code 'inc)] :decision/passes [(code 'u/helper)]}))
+        says "it finds nothing in example 1 of :reports; it finds b.app/main in example 1 of :passes"]
+    (is (= [] (against s ["main"] good)))
+    (is (= [["r" says]] (against s ["main"] bad)))
+    (refused #"\"r\" is wrong \(it finds nothing" (does s [:branches {:branch/name "main"} {:branch/change bad}]))
+    (let [[s y] (graphs/change s [bad] (breaks s))]
+      (is (= [["r" [["b.app/main" ["a.util"]]]]] (against s [bad] y)) "a change is not told what was so before")
+      (is (= [["r" says]] (against s [] y))))))
+
 (deftest an-enforced-decision-keeps-main
   (let [s0 (graphs/start sources)
         does (fn [s & effects] (first (graphs/does env s effects)))
@@ -162,4 +176,4 @@
     (is (some? (does s (to "wip" bad))) "another branch goes anywhere")
     (is (some? (does s [:decisions {:change/id bad :decision/id id} {:decision/enforced? false}] (to "main" bad))) "unless the change says so")
     (let [[s c] (graphs/change s ["main"] (decide {:decision/name "r" :decision/where '[(macro ?var)] :decision/enforced? true}))]
-      (refused #"does not run" (does s (to "main" c))))))
+      (refused #"is wrong" (does s (to "main" c))))))

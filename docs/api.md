@@ -260,6 +260,7 @@ branch until an operation of kind `:push` moves one to it.
 | `:op/undoes` | operation id | read-only for undo: the operation undone |
 | `:op/restores` | operation id | restore: the operation whose state is restored |
 | `:op/tempids` | `{keyword id}` | answered by a `:transact` alone: what its temporary ids became |
+| `:op/left-out` | `{id [string]}` | answered by a `:transact` alone: what its writes as code left out of definitions (`:definition/left-out`), by id; not there when nothing was |
 
 `(seq operations)` is newest first. The operations that are verbs are written
 here, as records of what they do:
@@ -376,6 +377,7 @@ to an unknown macro).
 | `:definition/after` | `[node]` | forms attached after it |
 | `:definition/macros` | `[var-id]` | read-only: the macros it was expanded through, when it was |
 | `:definition/code` | string | before, form and after as Clojure source, resolved as its namespace resolves it (ai.md, section 4). Derived: answered by reads of `:definitions` (not in diffs or history) |
+| `:definition/left-out` | `[string]` | answered by a write of `:definition/code` alone: the comments and forms that were attached to the definition and that the code is without (below) |
 
 `:methods` (`defmethod`, with `:method/multi`, the multimethod's var id) and
 `:extensions` (`extend-protocol`, `extend-type`, with `:extension/protocol`)
@@ -389,7 +391,11 @@ defines a new one. In place of form, before and after, a write may give
 `:definition/code`, the three as Clojure source: read, never evaluated, into
 the same nodes (a symbol is what it names in the namespace, unless a form
 around it binds it); an update whose code no longer names the definition's var is refused
-(a rename is a `:vars` write). A form that leaves a used var undefined, or whose
+(a rename is a `:vars` write). As the code is the whole of it, a comment above
+the form or a test after it that the code does not hold is gone: the write is done, and
+its answer has them as `:definition/left-out`, to be put back if they were not meant to
+go. One that was rewritten is not told: comments on a side that still has some,
+forms when there are as many as before. A form that leaves a used var undefined, or whose
 references do not resolve, is `:invalid-mutation`, with the places.
 
 **An update of `:definition/file` moves the definition** to the namespace of

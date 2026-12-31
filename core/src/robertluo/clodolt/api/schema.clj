@@ -91,6 +91,8 @@
          (opt (keyword prefix "macros") [:vector :uuid])
          ;; before, form and after as qualified code (docs/ai.md), when asked for
          (opt (keyword prefix "code") :string)
+         ;; what a write as code left out of what was attached, told by its answer alone
+         (opt (keyword prefix "left-out") [:vector :string])
          entries))
 
 (def project-name
@@ -154,7 +156,9 @@
                        (opt :op/undoes :string)
                        (opt :op/restores :string)
                        ;; what the temporary ids of a transaction became
-                       (opt :op/tempids [:map-of :keyword [:or :uuid :string]]))
+                       (opt :op/tempids [:map-of :keyword [:or :uuid :string]])
+                       ;; what its writes as code left out of definitions, by id
+                       (opt :op/left-out [:map-of :uuid [:vector :string]]))
    ::require (closed (opt :require/ns :uuid)
                      (opt :require/name :string)
                      (opt :require/form [:ref ::node])

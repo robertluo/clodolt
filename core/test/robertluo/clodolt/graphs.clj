@@ -36,7 +36,7 @@
                      :reread (partial layout/reread (constantly known))
                      :units-at (fn [s c ids] (let [g (graph-at s c)] (select-keys (:units g) (filter (set (mapcat :units (vals (:files g)))) ids))))
                      :found (constantly #{})
-                     :edit edits/edited :synced views/synced :new-id random-uuid
+                     :edit edits/edited :left-out edits/left-out :synced views/synced :new-id random-uuid
                      :new-change-id #(apply str (repeatedly 32 (fn [] (rand-nth "klmnopqrstuvwxyz"))))
                      :project "t" :server-admin? true)]
     (assoc world :violations (partial findings/violations world))))

@@ -708,15 +708,61 @@
       (.append sb (syntax/node->str item)))
     (str sb)))
 
+(defn- laid-out
+  "Plain items as text, compact where the layout fails."
+  [items]
+  (try (str/trimr (view/render-units [{:items items}] nil view/default-options))
+       (catch Exception _ (compact items))))
+
+(defn- unit-items
+  "The items of unit `u` of graph `g`, plain."
+  [g u]
+  (let [cx (context g (get-in g [:files (:file u) :ns]))]
+    (mapv strip (printable cx (mapv #(plain-node cx %) (:items u))))))
+
 (defn unit-text
   "Unit `u` of graph `g` as text, read back by `read-unit`, laid out (compact where
   the layout fails)."
   [g u]
-  (let [ns-id (get-in g [:files (:file u) :ns])
-        cx (context g ns-id)
-        items (mapv strip (printable cx (mapv #(plain-node cx %) (:items u))))]
-    (try (str/trimr (view/render-units [{:items items}] nil view/default-options))
-         (catch Exception _ (compact items)))))
+  (laid-out (unit-items g u)))
+
+;; ---------------------------------------------------------------------------
+;; What a rewrite leaves out
+
+(defn- attached
+  "What stands around the form of unit `u` in graph `g`, in order:
+  [[kind text]], the kind :before or :after for comments there, those in a
+  row being one, and :form for a form."
+  [g {:keys [anchor] :as u}]
+  (->> (map-indexed vector (unit-items g u))
+       (remove (fn [[i _]] (= i anchor)))
+       (map (fn [[i {:keys [tag] :as x}]] [(cond (not= :comment tag) :form (< i anchor) :before :else :after) x]))
+       (partition-by (fn [[kind x]] (if (= :form kind) x kind)))
+       (mapcat (fn [xs] (if (= :form (ffirst xs)) (map (fn [[k x]] [k (laid-out [x])]) xs) [[(ffirst xs) (laid-out (map second xs))]])))
+       vec))
+
+(defn- fewer
+  "The texts of `was` ([[kind text]]) that `now` is without, of the kinds it
+  has fewer of. One whose place another took was rewritten, not left out."
+  {:examples {[[[:before ";; a"]] []] [";; a"]
+              [[[:before ";; a"]] [[:before ";; b"]]] []
+              [[[:before ";; a"]] [[:after ";; a"]]] []
+              [[[:before ";; a"] [:form "(t 1)"] [:form "(t 2)"]] [[:before ";; a"] [:form "(t 2)"]]] ["(t 1)"]
+              [[[:form "(t 1)"] [:form "(t 2)"]] [[:form "(t 3)"]]] ["(t 1)" "(t 2)"]
+              [[[:form "(t 1)"]] [[:form "(t 2)"] [:form "(t 3)"]]] []
+              [[] [[:form "(t 1)"]]] []}}
+  [was now]
+  (let [left (update-vals (group-by first was) count), have (update-vals (group-by first now) count)
+        there (set (map second now))]
+    (vec (for [[kind text] was :when (and (< (have kind 0) (left kind)) (not (there text)))] text))))
+
+(defn left-out
+  "The comments and forms attached to unit `id` in graph `g` that it is
+  without in `g2`, as text; nil when there are none, or it is not in both."
+  [g g2 id]
+  (let [[u u2] (map #(get-in % [:units id]) [g g2])]
+    (when (and (:anchor u) (:anchor u2) (next (:items u)))
+      (not-empty (fewer (attached g u) (attached g2 u2))))))
 
 ;; ---------------------------------------------------------------------------
 ;; What text would say, against what the graph says

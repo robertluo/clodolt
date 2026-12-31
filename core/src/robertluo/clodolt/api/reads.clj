@@ -525,8 +525,8 @@
 
 (defn written
   "What is answered to write `[k q v]`, whose result is that of `writes/write`:
-  the entity as it is now, in `r`."
-  [r [k _ v] {:keys [id change branch]}]
+  the entity as it is now, in `r`, and what the write left out of it."
+  [r [k _ v] {:keys [id change branch left-out]}]
   (let [now (fn [q] ((or (get-in collections [k :one]) (find-own k)) r q))]
     (cond
       (or (nil? v) (= :conflicts k)) true
@@ -534,7 +534,8 @@
       (= :branches k) (now {:branch/name branch})
       (= :operations k) (first (list-operations r))
       (kinds/own? k) (some (fn [e] (when (= id (get e (kinds/id-in e))) e)) (now {:change/id change}))
-      :else (now {:change/id change (writes/code-key k) (get v :file/path id)}))))
+      :else (cond-> (now {:change/id change (writes/code-key k) (get v :file/path id)})
+              left-out (assoc (keyword (namespace (writes/code-key k)) "left-out") left-out)))))
 
 ;; ---------------------------------------------------------------------------
 ;; Where data changed

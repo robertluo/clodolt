@@ -200,7 +200,18 @@
         "one is no effect of another")
     (is (:errors (send-all [[:grants nil
                              {:grant/user "max" :grant/role :admin}]]))
-        "nor is what the registry holds")))
+        "nor is what the registry holds")
+    (testing "what new code is without is told, of one write and of several"
+      (let [id (random-uuid)
+            made (:op/tempids ('op (send-all [[:changes nil {:change/id :x :change/parents ["main"]}]
+                                              [:definitions nil {:change/id :x :definition/id id :definition/file "src/a/util.clj"
+                                                                 :definition/code ";; Why\n(defn more [x] x)\n(comment (more 1))"}]])))
+            q {:change/id (:x made) :definition/id id}
+            {[text] :definition/left-out} ('w (ask {:definitions {[q {:definition/code "(defn more [x] [x])\n(comment (more 2))"}] '?w}}))]
+        (is (= ";; Why" text))
+        (is (= {id ["(comment\n  (more 2))"]}
+               (:op/left-out ('op (send-all [[:definitions q {:definition/code "(defn more [x] x)"}]])))))
+        (is (not (contains? ('d (ask {:definitions {q '?d}})) :definition/left-out)) "and not kept")))))
 
 (deftest kinds-a-project-declares-are-connected
   ;; what they do is tested in `kinds-test`

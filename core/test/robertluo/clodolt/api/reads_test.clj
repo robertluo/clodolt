@@ -197,6 +197,10 @@
         answer (fn [k q v r] (reads/written (reader s) [k q v] r))]
     (is (= x (:change/id (answer :changes nil {} {:id x})) (:branch/change (answer :branches nil {} {:branch "b"}))))
     (is (= "assist" (:var/name (answer :vars {} {} {:change x :id helper}))))
+    (let [id (:definition/id (some #(when (= [helper] (:definition/vars %)) %) (one s :definitions {:change/id x})))
+          wrote (partial answer :definitions {} {})]
+      (is (= [";; Why"] (:definition/left-out (wrote {:change x :id id :left-out [";; Why"]}))) "and what it is without")
+      (is (not (contains? (wrote {:change x :id id}) :definition/left-out))))
     (is (= "src/a/core.clj" (:file/path (answer :files {} {:file/path "src/a/core.clj"} {:change x :id "old"}))) "where it is now")
     (is (= (first (all s :operations)) (answer :operations nil {} {})))
     (is (= [true true] [(answer :changes {} nil {}) (answer :conflicts {} {} {})]))))

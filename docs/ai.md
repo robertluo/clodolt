@@ -59,7 +59,8 @@ exact:
   A reference to a library adds its require.
 - **Writes:** `:definition/code` in place of form, before and after, on create
   and update. On update the code must still name the definition's var: a
-  rename is a `:vars` write, which every use follows. Refused: a reference
+  rename is a `:vars` write, which every use follows. What was attached and the
+  code leaves out goes, and is told in the answer (`:definition/left-out`). Refused: a reference
   to a project's var that is not there (`No var a.util/nope`), unreadable
   text, any form the API refuses today.
 - **Reads:** derived from the nodes, answered by reads of the collection

@@ -21,10 +21,10 @@
   [{:keys [conn author] :as repo} role effects]
   (let [[effects description] (tx effects)
         before (ops/value conn)
-        {:keys [state tempids]} (writes/all-done (api/env repo @before) (value/state-of before) role effects)
+        {:keys [state tempids left-out]} (writes/all-done (api/env repo @before) (value/state-of before) role effects)
         [after op] (ops/finish before state (:user/name author) (some-> description str/trim not-empty))
         db-after (assoc repo :conn after)]
-    {:db-before (assoc repo :conn before) :db-after db-after :tempids tempids
+    {:db-before (assoc repo :conn before) :db-after db-after :tempids tempids :left-out left-out
      :operation (when op (api/last-operation db-after))
      ::op op}))
 
@@ -45,7 +45,7 @@
   (let [before (assoc repo :conn (ops/value conn))]
     (writes/located [effect] 0 #(do (writes/check-write role effect)
                              (working-copy/ask root (working-copy/in-project name (working-copy/write k q v)))))
-    {:db-before before :db-after (assoc repo :conn (ops/value conn)) :tempids {} :operation nil}))
+    {:db-before before :db-after (assoc repo :conn (ops/value conn)) :tempids {} :left-out {} :operation nil}))
 
 (defn- transact-own [{:keys [conn] :as repo} role effects]
   (store-commits! repo role effects)
@@ -66,7 +66,7 @@
     (transact-own repo role effects)))
 
 (defmethod api/operate! :transact [repo role {:op/keys [description effects]}]
-  (let [{:keys [operation tempids]}
+  (let [{:keys [operation tempids left-out]}
         (try (transact-own repo role {:tx-data effects :tx-meta {:description description}})
              (catch clojure.lang.ExceptionInfo e
                (let [{:keys [index effect]} (ex-data e)]
@@ -75,4 +75,4 @@
                                    (ex-data e) e)
                           e)))))]
     (when-not operation (refuse :invalid-mutation "These effects change nothing"))
-    (cond-> operation (seq tempids) (assoc :op/tempids tempids))))
+    (cond-> operation (seq tempids) (assoc :op/tempids tempids) (seq left-out) (assoc :op/left-out left-out))))

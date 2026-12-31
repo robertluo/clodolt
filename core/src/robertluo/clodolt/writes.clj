@@ -5,6 +5,8 @@
 
   `env` is that of `changes`, and
     :edit    (fn [collection code query value id]) the code with a write done
+    :left-out (fn [code code2 edit]) what of a definition an edit, which made `code`
+             be `code2`, left out, texts; nil when nothing
     :unpack  (fn [state commit pack code]) [state told], the state with what `pack`
              makes of a commit's code in it, and what a commit says of that, as `:hold`
     :synced  (fn [env state value]) the operation writing a view back
@@ -163,9 +165,23 @@
                               g (vec edits)))
                  (told edits)))
 
+(defn- commit-of-change [s change]
+  (try (changes/resolve-rev (changes/heads s) (changes/commits s) change) (catch clojure.lang.ExceptionInfo _ nil)))
+
+(defn- left-out
+  "What `edits` on the code of change `change`, which made state `s` be
+  `s2`, left out of what they wrote, by its id: {id [text]}."
+  [{:keys [graph-at left-out]} s s2 change edits]
+  (let [code #(graph-at % (commit-of-change % change)), was (delay (code s)), is (delay (code s2))]
+    (into {} (for [[_ q v id :as edit] edits
+                   :when (and q v)
+                   :let [texts (left-out @was @is edit)] :when (seq texts)]
+               [id texts]))))
+
 (defn write
-  "The operation (as `changes` has them) that effect `[k q v]` is, done by one of
-  `role`; what it created or wrote is its result's `:id`."
+  "The operation (as `changes` has them) that effect `[k q v]` is, done by
+  one of `role`; what it created or wrote is its result's `:id`, and what
+  that left out of a definition its `:left-out`."
   [env s role [k q v :as effect]]
   (let [create-only #(when q (refuse :invalid-mutation %))]
     (case k
@@ -174,8 +190,11 @@
       :commits (do (create-only "Commits do not change") {:state (receive env s v)})
       :operations (do (create-only "Operations are records: they are only created") (operate env s role v))
       :project (set-project env s q v)
-      (let [[_ _ _ id :as edit] (code-edit env effect)]
-        (assoc-in (write-code env s (change-of effect) [edit]) [:result :id] id)))))
+      (let [[_ _ _ id :as edit] (code-edit env effect)
+            change (change-of effect)
+            {s2 :state :as r} (write-code env s change [edit])
+            out (get (left-out env s s2 change [edit]) id)]
+        (update r :result merge {:id id} (when out {:left-out out}))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Effects, checked
@@ -213,9 +232,6 @@
                        (let [[k v] n] (clojure.lang.MapEntry/create k (if (vector? v) (mapv id v) (id v))))
                        n))
                    x)))
-
-(defn- commit-of-change [s change]
-  (try (changes/resolve-rev (changes/heads s) (changes/commits s) change) (catch clojure.lang.ExceptionInfo _ nil)))
 
 (defn- unmoved
   "Query `q` without the commit it was computed from, having checked that what
@@ -301,20 +317,22 @@
 
 (defn all-done
   "State `s` with `effects` done in order by one of `role`, and what their
-  temporary ids became: {:state :tempids}. Throws when one is refused, saying
-  which."
+  temporary ids became, and what they left out of definitions, by id:
+  {:state :tempids :left-out}. Throws when one is refused, saying which."
   [env s role effects]
   (when-not (sequential? effects) (refuse :invalid-mutation "Effects are a vector of [collection query value]"))
   (when (and (next effects) (some #(and (vector? %) (= :operations (first %)) (#{:undo :restore} (:op/kind (peek %)))) effects))
     (refuse :invalid-mutation "Undo and restore are transactions of their own"))
   (let [effects (vec effects)
         step (fn [now ids i f] (located effects i #(let [{:keys [state result]} (changes/step now f)] {:state state :tempids (ids result)})))]
-    (reduce (fn [{now :state ids :tempids} [i es]]
+    (reduce (fn [{now :state ids :tempids out :left-out} [i es]]
               (if (code? (first es))
                 (let [[edits ids] (edits-of env s role effects i es ids)
-                      [k q v] (first edits)]
-                  (step now (constantly ids) i #(write-code env % (change-of [k q v]) edits)))
+                      change (change-of (first edits))
+                      done (step now (constantly ids) i #(write-code env % change edits))]
+                  (assoc done :left-out (merge-with into out (left-out env now (:state done) change edits))))
                 (let [[effect temp] (located effects i #(ready (:taken env) s role ids (first es)))]
-                  (step now #(cond-> ids temp (assoc temp (or (:id %) (refuse :invalid-mutation (str temp " names nothing")))))
-                        i #(write env % role effect)))))
-            {:state s :tempids {}} (stretches effects))))
+                  (assoc (step now #(cond-> ids temp (assoc temp (or (:id %) (refuse :invalid-mutation (str temp " names nothing")))))
+                               i #(write env % role effect))
+                         :left-out out))))
+            {:state s :tempids {} :left-out {}} (stretches effects))))

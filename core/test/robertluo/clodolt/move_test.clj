@@ -173,7 +173,7 @@
         (is (= (units g2) (units (build (assoc sources "src/a/two.cljc" (text g2 "src/a/two.cljc"))))))))))
 
 (deftest what-may-be-a-macro-stays-so
-  ;; two of one alias here, and there two aliases: the call's head is then a conditional
+  ;; one alias here, two there: the call's head is then a conditional
   (let [sources {"src/a/one.cljc" "(ns a.one\n  (:require #?(:clj [lib.b :as l] :cljs [lib.c :as l])))\n\n(defn f [x] (l/x (inc x)))\n"
                  "src/a/two.cljc" "(ns a.two\n  (:require #?(:cljs [lib.c :as c])))\n"}]
     (is (str/includes? (str/replace ((moved sources "a.one/f" "src/a/two.cljc") "src/a/two.cljc") #"\s+" " ")

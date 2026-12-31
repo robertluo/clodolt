@@ -231,8 +231,9 @@
 
 (defn- head-status
   ":fine when the arguments of a call with this head are code the analyzer
-  understands; :unknown when the head is (or may be) a macro it does not know, or is
-  one on another platform. A reader conditional is what its branches are."
+  understands; :unknown when the head is (or may be) a macro it does not
+  know, or is one on another platform. A reader conditional is what its
+  branches are."
   [env file head]
   (if (not= :symbol (:tag head))
     (if (some #(and (= :symbol (:tag %)) (= :unknown (head-status env file %)))

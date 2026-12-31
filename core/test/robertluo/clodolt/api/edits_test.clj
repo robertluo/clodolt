@@ -312,3 +312,28 @@
     (is (named "f" "k") "one that does not refer it may have it")
     (is (named "free" "g") "on another platform it is not met")
     (is (= g (named "f" "f")))))
+
+(deftest what-code-leaves-out-of-a-definition
+  (let [g (graph/build [{:path "src/a/one.clj"
+                         :text (str "(ns a.one\n  (:require [clojure.string :as str]))\n\n;; Trims,\n;; and more.\n(defn f [x] (str/trim x))\n"
+                                    "(comment (f \" a\"))\n#_(f 1) ; why\n\n(defmulti m identity)\n\n;; one\n(defmethod m 1 [_] 1)\n")}
+                        {:path "src/a/two.clj" :text "(ns a.two)\n"}])
+        id (:unit (var-of g "f"))
+        out (fn [v] (let [w [:definitions {} v id]] (edits/left-out g (does g w) w)))
+        code (fn [& parts] (out {:definition/code (str/join "\n" parts)}))
+        before ";; Trims,\n;; and more.", f "(defn f [x] (str/trim (str x)))", used "(comment\n  (f \" a\"))", off "#_(f 1) ; why"]
+    (is (nil? (code before f used off)) "nothing, with all of it there")
+    (is (= [before used "#_(f 1)" "; why"] (code f)) "all, laid out as code is")
+    (is (= [before] (code f used off)))
+    (is (= [used] (code before f off)))
+    (is (nil? (code ";; Another." f "(comment (f \" b\"))" off)) "what was rewritten is there")
+    (is (nil? (code before f used off "(comment 2)")) "and more may come")
+    (is (= [before used "#_(f 1)" "; why"] (out {:definition/code f :definition/file "src/a/two.clj"})) "moved at once, too")
+    (testing "only of a definition that is written as code"
+      (is (nil? (out {:definition/before []})) "what is named is meant")
+      (is (nil? (let [w [:definitions nil {:definition/file "src/a/one.clj" :definition/code "(def n 1)"} (random-uuid)]] (edits/left-out g (does g w) w))))
+      (is (nil? (let [w [:vars {} {:var/name "h"} (:id (var-of g "f"))]] (edits/left-out g (does g w) w)))))
+    (testing "a method's as well"
+      (let [m (some #(when (= :method (:kind %)) (:id %)) (vals (:units g)))
+            w [:methods {} {:method/code "(defmethod m 1 [_] 2)"} m]]
+        (is (= [";; one"] (edits/left-out g (does g w) w)))))))

@@ -114,6 +114,7 @@
   [{:keys [name server-admin?] :as repo} db]
   (assoc (history/env repo db)
          :edit (formats/editing (:formats repo) edits/edited)
+         :left-out edits/left-out
          :unpack (fn [s commit pack code]
                    (let [v (value/->Value db s)
                          [s id] (store/unpacked v (history/snapshot-of (assoc repo :conn v) commit) pack code)]

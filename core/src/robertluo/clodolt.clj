@@ -272,10 +272,12 @@
   is not where the change or branch is any more. `effects` may be
   {:tx-data effects :tx-meta {:description s}}, to say what the operation is.
 
-  Answers {:db-before :db-after :tempids :operation}: the values before and
-  after, the ids that temporary ones became, and the log's entry, nil when
-  nothing changed. A refusal is thrown: its ex-data holds `:type`, and the
-  `:effect` refused with its `:index`.
+  Answers {:db-before :db-after :tempids :left-out :operation}: the values
+  before and after, the ids that temporary ones became, the comments and
+  forms that were attached to a definition and that its new code is without,
+  {id [text]}, and the log's entry, nil when nothing changed. A refusal is
+  thrown: its ex-data holds `:type`, and the `:effect` refused with its
+  `:index`.
 
   On a directory, effects are on `:files`, `:assets` and `:view`, most often
   those `view` answers; all are checked before any is done. Answers {:db-before

@@ -23,6 +23,8 @@
   (let [n (atom 0)]
     (assoc (toy/world (- (count (changes/commits s)) (count (changes/commits start))))
            :edit edit
+           ;; one written twice is without what it said before
+           :left-out (fn [g g2 [k _ _ id]] (let [[was is] (map #(% (entry k id)) [g g2])] (when (and was (not= was is)) [was])))
            :unpack (fn [s parent pack code] [s {:snapshot [parent pack code]}])
            :synced (fn [env s v] (changes/amend env s (:change v) #(assoc % :synced (pr-str (:entities v))) nil))
            :reread #(assoc % :again true)
@@ -114,6 +116,22 @@
                                      (new-definition k nil) (file k "none"))))
       (is (= [:invalid-mutation 1] (refusal :admin s (new-definition k (uuid 5)) (new-definition k "x"))) "what is not a write"))))
 
+(deftest what-a-write-leaves-out-is-told
+  (let [{s :state {:keys [d e]} :tempids none :left-out} (does start new-k (new-definition k :d) (new-definition k :e))
+        write (fn [change id text] [:definitions {:change/id change :definition/id id} {:definition/code text}])
+        out (fn [& effects] (:left-out (apply does s effects)))
+        was (get (code s k) (entry :definitions d))]
+    (is (= {} none) "what is made leaves nothing out")
+    (is (= {d [was]} (out (write k d "2") [:definitions {:change/id k :definition/id e} nil])))
+    (is (= {d [was] e [was]} (out (write k d "2") (write k e "3"))))
+    (is (= {d [was]} (out (write k d "2") (write k d "3"))) "of what there was before all that is done at once")
+    (is (= {d [was (pr-str {:definition/code "2"})]} (out (write k d "2") [:changes {:change/id k} {:change/description "x"}] (write k d "3"))) "and each time, when it is not")
+    (is (= {d [was]} (out [:changes nil {:change/id :y :change/parents [k]}] (write :y d "2"))) "in a change made with it")
+    (testing "one write alone tells its own"
+      (let [result (fn [effect] (:result (writes/write (world s) s :admin effect)))]
+        (is (= [d [was]] ((juxt :id :left-out) (result (write k d "2")))))
+        (is (not (contains? (result (new-definition k nil)) :left-out)))))))
+
 (deftest what-is-no-effect
   (doseq [[why effect] {"no vector" {} "too short" [:changes nil] "nothing" [:changes nil nil] "no map" [:changes nil 1]
                         "not in the schema" [:changes nil {:change/parents ["main"] :change/colour 1}]
@@ -126,7 +144,7 @@
   (is (= [:forbidden 0] (refusal :reader start [:colours nil {:change/id "x"}])))
   (is (= [:forbidden 0] (refusal :reader start new-k)) "a reader does nothing")
   (refused #"Effects are a vector" (writes/all-done (world start) start :admin {:x 1}))
-  (is (= {:state start :tempids {}} (does start))))
+  (is (= {:state start :tempids {} :left-out {}} (does start))))
 
 (deftest temporary-ids
   (let [on-x [:branches nil {:branch/name "b" :branch/change :x}]

@@ -1,6 +1,7 @@
 (ns robertluo.clodolt.api.edits
   "What a write on a collection of a change's code does to its graph."
-  (:require [robertluo.clodolt.api.edit :as edit]
+  (:require [robertluo.clodolt.api.code :as code]
+            [robertluo.clodolt.api.edit :as edit]
             [robertluo.clodolt.api.move :as move]
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.kinds :as kinds]
@@ -46,3 +47,11 @@
       :conflicts (if delete? (edit/resolve-as-is g id) (edit/take-side g id (:conflict/take v)))
       ;; of a kind the project declares
       (kinds/edited g k q (dissoc v ::edit/id) id))))
+
+(defn left-out
+  "What write `[k q v id]`, which made graph `g` be `g2`, left out of what
+  was attached to the definition it wrote as code, as texts; nil when
+  nothing. Code is the whole of a definition: what it does not hold goes."
+  [g g2 [k q v id]]
+  (when (and q (some-> (unit-prefix k) (keyword "code") v))
+    (code/left-out g g2 id)))

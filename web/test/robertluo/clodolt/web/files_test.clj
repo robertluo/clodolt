@@ -135,3 +135,15 @@
         (is (every? (state/needs s) ks))
         (is (not-any? (state/needs (fold s "deps.edn")) ks) "not when folded")
         (is (= ["1-{:a 1}" "1+{:a 2}"] (remove (set (lines s)) (lines here))))))))
+
+(deftest the-rest-of-a-changed-file
+  (let [text (fn [x] (str (str/join "\n" (map #(if (= 60 %) x (str "l" %)) (range 1 101))) "\n"))
+        a (fn [x] {:asset/path "a.txt" :asset/content (.getBytes ^String (text x)) :asset/executable? false})
+        s (-> (on {} "/p/t/c/main")
+              (state/arrived [:diff "t" "c1"] {'d {:diff/change "c1" :diff/entries [{:diff/collection :assets :diff/status :changed :diff/old (a "x") :diff/new (a "y")}]}}))
+        said (fn [s] (filter string? (tree-seq sequential? seq (views/page s))))
+        has? (fn [s & xs] (mapv #(boolean (some #{%} (said s))) xs))]
+    (is (= [true true false true] (has? s "56 lines" "37 lines" "l1" "l57")))
+    (let [s (first (press s "20 more"))]
+      (is (= [true false true true] (has? s "36 lines" "l36" "l37" "37 lines")) "those next to what differs come first")
+      (is (= [true true false] (has? (first (press s "Show all")) "l1" "l36" "36 lines"))))))

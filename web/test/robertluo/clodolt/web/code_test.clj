@@ -51,7 +51,7 @@
   (testing "what is shown: changed lines with context, the rest a gap"
     (let [a (str/join "\n" (map str (range 20)))
           b (str/replace a "\n10\n" "\nten\n")]
-      (is (= [[:gap 7] [:same "7"] [:same "8"] [:same "9"] [:del "10"] [:add "ten"] [:same "11"] [:same "12"] [:same "13"] [:gap 6]]
+      (is (= [[:gap 7 0] [:same "7"] [:same "8"] [:same "9"] [:del "10"] [:add "ten"] [:same "11"] [:same "12"] [:same "13"] [:gap 6 15]]
              (diff/hunks (diff/lines a b) 3))))))
 
 (deftest diffs-of-forms
@@ -103,3 +103,13 @@
       (is (= [a b] (map text ws)) "all of both is there")
       (is (= (str/replace (text (remove first of-a)) #"\s" "") (str/replace (text (remove first of-b)) #"\s" "")) "what is not marked is in both")
       (is (= a (text (colours/with-words a (cut a) of-a))) "whatever its colours"))))
+
+(deftest what-is-left-out-of-a-comparison
+  (let [r (java.util.Random. 3)]
+    (dotimes [_ 3000]
+      (let [ls (vec (map-indexed (fn [i _] [(nth [:same :same :same :same :add :del] (.nextInt r 6)) i]) (range (.nextInt r 30)))) context (.nextInt r 3)
+            gaps (filter #(= :gap (first %)) (diff/hunks ls context))
+            opened (into {} (for [[_ _ at] gaps :when (.nextBoolean r)] [at (.nextInt r 12)])), out (diff/hunks ls context opened)]
+        (is (= (count ls) (reduce + (map (fn [[op n]] (if (= :gap op) n 1)) out))) "each line is shown or counted")
+        (is (= (remove #(= :same (first %)) ls) (remove #(#{:same :gap} (first %)) out)) "what differs always shows")
+        (is (= ls (diff/hunks ls context (zipmap (map peek gaps) (repeat 99)))) "all can be opened")))))

@@ -477,22 +477,36 @@
 (def ^:private lines-compared "The lines of two texts compared, once for the two."
   (memoize (fn [old new] (some-> (diff/lines old new) diff/numbered diff/worded))))
 
+(def ^:private step "How many lines more are shown at once, on either side." 20)
+
+(defn- gap-row
+  "The row for `n` lines left out, `shown` more having been asked for on either
+  side, or on the one there is unless `between?`; the rest by `[:tree/open k …]`."
+  [n shown between? k]
+  [:div.gap "⋯ " (str n (if (= 1 n) " line" " lines")) " "
+   (when (< (if between? (* 2 step) step) n)
+     (button (str step " more" (when between? " on each side")) [:tree/open k (+ shown step)] {:class ["small"]}))
+   (button (if (= 1 n) "Show it" "Show all") [:tree/open k (+ shown n)] {:class ["small"]})])
+
 (defn- line-diff
   "Text `old` against `new`, those of the file at `path`, line by line: what
   changed, with some context, coloured, the words that differ marked. A line there
-  is now is a link to it, by `href` of its number."
-  [s path old new href]
+  is now is a link to it, by `href` of its number. `at` is where it is, as
+  `[:ui :open]` knows what was opened of the rest."
+  [s at path old new href]
   (let [ls (lines-compared old new)
         by-line (fn [t] (colours/by-line (get-in s [:colours [(colours/language path) t]])))
-        [olds news] (map by-line [old new])]
+        [olds news] (map by-line [old new])
+        opened (into {} (for [[k n] (get-in s [:ui :open]) :when (and n (vector? k) (= [:lines at path] (pop k)))] [(peek k) n]))]
     (cond
       (nil? ls) [:p.note "Too large to compare here."]
       (every? #(= :same (first %)) ls) nil
       :else
       [:div.compared
-       (for [[op x i j words] (diff/hunks ls 3)]
+       (for [[op x i j words] (diff/hunks ls 3 opened)]
          (if (= :gap op)
-           [:div.gap (str "⋯ " x (if (= 1 x) " line" " lines"))]
+           (let [shown (get opened i 0)]
+             (gap-row x shown (and (pos? i) (< (+ i x shown shown) (count ls))) [:lines at path i]))
            [:div {:class [(str "l-" (name op))]}
             [:span.no (str i)] [:span.no (when j (if href [:a {:href (href j)} (str j)] (str j)))]
             [:span.sign (case op :add "+" :del "-" " ")]
@@ -544,7 +558,7 @@
         (cond
           ;; both, or the only one there is
           (and (some some? texts) (or (not old) a) (or (not new) b))
-          (line-diff s path a b (when new #(route/path (assoc r :at (str "L" %)))))
+          (line-diff s at path a b (when new #(route/path (assoc r :at (str "L" %)))))
           (not asset?) [:p.note "Loading…"]
           (not-any? some? pictures) [:p.note "Not text: " (str/join " → " (keep size [old new]))])))]))
 

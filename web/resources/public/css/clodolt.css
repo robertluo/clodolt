@@ -308,7 +308,8 @@ ul.tree ul.tree { padding-left: 1.1rem; }
 .compared mark:not([class^="c-"]) { color: inherit; }
 .compared .l-add mark { background: rgba(47, 125, 50, 0.30); }
 .compared .l-del mark { background: rgba(176, 46, 38, 0.24); }
-.compared > .gap { display: block; padding: 0.1rem 0 0.1rem 7.2rem; color: var(--muted); font-style: italic; }
+.compared > .gap { display: block; padding: 0.15rem 0 0.15rem 7.2rem; color: var(--muted); }
+.compared > .gap button { font-family: var(--sans); }
 button.twisty { border: 0; background: none; padding: 0 0.3rem 0 0; color: var(--muted); }
 
 /* history */

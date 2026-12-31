@@ -92,21 +92,26 @@
                (partition-by #(= :same (first %)) ls))))
 
 (defn hunks
-  "What of line diff `ls` to show: the lines that differ with `context`
-  lines around them; `[:gap n]` for n lines left out."
-  [ls context]
-  (let [n (count ls)
-        near (set (for [[i [op]] (map-indexed vector ls)
-                        :when (not= :same op)
-                        k (range (- i context) (+ i context 1))
-                        :when (< -1 k n)]
-                    k))
-        gap (fn [out skipped] (cond-> out (pos? skipped) (conj [:gap skipped])))]
-    (loop [i 0 out [] skipped 0]
-      (cond
-        (= i n) (gap out skipped)
-        (near i) (recur (inc i) (conj (gap out skipped) (nth ls i)) 0)
-        :else (recur (inc i) out (inc skipped))))))
+  "What of line diff `ls` to show: the lines that differ with `context` lines
+  around them; `[:gap n at]` for n lines left out, `at` naming the place. Of those,
+  `opened`, {at how-many}, says how many more are shown next to what differs, on
+  either side."
+  {:examples {[[[:same "a"] [:same "b"] [:same "c"] [:add "d"] [:same "e"] [:same "f"]] 1] [[:gap 2 0] [:same "c"] [:add "d"] [:same "e"] [:gap 1 5]]
+              [[[:same "a"] [:same "b"] [:same "c"] [:add "d"] [:same "e"] [:same "f"]] 1 {0 1, 5 9}] [[:gap 1 0] [:same "b"] [:same "c"] [:add "d"] [:same "e"] [:same "f"]]
+              [[[:add "a"] [:same "b"] [:same "c"] [:same "d"] [:add "e"]] 0 {1 1}] [[:add "a"] [:same "b"] [:gap 1 1] [:same "d"] [:add "e"]]}}
+  ([ls context] (hunks ls context {}))
+  ([ls context opened]
+   (let [n (count ls)
+         near (into #{} (for [[i [op]] (map-indexed vector ls) :when (not= :same op)
+                              k (range (max 0 (- i context)) (min n (+ i context 1)))]
+                          k))]
+     (vec (mapcat (fn [run]
+                    (let [at (first run), end (inc (peek run)), more (get opened at 0)
+                          ;; at the start and at the end of a text one side only is next to what differs
+                          from (if (near at) end (min end (+ at (if (and (zero? at) (< end n)) 0 more))))
+                          to (if (near at) end (max from (- end (if (= end n) 0 more))))]
+                      (concat (subvec ls at from) (when (< from to) [[:gap (- to from) at]]) (subvec ls to end))))
+                  (map vec (partition-by (comp boolean near) (range n))))))))
 
 (defn- lcs
   "Index pairs [i j] of a longest common subsequence of `xs` and `ys`."

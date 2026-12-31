@@ -14,7 +14,7 @@
 ;; A database: {entity {attribute value-or-set}}, an entity being its identity
 
 (def ^:private kinds {:tickets {:name :tickets :attributes {:ticket/title {:type :string :required? true} :ticket/labels {:type :string :many? true}
-                                                            :ticket/at {:type :inst} :ticket/cost {:type :double}
+                                                            :ticket/at {:type :inst} :ticket/cost {:type :double} :ticket/learnt {:type :data}
                                                             :ticket/about {:type [:ref :var/id :ns/id] :many? true} :ticket/after {:type [:ref :ticket/id]}}
                                  :merge "(fn [b o t]\n  {:ticket/cost 1.0})"}})
 (def ^:private attributes (concat things/schema (things/schema-of kinds)))
@@ -68,8 +68,9 @@
                                       (assoc cs id {:id id :kind :order :units [g*] :labels {:ours "a" :theirs "b"} :detail {:base f :ours nil :theirs f}}))))
         (assoc-in [:units (graphs/unit-id g "a.b" "g") :macros] #{(graphs/var-id g "x.y" "stuff")})
         (assoc :kinds kinds :entities (let [[a b] (repeatedly random-uuid)]
-                                        {:tickets {a {:ticket/id a :ticket/title "Crash" :ticket/labels #{"ui" "bug"} :ticket/at #inst "2026-12-29" :ticket/cost 1.5}
-                                                   b {:ticket/id b :ticket/title "Slow" :ticket/after {:ticket/id a}
+                                        {:tickets {a {:ticket/id a :ticket/title "Crash" :ticket/labels #{"ui" "bug"} :ticket/at #inst "2026-12-29" :ticket/cost 1.5
+                                                      :ticket/learnt {:checks [{:expr "(f 1)" :due nil}] 1 :long 1.0 :double "k" #{} [] {}}}
+                                                   b {:ticket/id b :ticket/title "Slow" :ticket/learnt "not read" :ticket/after {:ticket/id a}
                                                       :ticket/about #{{:var/id (graphs/var-id g "a.b" "f")} {:ns/id (graphs/ns-id g "x.y")}}}}}))
         (assoc :platforms {:clj {:name :clj} :cljs {:name :cljs :in #{"web" "site"}}})
         (assoc :decisions (let [id (random-uuid)]

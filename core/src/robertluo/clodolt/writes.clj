@@ -233,6 +233,18 @@
                        n))
                    x)))
 
+(defn- resolved-in-own
+  "`v`, what a write says of one of the project's kinds, as `resolved` has it: an
+  attribute refers to what it is, or to what it has several of. What is within that
+  may be data, whose keywords are its own."
+  [v ids]
+  (let [id? #(or (naming %) (kinds/own-id? %))
+        link (fn [x] (if (and (map? x) (every? #(or (id? %) (#{:short :name} %)) (keys x)))
+                       (into {} (map (fn [[k v]] [k (if (and (id? k) (keyword? v)) (ids v v) v)])) x)
+                       x))]
+    (into {} (for [[a x] v]
+               [a (cond (id? a) (get (resolved {a x} ids) a) (vector? x) (mapv link x) :else (link x))]))))
+
 (defn- unmoved
   "Query `q` without the commit it was computed from, having checked that what
   it names was there in state `before`."
@@ -259,7 +271,7 @@
         temp (when (keyword? given) given)
         _ (when (contains? ids temp) (refuse :invalid-mutation (str "Two effects create " temp)))
         q (some->> (resolved q ids) (unmoved before))
-        v (resolved (cond-> v (or temp (uuid? given)) (dissoc key)) ids)]
+        v ((if (kinds/own? k) (fn [v ids] (some-> v (resolved-in-own ids))) resolved) (cond-> v (or temp (uuid? given)) (dissoc key)) ids)]
     (if (= :project k)
       (when-not (schema/writes role k) (refuse :forbidden (str "No effects on " k " here")))
       (check-write role [k q v]))

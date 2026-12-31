@@ -632,3 +632,62 @@
     (is (str/includes? (file-in d) (str ":ticket/order [{:ticket/id #uuid \"" id3 "\"} a.util/helper {:ticket/id #uuid \"" id2 "\"}]")))
     (is (= [] (graphs/typed d)))
     (is (= ["eat" "wake" "code"] (steps (synced (typing d #(str/replace % "\"wake\" \"eat\"" "\"eat\" \"wake\""))) c)))))
+
+;; ---------------------------------------------------------------------------
+;; Values that are data
+
+(def ^:private with-data (assoc linked :ticket/learnt {:type :data}))
+(def ^:private learnt {:owner "a.util" :checks [{:expr "(helper 1)" :is "2"} {:expr "(helper\n  nil)" :throws true}] :seen #{1 :a} "none" nil})
+(def ^:private knowing (graphs/change s2 [c2] (redeclares :tickets with-data) (writes :tickets id {:ticket/learnt learnt})))
+(defn- learns [v] (writes :tickets id {:ticket/learnt v}))
+(defn- learnt-in [s c] (:ticket/learnt (ticket-in s c id)))
+
+(deftest an-attribute-has-data
+  (let [[s c] knowing, of (fn [v] (learnt-in (does s c (learns v)) c))]
+    (is (= learnt (learnt-in s c)))
+    (doseq [v [{} [] #{} false "text" [{:a 1}] #{[1]} {:var/id helper} {:ticket/id id} [{:var/id helper}] {:edn 1} {:var/id :v :name :n} {:a {:ticket/id :t}}]]
+      (is (= [v v] [(of v) (of (of v))]) (pr-str v)))
+    (is (= [1 [2]] (of '(1 (2)))))
+    (is (nil? (of nil)) "nil takes it out")
+    (testing "what is no data is refused, by its place"
+      (is (re-find #"Not data in :ticket/learnt, at \[:checks 1\]: clojure.lang.Ratio, 1/2" (refusal #(of {:checks [1 1/2]})))))
+    (is (re-find #"is one value" (refusal #(does s c (redeclares :tickets (assoc with-data :ticket/learnt {:type :data :many? true}))))))
+    (testing "it is found by all of it, not by what is in it"
+      (let [s (does s c (learns ["a" "b"])), found (fn [v] (map :ticket/id (one s :tickets {:change/id c :ticket/learnt v})))]
+        (is (= [[id] []] [(found ["a" "b"]) (found "a")]))))
+    (testing "what looks like a reference in it is none"
+      (let [s (does s c (writes :tickets id {:ticket/about []}) (learns {:var/id helper}))]
+        (is (= [] (kinds/mentions (graphs/at s c) helper)))))))
+
+(deftest a-string-becomes-data
+  (let [[s c] (graphs/change s2 [c2] (redeclares :tickets (assoc linked :ticket/learnt {:type :string})) (learns "{:a 1}"))
+        s (does s c (redeclares :tickets with-data))]
+    (is (= "{:a 1}" (learnt-in s c)) "as the string it is")
+    (is (= {:a 1} (learnt-in (does s c (learns {:a 1})) c)))
+    (is (re-find #"Not a value of :ticket/learnt, :string" (refusal #(does (does s c (learns {:a 1})) c (redeclares :tickets (assoc linked :ticket/learnt {:type :string}))))))
+    (testing "in a database too, which has text for both"
+      (let [[was is] (map #(graphs/at % c) [s (does s c (learns [1]))])
+            stored (:loaded (things/made (things/read-back nil []) was))]
+        (is (= is (:graph (:loaded (things/made stored is)))))))))
+
+(deftest data-is-stored-and-sent
+  (let [[s c] knowing, g (graphs/at s c), empty-one (things/read-back nil []), {:keys [loaded]} (things/made empty-one g)]
+    (is (= g (:graph loaded)))
+    (is (= g (:graph (:loaded (things/unpacked empty-one (things/pack empty-one loaded) (things/id-of-sum (:sum loaded)))))))
+    (is (= (:entities g) (:entities (unshape/graph (shape/entities c g)))))))
+
+(deftest data-both-sides-wrote
+  (let [[s c] knowing
+        [s x] (graphs/change s [c] (learns #{1})), [s y] (graphs/change s [c] (learns #{2})), [s z] (graphs/change s [x y])
+        [k] (conflicts [s z]), g (graphs/at s z)]
+    (is (= [#{1} {:base learnt :ours #{1} :theirs #{2}}] [(learnt-in s z) (update-vals (:conflict/sides k) :ticket/learnt)]))
+    (is (= (:conflicts g) (told g)))
+    (is (= #{2} (learnt-in (does s z (fn [z] [:conflicts {:change/id z :conflict/id (:conflict/id k)} {:conflict/take :theirs}])) z)))))
+
+(deftest data-is-in-the-file
+  (let [[s c] knowing, d (graphs/shown graphs/empty-directory s c)
+        synced (fn [d] (first (graphs/does s (graphs/typed d))))]
+    (is (str/includes? (file-in d) (str ":ticket/learnt {\"none\" nil\n                   :checks [{:expr \"(helper 1)\", :is \"2\"}\n"
+                                        "                            {:expr \"(helper\n  nil)\"\n                             :throws true}]")))
+    (is (= [] (graphs/typed d)))
+    (is (= (assoc learnt :owner 'a.b) (learnt-in (synced (typing d #(str/replace % ":owner \"a.util\"" ":owner a.b"))) c)) "a symbol there is a symbol")))

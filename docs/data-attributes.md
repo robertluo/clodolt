@@ -1,7 +1,7 @@
 # `:data`: values of a project's kinds that are data
 
-Status: proposed 2026-12-31, nothing built. A project declares kinds of things of its own
-(data-model.md, Kinds). Their attributes are strings, numbers, keywords, references; none is
+Status: agreed 2026-12-31, built in the order of section 8; step 1 is done. A project
+declares kinds of things of its own (data-model.md, Kinds). Their attributes are strings, numbers, keywords, references; none is
 a map or a vector. This adds one that is.
 
 ## The gap
@@ -32,12 +32,15 @@ All 22 read as plain data, with no tagged value in them, and print back to an eq
   character, a keyword, a symbol, a UUID, an instant; or a map, a vector or a set of those,
   the keys of a map being any of them.
 - **Anything else is refused**, with the place it is at: `[:checks 3 :is]`. A function, a
-  record, a tagged value or an object would not be read back equal, or not everywhere.
+  record, a tagged value, a ratio, a day after the year 9999 or an object would not be read
+  back equal, or not everywhere.
 - **It is read back equal.** A list is kept as a vector, which is equal to it. Metadata is not kept.
 - **It is one value**: no `:many?`, since a vector or a set is a value already.
 - **It is opaque to code.** A string in it that is source is a string: no rename reaches it,
   and `{:var/id id}` in it is a map, not a reference. What should follow the code is an
   attribute of its own, `[:ref :var/id]` or `:text`.
+- **A temporary id** is made the real one where the value is a reference, or a vector of
+  them, and not further within: the keywords in data are its own.
 - **It has no schema.** What keys there are is the project's matter. A kind says that it is data, no more.
 
 ## 2. Reading a part
@@ -80,7 +83,7 @@ In a write, a path stands where an attribute does, as `assoc-in` takes it:
           {[:ticket/learnt :checks] (conj checks-read another)}]
 ```
 
-When it is something else by then, all of the transaction is refused, `:stale`, and the
+When it is something else by then, all of the transaction is refused, `:conflict`, and the
 writer reads again. A nil there says that there was none. It is for any attribute of any
 kind, not only for data.
 

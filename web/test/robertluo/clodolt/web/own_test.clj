@@ -42,6 +42,10 @@
 (defn- text [s] (str/join " " (filter string? (parts s))))
 (defn- links [s] (set (keep :href (filter map? (parts s)))))
 
+(deftest the-examples-hold
+  (doseq [v (vals (ns-interns 'robertluo.clodolt.web.own)), [args expected] (:examples (meta v))]
+    (is (= expected (apply @v args)) (str v " " (pr-str args)))))
+
 (deftest what-it-is-called
   (is (= ["Crash" "0000000a" "b" "N"]
          [(own/title kind crash) (own/title kind {:ticket/id a}) (own/title {:kind/attributes {:x/z {:type :string} :x/a {:type :string}}} {:x/id a :x/z "z" :x/a "b"})
@@ -129,3 +133,13 @@
         (is (= (text s) (text (open s2 "{:owner :evidence}"))) "and closed")))
     (let [t (text (at "/p/t/c/main/k/tickets" (assoc-in answers [:kinds 'ks 0 :kind/attributes :ticket/learnt] {:type :string})))]
       (is (and (str/includes? t "{:owner :evidence}") (not (str/includes? t "It was so."))) "in a table, what it holds"))))
+
+(deftest data-is-shown-by-its-parts
+  (let [learnt {:owner "a.b" :evidence (vec (repeat 40 "It was so.")) 1 {:var/id v}}
+        with (assoc crash :ticket/learnt learnt)
+        answers (-> answers (assoc-in [:kinds 'ks 0 :kind/attributes :ticket/learnt] {:type :data}) (assoc :own {'es [with (assoc slow :ticket/learnt {})]})
+                    (assoc-in [:diff 'd :diff/entries] [{:diff/collection :tickets :diff/status :changed :diff/old crash :diff/new with}]))]
+    (doseq [path ["/p/t/c/main" "/p/t/c/main/k/tickets" (str "/p/t/c/main/k/tickets/" a)] :let [t (text (at path answers))]]
+      (is (re-find #"\{(:owner|:evidence|1)( (:owner|:evidence|1)){2}\}" t) path)
+      (is (not (str/includes? t "It was so.")) path))
+    (is (str/includes? (text (at "/p/t/c/main/k/tickets" answers)) "{}"))))

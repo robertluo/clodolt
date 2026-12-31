@@ -478,7 +478,7 @@ Kinds of things of the project's own (data-model.md, Kinds).
 | Attribute | Type | |
 |---|---|---|
 | `:kind/name` | keyword, `:tickets`; not a collection's | key, with `:change/id` |
-| `:kind/attributes` | `{:ticket/title {:type :string :required? true :many? false :ordered? false}}` | in one namespace, the kind's; `:type` is `:string :text :int :double :boolean :keyword :inst :uuid`, `[:enum keyword …]` or `[:ref :var/id :ns/id :ticket/id …]`, a reference to what is known by one of these; `:merge`, which it may have, is `:union`, `:max`, `:min` or `[:furthest keyword …]` |
+| `:kind/attributes` | `{:ticket/title {:type :string :required? true :many? false :ordered? false}}` | in one namespace, the kind's; `:type` is `:string :text :int :double :boolean :keyword :inst :uuid :data`, `[:enum keyword …]` or `[:ref :var/id :ns/id :ticket/id …]`, a reference to what is known by one of these; `:merge`, which it may have, is `:union`, `:max`, `:min` or `[:furthest keyword …]` |
 | `:kind/merge` | string, absent for none | a function, `(fn [base ours theirs] …)`, of what both sides of a merge wrote (data-model.md, Kinds) |
 | `:kind/format` | `{:markdown ["README.md" "docs/*.md"]}`, absent for most | its entities are the files there, of that format, with the attributes it has: written without `:kind/attributes` and `:kind/merge` (data-model.md, Kinds) |
 | `:kind/part-of` | `:pages`, absent for most | read only: what those of that kind, which are files, are made of; declared and deleted with it |
@@ -506,6 +506,14 @@ name as it is now, and may be written so too. Joined, with each `:name`, it is w
 
 ```clojure
 ["Crashes in `" {:var/id v :short 1 :name "util/helper"} "` on nil"]
+```
+
+A `:data` is a map, a vector or any other plain value, and a pattern reaches into it. In a
+lookup it is found by all of it:
+
+```clojure
+[:tickets {:change/id c :ticket/id id} {:ticket/learnt {:owner "a.b" :checks [{:expr "(f 1)" :is "2"}]}}]
+{:tickets {{:change/id c :ticket/id id} {:ticket/learnt {:checks ?checks}}}}
 ```
 
 What is referred to is told by its id, `{:var/id id}`, `{:ns/id id}` or `{:ticket/id id}`,

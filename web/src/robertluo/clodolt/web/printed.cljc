@@ -1,7 +1,7 @@
 (ns robertluo.clodolt.web.printed
-  "A value that is big, in parts to be opened one at a time: a long text is known
-  by its first line, and one that is data printed by what that holds, as is
-  a text within it. Taken as text with a structure, never read. Pure."
+  "A value that is big, in parts to be opened one at a time: a long text is
+  known by its first line, and one that is data printed by what that holds, as
+  is a text within it. Taken as text with a structure, never read. Pure."
   (:require [clojure.string :as str]
             [robertluo.clodolt.web.compared :as compared]
             [robertluo.clodolt.web.own :as own]))
@@ -34,10 +34,19 @@
       {:code line}
       {:brief (brief x) :items (if (= :map kind) (mapv (fn [[k v]] [(compared/flat k) v]) items) (vec (map-indexed (fn [i v] [(str (inc i)) v]) items)))})))
 
+(declare of-part)
+
+(defn of-data
+  "As `of-text`, of a value that is data."
+  {:examples {[{:a 1}] {:code "{:a 1}"}, ["b"] {:text "b"}, [nil] {:code "nil"}}}
+  [v]
+  (let [text (binding [*print-length* nil, *print-level* nil, *print-namespace-maps* false] (pr-str v))]
+    (of-part (or (compared/node text) text))))
+
 (defn of-text
-  "Text `text` as it is to be shown: {:text s}; {:code s} of code; or what is folded,
-  {:brief s} with the `:text` or, of data printed, its `:items`, [[label part]],
-  each for `of-part`."
+  "Text `text` as it is to be shown: {:text s}; {:code s} of code; or what is
+  folded, {:brief s} with the `:text` or, of data printed, its `:items`,
+  [[label part]], each for `of-part`."
   {:examples {["Short"] {:text "Short"}, ["{:a 1}"] {:text "{:a 1}"}}}
   [text]
   (if (<= (count text) a-line)

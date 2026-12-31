@@ -154,6 +154,8 @@
 
 (def ^:private of-text "`printed/of-text`, once for a text: a page is drawn often." (memoize printed/of-text))
 
+(def ^:private of-data "`printed/of-data`, once for a value." (memoize printed/of-data))
+
 (defn- folded
   "What `printed` has of a value, a part drawn once it was opened: `at` is where it
   is, as `[:ui :open]` knows it."
@@ -171,9 +173,11 @@
            [:ul.plain (map-indexed (fn [i [label x]] [:li [:span.muted label " "] (folded s (conj at i) (printed/of-part x))]) items)]))])))
 
 (defn- own-said
-  "As `own-value`; a big one is folded, `at` telling it from others."
-  [s ix o at v]
-  (if (string? v) (folded s [:value at] (of-text v)) (own-value s ix o v)))
+  "As `own-value`, of attribute `a`; a big one is folded, `at` telling it from others."
+  [s ix o at a v]
+  (cond (and (some? v) (own/data? o a)) (folded s [:value at] (of-data v))
+        (string? v) (folded s [:value at] (of-text v))
+        :else (own-value s ix o v)))
 
 (defn- own-parts
   "Entity `e`, a file, as it reads: its parts, the `links`, in order, each what it is
@@ -204,7 +208,7 @@
                :else (list [:span.muted (name collection) " "] (entity-link s o e)))
          (when (= :changed status)
            [:ul.plain (for [[a was is] (if kind? (own/changed (:kind/attributes old) (:kind/attributes new)) (own/changed old new))]
-                        [:li (name a) ": " (own-said s ix o (conj at a :was) was) " → " (own-said s ix o (conj at a :is) is)])])
+                        [:li (name a) ": " (own-said s ix o (conj at a :was) a was) " → " (own-said s ix o (conj at a :is) a is)])])
          (when (and kind? (= :changed status) (not= (:kind/merge old) (:kind/merge new))) [:div.muted "its merge function"])])]
      (show-more s p)]))
 
@@ -965,6 +969,7 @@
                         [:td (link (in-change s {:page :entity :kind nm :id (str (own/id e))}) (own/title kind e))]
                         (for [a shown] [:td (when-some [v (get e a)] (cond (= a (own/parts kind)) (str (count v))
                                                                                    (= :text (get-in kind [:kind/attributes a :type])) (own/first-line v)
+                                                                                   (own/data? o a) (let [{:keys [text code brief]} (of-data v)] (if text (own/first-line text) [:code (or brief code)]))
                                                                                    :else (if (string? v) (or (:brief (of-text v)) (own/first-line v)) (own-value s ix o v))))])])]]
             (show-more s part)))]))))
 
@@ -1045,7 +1050,7 @@
            (list
             [:h1 (own/title (get kinds (keyword (:kind route))) e) " " (history-link s {:of :entity :kind (:kind route) :id (:id route)})]
             [:p.muted (link (in-change s {:page :kind :kind (:kind route)}) (:kind route)) " " [:code (:id route)]]
-            [:table.list [:tbody (for [[a v] (own/said e) :when (not= a its-parts)] [:tr {:replicant/key (str a)} [:th (name a)] [:td.said (own-said s ix o [(own/id e) a] v)]])]]
+            [:table.list [:tbody (for [[a v] (own/said e) :when (not= a its-parts)] [:tr {:replicant/key (str a)} [:th (name a)] [:td.said (own-said s ix o [(own/id e) a] a v)]])]]
             (when its-parts (own-parts s ix o (get e its-parts)))
             (mentioned-in s (get data [:mentions p (:change/id c) l]))))]))))
 

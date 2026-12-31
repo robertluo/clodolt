@@ -48,8 +48,8 @@
      (for [[n e] (of-kinds after)
            :let [old (get-in before [:entities n (get e (kinds/id-in e))])
                  text? (fn [a] (= :text (get-in after [:kinds n :attributes a :type])))
-                 hit (concat (for [[a v] e, l (kinds/links v) :when (map? l) :let [l (dissoc l :short)] :when (and (touched l) (or (:var/id l) (not (text? a))))] (now l))
-                             (for [v (vals old), l (kinds/links v) :when (map? l) :let [l (dissoc l :short)] :when (and (code? l) (not (there? l)))] (was l)))]
+                 hit (concat (for [[a v] e :when (kinds/refers? after n a), l (kinds/links v) :when (map? l) :let [l (dissoc l :short)] :when (and (touched l) (or (:var/id l) (not (text? a))))] (now l))
+                             (for [[a v] old :when (kinds/refers? before n a), l (kinds/links v) :when (map? l) :let [l (dissoc l :short)] :when (and (code? l) (not (there? l)))] (was l)))]
            ;; one written here was written knowing
            :when (and old (seq hit))]
        {:in (kinds/entity-link e) :kind n :name (call n e) :about (vec (sort (distinct hit)))}))))

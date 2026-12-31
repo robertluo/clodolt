@@ -9,6 +9,7 @@
             [clojure.set :as set]
             [clojure.string :as str]
             [datahike.blob :as blob]
+            [robertluo.clodolt.data :as data]
             [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.order :as order]
@@ -108,21 +109,7 @@
                   n)
       (or (seq children) (may-be-empty (:tag n))) (assoc :children children))))
 
-(defn- sorted
-  "`x` with its maps and sets in one order, so that equal data is written
-  equal, on any machine."
-  [x]
-  (cond (map? x) (into (sorted-map) (map (fn [[k v]] [k (sorted v)])) x)
-        (set? x) (into (sorted-set-by #(compare (pr-str %1) (pr-str %2))) (map sorted) x)
-        ;; a clause of a rule; no other list is told from a vector
-        (and (seq? x) (symbol? (first x))) (apply list (map sorted x))
-        (sequential? x) (mapv sorted x)
-        :else x))
-
-(defn- write-edn [x]
-  (binding [*print-length* nil, *print-level* nil, *print-meta* false, *print-namespace-maps* false
-            *print-dup* false, *print-readably* true]
-    (pr-str (sorted x))))
+(defn- write-edn [x] (data/printed (data/ordered x)))
 
 (defn- unit-edges
   "The edges in a unit's tree: {:defines :uses :uses-ns}, sets of ids."
@@ -223,6 +210,12 @@
                      [(conj out [(if (zero? n) k (str k "#" n)) item]) (assoc seen k (inc n))]))
                  [[] {}] items)))
 
+(defn- marked
+  "Entity `e` with what it has in attribute `a`, which is data, told from what else a map,
+  a vector or a string is: {:edn value}."
+  [e a]
+  (cond-> e (contains? e a) (update a #(hash-map :edn %))))
+
 (defn things
   "What graph `g` is made of, by the identity of the entity storing it:
   {[attr id] thing}, enough to tell what differs between two graphs.
@@ -246,8 +239,11 @@
         (into (map (fn [[id x]] [[:decision/id id] x])) decisions)
         (into (map (fn [[name x]] [[:platform/name name] x])) platforms)
         (into (map (fn [[name x]] [[:kind/name name] x])) kinds)
-        (into (mapcat (fn [[name es]] (let [k (kinds/id-key (get kinds name))] (map (fn [[id x]] [[k id] x]) es)))) entities)
+        (into (mapcat (fn [[name es]] (let [k (get kinds name), as (kinds/data-in k)] (map (fn [[id x]] [[(kinds/id-key k) id] (reduce marked x as)]) es)))) entities)
         (into (map (fn [[id x]] [[:conflict/id id] x])) conflicts))))
+
+(defn- plain "`thing` with the data in it, which `things` marked, as it is." [thing]
+  (update-vals thing #(if (and (map? %) (contains? % :edn)) (:edn %) %)))
 
 (defn- same? [a b]
   (or (identical? a b)
@@ -291,8 +287,9 @@
       :conflict/id {:conflict/kind (:kind thing) :conflict/unit (ref-to :unit/id (:unit thing))
                     :conflict/var (ref-to :var/id (:var thing)) :conflict/item (write-edn thing)}
       ;; an entity of a kind of the project's: it is its attributes, a map in one being
-      ;; what it refers to, and a vector a text
-      (let [value #(cond (map? %) (let [[attr id] (first %)] (->Ref attr id)) (vector? %) (write-edn %) :else %)]
+      ;; what it refers to, or data, and a vector a text
+      (let [value #(cond (and (map? %) (contains? % :edn)) (write-edn (:edn %))
+                         (map? %) (let [[attr id] (first %)] (->Ref attr id)) (vector? %) (write-edn %) :else %)]
         (update-vals thing #(if (set? %) (into #{} (map value) %) (value %)))))
     attr id)))
 
@@ -503,7 +500,7 @@
         kinds (into {} (of :kind/name))
         kind-of (into {} (map (fn [[n k]] [(kinds/id-key k) n])) kinds)
         ;; one of no kind is under nil, which `check` refuses
-        entities (reduce (fn [m [[a id] x]] (if (kinds/own-id? a) (assoc-in m [(kind-of a) id] x) m)) {} things)]
+        entities (reduce (fn [m [[a id] x]] (if (kinds/own-id? a) (assoc-in m [(kind-of a) id] (plain x)) m)) {} things)]
     (cond-> {:namespaces (into {} (of :ns/id))
              :vars (into {} (of :var/id))
              :files (into {} (for [[id f] (of :file/id)] [id (assoc f :units (get in-file id []))]))

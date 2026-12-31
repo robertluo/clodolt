@@ -202,7 +202,9 @@
                (fn [c]
                  (when (get-in (graph-at c) [:kinds k])
                    (let [wanted (dissoc q :change/id)
-                         has? (fn [e [a v]] (let [w (get e a)] (or (= v w) (and (vector? w) (some #{v} w)))))
+                         ;; data is one value, a vector too
+                         data? (set (kinds/data-in (get-in (graph-at c) [:kinds k])))
+                         has? (fn [e [a v]] (let [w (get e a)] (or (= v w) (and (vector? w) (not (data? a)) (some #{v} w)))))
                          es (filter (fn [e] (every? (partial has? e) wanted)) (entities-at r c k))]
                      (if (kinds/id-in q) (first es) es)))))))
 

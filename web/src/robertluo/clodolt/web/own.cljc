@@ -23,6 +23,13 @@
      :of (into {} (map (juxt link identity)) entities)
      :by-kind (group-by (comp kind-of id-attribute) entities)}))
 
+(defn data?
+  "Whether attribute `a` of `index`'s kinds has data, a value of any shape."
+  {:examples {[{:kinds {:t {:kind/attributes {:t/a {:type :data} :t/b {:type :int}}}}} :t/a] true
+              [{:kinds {:t {:kind/attributes {:t/a {:type :data} :t/b {:type :int}}}}} :t/b] false, [nil :t/a] false}}
+  [index a]
+  (boolean (some #(= :data (get-in % [:kind/attributes a :type])) (vals (:kinds index)))))
+
 (defn text?
   "Whether value `v` is a text that links to code: strings and links, which have a :name."
   [v]

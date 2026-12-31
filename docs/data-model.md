@@ -565,7 +565,7 @@ a commit, in every change as it was then.
 
 - **A kind is a name and its attributes**, which share a namespace no other kind has,
   and none of CloDolt's own. A type is `:string`, `:text`, `:int`, `:double`, `:boolean`,
-  `:keyword`, `:inst`, `:uuid`, `[:enum keyword …]` or `[:ref …]`. An entity is known by `id` in
+  `:keyword`, `:inst`, `:uuid`, `:data`, `[:enum keyword …]` or `[:ref …]`. An entity is known by `id` in
   that namespace (`:ticket/id`), a UUID made for it.
 - **Every entity fits its kind**, in every change: that is checked when either is
   written, after a merge, and when a commit comes from elsewhere. So a kind may be
@@ -598,6 +598,11 @@ a commit, in every change as it was then.
     added at one place is there, ours first. The text is a conflict, whole, where both
     wrote one block, one wrote or moved what the other took out, both moved one to
     different places, or the blocks together would read as others.
+- **A `:data` is any plain value** (`robertluo.clodolt.data`; data-attributes.md): maps,
+  vectors and sets of strings, numbers, keywords and the like, read back equal. What is no
+  such value is refused, with its place. It is one value, opaque to code: nothing in it is a
+  reference. Equal ones are written alike, since a commit's id is a hash of them. What
+  both sides wrote differently is a conflict, whole.
 - **Files may be the entities** (`robertluo.clodolt.formats`; formats.md). A kind with a
   `:kind/format`, `{:markdown ["README.md" "docs/*.md"]}`, has the files there, of that
   format, each an entity with its parts, of a second kind, `:kind/part-of` the first. Both

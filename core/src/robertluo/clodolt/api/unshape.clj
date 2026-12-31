@@ -87,7 +87,7 @@
     (= :kind kind) (assoc :detail (update-vals sides #(some-> % kinds/of-api)))
     error (assoc :error error)
     (= :entity kind) (assoc :entity (:entity/id subject)
-                            :detail (update-vals sides #(some-> % (dissoc :change/id) (->> (into {} (map (fn [[a v]] [a (cond (= :text (:type (spec-of a))) (cond-> v (prose/text? v) prose/made) (:ordered? (spec-of a)) v (vector? v) (set v) :else v)])))))))
+                            :detail (update-vals sides #(some-> % (dissoc :change/id) (->> (into {} (map (fn [[a v]] [a (cond (= :text (:type (spec-of a))) (cond-> v (prose/text? v) prose/made) (or (:ordered? (spec-of a)) (= :data (:type (spec-of a)))) v (vector? v) (set v) :else v)])))))))
     (= :asset kind) (assoc :path (:asset/path subject))))
 
 (defn graph

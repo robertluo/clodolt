@@ -14,6 +14,7 @@
             [robertluo.clodolt.web.graph :as graph]
             [robertluo.clodolt.web.marked :as marked]
             [robertluo.clodolt.web.own :as own]
+            [robertluo.clodolt.web.printed :as printed]
             [robertluo.clodolt.web.route :as route]
             [robertluo.clodolt.web.search :as search]
             [robertluo.clodolt.web.state :as state]
@@ -151,6 +152,29 @@
     (keyword? v) [:code (name v)]
     :else (str v)))
 
+(def ^:private of-text "`printed/of-text`, once for a text: a page is drawn often." (memoize printed/of-text))
+
+(defn- folded
+  "What `printed` has of a value, a part drawn once it was opened: `at` is where it
+  is, as `[:ui :open]` knows it."
+  [s at {:keys [text code brief items]}]
+  (cond
+    code [:code.said code]
+    (nil? brief) [:span.said text]
+    :else
+    (let [open? (get-in s [:ui :open at])]
+      [:div.fold
+       [:div.fold-head {:on {:click [[:tree/open at (not open?)]]}} [:span.twisty (if open? "▾" "▸")] [:code brief]]
+       (when open?
+         (if text
+           [:div.said text]
+           [:ul.plain (map-indexed (fn [i [label x]] [:li [:span.muted label " "] (folded s (conj at i) (printed/of-part x))]) items)]))])))
+
+(defn- own-said
+  "As `own-value`; a big one is folded, `at` telling it from others."
+  [s ix o at v]
+  (if (string? v) (folded s [:value at] (of-text v)) (own-value s ix o v)))
+
 (defn- own-parts
   "Entity `e`, a file, as it reads: its parts, the `links`, in order, each what it is
   called, and its texts."
@@ -172,7 +196,7 @@
      [:h3 "Of the project's kinds"]
      [:ul.plain
       (for [{:diff/keys [collection status old new]} (:items p)
-            :let [e (or new old), kind? (= :kinds collection)]]
+            :let [e (or new old), kind? (= :kinds collection), at [at (own/id e)]]]
         [:li {:replicant/key (str collection (if kind? (:kind/name e) (own/id e)))}
          [:span {:class ["badge" (name status)]} (name status)] " "
          (cond kind? (list "kind " [:code (name (:kind/name e))])
@@ -180,7 +204,7 @@
                :else (list [:span.muted (name collection) " "] (entity-link s o e)))
          (when (= :changed status)
            [:ul.plain (for [[a was is] (if kind? (own/changed (:kind/attributes old) (:kind/attributes new)) (own/changed old new))]
-                        [:li (name a) ": " (own-value s ix o was) " → " (own-value s ix o is)])])
+                        [:li (name a) ": " (own-said s ix o (conj at a :was) was) " → " (own-said s ix o (conj at a :is) is)])])
          (when (and kind? (= :changed status) (not= (:kind/merge old) (:kind/merge new))) [:div.muted "its merge function"])])]
      (show-more s p)]))
 
@@ -941,7 +965,7 @@
                         [:td (link (in-change s {:page :entity :kind nm :id (str (own/id e))}) (own/title kind e))]
                         (for [a shown] [:td (when-some [v (get e a)] (cond (= a (own/parts kind)) (str (count v))
                                                                                    (= :text (get-in kind [:kind/attributes a :type])) (own/first-line v)
-                                                                                   :else (own-value s ix o v)))])])]]
+                                                                                   :else (if (string? v) (or (:brief (of-text v)) (own/first-line v)) (own-value s ix o v))))])])]]
             (show-more s part)))]))))
 
 (defn- drawn
@@ -1021,7 +1045,7 @@
            (list
             [:h1 (own/title (get kinds (keyword (:kind route))) e) " " (history-link s {:of :entity :kind (:kind route) :id (:id route)})]
             [:p.muted (link (in-change s {:page :kind :kind (:kind route)}) (:kind route)) " " [:code (:id route)]]
-            [:table.list [:tbody (for [[a v] (own/said e) :when (not= a its-parts)] [:tr {:replicant/key (str a)} [:th (name a)] [:td.said (own-value s ix o v)]])]]
+            [:table.list [:tbody (for [[a v] (own/said e) :when (not= a its-parts)] [:tr {:replicant/key (str a)} [:th (name a)] [:td.said (own-said s ix o [(own/id e) a] v)]])]]
             (when its-parts (own-parts s ix o (get e its-parts)))
             (mentioned-in s (get data [:mentions p (:change/id c) l]))))]))))
 

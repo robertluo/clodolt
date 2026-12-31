@@ -81,7 +81,7 @@
                      :set (into #{} (map meant) items)
                      (mapv meant items))])))
 
-(defn- flat "Node `x` on one line." [x]
+(defn flat "Node `x` on one line." [x]
   (if (string? x)
     x
     (str (:open x) (str/join (if (= :map (:kind x)) ", " " ") (map (fn [i] (if (vector? i) (str/join " " (map flat i)) (flat i))) (:items x))) (:close x))))

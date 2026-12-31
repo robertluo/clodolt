@@ -2,6 +2,7 @@
   "The pages of what a project declares: whatever its kinds are."
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [robertluo.clodolt.web.actions :as actions]
             [robertluo.clodolt.web.own :as own]
             [robertluo.clodolt.web.route :as route]
             [robertluo.clodolt.web.state :as state]
@@ -110,3 +111,21 @@
     (let [t (text (at "/p/t/c/main/k/pages" answers))]
       (is (re-find #"docs/a.md" t))
       (is (re-find #"\b2\b" t) "of many parts, how many"))))
+
+(deftest a-big-value-is-opened-in-parts
+  (let [learnt (pr-str (array-map :owner "a.b" :evidence (vec (repeat 40 "It was so."))))
+        with (fn [e] (assoc e :ticket/title "Crash" :ticket/learnt learnt))
+        answers (-> answers (assoc :own {'es [(with crash)]})
+                    (assoc-in [:diff 'd :diff/entries] [{:diff/collection :tickets :diff/status :changed :diff/old crash :diff/new (with crash)}]))
+        open (fn [s label] (let [action (some (fn [x] (when (and (vector? x) (= :div.fold-head (first x)) (some #{[:code label]} x)) (get-in x [1 :on :click 0]))) (parts s))]
+                             (first (actions/act s action))))]
+    (doseq [path ["/p/t/c/main" (str "/p/t/c/main/k/tickets/" a)] :let [s (at path answers)]]
+      (is (str/includes? (text s) "{:owner :evidence}") path)
+      (is (not (str/includes? (text s) "It was so.")) path)
+      (let [s2 (open s "{:owner :evidence}")]
+        (is (str/includes? (text s2) "[40 items]"))
+        (is (not (str/includes? (text s2) "It was so.")) "each part by itself")
+        (is (str/includes? (text (open s2 "[40 items]")) "It was so."))
+        (is (= (text s) (text (open s2 "{:owner :evidence}"))) "and closed")))
+    (let [t (text (at "/p/t/c/main/k/tickets" (assoc-in answers [:kinds 'ks 0 :kind/attributes :ticket/learnt] {:type :string})))]
+      (is (and (str/includes? t "{:owner :evidence}") (not (str/includes? t "It was so."))) "in a table, what it holds"))))

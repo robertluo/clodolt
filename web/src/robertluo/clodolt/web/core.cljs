@@ -154,10 +154,10 @@
 (defonce ^:private shown (atom nil))
 
 (defn- reveal-in-side!
-  "Once per page: the left pane scrolls to what the right pane shows, when
-  that is out of its view."
+  "Once per page, and per level of the left pane: that scrolls to what the
+  right pane shows, when it is out of its view."
   []
-  (let [r (:route @app)]
+  (let [r [(:route @app) (state/side-level @app)]]
     (when-let [on (and (not= r @shown) (js/document.querySelector ".side-body .on"))]
       (reset! shown r)
       (.scrollIntoView on #js {:block "nearest"}))))

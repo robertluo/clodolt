@@ -413,6 +413,8 @@
       (when (:change/conflicted? c) [:span.badge.conflict "conflicted"])
       (when (and mutable? writer? (not describing))
         (list " " (button "Describe" [:ui/set :describe (or (:change/description c) "")] {:class ["small"]})))]
+     (when (= :project (state/side-level s))
+       [:div.row (button "Browse files" [:ui/set :pane :change] {:title "What is in this change, on the left: its views, files and kinds"})])
      (when writer? (change-actions s c (get-in s [:data [:branches (:project (:route s))]])))]))
 
 (defn- side-code
@@ -1154,12 +1156,10 @@
   "The left pane's files of the route's change, as a tree, between the views it brings and
   the kinds it declares."
   [{:keys [route] :as s}]
-  (let [change? (route/change-route? route)
-        c (when change? (state/change-of s))
+  (let [c (state/change-of s)
         ix (when c (state/code-of s))
         page (:page route)]
     (cond
-      (not change?) [:p.note "Choose a change to browse its files."]
       (state/no-change? s) [:p.note "No such change."]
       (nil? c) (waiting s [:change (:project route) (:rev route)])
       (nil? ix) (waiting s [:code (:project route) (:change/id c)])
@@ -1189,22 +1189,37 @@
                [:li {:replicant/key nm}
                 (tree-node (and (not here) (#{:kind :entity} page) (= nm (:kind route))) [:span.twisty] (link (in-change s {:page :kind :kind nm}) nm))])]))]))))
 
-(defn side-tab
-  "The left pane's tab: the one chosen, else the files on a change's pages."
-  [{:keys [route] :as s}]
-  (or (get-in s [:ui :pane]) (if (route/change-route? route) :files :changes)))
+(defn- project-head
+  "Above the project's changes: what the project has, its changes and the log of
+  its operations."
+  [{:keys [route]}]
+  (let [ops? (= :ops (:page route))
+        tab (fn [page on? label] [:a {:href (route/path {:page page :project (:project route)}) :class (when on? "on")} label])]
+    [:nav.tabs (tab :log (not ops?) "Changes") (tab :ops ops? "Operations")]))
 
-(defn- side-pane [{:keys [route] :as s}]
-  (let [tab (side-tab s)
-        tab-button (fn [t label] [:button {:class (when (= t tab) "on") :on {:click [[:ui/set :pane t]]}} label])]
+(defn- change-head
+  "Above what is in the route's change: the way back to the project's changes, and
+  which change it is."
+  [{:keys [route] :as s}]
+  (let [{:change/keys [id description branches conflicted?]} (state/change-of s)]
+    [:div.side-change
+     [:button.back {:title "Back to the changes of the project" :on {:click [[:ui/set :pane :project]]}} "‹ Changes"]
+     [:a.side-title {:href (route/path (in-change s {:page :change})) :class (when (= :change (:page route)) "on") :title "What this change is"}
+      (if id (subject description) (short-id (:rev route)))]
+     (when id
+       [:div.meta [:code.change (subs id 0 (min 8 (count id)))]
+        (for [b branches] [:span.badge.branch b])
+        (when conflicted? [:span.badge.conflict "conflict"])])]))
+
+(defn- side-pane
+  "The left pane, one level at a time: the project's changes, or what is in one."
+  [s]
+  (let [level (state/side-level s)
+        [head body] (case level :project [project-head changes-pane] :change [change-head files-pane])]
     [:aside.pane.side
-     [:nav.tabs
-      (tab-button :changes "Changes")
-      (tab-button :files "Files")
-      [:a.ops {:href (route/path {:page :ops :project (:project route)})
-               :class (when (= :ops (:page route)) "on")} "Operations"]]
-     [:div.side-body
-      (if (= :changes tab) (changes-pane s) (files-pane s))]]))
+     (head s)
+     ;; each scrolls on its own
+     [:div.side-body {:replicant/key level} (body s)]]))
 
 ;; ---------------------------------------------------------------------------
 ;; The frame
@@ -1250,8 +1265,8 @@
     (not-found-page s)))
 
 (defn page
-  "The whole page of state `s`: in a project, two panes, its structure
-  (changes, files) on the left and what is chosen there on the right."
+  "The whole page of state `s`: in a project, two panes, its changes or what is
+  in one on the left, and what is chosen there on the right."
   [{:keys [route] :as s}]
   [:div.app
    [:header.top

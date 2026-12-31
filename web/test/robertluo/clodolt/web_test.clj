@@ -72,6 +72,7 @@
                      'beta {:project/name "beta" :project/description "" :project/created created}}]
     :log [true {'changes [{:change/id main :change/parents [] :change/description "Import" :change/immutable? true
                            :change/branches ["main"] :change/author {:author/name "ann"}}]}]
+    :ops [true {'ops []}]
     :branches [true {'branches [{:branch/name "main" :branch/change main :branch/protected? true}]}]
     :change [true (if (#{"main" "kmoqtzuvwlxs"} (nth k 2))
                     {'b nil 'c {:change/id main :change/parents [] :change/description "Import" :change/immutable? true}}
@@ -196,7 +197,7 @@
       (is (str/includes? page "changed devenv.nix · now executable  a- b+ c") "a changed text file, by lines")
       (is (not (str/includes? page "src/a/core.clj")))))
   (testing "other files: listed by path without their bytes, each viewable"
-    (is (str/includes? (texts (views/page (page-at "/p/alpha/c/main"))) "devenv.nix"))
+    (is (str/includes? (texts (views/page (page-at "/p/alpha/c/main/ns/a.core"))) "devenv.nix"))
     (let [s (page-at "/p/alpha/c/main/a/devenv.nix")]
       (is (contains? (:data s) [:asset "alpha" main "devenv.nix"]))
       (is (str/includes? (texts (views/page s)) "{ pkgs }: {}")))
@@ -209,19 +210,32 @@
       (is (every? #(str/includes? page %) ["History of" "Import" "added run" "(defn run [] run)"])))
     (is (str/includes? (texts (views/page (page-at "/p/alpha/c/main/h/a/devenv.nix"))) "No change before this one touched it"))
     (is (str/includes? (texts (views/page (page-at "/p/alpha/c/main/v/a.core/run"))) "History") "linked from the var"))
-  (testing "two panes: the project's structure on the left, what is chosen on the right"
-    (let [s (page-at "/p/alpha/c/main/ns/a.core")]
-      (is (= :files (views/side-tab s)) "a change's pages show its files")
-      (is (= :changes (views/side-tab (page-at "/p/alpha"))))
+  (testing "two panes: the project or a change on the left, what is chosen on the right"
+    (let [s (page-at "/p/alpha/c/main/ns/a.core")
+          side (fn [s] (texts (some #(when (and (vector? %) (= :aside.pane.side (first %))) %) (tree-seq sequential? seq (views/page s)))))
+          to (fn [s path] (state/navigate s (route/parse path)))
+          does (fn [s action] (first (actions/act s action)))]
+      (is (str/includes? (side s) "‹ Changes") "beside what is in a change, that change")
+      (is (every? (partial str/includes? (side s)) ["Files" "core.clj" (subs main 0 8)]))
+      (is (not (str/includes? (side s) "Operations")))
+      (doseq [path ["/p/alpha" "/p/alpha/ops" "/p/alpha/c/main"] :let [t (side (page-at path))]]
+        (is (and (str/includes? t "Operations") (not (str/includes? t "Files"))) path))
+      (let [back (does s [:ui/set :pane :project])]
+        (is (str/includes? (side back) "Operations") "back to the changes")
+        (is (str/includes? (side (to back "/p/alpha/c/main/v/a.core/run")) "‹ Changes") "until something in a change is opened"))
+      (let [c (page-at "/p/alpha/c/main"), in (does c [:ui/set :pane :change])]
+        (is (str/includes? (texts (views/page c)) "Browse files"))
+        (is (str/includes? (side in) "Files") "a change's files, beside what is said of it")
+        (is (not (str/includes? (texts (views/page in)) "Browse files")))
+        (is (str/includes? (side (does in [:log/pick :merge main])) "Operations") "a change is picked among all"))
       (let [[s fx] (actions/act (page-at "/p/alpha") [:log/select main])]
         (is (= [[:navigate {:page :change :project "alpha" :rev main}]] fx) "a change chosen opens on the right")
-        (is (= :changes (views/side-tab (state/navigate s (route/parse (str "/p/alpha/c/" main)))))
-            "and the graph stays on the left"))
+        (is (str/includes? (side (to s (str "/p/alpha/c/" main))) "Operations") "and the graph stays on the left"))
       (let [[s] (actions/act s [:tree/open "src/a/core.clj" false])]
         (is (str/includes? (texts (views/page s)) "core.clj"))
         (is (not (str/includes? (texts (views/page s)) "core.cljrun")) "a file folds"))
       (is (str/includes? (texts (views/page s)) "core.cljrun") "and is open where the page is of it")
-      (is (not (str/includes? (texts (views/page (page-at "/p/alpha/c/main"))) "core.clj")) "directories are closed at first")))
+      (is (not (str/includes? (side (does (page-at "/p/alpha/c/main") [:ui/set :pane :change])) "core.clj")) "directories are closed at first")))
   (testing "a failure shows, and is asked for again on retry"
     (let [fail (fn [k] (if (= :projects (first k)) [false {:code :forbidden :reason "No" :status 403}] (answer k)))
           s (run (state/navigate state/initial {:page :projects}) fail)]

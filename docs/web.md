@@ -76,17 +76,23 @@ new state and effects (a write, a navigation, a live edit), which
 
 ## 3. Panes, pages and routes
 
-In a project the window is two panes. The left holds the project's
-structure, in two tabs: **Changes**, the change graph (a change clicked
-opens on the right; while rebasing or merging, it is the one picked), and
-**Files**, the tree of the open change's files, code, data, pages and others
-alike, directories first (`web.files`). A directory that holds only another is
-one line with it; those the right pane's file is in are open. A file of code
-folds open on its vars, and opens its namespace. Above the tree are the views
-the project brings, below it the kinds it declares. Operations is a link beside them. The right pane
-shows what is chosen, by route; the left keeps its tab and scroll as the
-right changes, and scrolls to what the right shows. The left pane is
-resized by its corner.
+In a project the window is two panes. The left is of one level at a time
+(`state/side-level`), as files are of a change and changes of the project:
+
+- **the project**: the change graph, under **Changes** and **Operations**, a
+  link to the log. A change clicked opens on the right, the graph staying;
+  while rebasing or merging, it is the one picked.
+- **a change**: which one it is, with the way back to the changes, over what is in it:
+  the views the project brings, the tree of its files, and the kinds it declares. The
+  tree has code, data, pages and others alike, directories first (`web.files`). A
+  directory that holds only another is one line with it; those the right
+  pane's file is in are open. A file of code folds open on its vars, and opens its
+  namespace.
+
+Beside a change's own page is the project, until "Browse files" there; beside
+anything in a change, wherever it was opened from, that change. The right pane
+shows what is chosen, by route; the left keeps its scroll as the right
+changes, and scrolls to what the right shows. It is resized by its corner.
 
 | Route | Right pane |
 |---|---|
@@ -261,7 +267,7 @@ resolved by taking a side. No console errors.
 - A merge's diff is against its first parent only.
 - The `ns` form is read-only: requires follow references (the API's
   rule), but explicit requires, clauses and renaming a namespace are not
-  editable here; a namespace is created from the Files tab.
+  editable here; a namespace is created below the change's files.
 - No `#()` wrap key; methods and extensions are edited, but new units are
   definitions only.
 - Large changes: a change's namespaces, vars and files are pulled at

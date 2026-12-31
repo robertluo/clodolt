@@ -427,11 +427,38 @@
   [s]
   (assoc s :errors {}))
 
+(defn side-level
+  "What the left pane is of: `:project`, its changes, or `:change`, what the
+  change shown holds. The one chosen, on the pages of a change; else that of
+  the project beside what is said of the change, and of the change beside what
+  is in it. While a change is picked it is where that is done."
+  {:examples {[{:route {:page :log}}] :project, [{:route {:page :ops} :ui {:pane :change}}] :project
+              [{:route {:page :change}}] :project, [{:route {:page :change} :ui {:pane :change}}] :change
+              [{:route {:page :var}}] :change, [{:route {:page :var} :ui {:pane :project}}] :project
+              [{:route {:page :var} :ui {:pick {:kind :merge}}}] :project}}
+  [{:keys [route ui]}]
+  (cond (or (:pick ui) (not (route/change-route? route))) :project
+        (:pane ui) (:pane ui)
+        (= :change (:page route)) :project
+        :else :change))
+
+(defn- side-chosen
+  "The level chosen of the left pane once `route` is shown, `pane` being that
+  before: what is in a change is shown beside the rest of that, and a page of
+  the project has none."
+  {:examples {[:project {:page :var}] :change, [nil {:page :kind}] :change, [:project {:page :change}] :project
+              [:change {:page :change}] :change, [:change {:page :ops}] nil}}
+  [pane {:keys [page] :as route}]
+  (cond (not (route/change-route? route)) nil
+        (= :change page) pane
+        :else :change))
+
 (defn navigate
   "Shows `route`; of the changes on the left as many as before. While editing, the
   namespace page shown is the file the editor works in."
   [s route]
   (cond-> (assoc s :route route :ui (-> (select-keys (:ui s) [:search :pane :open :pick :testing :more])
+                                        (update :pane side-chosen route)
                                         (update :more #(into {} (filter (fn [[k _]] (= :log (first k)))) %))))
     (and (:editor s) (= :ns (:page route)))
     (update :editor (fn [ed] (assoc ed :file (or (get-in ed [:ix :ns-by-name (:ns route) :ns/file]) (:file ed)))))))

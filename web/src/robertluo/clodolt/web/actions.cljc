@@ -116,12 +116,12 @@
           :squash (act s [:history/squash-line c (:source pick)])
           [s []]))
       pick [(update s :ui dissoc :pick) []]
-      :else [(update-in s [:ui :pane] #(or % :changes))
+      :else [(assoc-in s [:ui :pane] :project)
              [[:navigate {:page :change :project (project s) :rev c}]]])))
 
 (defmethod act* :log/pick
   [s [_ kind c]]
-  [(-> s (assoc-in [:ui :pick] {:kind kind :source c}) (assoc-in [:ui :pane] :changes)) []])
+  [(-> s (assoc-in [:ui :pick] {:kind kind :source c}) (assoc-in [:ui :pane] :project)) []])
 
 (defmethod act* :asset/download
   [s [_ path content]]

@@ -47,8 +47,8 @@
           (own/title {:kind/attributes {:x/a {:type :string} :x/name {:type :string}}} {:x/id a :x/a "a" :x/name "N"})])))
 
 (deftest pages-of-a-kind
-  (testing "its kinds are in the left pane, wherever one is"
-    (is (contains? (links (at "/p/t/c/main")) "/p/t/c/main/k/tickets")))
+  (testing "its kinds are in the left pane, beside what is in the change"
+    (is (contains? (links (at "/p/t/c/main/k/bugs")) "/p/t/c/main/k/tickets")))
   (testing "all of it"
     (let [s (at "/p/t/c/main/k/tickets")]
       (is (every? (partial str/includes? (text s)) ["Crash" "Slow" "bug" "ui" "open" "a.b/f" "title" "state"]))

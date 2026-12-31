@@ -70,8 +70,8 @@
 (def ^:private kind-path "/p/t/c/main/k/tickets")
 
 (deftest a-page-brought
-  (testing "in the menu, wherever one is, with a page of its own"
-    (is (some #{own-path} (keep :href (filter map? (parts (at "/p/t/c/main"))))))
+  (testing "in the menu, beside what is in the change, with a page of its own"
+    (is (some #{own-path} (keep :href (filter map? (parts (at "/p/t/c/main/k/none"))))))
     (is (= own-path (route/path (route/parse own-path)))))
   (doseq [path [own-path kind-path] :let [s (at path)]]
     (testing path

@@ -276,15 +276,15 @@ body:has(.panes) { overflow: hidden; }
 .pane.content .page { max-width: 72rem; margin: 0 auto; padding: 1.25rem 1.5rem 3rem; }
 
 .pane.side nav.tabs { flex: none; margin: 0; padding: 0 0.75rem; gap: 0.9rem; align-items: baseline; }
-.pane.side nav.tabs button {
-  border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none;
-  padding: 0.55rem 0 0.4rem; color: var(--muted); font-size: 0.95rem;
-}
-.pane.side nav.tabs button.on { color: var(--fg); border-color: var(--accent); }
-.pane.side nav.tabs a.ops { margin-left: auto; font-size: 0.85rem; padding: 0.55rem 0 0.4rem; color: var(--muted);
-  border-bottom: 2px solid transparent; }
-.pane.side nav.tabs a.ops.on { color: var(--fg); border-color: var(--accent); }
-.side-body { flex: 1; min-height: 0; overflow: auto; padding: 0.5rem 0.5rem 2rem; }
+.pane.side nav.tabs a { padding: 0.55rem 0 0.4rem; font-size: 0.95rem; }
+.side-change { flex: none; padding: 0.5rem 0.9rem 0.55rem; border-bottom: 1px solid var(--line); }
+.side-change .back { border: none; background: none; padding: 0; color: var(--accent); font-size: 0.85rem; }
+.side-change .side-title { display: block; margin: 0.35rem 0 0.2rem; color: var(--fg); font-weight: 600; line-height: 1.35;
+  max-height: 2.7em; overflow: hidden; }
+.side-change .side-title.on { color: var(--accent); }
+.side-change .meta { margin: 0; font-size: 0.8rem; }
+.side-change .badge { font-size: 0.68rem; }
+.side-body { flex: 1; min-height: 0; overflow: auto; scroll-padding: 3rem 0; padding: 0.5rem 0.5rem 2rem; }
 .side-body > .note { padding: 0 0.5rem; }
 .side-body .banner { margin: 0 0.25rem 0.5rem; font-size: 0.85rem; flex-wrap: wrap; gap: 0.5rem; }
 

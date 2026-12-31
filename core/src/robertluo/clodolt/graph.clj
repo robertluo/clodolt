@@ -51,6 +51,7 @@
                   "defrecord" "deftype" "definterface" "defstruct" "definline"])))
 
 (def ^:private doc-definers (in-core ["defn" "defn-" "defmacro" "defmulti"]))
+(def ^:private declares "What defines a var only until its definition." '#{clojure.core/declare cljs.core/declare})
 (def ^:private protocol-definers (in-core ["defprotocol"]))
 (def ^:private method-heads (in-core ["defmethod"]))
 (def ^:private extend-heads (in-core ["extend-protocol" "extend-type"]))
@@ -507,7 +508,7 @@
   [env file node defs]
   (when-let [d (and (nil? (:ns node)) (first (filter #(= (:name node) (str (:name %))) defs)))]
     (when-let [v (get @(:vars env) (def-key env file d))]
-      (if (and (= 'clojure.core/declare (:defined-by d)) (not (:declare-only? v)))
+      (if (and (declares (:defined-by d)) (not (:declare-only? v)))
         (edge-node node {:role :reference :target-var (:id v) :spelling :same-ns})
         (let [derived (keep #(when-not (= d %) (get-in @(:vars env) [(def-key env file %) :id])) defs)]
           (edge-node node (cond-> {:role :definition :target-var (:id v)}
@@ -817,7 +818,7 @@
                  d ds
                  :let [k (def-key env file d)
                        [space] (split-name k)
-                       declare? (= 'clojure.core/declare (:defined-by d))]]
+                       declare? (contains? declares (:defined-by d))]]
            (if-let [v (get @(:vars env) k)]
              (when (and (:declare-only? v) (not declare?))
                ;; the real definition, not the declare, says what the var is

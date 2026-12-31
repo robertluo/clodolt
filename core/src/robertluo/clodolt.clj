@@ -32,6 +32,7 @@
             [robertluo.clodolt.platforms :as platforms]
             [robertluo.clodolt.project :as project]
             [robertluo.clodolt.reach :as reach]
+            [robertluo.clodolt.unused :as unused]
             [robertluo.clodolt.registry :as registry]
             [robertluo.clodolt.remote :as remote]
             [robertluo.clodolt.store :as store]
@@ -490,6 +491,25 @@
   ([db base rev]
    (let [d (dag db)]
      (untested-since db (some->> base (history/resolve-rev db d)) (history/resolve-rev db d rev)))))
+
+(defn- unused-since [db base c]
+  (if base (unused/unused (history/graph-at db base) (history/graph-at db c)) (unused/unused (history/graph-at db c))))
+
+(defn unused
+  "The definitions that nothing in the project uses since the change at `rev`, new
+  or not used any more: [{:in :name :file}]. `:by` names those that use one and are
+  unused themselves, `:tested? true` are those that only tests use, and
+  `:private? true` those that nothing outside may use: a public one may be there
+  for who uses the project.
+
+  With `base`, a revision, those that were not so in that; with nil, all there
+  are. What may be a use counts as one: what is here is surely named by nothing."
+  ([db rev]
+   (let [d (dag db), c (history/resolve-rev db d rev)]
+     (unused-since db (first (:parents (d c))) c)))
+  ([db base rev]
+   (let [d (dag db)]
+     (unused-since db (some->> base (history/resolve-rev db d)) (history/resolve-rev db d rev)))))
 
 (defn holds?
   "Whether a require edge of a graph is there on `platform`, `:clj`, `:cljs`, `:bb` or

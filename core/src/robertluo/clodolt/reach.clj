@@ -212,7 +212,7 @@
   [g]
   (reduce (fn [m [id {:keys [own part]}]] (reduce #(update %1 %2 (fnil conj #{}) id) m (concat own part))) {} (affected/provided g)))
 
-(defn- facts
+(defn facts
   "Of graph `g`: `:units` {id facts}, `:users-of` a var, the units that say
   what it does, and `:loading` {ns ids}, those that do something by being
   loaded: a method or an extension of a library's, and forms beside a
@@ -220,9 +220,9 @@
   [g]
   (let [named (uses/naming g)
         units (into {} (for [f (vals (:files g)), id (:units f), :let [u (get-in g [:units id])] :when u]
-                         [id (unit-facts g named (:ns f) (uses/running g u))]))
+                         [id (unit-facts g named (:ns f) (uses/doing g u))]))
         external? (fn [v] (get-in g [:vars v :external?]))
-        beside? (fn [u] (next (remove #(or (= :comment (:tag %)) (#{"clojure.core/declare" "cljs.core/declare"} (some->> (called %) :target-var (var-name g)))) (:items u))))]
+        beside? (fn [u] (next (remove #(= :comment (:tag %)) (:items u))))]
     {:units units
      :of (saying g)
      :loading (reduce (fn [m [id {:keys [unit ns uses]}]]
@@ -246,7 +246,7 @@
 
 (defn- by-chance? [g vars] (boolean (some #(chance (space g (get-in g [:vars % :ns]))) vars)))
 
-(defn- of-tests
+(defn of-tests
   "The tests among the units known: [{:id :as :own :from}], `:as` the
   definition that is one, in unit `:id`, `:own` the facts of its examples,
   when it is those, and `:from` the units it begins with."
@@ -329,7 +329,7 @@
   (when-let [i (str/last-index-of path (str (str/replace (str/replace nm "-" "_") "." "/") "."))]
     (subs path 0 i)))
 
-(defn- beside-tests
+(defn beside-tests
   "The namespaces of graph `g` that are there for tests: those that hold
   some, `ids`, and, where the code has directories without tests, all beside
   them."

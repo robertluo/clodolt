@@ -507,6 +507,31 @@ what is listed is surely not tested, and what is not listed may not be either.
 Left out are the namespaces of tests, with all in directories that are there for
 them, and ClojureScript.
 
+## What nothing uses
+
+`unused` tells the definitions nothing uses: those not reached from what runs by
+itself. That is
+
+- forms run as a file is loaded, and methods and extensions of what is a library's,
+- files of data that name code (`deps.edn`),
+- the functions of the project's views (views.md),
+- `-main`, and what is marked `^:export`.
+
+A definition only used by one that is unused is told too, with `:by`: those without it
+are where to begin, and the others go with them. A method is used when its multimethod
+is, an extension when its protocol is. To require, refer or declare a name does not use
+it, nor does a test (`:tested? true` says one does), a doc or a ticket.
+
+- **It is told of a change** as `untested` is: what it left without a use, or added
+  without one. With no base, all there is.
+- **What may be a use counts**, as in What a change affects. So what is told is named by
+  nothing, and more may be unused.
+- **A public one may be there for others**: the graph is one project's. `:private? true`
+  are those that are not.
+- **What it does not see**: a name made as the code runs, or in a string, such as the
+  namespace in `:main-opts`; nor what is called of a namespace that code only names
+  whole (`'a.b`).
+
 ## Decisions
 
 A decision (`robertluo.clodolt.decisions`; `:decisions` in the API) is why the

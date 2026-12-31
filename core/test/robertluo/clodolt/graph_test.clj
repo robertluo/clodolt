@@ -116,6 +116,8 @@
     (is (every? vars ["a.b/x" "a.b/f" "a.b/R" "a.b/->R" "a.b/map->R"]))
     (is (not (vars "a.b/hidden")) "a var defined by an unknown macro is not a var")
     (is (some #{["a.b/f" :same-ns]} (refs g "a/b.clj")) "declare of a defined var is a reference")
+    (doseq [path ["a/b.clj" "a/b.cljs" "a/b.cljc"] :let [g (build path "(ns a.b)\n(declare f)\n(defn g [] (f))\n(defn f [] 1)")]]
+      (is (= 2 (count (filter #(= :def (:kind %)) (vals (:units g))))) (str "and no definition of its own: " path)))
     (is (every? #(contains? (:units g) (:unit %)) (remove :external? (vals (:vars g))))
         "every project var knows the unit defining it")))
 

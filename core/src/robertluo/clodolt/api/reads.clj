@@ -27,6 +27,7 @@
             [robertluo.clodolt.mentions :as mentions]
             [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.reach :as reach]
+            [robertluo.clodolt.unused :as unused]
             [robertluo.clodolt.view :as view]
             [robertluo.clodolt.writes :as writes]))
 
@@ -456,6 +457,21 @@
                                     impure? (assoc :untested/impure? true)
                                     connected? (assoc :untested/connected? true)))))))))
 
+(defn- find-unused
+  "What nothing uses, and something did in what the change sits on or
+  `:diff/base`; with that nil, all."
+  [{:keys [graph-at remembered] :as r} {b :diff/base :as q}]
+  (since-base r q
+              (fn [c base]
+                (let [base (when-not (and (contains? q :diff/base) (nil? b)) base)]
+                  (remembered :unused [c base]
+                              (fn []
+                                (for [{:keys [in name file private? tested? by]} (if base (unused/unused (graph-at base) (graph-at c)) (unused/unused (graph-at c)))]
+                                  (cond-> {:unused/in in :unused/name name :unused/file file}
+                                    private? (assoc :unused/private? true)
+                                    tested? (assoc :unused/tested? true)
+                                    by (assoc :unused/by by)))))))))
+
 (defn- find-stale-uses
   "Those in change `:change/id`, or of merging it with change `:change/with`."
   [{:keys [state stale-uses stale-uses-in] :as r} {w :change/with :as q}]
@@ -510,6 +526,7 @@
           :affected {:one find-affected}
           :dead-names {:one find-dead-names}
           :untested {:one find-untested}
+          :unused {:one find-unused}
           :stale-uses {:one find-stale-uses}
           :violations {:one find-violations}
           :assets/index {:one (of-graph (fn [g _] (for [{:keys [path content executable?]} (sort-by :path (vals (:assets g)))]

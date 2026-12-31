@@ -12,7 +12,7 @@
             [robertluo.clodolt.platforms :as platforms]
             [sg.flybot.lasagna.pattern.malli :as pm]))
 
-(def version "32")
+(def version "33")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -507,6 +507,9 @@
    [:untested [:map-of (closed [:change/id change-id] (opt :diff/base [:maybe change-id]))
                [:sequential (closed [:untested/in (closed [:definition/id :uuid])] [:untested/name :string] [:untested/file :string]
                                 (opt :untested/impure? :boolean) (opt :untested/connected? :boolean))]]]
+   [:unused [:map-of (closed [:change/id change-id] (opt :diff/base [:maybe change-id]))
+             [:sequential (closed [:unused/in (closed [:definition/id :uuid])] [:unused/name :string] [:unused/file :string]
+                              (opt :unused/private? :boolean) (opt :unused/tested? :boolean) (opt :unused/by [:vector :string]))]]]
    [:violations [:map-of (closed [:change/id change-id] (opt :diff/base [:maybe change-id])) [:sequential [:ref ::violation]]]]
    [:history [:map-of [:or (closed [:change/id change-id] [:var/id :uuid])
                                            (closed [:change/id change-id] [:ns/id :uuid])

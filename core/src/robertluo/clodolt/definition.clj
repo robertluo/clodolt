@@ -50,6 +50,9 @@
   (when-let [[_ v] (first (filter #(= ":impure" (first %)) (metadata g unit)))]
     (not (contains? #{"false" "nil"} (:value v)))))
 
+(defn exported? "Whether `unit` is marked `^:export`: called by name from outside." [g unit]
+  (boolean (some (fn [[k v]] (and (= ":export" k) (not (contains? #{"false" "nil"} (:value v))))) (metadata g unit))))
+
 (defn examples
   "The node of the examples `unit` gives of what it defines, {[argument] what is
   returned}; nil when it gives none."

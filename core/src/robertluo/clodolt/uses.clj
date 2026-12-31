@@ -38,13 +38,22 @@
   (or (= :uneval (:tag node))
       (contains? #{"clojure.core/comment" "cljs.core/comment"} (some->> (called node) :target-var (var-name g)))))
 
-(defn running
-  "Unit `u` without the code in it that never runs."
-  [g u]
-  (let [alive (fn alive [n] (cond (never-runs? g n) {:tag :comment :value ""}
-                                  (some (partial never-runs? g) (nodes n)) (update n :children (partial mapv alive))
+(defn- declares? "Whether `node` is `(declare …)`: names what is to come, and does nothing." [g node]
+  (contains? #{"clojure.core/declare" "cljs.core/declare"} (some->> (called node) :target-var (var-name g))))
+
+(defn- without-code
+  "Unit `u` without the code in it that `idle?`."
+  [idle? u]
+  (let [alive (fn alive [n] (cond (idle? n) {:tag :comment :value ""}
+                                  (some idle? (nodes n)) (update n :children (partial mapv alive))
                                   :else n))]
     (update u :items (partial mapv alive))))
+
+(defn running "Unit `u` without the code in it that never runs." [g u]
+  (without-code (partial never-runs? g) u))
+
+(defn doing "Unit `u` without the code in it that does nothing: what never runs, and `declare`." [g u]
+  (without-code (some-fn (partial never-runs? g) (partial declares? g)) u))
 
 (def ^:private partly-followed
   "Calls whose names the analyzer does not all resolve: only `is` knows what the

@@ -251,6 +251,14 @@
     (is (< 1 (count all-there)))
     (is (nil? (one s :untested {:change/id x :diff/base "kzkz"})))))
 
+(deftest what-is-unused
+  (let [[s x] (graphs/change s0 ["main"] (fn [c] [:definitions nil {:change/id c :definition/file "src/a/util.clj" :definition/code "(defn- extra [] 1)"}]))
+        r (one s :unused {:change/id x})]
+    (is (= [["a.util/extra" true]] (map (juxt :unused/name :unused/private?) r)))
+    (is (= r (one s :unused {:change/id x :diff/base main})))
+    (is (< 1 (count (one s :unused {:change/id x :diff/base nil}))))
+    (is (nil? (one s :unused {:change/id x :diff/base "kzkz"})))))
+
 (deftest only-what-is-taken-is-worked-out
   (let [[s c] (reduce (fn [[s on] i] (graphs/change s [on] #(renames % (str "h" i)))) [s0 "main"] (range 12))
         asked (atom #{})

@@ -8,6 +8,7 @@
             [robertluo.clodolt.web.brought :as brought]
             [robertluo.clodolt.web.code :as code]
             [robertluo.clodolt.web.compared :as compared]
+            [robertluo.clodolt.web.content :as content]
             [robertluo.clodolt.web.diff :as diff]
             [robertluo.clodolt.web.editor :as editor]
             [robertluo.clodolt.web.files :as files]
@@ -96,22 +97,6 @@
       :ns-ref (when-let [ns (get-in ix [:ns-by-id (:ref/ns n)])]
                 (when-not (:ns/external? ns) (route/path (in-change s {:page :ns :ns (:ns/name ns)}))))
       nil)))
-
-(defn- byte-count [bs] #?(:clj (alength ^bytes bs) :cljs (.-length bs)))
-
-(defn- size-label [n]
-  (cond (< n 1024) (str n " B")
-        (< n (* 1024 1024)) (str (quot (+ n 512) 1024) " KB")
-        :else (str (/ (Math/round (/ n 104857.6)) 10.0) " MB")))
-
-(defn- utf8-text
-  "The text of bytes `bs`, or nil when they are not UTF-8 text."
-  [bs]
-  #?(:clj (try (when-not (some zero? bs)
-                 (str (.decode (.newDecoder java.nio.charset.StandardCharsets/UTF_8) (java.nio.ByteBuffer/wrap bs))))
-               (catch java.nio.charset.CharacterCodingException _ nil))
-     :cljs (try (when-not (.includes bs 0) (.decode (js/TextDecoder. "utf-8" #js {:fatal true}) bs))
-                (catch :default _ nil))))
 
 (defn- ns-of-file [ix path]
   (get-in ix [:ns-by-id (:file/ns (get-in ix [:file-by-path path]))]))
@@ -490,8 +475,8 @@
 (defn- line-diff
   "A changed other file, line by line: what changed, with some context."
   [old new]
-  (let [a (utf8-text (:asset/content old))
-        b (utf8-text (:asset/content new))
+  (let [a (content/text (:asset/content old))
+        b (content/text (:asset/content new))
         ls (when (and a b) (diff/lines a b))]
     (cond
       (not (and a b)) nil
@@ -1073,50 +1058,102 @@
             (when its-parts (own-parts s ix o (get e its-parts)))
             (mentioned-in s (get data [:mentions p (:change/id c) l]))))]))))
 
+(defn- files-of
+  "The files of the route's change, those that are here."
+  [{:keys [route data] :as s}]
+  (files/listed (state/code-of s) (get data [:assets (:project route) (:change/id (state/change-of s))]) (get data (state/pages-key s))))
+
+(defn- place
+  "Element `x`, the page being brought to it where the route names it, by its id."
+  [{:keys [route]} [tag attrs & body :as x]]
+  (if (and (map? attrs) (:id attrs) (= (:id attrs) (:at route)))
+    (into [tag (assoc attrs :replicant/on-mount [[:page/at (:id attrs)]])] body)
+    x))
+
+(defn- text-of
+  "File `text`, its lines numbered, each number a link to its line."
+  [{:keys [route] :as s} text]
+  (let [here (route/path (dissoc route :at))
+        at (some->> (:at route) (re-find #"^L(\d+)$") second parse-long)]
+    [:div.file-text {:replicant/key :text}
+     [:pre.nums (for [n (range 1 (inc (content/lines text))) :let [id (str "L" n)]]
+                  (place s [:a {:id id :href (str here "#" id) :replicant/key n} (str n)]))]
+     [:pre.code.text (when at [:span.line-at {:style {:top (str "calc(0.6rem + " (* 1.5 (dec at)) "em)")}}]) text]]))
+
+(defn- markdown-of
+  "Markdown `text` of the route's file, read as such: a link to a file of the
+  change leads to its page, a picture in it is shown."
+  [{:keys [data route] :as s} text]
+  (let [fs (files-of s), from (:path route), c (:change/id (state/change-of s))
+        to (fn [url] (some->> (files/led-to fs from url) (in-change s) route/path))
+        image (fn [url alt] (if-let [src (:asset/picture (get data [:asset (:project route) c (:path (files/target from url))]))]
+                              [:img {:src src :alt alt}]
+                              [:span.muted alt]))]
+    (into [:div.message.document {:replicant/key :document}] (map (partial place s)) (marked/document text {:to to :image image}))))
+
+(defn- file-buttons
+  "What can be done with a file: `text` copied, `content` downloaded; and, where
+  it reads as more than its text, that or its text shown."
+  [{:keys [route]} {:keys [text content turn]}]
+  [:div.row.file-buttons
+   (when turn (button (if (:source? turn) (:label turn) "Source") [:ui/set :source? (not (:source? turn))] {:class ["small"]}))
+   (when text (button "Copy" [:copy text] {:class ["small"]}))
+   (button "Download" [:asset/download (:path route) (or content text)] {:class ["small"]})])
+
+(defn- source?
+  "Whether a file is shown as its text: asked for, or a line of it is."
+  [{:keys [route ui]}]
+  (boolean (or (:source? ui) (some->> (:at route) (re-find #"^L\d+$")))))
+
 (defn- file-page [{:keys [data route] :as s}]
   (with-change s
     (fn [c ix]
       (let [k [:text (:project route) (:change/id c) (:path route)]
             ns (ns-of-file ix (:path route))
             t (get data k)]
-        [:section
+        [:section {:replicant/key (:path route)}
          [:div.title-row
           [:h1 (:path route)]
           (if ns
             [:span.muted " how " (link (in-change s {:page :ns :ns (:ns/name ns)}) (:ns/name ns)) " is exported"]
-            [:span.muted " data"])]
+            [:span.muted " data"])
+          (when t (file-buttons s {:text t}))]
          (cond
            (contains? (:errors s) k) (waiting s k)
            (and (contains? data k) (nil? t)) [:p.note "Not a code file of this change."]
            (nil? t) (waiting s k)
-           :else [:pre.code.text t])]))))
+           :else (text-of s t))]))))
 
 (defn- asset-page
-  "One of the project's other files: its text, or a download."
+  "One of the project's other files: a picture, Markdown as it reads, or its
+  text."
   [{:keys [data route] :as s}]
   (with-change s
     (fn [c _]
       (let [path (:path route)
             k [:asset (:project route) (:change/id c) path]
-            a (get data k)
-            bs (:asset/content a)]
-        [:section
+            {:asset/keys [content text picture executable?] :as a} (get data k)
+            reads (cond picture "Picture" (and text (content/markdown? path)) "Preview")
+            source? (and text (source? s))]
+        [:section {:replicant/key path}
          [:div.title-row
           [:h1 path]
-          (when a [:span.muted (size-label (byte-count bs)) (when (:asset/executable? a) " · executable")])
-          (when a (history-link s {:of :asset :path path}))]
+          (when a [:span.muted (content/size-label (content/size content)) (when executable? " · executable")])
+          (when a (history-link s {:of :asset :path path}))
+          (when a (file-buttons s {:text text :content content :turn (when (and reads text) {:label reads :source? source?})}))]
          (cond
            (contains? (:errors s) k) (waiting s k)
            (and (contains? data k) (nil? a)) [:p.note "No such file in this change."]
            (nil? a) (waiting s k)
-           :else (if-let [t (utf8-text bs)]
-                   [:pre.code.text t]
-                   [:div [:p.note "Not text."] (button "Download" [:asset/download path bs])]))]))))
+           (and picture (not source?)) [:div.picture [:img {:src picture :alt path}]]
+           (and reads (not source?)) (markdown-of s text)
+           text (text-of s text)
+           :else [:p.note "Not text."])]))))
 
 (defn- history-page
-  "The history of a var, a namespace, another file or something of the project's kinds, as seen from the
-  route's change: each change that touched it, newest first, with what it
-  did to it."
+  "The history of a var, a namespace, another file or something of the project's
+  kinds, as seen from the route's change: each change that touched it, newest
+  first, with what it did to it."
   [{:keys [route] :as s}]
   (with-change s
     (fn [c ix]
@@ -1160,11 +1197,6 @@
 (defn- tree-node [on? & body]
   (into [:div {:class (cond-> ["tree-node"] on? (conj "on"))}] body))
 
-(defn- files-of
-  "The files of the route's change, those that are here."
-  [{:keys [route data] :as s}]
-  (files/listed (state/code-of s) (get data [:assets (:project route) (:change/id (state/change-of s))]) (get data (state/pages-key s))))
-
 (defn- file-node
   "A file in the tree: the page of what it holds, and, of code, its vars when open."
   [{:keys [route] :as s} ix here {:keys [name path ns asset] :as f}]
@@ -1177,7 +1209,7 @@
                  (when (seq vars) (if open? "▾" "▸"))]
                 [:a {:href (route/path (in-change s (:route f)))
                      :title (cond ns (:ns/name ns)
-                                  asset (str (size-label (:asset/size asset)) (when (:asset/executable? asset) " · executable")))}
+                                  asset (str (content/size-label (:asset/size asset)) (when (:asset/executable? asset) " · executable")))}
                  name])
      (when (and open? (seq vars))
        [:ul.tree

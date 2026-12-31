@@ -330,3 +330,21 @@ h1 a.history { font-weight: 400; vertical-align: middle; }
 section.history .step { border-left: 2px solid var(--line); padding: 0 0 0.5rem 1rem; margin: 0 0 1.25rem; }
 section.history .step > h2 { margin-top: 0.5rem; }
 section.history .step > h2 .meta { font-weight: 400; font-size: 0.85rem; color: var(--muted); }
+
+/* ------------------------------------------------------- files of no code */
+
+.file-buttons { margin-left: auto; }
+.file-text { display: grid; grid-template-columns: max-content minmax(0, 1fr); background: var(--panel);
+  border: 1px solid var(--line); border-radius: 6px; margin: 0.25rem 0 1rem; }
+.file-text pre { font-family: var(--mono); font-size: 13px; line-height: 1.5; margin: 0; padding: 0.6rem 0.8rem; border: 0; background: none; }
+.file-text .nums { text-align: right; border-right: 1px solid var(--line); user-select: none; }
+.file-text .nums a { display: block; color: var(--muted); }
+.file-text .code { position: relative; }
+.file-text .line-at { position: absolute; left: 0; right: 0; height: 1.5em; background: rgba(47, 93, 80, 0.16); pointer-events: none; }
+.picture img { max-width: 100%; min-width: 2rem; border: 1px solid var(--line); border-radius: 6px; background: repeating-conic-gradient(#8882 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
+.document { max-width: 52rem; }
+.document img { max-width: 100%; vertical-align: middle; }
+.document h2 { font-size: 1.45rem; margin: 1.2rem 0 0.6rem; }
+.document h3 { font-size: 1.2rem; margin: 1.6rem 0 0.5rem; padding-bottom: 0.2rem; border-bottom: 1px solid var(--line); }
+.document h4 { font-size: 1.05rem; margin: 1.2rem 0 0.4rem; }
+.document h5, .document h6 { font-size: 0.95rem; margin: 1rem 0 0.35rem; }

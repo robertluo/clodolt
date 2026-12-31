@@ -21,7 +21,9 @@
   nothing."
   (:require [robertluo.clodolt.web.brought :as brought]
             [robertluo.clodolt.web.code :as code]
+            [robertluo.clodolt.web.content :as content]
             [robertluo.clodolt.web.files :as files]
+            [robertluo.clodolt.web.marked :as marked]
             [robertluo.clodolt.web.own :as own]
             [robertluo.clodolt.web.route :as route]))
 
@@ -323,6 +325,18 @@
     (when-let [ns (seq (files/kinds (get data [:kinds p c])))]
       [:pages p c (vec ns)])))
 
+(def ^:private pictures-in "`marked/pictures`, once for a text." (memoize marked/pictures))
+
+(defn picture-keys
+  "The keys of the pictures in the Markdown file that the route names, those
+  there are."
+  [{:keys [route data] :as s}]
+  (let [p (:project route), c (:change/id (change-of s)), path (:path route)]
+    (when (content/markdown? path)
+      (when-let [urls (some-> (get data [:asset p c path]) :asset/text pictures-in seq)]
+        (let [there (into #{} (map :asset/path) (get data [:assets p c]))]
+          (for [{at :path} (keep (partial files/target path) urls) :when (and (there at) (content/picture-type at))] [:asset p c at]))))))
+
 (defn needs
   "The data the page of state `s` shows: a set of keys. The schema first:
   it says which projects there are."
@@ -347,7 +361,7 @@
       (and seen? c (= :entity page)) (conj (entity-key s))
       (and seen? c (= :entity page) (entity-of-route s)) (conj [:mentions p c (entity-of-route s)])
       (and seen? c (view-of-route s)) (into (cons [:projects [p]] (view-keys s)))
-      (and seen? c (= :asset page)) (conj [:asset p c (:path route)])
+      (and seen? c (= :asset page)) (into (cons [:asset p c (:path route)] (picture-keys s)))
       (and seen? c (= :history page) (history-of s)) (conj (shown [:history p c (history-of s)]))
       (and seen? c (= :change page)) (conj [:diff p c] (shown [:diff-units p c]) [:conflicts p c] [:untested p c])
       (and seen? c (= :change page) (runs-tests? s)) (conj [:tests p c])
@@ -417,7 +431,7 @@
     :excerpts (get body 'x)
     :shown (brought/data body)
     :history (or (get body 'h) [])
-    :asset (get body 'a)
+    :asset (content/shown (get body 'a))
     :diff (get body 'd)
     :diff-units (or (get body 'us) [])
     :conflicts (or (get body 'cs) [])

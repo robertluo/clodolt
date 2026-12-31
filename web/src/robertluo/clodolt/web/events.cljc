@@ -1,8 +1,10 @@
 (ns robertluo.clodolt.web.events
   "What the browser and the server tell the client, as actions and edits, pure:
   `web.core` reads the events and does what these answer."
-  (:require [clojure.walk :as walk]
-            [robertluo.clodolt.web.code :as code]))
+  (:require [clojure.string :as str]
+            [clojure.walk :as walk]
+            [robertluo.clodolt.web.code :as code]
+            [robertluo.clodolt.web.route :as route]))
 
 ;; ---------------------------------------------------------------------------
 ;; The API
@@ -86,6 +88,14 @@
   (boolean (or (editor-keys key)
                (and (= 1 (count key))
                     (or (not (or ctrl? meta?)) (#{"s" "z" "Z" "y"} key))))))
+
+(defn place-in
+  "The id of the place that `path` names in the page at `current`, both with their
+  fragments; nil when it is another page, or names none."
+  {:examples {["/a#L2" "/a"] "L2", ["/a#b%20c" "/a#d"] "b c", ["/a#L2" "/b"] nil, ["/a" "/a#b"] nil}}
+  [path current]
+  (let [page #(first (str/split % #"#" 2))]
+    (when (= (page path) (page current)) (route/place path))))
 
 (defn own-path
   "The path of the link clicked, when the client routes it: a plain click on a

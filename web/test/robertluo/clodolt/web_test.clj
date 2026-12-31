@@ -25,6 +25,8 @@
                {:page :var :project "t" :rev "main" :ns "clojure.core" :name "/"}
                {:page :file :project "t" :rev "main" :path "src/a/core.clj"}
                {:page :asset :project "t" :rev "main" :path ".github/workflows/ci yml"}
+               {:page :asset :project "t" :rev "main" :path "a.md" :at "b c"}
+               {:page :file :project "t" :rev "main" :path "deps.edn" :at "L3"}
                {:page :history :of :var :project "t" :rev "main" :ns "a.core" :name "->x?"}
                {:page :history :of :ns :project "t" :rev "main" :ns "a.core"}
                {:page :history :of :asset :project "t" :rev "main" :path "docs/a b.md"}
@@ -97,6 +99,7 @@
                          [])}]
     :asset [true {'a (case (nth k 3)
                        "devenv.nix" {:asset/path "devenv.nix" :asset/content (.getBytes "{ pkgs }: {}") :asset/executable? false}
+                       "data.bin" {:asset/path "data.bin" :asset/content (byte-array [0 1]) :asset/executable? false}
                        "logo.png" {:asset/path "logo.png" :asset/content (byte-array [-119 80 78 71 0 1]) :asset/executable? false}
                        nil)}]))
 
@@ -201,7 +204,8 @@
     (let [s (page-at "/p/alpha/c/main/a/devenv.nix")]
       (is (contains? (:data s) [:asset "alpha" main "devenv.nix"]))
       (is (str/includes? (texts (views/page s)) "{ pkgs }: {}")))
-    (is (str/includes? (texts (views/page (page-at "/p/alpha/c/main/a/logo.png"))) "Not text"))
+    (is (str/includes? (texts (views/page (page-at "/p/alpha/c/main/a/data.bin"))) "Not text"))
+    (is (some #{[:img {:src "data:image/png;base64,iVBORwAB" :alt "logo.png"}]} (tree-seq coll? seq (views/page (page-at "/p/alpha/c/main/a/logo.png")))))
     (is (str/includes? (texts (views/page (page-at "/p/alpha/c/main/a/nope"))) "No such file")))
   (testing "history: each change that touched an item, with what it did to it"
     (let [s (page-at "/p/alpha/c/main/h/v/a.core/run")

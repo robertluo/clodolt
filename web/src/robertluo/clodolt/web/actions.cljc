@@ -8,7 +8,8 @@
         one write on the API (POST /api); answered by [:wrote what result
         then] (`then` with the result added, when there is one) or
         [:write-failed what error else], `:else` being an action too
-    [:navigate route]  [:later ms action]
+    [:navigate route]  [:later ms action]  [:scroll-to id]
+    [:copy text]       answered by [:copied done?]
 
   Every write is one CloDolt operation (docs/api.md): the pages see what
   it did through their subscriptions."
@@ -126,6 +127,11 @@
 (defmethod act* :asset/download
   [s [_ path content]]
   [s [[:download (last (str/split path #"/")) content]]])
+
+(defmethod act* :copy [s [_ text]] [s [[:copy text]]])
+(defmethod act* :copied [s [_ done?]] [(if done? (state/toast s :info "Copied") (state/toast s :error "The browser did not let it be copied")) []])
+
+(defmethod act* :page/at [s [_ id]] [s [[:scroll-to id]]])
 
 (defmethod act* :tree/open [s [_ nm open?]] [(assoc-in s [:ui :open nm] open?) []])
 

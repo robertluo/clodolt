@@ -43,6 +43,36 @@
                  (of-kinds pages)
                  (for [{:asset/keys [path] :as a} assets] {:path path :route {:page :asset :path path} :asset a})))))
 
+(defn- decoded [s]
+  #?(:clj (try (java.net.URLDecoder/decode (str/replace s "+" "%2B") "UTF-8") (catch IllegalArgumentException _ s))
+     :cljs (try (js/decodeURIComponent s) (catch :default _ s))))
+
+(defn target
+  "What a link to `url` in the file at `from` leads to: {:path :at}, the path in
+  the project and the place in it; nil when that is outside."
+  {:examples {["docs/a.md" "../b%20c.md#d"] {:path "b c.md" :at "d"}
+              ["docs/a.md" "./x/"] {:path "docs/x"}, ["docs/a.md" "/x"] {:path "x"}
+              ["docs/a.md" "#d"] {:path "docs/a.md" :at "d"}, ["a.md" "../b"] nil, ["docs/a.md" ".."] {:path ""}}}
+  [from url]
+  (let [[_ p at] (re-find #"^([^?#]*)[^#]*(?:#(.*))?$" url)
+        steps (concat (when-not (str/starts-with? p "/") (butlast (str/split from #"/"))) (str/split (decoded p) #"/"))
+        path (if (= "" p) from
+                 (some->> (reduce (fn [out x] (case x ("" ".") out ".." (if (seq out) (pop out) (reduced nil)) (conj out x))) [] steps)
+                          (str/join "/")))]
+    (when path (cond-> {:path path} (seq at) (assoc :at (decoded at))))))
+
+(defn led-to
+  "The route, among `files` as `listed`, that a link to `url` in the file at
+  `from` leads to; of a directory, that of its README."
+  {:examples {[[{:path "x/README.md" :route {:page :asset :path "x/README.md"}}] "a.md" "x#b"] {:page :asset :path "x/README.md" :at "b"}
+              [[{:path "a.clj" :route {:page :ns :ns "a"}}] "b.md" "a.clj"] {:page :ns :ns "a"}, [[] "a.md" "b"] nil}}
+  [files from url]
+  (when-let [{:keys [path at]} (target from url)]
+    (let [readme (str (when (seq path) (str path "/")) "readme.md")
+          is (fn [f] (some #(when (f (:path %)) (:route %)) files))]
+      (some-> (or (is #{path}) (is #(= readme (str (subs % 0 (inc (or (str/last-index-of % "/") -1))) (str/lower-case (last (str/split % #"/")))))))
+              (cond-> at (assoc :at at))))))
+
 (defn tree
   "`files`, each with a `:path`, as directories and files, by name: {:dirs :files}, a
   directory having its `:name` and `:path` too, a file its `:name`. One that holds

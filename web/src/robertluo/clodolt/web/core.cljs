@@ -180,17 +180,26 @@
                    (render!)))]
       (reset! frame [(js/requestAnimationFrame done) (js/setTimeout done 50)]))))
 
-(defn- location-route [] (route/parse js/location.pathname))
+(defn- here [] (str js/location.pathname js/location.hash))
+
+(defn- scroll-to! [id]
+  ;; no further than it takes: a line that is clicked is in sight
+  (some-> (js/document.getElementById id) (.scrollIntoView #js {:block (if (re-find #"^L\d+$" id) "nearest" "start")})))
+
+(defn- location-route [] (route/parse (here)))
 
 (defn- go!
   "Shows the page at `path`, as a new entry of the browser's history."
   [path]
-  (when (not= path js/location.pathname)
-    (.pushState js/history nil "" path))
-  (swap! app state/navigate (location-route))
-  ;; the right pane starts at its top; the left keeps where it was
-  (js/window.scrollTo 0 0)
-  (some-> (js/document.querySelector "main.pane.content") (.scrollTo 0 0)))
+  (let [place (events/place-in path (here))]
+    (when (not= path (here))
+      (.pushState js/history nil "" path))
+    (swap! app state/navigate (location-route))
+    (if place
+      (scroll-to! place)
+      ;; the right pane starts at its top; the left keeps where it was
+      (do (js/window.scrollTo 0 0)
+          (some-> (js/document.querySelector "main.pane.content") (.scrollTo 0 0))))))
 
 (defn- run-effects! [effects]
   (doseq [[kind & args :as fx] effects]
@@ -204,6 +213,10 @@
                   (set! (.-download a) file-name)
                   (.click a)
                   (js/setTimeout #(js/URL.revokeObjectURL url) 1000))
+      :scroll-to (scroll-to! (first args))
+      :copy (if-let [c js/navigator.clipboard]
+              (-> (.writeText c (first args)) (.then #(dispatch! [:copied true])) (.catch #(dispatch! [:copied false])))
+              (dispatch! [:copied false]))
       :later (let [[ms action] args] (js/setTimeout #(dispatch! action) ms))
       :live/connect (apply live-connect! args)
       :live/disconnect (live-disconnect!)
@@ -230,7 +243,7 @@
 
 (defn- link-of [e]
   (when-let [a (some-> (.-target e) (.closest "a[href]"))]
-    {:path (.-pathname a) :origin (.-origin a) :button (.-button e)
+    {:path (str (.-pathname a) (.-hash a)) :origin (.-origin a) :button (.-button e)
      :modified? (or (.-metaKey e) (.-ctrlKey e) (.-shiftKey e) (.-altKey e))
      :target? (.hasAttribute a "target") :download? (.hasAttribute a "download")}))
 

@@ -516,6 +516,15 @@ lookup it is found by all of it:
 {:tickets {{:change/id c :ticket/id id} {:ticket/learnt {:checks ?checks}}}}
 ```
 
+Of many entities, `:entity/only` says what is wanted of each: attributes, and paths into
+those that are data. Each is found again by the same path, `get-in`; what an entity has not
+is absent, and its id is always there:
+
+```clojure
+{:tickets {{:change/id c :entity/only [:ticket/title [:ticket/learnt :checks]]} ?tickets}}
+;; [{:ticket/id … :ticket/title "Crash" :ticket/learnt {:checks […]}} …]
+```
+
 In a write a path into a `:data` stands where an attribute does, and only that part is
 written; nil takes it out. Places in a vector are those before the write, and the next
 after its last adds one. And of any kind `:entity/was` says what was read, by attribute or

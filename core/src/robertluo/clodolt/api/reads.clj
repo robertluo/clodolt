@@ -194,18 +194,20 @@
 
 (defn- find-own
   "A lookup of the entities of kind `k`, which the project declares: the one
-  of an id, or all that have what the lookup says, among several values too.
+  of an id, or all that have what the lookup says, among several values too;
+  of each what `:entity/only` says, all when it is not there.
   Nil where the change has no such kind."
   [k]
   (fn [{:keys [graph-at] :as r} q]
     (at-change r q
                (fn [c]
                  (when (get-in (graph-at c) [:kinds k])
-                   (let [wanted (dissoc q :change/id)
+                   (let [wanted (dissoc q :change/id :entity/only)
                          ;; data is one value, a vector too
                          data? (set (kinds/data-in (get-in (graph-at c) [:kinds k])))
                          has? (fn [e [a v]] (let [w (get e a)] (or (= v w) (and (vector? w) (not (data? a)) (some #{v} w)))))
-                         es (filter (fn [e] (every? (partial has? e) wanted)) (entities-at r c k))]
+                         told (if-let [[_ only] (find q :entity/only)] (kinds/only (get-in (graph-at c) [:kinds k]) only) identity)
+                         es (map told (filter (fn [e] (every? (partial has? e) wanted)) (entities-at r c k)))]
                      (if (kinds/id-in q) (first es) es)))))))
 
 (defn- mentions

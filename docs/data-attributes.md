@@ -1,6 +1,6 @@
 # `:data`: values of a project's kinds that are data
 
-Status: agreed 2026-12-31, built in the order of section 8; steps 1 to 3 are done. A project
+Status: agreed 2026-12-31, built in the order of section 8; steps 1 to 4 are done. A project
 declares kinds of things of its own (data-model.md, Kinds). Their attributes are strings, numbers, keywords, references; none is
 a map or a vector. This adds one that is.
 
@@ -58,8 +58,9 @@ Of many entities, the query says what is wanted of each, as `:result/only` does 
 ;; ?tickets => [{:ticket/id … :ticket/number "7" :ticket/learnt {:checks […]}} …]
 ```
 
-An attribute, or a path into one, as `get-in` takes it. The id is always there; what an
-entity has not is absent. It is for every kind, so a list of tickets need not carry their
+An attribute, or a path into one that is data, as `get-in` takes it, which finds it by that
+path in the answer too. The id is always there; what an entity has not is absent, and an
+attribute that the kind has not is refused. It is for every kind, so a list of tickets need not carry their
 texts either.
 
 ## 3. Writing a part

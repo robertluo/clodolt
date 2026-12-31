@@ -102,6 +102,12 @@
   [x path]
   (reduce (fn [x k] (when (or (map? x) (vector? x)) (get x k))) x path))
 
+(defn there?
+  "Whether something is at `path` in data `x`: nil may be."
+  {:examples {[{:a nil} [:a]] true, [{:a nil} [:b]] false, [[1] [0]] true, [[1] [1]] false, [#{1} [1]] false, [1 []] true}}
+  [x path]
+  (or (empty? path) (let [x (at x (butlast path))] (boolean (and (or (map? x) (vector? x)) (contains? x (last path)))))))
+
 (defn- no-part [path why] (throw (ex-info (str "No part of the data to write is at " (pr-str (vec path)) ": " why) {:type :invalid-mutation})))
 
 (defn- put

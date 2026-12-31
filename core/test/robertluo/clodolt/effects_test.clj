@@ -226,10 +226,12 @@
         {:keys [c t]} tempids
         all {:tickets {{:change/id c} '?x}}
         titles {:tickets {{:change/id c :ticket/id t} {:ticket/title '?x}}}
+        lost (clodolt/pull (clodolt/db conn) {:tickets {{:change/id c :entity/only [:ticket/lost]} '?x}})
         anew (fn [] (reset! @#'store/cache {}) (clodolt/db conn))
         crash {:change/id c :ticket/id t :ticket/title "Crash" :ticket/labels "ui"}]
     (is (= [crash] (ask db-after all) (ask (anew) all)))
     (is (= "Crash" (ask (anew) titles)))
+    (is (re-find #"no attribute :ticket/lost" (str (:reason (first (:errors lost))))) "a lookup that is refused says why")
     (testing "an attribute is another thing once nothing has it"
       (clodolt/transact conn [[:tickets {:change/id c :ticket/id t} {:ticket/labels nil}]
                               [:kinds {:change/id c :kind/name :tickets} {:kind/attributes (assoc attributes :ticket/labels {:type :string :many? true} :ticket/votes {:type :double})}]

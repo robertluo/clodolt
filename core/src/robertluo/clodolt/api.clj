@@ -91,12 +91,20 @@
   [repo]
   (reads/kinds-in (ops/state (:conn repo))))
 
+(defn- guarded
+  "Calls `f`; a refusal (ex-info) is answered as an error value, as lasagna
+  expects."
+  [f]
+  (try (f)
+       (catch clojure.lang.ExceptionInfo e
+         (coll/error (writes/error-type e) (ex-message e)))))
+
 (defn- tree
   "A project's own collections, as they are read: each time as it is then."
   [repo]
   (update-vals (reads/collections-with (own-kinds repo))
                (fn [{:keys [all one]}]
-                 (let [find #(one (reader repo) %)]
+                 (let [find (fn [q] (guarded #(one (reader repo) q)))]
                    (if all (listed #(all (reader repo)) find) (lookup find))))))
 
 (defn last-operation "The last operation of `repo`, as the API has it." [repo]
@@ -130,14 +138,6 @@
   no branch yet. Answers whether it was new."
   [repo v]
   (ops/keep-commits! (:conn repo) (fn [db s] (writes/receive (env repo db) s v))))
-
-(defn- guarded
-  "Calls `f`; a refusal (ex-info) is answered as an error value, as lasagna
-  expects."
-  [f]
-  (try (f)
-       (catch clojure.lang.ExceptionInfo e
-         (coll/error (writes/error-type e) (ex-message e)))))
 
 (defmulti operate!
   "Does operation `v`, created in `repo` by one of `role`, where that takes more

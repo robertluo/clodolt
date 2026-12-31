@@ -712,6 +712,18 @@
                     [#"Not data in" {[:ticket/learnt :a] 1/2}]]]
       (is (re-find re (or (refusal #(of v)) "")) (pr-str v)))))
 
+(deftest what-is-wanted-of-each
+  (let [[s c] knowing, s (does s c (writes :tickets id2 {:ticket/title "Two"}))
+        of (fn [only & [more]] (one s :tickets (merge {:change/id c :entity/only only} more)))]
+    (is (= #{{:ticket/id id :ticket/title (:ticket/title (ticket-in s c id)) :ticket/learnt {:checks (:checks learnt)}} {:ticket/id id2 :ticket/title "Two"}}
+           (set (of [:ticket/title [:ticket/learnt :checks]]))))
+    (is (= {:ticket/id id :ticket/learnt {:checks {1 {:throws true}} "none" nil}} (of [[:ticket/learnt :checks 1 :throws] [:ticket/learnt "none"] [:ticket/learnt :lost]] {:ticket/id id})) "each at its path, nil too")
+    (is (= {:ticket/id id :ticket/learnt learnt} (of [[:ticket/learnt :checks] :ticket/learnt] {:ticket/id id})) "a part comes with the whole")
+    (is (= [{:ticket/id id2}] (of [] {:ticket/title "Two"})) "found by what is not asked for")
+    (is (= {:ticket/id id :ticket/about (:ticket/about (ticket-in s c id))} (of [:ticket/id :ticket/about] {:ticket/id id})))
+    (doseq [[re only] [[#"no attribute :ticket/lost" [:ticket/lost]] [#"no :data" [[:ticket/title 0]]] [#"says what is wanted" :ticket/title] [#"says what is wanted" [[]]]]]
+      (is (re-find re (or (refusal #(of only)) "")) (pr-str only)))))
+
 (deftest a-write-says-what-it-read
   (let [[s c] knowing
         after (fn [was v] (fn [c] [:tickets {:change/id c :ticket/id id :entity/was was} v]))

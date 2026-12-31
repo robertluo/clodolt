@@ -425,6 +425,21 @@
     (when-not (if path (= (data/at (get e a) path) (data/made v)) (= (get e a) (kept a spec (as-kept a v))))
       (refuse :conflict "One of " (:name k) " has something else at " (pr-str p) " by now: " (get e (id-key k))))))
 
+(defn only
+  "`(fn [e])`: of entity `e` of kind `k`, as `teller` tells it, what `wanted` says, its
+  id aside: attributes, and paths into those that are data, each found again by
+  the same path. What `e` has not is absent. Throws when `k` can have no such."
+  [k wanted]
+  (when-not (and (sequential? wanted) (every? #(or (keyword? %) (and (vector? %) (seq %))) wanted))
+    (refuse :invalid-mutation ":entity/only says what is wanted, attributes or paths: [:ticket/title [:ticket/learnt :checks]]"))
+  (let [paths (map #(if (vector? %) % [%]) wanted)
+        ;; what is within another that is wanted comes with it
+        paths (remove (fn [p] (some #(and (not= p %) (= % (take (count %) p))) paths)) paths)]
+    (doseq [[a & path] paths :when (not= a (id-key k)), :let [spec (get-in k [:attributes a])]]
+      (when-not spec (refuse :invalid-mutation "Kind " (:name k) " has no attribute " (pr-str a)))
+      (when (and path (not (data? spec))) (refuse :invalid-mutation "No parts are in " a ", which is no :data")))
+    (fn [e] (reduce (fn [out p] (cond-> out (data/there? e p) (assoc-in p (data/at e p)))) (select-keys e [(id-key k)]) paths))))
+
 (defn- by-attribute
   "What write `v` says of entity `e` of kind `k`, each attribute whole: a path
   into one, `[:ticket/learnt :checks]`, writes that part of what `e` has there."

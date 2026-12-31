@@ -326,3 +326,18 @@ section.history .step > h2 .meta { font-weight: 400; font-size: 0.85rem; color: 
 .document h3 { font-size: 1.2rem; margin: 1.6rem 0 0.5rem; padding-bottom: 0.2rem; border-bottom: 1px solid var(--line); }
 .document h4 { font-size: 1.05rem; margin: 1.2rem 0 0.4rem; }
 .document h5, .document h6 { font-size: 0.95rem; margin: 1rem 0 0.35rem; }
+
+/* by highlight.js's names, in the colours of code */
+:root { --c-string: #8a5a1a; --c-word: #6a3d9a; --c-number: #1f6f8b; --c-type: #9a4a2f; }
+@media (prefers-color-scheme: dark) { :root { --c-string: #d8a657; --c-word: #c3a6e6; --c-number: #7fc4dd; --c-type: #e0a07c; } }
+.c-comment, .c-quote { color: var(--muted); font-style: italic; }
+.c-string, .c-regexp, .c-char, .c-code, .c-link { color: var(--c-string); }
+.c-keyword, .c-symbol, .c-selector-tag, .c-bullet, .c-meta, .c-template-tag { color: var(--c-word); }
+.c-number, .c-literal, .c-variable, .c-template-variable, .c-selector-class, .c-selector-id, .c-selector-attr, .c-selector-pseudo { color: var(--c-number); }
+.c-title, .c-name, .c-section, .c-tag, .c-attr, .c-attribute, .c-property { color: var(--accent); }
+.c-title, .c-section { font-weight: 600; }
+.c-type, .c-built_in, .c-class { color: var(--c-type); }
+.c-strong { font-weight: 600; }
+.c-emphasis { font-style: italic; }
+.c-addition { background: rgba(46, 160, 67, 0.18); }
+.c-deletion { background: rgba(218, 54, 51, 0.16); }

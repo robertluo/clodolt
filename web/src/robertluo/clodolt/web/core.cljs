@@ -7,6 +7,7 @@
   (:require [cognitect.transit :as t]
             [replicant.dom :as r]
             [robertluo.clodolt.web.actions :as actions]
+            [robertluo.clodolt.web.colours :as colours]
             [robertluo.clodolt.web.events :as events]
             [robertluo.clodolt.web.route :as route]
             [robertluo.clodolt.web.state :as state]
@@ -104,6 +105,33 @@
       (lazy/load runner
                  (fn [program] (swap! app state/programmed of (program of)))
                  (fn [e] (swap! app state/programmed of {:error {:message (str "What draws it did not come: " e)}}))))))
+
+;; ---------------------------------------------------------------------------
+;; Colours
+
+(def ^:private highlighter
+  "highlight.js and the languages it has apart (resources/public/vendor), loaded
+  when first asked for: a promise of it."
+  (delay (reduce (fn [p nm]
+                   (.then p (fn [_] (js/Promise. (fn [done failed]
+                                                   (let [e (js/document.createElement "script")]
+                                                     (set! (.-src e) (str "/vendor/highlight/" nm ".min.js"))
+                                                     (set! (.-onload e) #(done (.-hljs js/window)))
+                                                     (set! (.-onerror e) failed)
+                                                     (js/document.head.appendChild e)))))))
+                 (js/Promise.resolve nil) ["highlight" "clojure" "nix" "dockerfile"])))
+
+(defn- parts-of [^js hljs [language text]]
+  (when (.getLanguage hljs language)
+    (colours/parts (.-value (.highlight hljs text #js {:language language :ignoreIllegals true})))))
+
+(defn- sync-colours! []
+  (when-let [ks (state/to-colour @app)]
+    ;; asked about once; without it a text is as it is
+    (swap! app state/coloured (zipmap ks (repeat nil)))
+    (-> @highlighter
+        (.then (fn [hljs] (swap! app state/coloured (into {} (map (juxt identity (partial parts-of hljs))) ks))))
+        (.catch (fn [e] (js/console.warn "No colours" e))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Rendering and routing
@@ -213,6 +241,7 @@
     (schedule-render!)
     (sync-subscriptions!)
     (sync-program!)
+    (sync-colours!)
     (doseq [id (events/new-toasts (:toasts old) (:toasts new))]
       (js/setTimeout #(swap! app state/untoast id) 5000))))
 

@@ -8,6 +8,8 @@
     :errors   the keys whose request failed, with the error
     :ui       what the pages hold besides: selection, inputs, confirmations
     :toasts   messages shown for a while
+    :colours  the texts shown, by their syntax (`web.colours`): {[language text]
+              parts}, nil for one that is asked about, or in none
     :program  what the code of a view came to (`web.brought`): {:of what
               `program-wanted` said, :pattern, :draw a function} or :error
 
@@ -20,13 +22,14 @@
   nothing."
   (:require [robertluo.clodolt.web.brought :as brought]
             [robertluo.clodolt.web.code :as code]
+            [robertluo.clodolt.web.colours :as colours]
             [robertluo.clodolt.web.content :as content]
             [robertluo.clodolt.web.files :as files]
             [robertluo.clodolt.web.marked :as marked]
             [robertluo.clodolt.web.own :as own]
             [robertluo.clodolt.web.route :as route]))
 
-(def initial {:route nil :data {} :pending #{} :errors {} :ui {} :toasts [] :next-toast 0})
+(def initial {:route nil :data {} :pending #{} :errors {} :ui {} :toasts [] :next-toast 0 :colours {}})
 
 ;; ---------------------------------------------------------------------------
 ;; The caller's schema
@@ -341,6 +344,30 @@
       (when-let [urls (some-> (get data [:asset p c path]) :asset/text pictures-in seq)]
         (let [there (into #{} (map :asset/path) (get data [:assets p c]))]
           (for [{at :path} (keep (partial files/target path) urls) :when (and (there at) (content/picture-type at))] [:asset p c at]))))))
+
+(defn source?
+  "Whether a file is shown as its text: asked for, or a line of it is."
+  [{:keys [route ui]}]
+  (boolean (or (:source? ui) (some->> (:at route) (re-find #"^L\d+$")))))
+
+(def ^:private codes-in "`marked/codes`, once for a text." (memoize marked/codes))
+
+(defn texts-shown
+  "The texts of the page that have a syntax, [language text] each."
+  [{:keys [route data] :as s}]
+  (let [{:keys [page path project]} route, c (:change/id (change-of s))
+        text (case page :file (get data [:text project c path]) :asset (:asset/text (get data [:asset project c path])) nil)]
+    (when text
+      (keep (fn [[l t]] (colours/colourable l t))
+            (if (and (content/markdown? path) (not (source? s))) (codes-in text) [[(colours/language path) text]])))))
+
+(defn to-colour "The texts of the page not asked about yet." [s]
+  (seq (remove (partial contains? (:colours s)) (distinct (texts-shown s)))))
+
+(defn coloured
+  "The parts of texts arrived, `found` by [language text]; those of other pages go."
+  [s found]
+  (update s :colours #(merge (select-keys % (texts-shown s)) found)))
 
 (defn needs
   "The data the page of state `s` shows: a set of keys. The schema first:

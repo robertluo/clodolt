@@ -4,6 +4,7 @@
             [clojure.test :refer [deftest is testing]]
             [robertluo.clodolt.web.actions :as actions]
             [robertluo.clodolt.web.code :as code]
+            robertluo.clodolt.web.colours
             robertluo.clodolt.web.content
             [robertluo.clodolt.web.files :as files]
             [robertluo.clodolt.web.route :as route]
@@ -11,7 +12,7 @@
             [robertluo.clodolt.web.views :as views]))
 
 (deftest the-examples-hold
-  (doseq [v (mapcat (comp vals ns-interns) '[robertluo.clodolt.web.files robertluo.clodolt.web.content]), [args expected] (:examples (meta v))]
+  (doseq [v (mapcat (comp vals ns-interns) '[robertluo.clodolt.web.files robertluo.clodolt.web.content robertluo.clodolt.web.colours]), [args expected] (:examples (meta v))]
     (is (= expected (apply @v args)) (str v " " args))))
 
 (deftest what-is-listed
@@ -83,3 +84,20 @@
     (is (= [[:scroll-to "L2"]] (second (actions/act state/initial [:page/at "L2"]))))
     (is (= ["Copied"] (map :message (:toasts (first (actions/act state/initial [:copied true]))))))
     (is (str/includes? (:message (first (:toasts (first (actions/act state/initial [:copied false]))))) "did not"))))
+
+(deftest texts-by-their-syntax
+  (let [md "```clojure\n(f)\n```\n```\nplain\n```\n", texts {"a.json" "{}" "b.md" md "LICENSE" "x"}
+        at (fn [p] (on texts (str "/p/t/c/main/a/" p)))
+        k ["json" "{}"], s (at "a.json"), found [["c-x" "{}"]]
+        asked (state/coloured s {k nil})]
+    (is (= [k] (state/to-colour s)))
+    (is (some #{"{}"} (parts s)) "as it is until then")
+    (is (nil? (state/to-colour asked)) "asked about once")
+    (is (some #{[:span {:class "c-x"} "{}"]} (parts (state/coloured asked {k found}))))
+    (is (= {["b" "c"] found} (:colours (state/coloured (assoc asked :route (route/parse "/p/t")) {["b" "c"] found}))) "those of another page go")
+    (is (nil? (state/to-colour (at "LICENSE"))))
+    (testing "Markdown: the code in it, or all of it as its text"
+      (let [s (at "b.md")]
+        (is (= [["clojure" "(f)"]] (state/to-colour s)))
+        (is (some #{[:pre.code ["(" [:span {:class "c-x"} "f"] ")"]]} (parts (state/coloured s {["clojure" "(f)"] [[nil "("] ["c-x" "f"] [nil ")"]]}))))
+        (is (= [["md" md]] (state/to-colour (at "b.md#L1"))))))))

@@ -43,6 +43,7 @@ web/src/robertluo/clodolt/
     actions.cljc   ; what actions do: state -> [state effects]
     code.cljc      ; a change's index (names), how a node prints
     layout.cljc    ; node -> layout tree, a span per node
+    colours.cljc   ; what highlight.js says of a text, as parts with their class
     content.cljc   ; what a file that is no code holds: text, a picture
     marked.cljc    ; Markdown as hiccup
     diff.cljc      ; tree diff of two forms
@@ -136,6 +137,12 @@ listed as a data file. Other files (assets) are stored whole: listed by
 path (`:assets/index`, without their bytes), each viewable as text when it
 is UTF-8 (else downloaded), a changed one shown line by line on its
 change's page.
+
+A file's text, and code in Markdown that says its language, is coloured by
+highlight.js. It is in `resources/public/vendor/highlight` as published, so the build
+needs no npm, and is loaded once a page has a text for it. What it answers is read
+(`web.colours`), not put in the page as it is; a text of over 200,000 characters, or in a
+language it has not, stays plain.
 
 ## 5. Pages that change under you
 

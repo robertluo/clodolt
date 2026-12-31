@@ -146,14 +146,14 @@
             (recur (conj out (into [:li] (if (= :p tag) (concat body others) bs))) more))
           [(into (cond (nil? start) [:ul] (= 1 start) [:ol] :else [:ol {:start start}]) out) lines])))))
 
-(defn- blocks-of [{:keys [titled] :as opts} lines]
+(defn- blocks-of [{:keys [titled coded] :or {coded (fn [_ code] [:pre.code code])} :as opts} lines]
   (loop [out [], [line & more :as lines] (seq lines)]
     (cond
       (nil? line) out
       (str/blank? line) (recur out more)
       (fence line) (let [end (re-pattern (str "^ {0,3}" (first (fence line)) "{" (count (fence line)) ",} *$"))
                          [code after] (split-with #(not (re-find end %)) more)]
-                     (recur (conj out [:pre.code (str/join "\n" code)]) (next after)))
+                     (recur (conj out (coded (second (re-find #"^[ `~]*([^\s`~{]+)" line)) (str/join "\n" code))) (next after)))
       (str/starts-with? line "    ") (let [[code after] (split-with #(or (str/blank? %) (str/starts-with? % "    ")) lines)]
                                        (recur (conj out [:pre.code (str/trimr (str/join "\n" (map #(subs % (min 4 (count %))) code)))]) (seq after)))
       (heading line) (let [[n title] (heading line)] (recur (conj out (if titled (titled n title) (into [(if (< n 3) :h3 :h4)] (inline title opts)))) more))
@@ -167,7 +167,8 @@
               (recur (conj out (into [:p] (inline (str/join " " (map str/trim (cons line own))) opts))) (seq after))))))
 
 (defn blocks
-  "The hiccup of `text`, a block each; `opts` as `inline` has them."
+  "The hiccup of `text`, a block each; `opts` as `inline` has them, and `:coded`,
+  that of code in a language, nil where none is said."
   {:examples {["a\nb\n\nc"] [[:p "a b"] [:p "c"]]
               ["Why:\n- a\n  b\n- `c`\n\n  d\n\nend"] [[:p "Why:"] [:ul [:li "a b"] [:li [:code "c"] [:p "d"]]] [:p "end"]]
               ["1. a\n   - b\n2. c"] [[:ol [:li "a" [:ul [:li "b"]]] [:li "c"]]]
@@ -200,11 +201,18 @@
   ([text] (document text {}))
   ([text opts]
    (let [titled (fn [n title] (into [(nth [:h2 :h3 :h4 :h5 :h6 :h6] (dec n)) {:id (anchor title)}] (inline title opts)))]
-     (first (reduce (fn [[out seen] [tag {:keys [id]} :as b]]
+     (first (reduce (fn [[out seen] [tag attrs :as b]]
                       (if-not (#{:h2 :h3 :h4 :h5 :h6} tag)
                         [(conj out b) seen]
-                        (let [n (get seen id 0)] [(conj out (cond-> b (pos? n) (assoc-in [1 :id] (str id "-" n)))) (assoc seen id (inc n))])))
+                        (let [id (:id attrs), n (get seen id 0)] [(conj out (cond-> b (pos? n) (assoc-in [1 :id] (str id "-" n)))) (assoc seen id (inc n))])))
                     [[] {}] (blocks text (assoc opts :titled titled)))))))
+
+(defn codes
+  "The code in Markdown `text` that says its language, [language code] each."
+  {:examples {["```clojure\n(f)\n```\n- a\n  ```sh x\n  b\n  ```\n```\nc\n```\n~~~ {.x}\nd"] [["clojure" "(f)"] ["sh" "b"]]}}
+  [text]
+  (vec (for [x (tree-seq coll? seq (blocks text {:coded (fn [l code] (when l [::code l code]))})) :when (and (vector? x) (= ::code (first x)))]
+         (subvec x 1))))
 
 (defn pictures
   "Where the pictures of Markdown `text` are that are not elsewhere."

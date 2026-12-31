@@ -7,6 +7,7 @@
   (:require [clojure.string :as str]
             [robertluo.clodolt.web.brought :as brought]
             [robertluo.clodolt.web.code :as code]
+            [robertluo.clodolt.web.colours :as colours]
             [robertluo.clodolt.web.compared :as compared]
             [robertluo.clodolt.web.content :as content]
             [robertluo.clodolt.web.diff :as diff]
@@ -1002,6 +1003,9 @@
     (into [tag (assoc attrs :replicant/on-mount [[:page/at (:id attrs)]])] body)
     x))
 
+(defn- by-syntax "Text `text` in `language`, coloured once that is known." [s language text]
+  (colours/shown text (get-in s [:colours [language text]])))
+
 (defn- text-of
   "File `text`, its lines numbered, each number a link to its line."
   [{:keys [route] :as s} text]
@@ -1010,7 +1014,7 @@
     [:div.file-text {:replicant/key :text}
      [:pre.nums (for [n (range 1 (inc (content/lines text))) :let [id (str "L" n)]]
                   (place s [:a {:id id :href (str here "#" id) :replicant/key n} (str n)]))]
-     [:pre.code.text (when at [:span.line-at {:style {:top (str "calc(0.6rem + " (* 1.5 (dec at)) "em)")}}]) text]]))
+     [:pre.code.text (when at [:span.line-at {:style {:top (str "calc(0.6rem + " (* 1.5 (dec at)) "em)")}}]) (by-syntax s (colours/language (:path route)) text)]]))
 
 (defn- markdown-of
   "Markdown `text` of the route's file, read as such: a link to a file of the
@@ -1021,7 +1025,7 @@
         image (fn [url alt] (if-let [src (:asset/picture (get data [:asset (:project route) c (:path (files/target from url))]))]
                               [:img {:src src :alt alt}]
                               [:span.muted alt]))]
-    (into [:div.message.document {:replicant/key :document}] (map (partial place s)) (marked/document text {:to to :image image}))))
+    (into [:div.message.document {:replicant/key :document}] (map (partial place s)) (marked/document text {:to to :image image :coded (fn [l code] [:pre.code (by-syntax s l code)])}))))
 
 (defn- file-buttons
   "What can be done with a file: `text` copied, `content` downloaded; and, where
@@ -1031,11 +1035,6 @@
    (when turn (button (if (:source? turn) (:label turn) "Source") [:ui/set :source? (not (:source? turn))] {:class ["small"]}))
    (when text (button "Copy" [:copy text] {:class ["small"]}))
    (button "Download" [:asset/download (:path route) (or content text)] {:class ["small"]})])
-
-(defn- source?
-  "Whether a file is shown as its text: asked for, or a line of it is."
-  [{:keys [route ui]}]
-  (boolean (or (:source? ui) (some->> (:at route) (re-find #"^L\d+$")))))
 
 (defn- file-page [{:keys [data route] :as s}]
   (with-change s
@@ -1066,7 +1065,7 @@
             k [:asset (:project route) (:change/id c) path]
             {:asset/keys [content text picture executable?] :as a} (get data k)
             reads (cond picture "Picture" (and text (content/markdown? path)) "Preview")
-            source? (and text (source? s))]
+            source? (and text (state/source? s))]
         [:section {:replicant/key path}
          [:div.title-row
           [:h1 path]

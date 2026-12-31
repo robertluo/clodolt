@@ -55,8 +55,26 @@
                 (into (update out (dec (count out)) into (of x)) (map of) more)))
             [[]] parts)))
 
+(defn with-words
+  "The `parts` of a line, or its `text` where there are none, cut where a word that
+  changed begins or ends, by `words` (`diff/words`): [class text changed?] each."
+  {:examples {["a: 12;" [["c-x" "a"] [nil ": "] ["c-n" "12"] [nil ";"]] [[false "a: 1"] [true "2;"]]]
+              [["c-x" "a" false] [nil ": " false] ["c-n" "1" false] ["c-n" "2" true] [nil ";" true]]
+              ["ab" nil [[true "a"] [false "b"]]] [[nil "a" true] [nil "b" false]]}}
+  [text parts words]
+  (loop [[[c t] & ps :as parts] (if (seq parts) (seq parts) [[nil text]]), [[new? w] & ws] (seq words), out []]
+    (cond
+      (or (nil? parts) (nil? t)) out
+      (nil? w) (into out (map #(conj % false)) parts)
+      :else (let [n (min (count t) (count w))]
+              (recur (if (= n (count t)) ps (cons [c (subs t n)] ps))
+                     (if (= n (count w)) ws (cons [new? (subs w n)] ws))
+                     (cond-> out (pos? n) (conj [c (subs t 0 n) new?])))))))
+
 (defn shown
-  "Text `text` as hiccup, by its `parts`, where they are known."
-  {:examples {["ab" nil] ["ab"], ["ab" [[nil "a"] ["c-x" "b"]]] ["a" [:span {:class "c-x"} "b"]]}}
+  "Text `text` as hiccup, by its `parts`, where they are known; one that changed
+  is marked."
+  {:examples {["ab" nil] ["ab"], ["ab" [[nil "a"] ["c-x" "b"]]] ["a" [:span {:class "c-x"} "b"]]
+              ["ab" [[nil "a" true] ["c-x" "b" true]]] [[:mark "a"] [:mark {:class "c-x"} "b"]]}}
   [text parts]
-  (if (seq parts) (for [[c t] parts] (if c [:span {:class c} t] t)) (list text)))
+  (if (seq parts) (for [[c t new?] parts] (cond c [(if new? :mark :span) {:class c} t] new? [:mark t] :else t)) (list text)))

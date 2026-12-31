@@ -5,6 +5,7 @@
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.web.code :as code]
+            [robertluo.clodolt.web.colours :as colours]
             [robertluo.clodolt.web.diff :as diff]
             [robertluo.clodolt.web.graph :as wgraph]
             [robertluo.clodolt.web.layout :as layout]))
@@ -92,3 +93,13 @@
     (is (= ["m" "m" nil] (map #(code/alias-of ix user %) [page macros library])) "the alias of one is the other's")
     (is (= "(m/twice 1)" (code/flat-text ix user {:node/kind :list :node/items [{:node/kind :ref :ref/var twice :ref/spelling :alias}
                                                                                 {:node/kind :number :literal/text "1"}]})))))
+
+(deftest words-of-two-lines
+  (let [r (java.util.Random. 5), pick (fn [xs] (nth xs (.nextInt r (count xs))))
+        line #(apply str (repeatedly (.nextInt r 9) (fn [] (pick ["a" "bc" "é" " " "  " "(" ")" "1" "_" "日本"]))))
+        cut (fn [t] (if (= "" t) [] (let [n (.nextInt r (inc (count t)))] [[(pick [nil "c-x"]) (subs t 0 n)] ["c-y" (subs t n)]])))
+        text #(apply str (map second %))]
+    (doseq [[a b] (repeatedly 5000 (fn [] [(line) (line)])) :let [[of-a of-b :as ws] (diff/words a b)] :when ws]
+      (is (= [a b] (map text ws)) "all of both is there")
+      (is (= (str/replace (text (remove first of-a)) #"\s" "") (str/replace (text (remove first of-b)) #"\s" "")) "what is not marked is in both")
+      (is (= a (text (colours/with-words a (cut a) of-a))) "whatever its colours"))))

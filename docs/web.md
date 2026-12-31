@@ -144,7 +144,8 @@ needs no npm, and is loaded once a page has a text for it. What it answers is re
 language it has not, stays plain.
 
 What a change did to a file that is no code is told by lines, each with its number
-before and after, in the colours above; of a picture by both, and of others by their size.
+before and after, in the colours above, the words that differ marked where a line took
+the place of one like it (`web.diff/words`); of a picture by both, and of others by their size.
 One that was added or taken out is folded. Data has no text of its own in a diff: that of
 each side is asked for (`:files/text`).
 

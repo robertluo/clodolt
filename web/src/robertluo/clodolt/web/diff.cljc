@@ -53,6 +53,44 @@
       (let [old? (not= :add op), new? (not= :del op)]
         (recur more (cond-> i old? inc) (cond-> j new? inc) (conj out [op x (when old? i) (when new? j)]))))))
 
+(defn- joined
+  "`words`, [changed? text] each, with those alike beside each other as one, a space
+  between two that changed being of them."
+  [words]
+  (let [spaced (map (fn [[was] [c? t] [next]] [(boolean (or c? (and was next (str/blank? t)))) t])
+                    (cons nil words) words (concat (rest words) [nil]))]
+    (vec (for [run (partition-by first spaced)] [(ffirst run) (apply str (map second run))]))))
+
+(defn words
+  "What differs between lines `a` and `b`, by words: [of-a of-b], each as [changed?
+  text] in order; nil where too little is the same for that to tell anything."
+  {:examples {["a: 400; // x" "a: 350; // x"] [[[false "a: "] [true "400"] [false "; // x"]] [[false "a: "] [true "350"] [false "; // x"]]]
+              ["on the first day" "on a new day"] [[[false "on "] [true "the first"] [false " day"]] [[false "on "] [true "a new"] [false " day"]]]
+              ["f(a)" "f(a, b)"] [[[false "f(a)"]] [[false "f(a"] [true ", b"] [false ")"]]]
+              ["one two" "three four"] nil, ["" "a"] nil}}
+  [a b]
+  (let [[as bs] (map #(vec (re-seq #"(?u)[\p{L}\p{N}_]+|\s+|[^\p{L}\p{N}_\s]" %)) [a b])
+        size #(transduce (comp (remove str/blank?) (map count)) + %)
+        ds (aligned as bs 250000)
+        same (size (keep (fn [[op x]] (when (= :same op) x)) ds))]
+    (when (and ds (pos? same) (<= (* 0.4 (+ (size as) (size bs))) (* 2 same)))
+      (vec (for [side [:del :add]] (joined (for [[op x] ds :when (#{:same side} op)] [(= side op) x])))))))
+
+(defn worded
+  "Lines `ls`, as `numbered`, each that took the place of another with what differs
+  between the two, by `words`: of some removed and some added at one place, the
+  first against the first, and so on."
+  {:examples {[[[:del "a b" 1 nil] [:del "c" 2 nil] [:add "a d" nil 1] [:same "e" 3 2]]]
+              [[:del "a b" 1 nil [[false "a "] [true "b"]]] [:del "c" 2 nil] [:add "a d" nil 1 [[false "a "] [true "d"]]] [:same "e" 3 2]]}}
+  [ls]
+  (vec (mapcat (fn [run]
+                 (if (= :same (ffirst run))
+                   run
+                   (let [{:keys [del add]} (group-by first run), pairs (map #(words (second %1) (second %2)) del add)
+                         with (fn [xs side] (map-indexed (fn [i x] (if-let [ws (nth (nth pairs i nil) side nil)] (conj x ws) x)) xs))]
+                     (concat (with del 0) (with add 1)))))
+               (partition-by #(= :same (first %)) ls))))
+
 (defn hunks
   "What of line diff `ls` to show: the lines that differ with `context`
   lines around them; `[:gap n]` for n lines left out."

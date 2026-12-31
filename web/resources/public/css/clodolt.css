@@ -304,6 +304,10 @@ ul.tree ul.tree { padding-left: 1.1rem; }
 .compared .line { white-space: pre-wrap; overflow-wrap: anywhere; }
 .compared .l-add { background: rgba(47, 125, 50, 0.12); }
 .compared .l-del { background: rgba(176, 46, 38, 0.10); }
+.compared mark { background: none; }
+.compared mark:not([class^="c-"]) { color: inherit; }
+.compared .l-add mark { background: rgba(47, 125, 50, 0.30); }
+.compared .l-del mark { background: rgba(176, 46, 38, 0.24); }
 .compared > .gap { display: block; padding: 0.1rem 0 0.1rem 7.2rem; color: var(--muted); font-style: italic; }
 button.twisty { border: 0; background: none; padding: 0 0.3rem 0 0; color: var(--muted); }
 

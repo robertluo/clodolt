@@ -475,12 +475,12 @@
           [:div.side [:div.side-label "after"] (side-code s ix collection new n "add")]]))]))
 
 (def ^:private lines-compared "The lines of two texts compared, once for the two."
-  (memoize (fn [old new] (some-> (diff/lines old new) diff/numbered))))
+  (memoize (fn [old new] (some-> (diff/lines old new) diff/numbered diff/worded))))
 
 (defn- line-diff
   "Text `old` against `new`, those of the file at `path`, line by line: what
-  changed, with some context, coloured. A line there is now is a link to it, by
-  `href` of its number."
+  changed, with some context, coloured, the words that differ marked. A line there
+  is now is a link to it, by `href` of its number."
   [s path old new href]
   (let [ls (lines-compared old new)
         by-line (fn [t] (colours/by-line (get-in s [:colours [(colours/language path) t]])))
@@ -490,13 +490,14 @@
       (every? #(= :same (first %)) ls) nil
       :else
       [:div.compared
-       (for [[op x i j] (diff/hunks ls 3)]
+       (for [[op x i j words] (diff/hunks ls 3)]
          (if (= :gap op)
            [:div.gap (str "⋯ " x (if (= 1 x) " line" " lines"))]
            [:div {:class [(str "l-" (name op))]}
             [:span.no (str i)] [:span.no (when j (if href [:a {:href (href j)} (str j)] (str j)))]
             [:span.sign (case op :add "+" :del "-" " ")]
-            [:span.line (colours/shown x (if j (get news (dec j)) (get olds (dec i))))]]))])))
+            [:span.line (let [parts (if j (get news (dec j)) (get olds (dec i)))]
+                           (colours/shown x (if words (colours/with-words x parts words) parts)))]]))])))
 
 (defn- status-badge [status] [:span {:class ["badge" (name status)]} (name status)])
 

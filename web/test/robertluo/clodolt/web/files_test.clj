@@ -118,7 +118,9 @@
       (is (contains? (hrefs s) "/p/t/c/main/a/a.json#L2")))
     (testing "coloured, each side by its own text"
       (is (= #{["json" "[1,\n2]"] ["json" "[1,\n3]"]} (set (state/to-colour s))))
-      (is (some #{[:span {:class "c-n"} "2"]} (parts (state/coloured s {["json" "[1,\n2]"] [[nil "[1,\n"] ["c-n" "2"] [nil "]"]]})))))
+      (is (some #{[:mark {:class "c-n"} "2"]} (parts (state/coloured s {["json" "[1,\n2]"] [[nil "[1,\n"] ["c-n" "2"] [nil "]"]]})))))
+    (testing "the words that differ in a line marked"
+      (is (= [[:mark "2"] [:mark "3"]] (filter #(and (vector? %) (= :mark (first %))) (parts s)))))
     (testing "a picture before and after; of others how big they are"
       (is (= ["data:image/png;base64,AQ==" "data:image/png;base64,Ag=="] (keep #(when (map? %) (:src %)) (parts s))))
       (is (str/includes? (text s) "Not text: 1 B → 2 B")))

@@ -194,10 +194,11 @@
             (conj close))))))
 
 (defn shown
-  "Texts `expected` and `actual`, two values printed, as they are to be shown: each
-  a sequence of strings and hiccup, with `[:mark.gone …]` around what is only in the
-  first and `[:mark.came …]` around what is only in the second. Nil where nothing is
-  to be told apart within them: they are no collections of one kind."
+  "Texts `expected` and `actual`, two values printed, as they are to be shown:
+  each a sequence of strings and hiccup, with `[:mark.gone …]` around what is
+  only in the first and `[:mark.came …]` around what is only in the second. Nil
+  where nothing is to be told apart within them: they are no collections of one
+  kind."
   {:examples {["{:a 1, :b [1 2.0]}" "{:b (1 2) :a 1}"]
               [["{" ":a 1" ", " ":b [" "1" " " [:mark.gone "2.0"] "]" "}"] ["{" ":a 1" ", " ":b (" "1" " " [:mark.came "2"] ")" "}"]]
               ["{:a 1}" "{:a 1 :c 2}"] [["{" ":a 1" "}"] ["{" ":a 1" ", " [:mark.came ":c 2"] "}"]]
@@ -219,9 +220,10 @@
 
 (defn sides
   "What `expected`, a check of a test, and what it came to, `actual`, say as two
-  values: {:checked text :values [text text] :known? bool}. Where one side of the
-  check is the value itself, it is the first of the two and `:checked` is the other
-  side; or else `:checked` is all of it. Nil where it is no check by = of two."
+  values: {:checked text :values [text text] :known? bool}. Where one side of
+  the check is the value itself, it is the first of the two and `:checked` is
+  the other side; or else `:checked` is all of it. Nil where it is no check by =
+  of two."
   {:examples {["(= 6 (f [1]))" "(not (= 6 7))"] {:checked "(f [1])" :values ["6" "7"] :known? true}
               ["(= (f) {:a 1.0})" "(not (= nil {:a 1.0}))"] {:checked "(f)" :values ["{:a 1.0}" "nil"] :known? true}
               ["(= (f) (g))" "(not (= 1 2))"] {:checked "(= (f) (g))" :values ["1" "2"] :known? false}

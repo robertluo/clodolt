@@ -6,8 +6,9 @@
 (def ^:private at-most 12)
 
 (defn- nearness
-  "How near what is called `label`, `own` being the last part of it, is to the words
-  asked for, `q`, in lower case: the less the nearer, nil when it is not in it."
+  "How near what is called `label`, `own` being the last part of it, is to the
+  words asked for, `q`, in lower case: the less the nearer, nil when it is not
+  in it."
   {:examples {["merge" "a.merge" "merge"] 0, ["merge" "a.merge-test" "merge-test"] 1, ["merge" "a/do-merge" "do-merge"] 2
               ["merge" "merge/b.clj" "b.clj"] 3, ["b.c" "a/B.clj" "B.clj"] 1, ["x" "a" "a"] nil}}
   [q label own]
@@ -18,9 +19,9 @@
           (str/includes? label q) 3)))
 
 (defn found
-  "What `q` finds in the change of code index `ix` with `files`, as `files/listed` has
-  them: [{:label :hint :route}], the nearest first, a file not where its namespace is
-  found."
+  "What `q` finds in the change of code index `ix` with `files`, as
+  `files/listed` has them: [{:label :hint :route}], the nearest first, a file
+  not where its namespace is found."
   [ix files q]
   (let [q (str/lower-case (str/trim (or q "")))
         near (fn [order label own hit] (when-let [n (nearness q label own)] (assoc hit :label label :rank [n order (count label) label])))

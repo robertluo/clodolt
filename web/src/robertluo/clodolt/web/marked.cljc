@@ -55,8 +55,8 @@
 (defn inline
   "The hiccup of line `s`, a sequence. With `:links? false`, for where a click
   means something else, a link is its text. `:to` gives where a link within the
-  project leads, `:image` the hiccup of a picture in it, both nil for what is not
-  there."
+  project leads, `:image` the hiccup of a picture in it, both nil for what is
+  not there."
   {:examples {["a `b*c*` d"] ["a " [:code "b*c*"] " d"]
               ["``a ` b``"] [[:code "a ` b"]]
               ["**A** and *b*, _c d_."] [[:strong "A"] " and " [:em "b"] ", " [:em "c d"] "."]
@@ -113,8 +113,8 @@
   (boolean (and a b (str/includes? a "|") (re-find #"^ *\|?(?: *:?-+:? *\|)+ *(?::?-+:?)? *$" b) (= (count (cells a)) (count (cells b))))))
 
 (defn- begins?
-  "Whether `line` ends the paragraph before it. A number does so only where it is
-  1: a year at the start of a line is no list."
+  "Whether `line` ends the paragraph before it. A number does so only where it
+  is 1: a year at the start of a line is no list."
   [line]
   (or (str/blank? line) (fence line) (heading line) (quoted line) (rule? line)
       (when-let [[mark] (item line)] (contains? #{nil 1} (numbered mark)))))
@@ -194,8 +194,8 @@
   (-> (str/lower-case title) (str/replace #"[!-,./:-@\[-^`{-~—–‘’“”…]" "") str/trim (str/replace #"\s" "-")))
 
 (defn document
-  "The hiccup of file `text`: as `blocks`, but a heading is of its own level, one
-  down as the page has a title, and has an `:id` for a link to lead to."
+  "The hiccup of file `text`: as `blocks`, but a heading is of its own level,
+  one down as the page has a title, and has an `:id` for a link to lead to."
   {:examples {["# A\n## B\n## B\n> ### B"] [[:h2 {:id "a"} "A"] [:h3 {:id "b"} "B"] [:h3 {:id "b-1"} "B"] [:blockquote [:h4 {:id "b"} "B"]]]}}
   ([text] (document text {}))
   ([text opts]
@@ -222,9 +222,9 @@
   (and (every? #(re-find #"^[A-Za-z][A-Za-z-]*: \S" %) lines) (boolean (some #(re-find #"^[A-Za-z]+-[A-Za-z-]+: " %) lines))))
 
 (defn message
-  "Message `text` in its parts: its first line, the `:subject`, no heading's mark
-  before it; the text after it, the `:body`; and the `:trailers` it ends with, a
-  line each. Nil for one that says nothing."
+  "Message `text` in its parts: its first line, the `:subject`, no heading's
+  mark before it; the text after it, the `:body`; and the `:trailers` it ends
+  with, a line each. Nil for one that says nothing."
   {:examples {["A\n\nb\nc\n\nCo-Authored-By: D <d@e>\n"] {:subject "A" :body "b\nc" :trailers ["Co-Authored-By: D <d@e>"]}
               ["\n# A"] {:subject "A" :body "" :trailers []}
               ["A\nb"] {:subject "A" :body "b" :trailers []}

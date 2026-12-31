@@ -133,7 +133,7 @@ which role in each. A caller's tree, and its schema, hold the projects it has a 
 to it (`/sync`), live editing of a change (`/live/<project>/<change-id>`, lasagna-sync over Server-Sent
 Events) and the web interface (`/`, once built with `web-build`) on 127.0.0.1, every request from the
 user. In the browser a person reads a project's code, works its history as in jj, reviews changes and
-resolves conflicts, and edits code structurally (docs/web.md). The database becomes a project, the user its admin (and the server's admin
+resolves conflicts (docs/web.md). The database becomes a project, the user its admin (and the server's admin
 when it has none).
 
 Projects on other machines, by the API they serve (docs/data-model.md, Other machines):

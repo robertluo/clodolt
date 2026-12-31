@@ -75,7 +75,8 @@
     (str "What is written is a list of [collection query value], and no " (brief effects))))
 
 (defn written
-  "`effects`, a view's, as they are done to change `c`: each what it says of it."
+  "`effects`, a view's, as they are done to change `c`: each what it says of
+  it."
   {:examples {[[[:tickets nil {:ticket/title "a"}] [:tickets {:ticket/id 1} nil] [:branches {:branch/name "b"} nil]] "c"]
               [[:tickets nil {:change/id "c" :ticket/title "a"}] [:tickets {:change/id "c" :ticket/id 1} nil] [:branches {:branch/name "b"} nil]]}}
   [effects c]

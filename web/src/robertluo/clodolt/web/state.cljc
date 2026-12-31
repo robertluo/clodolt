@@ -8,7 +8,6 @@
     :errors   the keys whose request failed, with the error
     :ui       what the pages hold besides: selection, inputs, confirmations
     :toasts   messages shown for a while
-    :editor   the live editing of a change (`web.editor`), or nil
     :program  what the code of a view came to (`web.brought`): {:of what
               `program-wanted` said, :pattern, :draw a function} or :error
 
@@ -27,7 +26,7 @@
             [robertluo.clodolt.web.own :as own]
             [robertluo.clodolt.web.route :as route]))
 
-(def initial {:route nil :data {} :pending #{} :errors {} :ui {} :toasts [] :next-toast 0 :editor nil})
+(def initial {:route nil :data {} :pending #{} :errors {} :ui {} :toasts [] :next-toast 0})
 
 ;; ---------------------------------------------------------------------------
 ;; The caller's schema
@@ -103,8 +102,8 @@
                            [coll (into {} (map-indexed (fn [i id] [{:change/id c (code/unit-attr coll "id") id} (unit-var coll i)]) ids))]))))
 
 (defn- first-of
-  "What binds list `v` in a pattern: as many as window `w` shows and one more, that says
-  there is more; without a window all of it."
+  "What binds list `v` in a pattern: as many as window `w` shows and one more,
+  that says there is more; without a window all of it."
   {:examples '{[{:first 50} ?ops] [(?ops* :take 51) ?_*], [nil ?ops] ?ops}}
   [w v]
   (if-let [n (:first w)] [(list (symbol (str v "*")) :take (inc n)) '?_*] v))
@@ -149,8 +148,8 @@
 (def ^:private at-once "How many of a list are shown at first, and how many more each time." 50)
 
 (defn- window
-  "The part shown of the list with key `k`, `more`, {key times}, saying how often more of it
-  was asked for: the key with its window."
+  "The part shown of the list with key `k`, `more`, {key times}, saying how
+  often more of it was asked for: the key with its window."
   {:examples {[{} [:ops "p"]] [:ops "p" {:first 50}], [{[:ops "p"] 2} [:ops "p"]] [:ops "p" {:first 150}]}}
   [more k]
   (conj k {:first (* at-once (inc (get more k 0)))}))
@@ -165,8 +164,9 @@
 (defn list-key "The key of what is asked for of the list with key `k`." [{:keys [ui]} k] (window (:more ui) k))
 
 (defn listed
-  "What is shown of the list with key `k`, {:items :more? :key}, `:key` that of its window;
-  while a wider one is asked for, what was, `:coming?`; nil when none of it is here."
+  "What is shown of the list with key `k`, {:items :more? :key}, `:key` that of
+  its window; while a wider one is asked for, what was, `:coming?`; nil when
+  none of it is here."
   [{:keys [data ui]} k]
   (let [want (window (:more ui) k)
         have (if (contains? data want) want (first (filter #(same-list? want %) (keys data))))]
@@ -201,7 +201,8 @@
   (= ::none (get data [:change (:project route) (:rev route)])))
 
 (defn versions-of-route
-  "The commits of the change the route names, when it is there in several versions."
+  "The commits of the change the route names, when it is there in several
+  versions."
   [{:keys [route] :as s}]
   (let [cs (for [{:change/keys [id commit]} (changes s) :when (= id (:rev route))] commit)]
     (when (next cs) (vec cs))))
@@ -237,21 +238,24 @@
       (let [only (own/but-data kinds)] (cond-> [:own p c] only (conj only))))))
 
 (defn own-of
-  "What the project declares, in the route's change, as `own/index` has it: its kinds,
-  and their entities once a page asked for them. Nil while the kinds are not here."
+  "What the project declares, in the route's change, as `own/index` has it: its
+  kinds, and their entities once a page asked for them. Nil while the kinds are
+  not here."
   [{:keys [route data] :as s}]
   (let [p (:project route), c (:change/id (change-of s)), kinds (get data [:kinds p c])]
     (when kinds (own/index kinds (get data (own-key s))))))
 
 (defn entity-of-route
-  "What the entity the route names is known by, {:ticket/id id}, once its kind is here."
+  "What the entity the route names is known by, {:ticket/id id}, once its kind
+  is here."
   [{:keys [route] :as s}]
   (when-let [{:keys [kind-of]} (own-of s)]
     (when-let [a (some (fn [[a n]] (when (= (:kind route) (name n)) a)) kind-of)]
       {a (parse-uuid (:id route))})))
 
 (defn entity-key
-  "The key of all there is of the entity the route names, where its kind has data."
+  "The key of all there is of the entity the route names, where its kind has
+  data."
   [{:keys [route] :as s}]
   (when-let [l (entity-of-route s)]
     (let [n (keyword (:kind route))]
@@ -308,8 +312,8 @@
 
 (defn history-of
   "What the history page of state `s` is of, as the API looks it up: a var
-  `{:var/id}`, a namespace `{:ns/id}`, another file `{:asset/path}` or an entity of a
-  kind of the project's `{:entity/id}`; nil while that is not known yet."
+  `{:var/id}`, a namespace `{:ns/id}`, another file `{:asset/path}` or an entity
+  of a kind of the project's `{:entity/id}`; nil while that is not known yet."
   [{:keys [route] :as s}]
   (case (:of route)
     :var (some->> (var-of-route s) :var/id (hash-map :var/id))
@@ -319,7 +323,8 @@
     nil))
 
 (defn pages-key
-  "The key of the files that are entities of the project's kinds, nil where none are."
+  "The key of the files that are entities of the project's kinds, nil where none
+  are."
   [{:keys [route data] :as s}]
   (let [p (:project route), c (:change/id (change-of s))]
     (when-let [ns (seq (files/kinds (get data [:kinds p c])))]
@@ -366,7 +371,7 @@
       (and seen? c (= :change page)) (conj [:diff p c] (shown [:diff-units p c]) [:conflicts p c] [:untested p c])
       (and seen? c (= :change page) (runs-tests? s)) (conj [:tests p c])
       (and seen? c (= :file page)) (conj [:text p c (:path route)])
-      (and seen? c (= :ns page) (ns-of-route s) (not (:editor s)))
+      (and seen? c (= :ns page) (ns-of-route s))
       (conj (units-key s p c (ns-of-route s)))
       (and seen? c (= :var page) (var-of-route s))
       (into (let [v (var-of-route s)]
@@ -380,8 +385,8 @@
   (into #{} (remove (fn [k] (or (contains? data k) (pending k) (contains? errors k)))) (disj (needs s) nil)))
 
 (defn to-drop
-  "The keys held or asked for that no page needs any more, the schema
-  aside: their subscriptions stop. What is here of a list stays until more of it is."
+  "The keys held or asked for that no page needs any more, the schema aside:
+  their subscriptions stop. What is here of a list stays until more of it is."
   [{:keys [data pending] :as s}]
   (let [n (needs s), late (remove (partial contains? data) n)]
     (into #{} (remove #(or (n %) (= [:schema] %) (and (contains? data %) (some (partial same-list? %) late))))
@@ -490,14 +495,12 @@
         :else :change))
 
 (defn navigate
-  "Shows `route`; of the changes on the left as many as before. While editing, the
-  namespace page shown is the file the editor works in."
+  "Shows `route`; of the changes on the left as many as before."
   [s route]
-  (cond-> (assoc s :route route :ui (-> (select-keys (:ui s) [:search :pane :open :pick :testing :more])
-                                        (update :pane side-chosen route)
-                                        (update :more #(into {} (filter (fn [[k _]] (= :log (first k)))) %))))
-    (and (:editor s) (= :ns (:page route)))
-    (update :editor (fn [ed] (assoc ed :file (or (get-in ed [:ix :ns-by-name (:ns route) :ns/file]) (:file ed)))))))
+  (assoc s :route route
+         :ui (-> (select-keys (:ui s) [:search :pane :open :pick :testing :more])
+                 (update :pane side-chosen route)
+                 (update :more #(into {} (filter (fn [[k _]] (= :log (first k)))) %)))))
 
 ;; ---------------------------------------------------------------------------
 ;; Messages

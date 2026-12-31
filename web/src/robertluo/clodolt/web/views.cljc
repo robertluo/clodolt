@@ -10,7 +10,6 @@
             [robertluo.clodolt.web.compared :as compared]
             [robertluo.clodolt.web.content :as content]
             [robertluo.clodolt.web.diff :as diff]
-            [robertluo.clodolt.web.editor :as editor]
             [robertluo.clodolt.web.files :as files]
             [robertluo.clodolt.web.graph :as graph]
             [robertluo.clodolt.web.marked :as marked]
@@ -66,7 +65,8 @@
     label]))
 
 (defn- show-more
-  "The button to see more of a list, as `state/listed` and `state/part` have it."
+  "The button to see more of a list, as `state/listed` and `state/part` have
+  it."
   [{:keys [errors] :as s} {:keys [more? coming? key]}]
   (cond (get errors key) (waiting s key)
         (or more? coming?) [:div.row (button (if coming? "Loading…" "Show more") [:list/more (pop key)] {:disabled? coming?})]))
@@ -143,8 +143,8 @@
 (def ^:private of-data "`printed/of-data`, once for a value." (memoize printed/of-data))
 
 (defn- folded
-  "What `printed` has of a value, a part drawn once it was opened: `at` is where it
-  is, as `[:ui :open]` knows it."
+  "What `printed` has of a value, a part drawn once it was opened: `at` is where
+  it is, as `[:ui :open]` knows it."
   [s at {:keys [text code brief items]}]
   (cond
     code [:code.said code]
@@ -159,15 +159,16 @@
            [:ul.plain (map-indexed (fn [i [label x]] [:li [:span.muted label " "] (folded s (conj at i) (printed/of-part x))]) items)]))])))
 
 (defn- own-said
-  "As `own-value`, of attribute `a`; a big one is folded, `at` telling it from others."
+  "As `own-value`, of attribute `a`; a big one is folded, `at` telling it from
+  others."
   [s ix o at a v]
   (cond (and (some? v) (own/data? o a)) (folded s [:value at] (of-data v))
         (string? v) (folded s [:value at] (of-text v))
         :else (own-value s ix o v)))
 
 (defn- data-diff
-  "What differs between `was` and `is`, data, `at` telling them from others: each
-  part by its path."
+  "What differs between `was` and `is`, data, `at` telling them from others:
+  each part by its path."
   [s at was is]
   (let [p (state/part s [:within at] (within/changes was is))
         shown (fn [c side] (folded s [:value (conj at (:path c) side (side c))] (of-data (side c))))]
@@ -182,8 +183,8 @@
      (show-more s p)]))
 
 (defn- own-parts
-  "Entity `e`, a file, as it reads: its parts, the `links`, in order, each what it is
-  called, and its texts."
+  "Entity `e`, a file, as it reads: its parts, the `links`, in order, each what
+  it is called, and its texts."
   [s ix {:keys [kinds kind-of of] :as o} links]
   (for [l links :let [part (get of l)] :when part
         :let [kind (kinds (kind-of (own/id-attribute part))), called (own/naming kind)]]
@@ -194,8 +195,8 @@
        [:div.said (own-value s ix o (get part a))])]))
 
 (defn- own-diff
-  "What was done to the kinds of the project and what is of them: diff `entries` of the
-  change `at` names."
+  "What was done to the kinds of the project and what is of them: diff `entries`
+  of the change `at` names."
   [s ix at entries]
   (let [o (or (state/own-of s) (own/index [] [])), p (state/part s [:own-diff at] entries)]
     [:div
@@ -279,8 +280,8 @@
      (button "Cancel" [:log/cancel] {:class ["small"]})]))
 
 (defn- subject
-  "The first line of `description`, what a change says of itself, for a list, where a
-  click opens the change."
+  "The first line of `description`, what a change says of itself, for a list,
+  where a click opens the change."
   [description]
   (if-let [{:keys [subject]} (marked/message description)]
     (into [:span] (marked/inline subject {:links? false}))
@@ -512,9 +513,10 @@
           [nid notes])))
 
 (defn- diff-body
-  "Diff `entries` of the change `at` names, by kind: namespaces, renames, data and other
-  files, then each unit with its changed nodes marked. The units are those `listed`, when
-  they come by themselves, `coming` the key of what is waited for."
+  "Diff `entries` of the change `at` names, by kind: namespaces, renames, data
+  and other files, then each unit with its changed nodes marked. The units are
+  those `listed`, when they come by themselves, `coming` the key of what is
+  waited for."
   [s ix at entries & [listed coming]]
   (let [of (fn [& colls] (filter #(contains? (set colls) (:diff/collection %)) entries))
         ix (code/with-vars ix (keep :diff/old (of :vars)))
@@ -649,8 +651,9 @@
 (def ^:private told-apart "`compared/shown`, once for the same two texts." (memoize compared/shown))
 
 (defn- values-said
-  "Two values as rows, [label content] each; where they are collections of a kind,
-  what differs is marked, and all there is can be asked for where some is left out."
+  "Two values as rows, [label content] each; where they are collections of a
+  kind, what differs is marked, and all there is can be asked for where some is
+  left out."
   [labels values]
   (if-let [sides (told-apart (first values) (second values))]
     (concat (map vector labels sides)
@@ -659,8 +662,8 @@
     (map (fn [l v] [l [(compared/whole v)]]) labels values)))
 
 (defn- failure-said
-  "What a failure of a test says, [label content] each, what was seen after what was
-  expected of it."
+  "What a failure of a test says, [label content] each, what was seen after what
+  was expected of it."
   [{:result/keys [arguments expected actual thrown path found]}]
   (let [text (fn [l t] (when t [[l [t]]]))
         {:keys [checked values known?]} (when-not thrown (compared/sides expected actual))]
@@ -673,7 +676,8 @@
             (text "threw" (some-> thrown thrown-text)))))
 
 (defn- test-said
-  "What is said of a test that failed besides its failures, [label content] each."
+  "What is said of a test that failed besides its failures, [label content]
+  each."
   [{:result/keys [failed late ended absent]}]
   (remove nil? [(when failed ["does not load" [(str (:result/name failed) ": " (:result/message failed))]])
                 (when late ["too slow" [(str "not over after " late " ms")]])
@@ -741,8 +745,8 @@
            [:div.row (button (if on? "Running…" (str "Run " unknown (if (= 1 unknown) " test" " tests"))) [:tests/run c] {:disabled? (boolean (:testing ui))})]))])))
 
 (defn- untested-section
-  "What the change adds with no pure test: what asks the world is left out, a test
-  of that is no test of its logic."
+  "What the change adds with no pure test: what asks the world is left out, a
+  test of that is no test of its logic."
   [{:keys [data] :as s} p c]
   (let [names (map :untested/name (remove :untested/impure? (get data [:untested p c]))), part (state/part s [:not-tested c] names)]
     (when (seq names)
@@ -789,105 +793,30 @@
 ;; ---------------------------------------------------------------------------
 ;; A namespace
 
-(def ^:private keys-help
-  [["←/h ↑/k ↓/j →/l" "out, previous, next, in"]
-   ["Enter/e" "change the token (a name: rename)"]
-   ["i / a" "insert a token before / after"]
-   ["( [ { #" "wrap in a list, vector, map, set"]
-   ["r s > < t" "raise, splice, slurp, barf, transpose"]
-   ["x / Delete" "delete"] [";" "comment out (#_), or back in"]
-   ["c p P" "copy, paste after, before"]
-   ["u U" "undo, redo"] ["w / Ctrl-S" "write the draft"] ["Esc" "write and leave"]
-   ["n" "new definition after"] ["D D" "delete the definition"] ["R" "rename the var"]
-   ["Alt-↑ Alt-↓" "move the definition"] ["g" "go to the var"]])
-
-(defn- draft-bar [ed k]
-  (when-let [{:keys [status error stale? unit base]} (get-in ed [:drafts k])]
-    [:div {:class ["draft" (name (or status :editing))]}
-     (case status
-       :saving "Writing…"
-       :refused (list [:strong "Refused: "] (state/error-message error))
-       (if (= unit base) "No changes" "Edited, not written yet"))
-     (when stale? [:span.warn " · changed by someone else meanwhile; writing overwrites it"])
-     (when (not= :saving status)
-       (list " " (button "Write" [:edit/commit k] {:class ["small"]})
-             " " (button "Discard" [:edit/discard k] {:class ["small"]})))]))
-
-(defn- token-input [ed]
-  (let [{:keys [mode text choice]} (:input ed)
-        cs (editor/candidates ed)]
-    [:span.token-input
-     [:input.token {:type "text" :value text :spellcheck false :autocomplete "off"
-                    :placeholder (case mode :new-def "defn name" :rename "new name" "token")
-                    :on {:input [[:edit/input :event.target/value]]
-                         :keydown [[:edit/input-key :event/key]]}}]
-     (when (seq cs)
-       [:span.candidates
-        (for [[i {:keys [label hint]}] (map-indexed vector cs)]
-          [:span {:class (cond-> ["candidate"] (= i choice) (conj "on")) :on {:mousedown [[:edit/choose i]]}}
-           [:code label] " " [:span.muted hint]])])]))
-
-(defn- unit-section
-  "A unit of the namespace page, browsed or edited."
-  [s ix ns coll u ed]
-  (let [k (code/unit-key coll u)
-        sel (when (= k (get-in ed [:sel :unit])) (get-in ed [:sel :path]))
-        mode (get-in ed [:input :mode])
-        input (when (and sel (#{:replace :before :after :rename} mode)) (token-input ed))]
-    [:section {:class (cond-> ["unit"] sel (conj "selected")) :id (code/unit-label ix coll u) :replicant/key (str (second k))}
-     (when ed (draft-bar ed k))
-     (when (and ed (= [:delete k] (:confirm ed)))
-       [:div.draft.refused "Press D again to delete this definition."])
-     (vc/unit coll u {:ix ix :ns ns
-                      :href-of (when-not ed (ref-href s ix))
-                      :editable? (boolean ed) :sel sel
-                      :input input :input-mode (if (= :rename mode) :replace mode)})
-     (when (and sel (= :new-def mode))
-       [:div.row (token-input ed)])]))
-
-(defn- edit-controls [s c ns ed]
-  (when (state/writer? s)
-    (cond
-      ed (list " " [:span.badge (name (:status ed))] " "
-               (button "Done editing" [:edit/stop] {:class ["primary"]}))
-      (not (:change/immutable? c)) (list " " (button "Edit" [:edit/start (:change/id c) (:ns/file ns)] {:class ["primary"]}))
-      :else (list " " (button "Edit in a new change" [:history/new [(:change/id c)] {:page :ns :ns (:ns/name ns)}]
-                              {:title "This change is immutable: a new change on top of it takes the edits"})))))
+(defn- unit-section [s ix ns coll u]
+  [:section.unit {:id (code/unit-label ix coll u) :replicant/key (str (second (code/unit-key coll u)))}
+   (vc/unit coll u {:ix ix :ns ns :href-of (ref-href s ix)})])
 
 (defn- ns-page [{:keys [data route] :as s}]
   (with-change s
     (fn [c ix]
       (let [p (:project route)
             id (:change/id c)
-            ns (state/ns-of-route s)
-            ed (when (editor/editing? s p id) (:editor s))]
+            ns (state/ns-of-route s)]
         (if (nil? ns)
           [:section [:h1 (:ns route)] [:p.note "No namespace " [:code (:ns route)] " in this change."]]
           (let [path (:ns/file ns)
-                ix* (or (:ix ed) ix)
-                ns* (or (get-in ix* [:ns-by-id (:ns/id ns)]) ns)
-                units (if ed
-                        (when (:data ed) (for [k (editor/file-units ed path)] [(first k) (editor/unit ed k)]))
-                        (get data (state/units-key s p id ns)))]
+                units (get data (state/units-key s p id ns))]
             [:section.ns-page
              [:div.title-row
               [:h1 (:ns/name ns)]
               [:span.muted " exported to " (link (in-change s {:page :file :path path}) path)]
-              (history-link s {:of :ns :ns (:ns/name ns)})
-              (edit-controls s c ns ed)]
-             (when ed
-               [:details.help [:summary "Keys"]
-                [:dl (for [[k what] keys-help] (list [:dt k] [:dd what]))]])
-             (vc/ns-form ns* {:ix ix* :href-of (when-not ed (ref-href s ix*))})
+              (history-link s {:of :ns :ns (:ns/name ns)})]
+             (vc/ns-form ns {:ix ix :href-of (ref-href s ix)})
              (cond
-               (and ed (nil? (:data ed))) [:p.note "Connecting…"]
                (nil? units) (waiting s (state/units-key s p id ns))
                (empty? units) [:p.note "No definitions yet."]
-               :else (for [[coll u] units] (unit-section s ix* ns* coll u ed)))
-             (when (and ed (:data ed))
-               [:div.row
-                (text-input s :new-def "defn name" [:edit/create :ui/value])
-                (button "Add a definition at the end" [:edit/create nil])])]))))))
+               :else (for [[coll u] units] (unit-section s ix ns coll u)))]))))))
 
 ;; ---------------------------------------------------------------------------
 ;; A var, a file
@@ -907,7 +836,8 @@
     [:li label (when (> count 1) [:span.muted " ×" count])]))
 
 (defn- mentioned-in
-  "What of the project's kinds refers to what is shown: `ms`, as `:mentions` answers."
+  "What of the project's kinds refers to what is shown: `ms`, as `:mentions`
+  answers."
   [s ms]
   (when (seq ms)
     (let [o (state/own-of s)]
@@ -1038,7 +968,8 @@
           [:section (if k (waiting s k) [:p.note "This change has no such view."])])))))
 
 (defn- entity-page
-  "One thing of a kind that the project declares: what it says, and what refers to it."
+  "One thing of a kind that the project declares: what it says, and what refers
+  to it."
   [{:keys [route data] :as s}]
   (with-change s
     (fn [c ix]
@@ -1064,7 +995,8 @@
   (files/listed (state/code-of s) (get data [:assets (:project route) (:change/id (state/change-of s))]) (get data (state/pages-key s))))
 
 (defn- place
-  "Element `x`, the page being brought to it where the route names it, by its id."
+  "Element `x`, the page being brought to it where the route names it, by its
+  id."
   [{:keys [route]} [tag attrs & body :as x]]
   (if (and (map? attrs) (:id attrs) (= (:id attrs) (:at route)))
     (into [tag (assoc attrs :replicant/on-mount [[:page/at (:id attrs)]])] body)
@@ -1198,7 +1130,8 @@
   (into [:div {:class (cond-> ["tree-node"] on? (conj "on"))}] body))
 
 (defn- file-node
-  "A file in the tree: the page of what it holds, and, of code, its vars when open."
+  "A file in the tree: the page of what it holds, and, of code, its vars when
+  open."
   [{:keys [route] :as s} ix here {:keys [name path ns asset] :as f}]
   (let [{:keys [page]} route
         vars (when ns (->> (get-in ix [:vars-by-ns (:ns/id ns)]) (remove :var/external?) (sort-by :var/name)))
@@ -1222,8 +1155,8 @@
                        vn])])])]))
 
 (defn- dir-nodes
-  "What is in directory `d` of the tree, directories first; one is open when chosen so,
-  or when what the page shows, the file at `here`, is in it."
+  "What is in directory `d` of the tree, directories first; one is open when
+  chosen so, or when what the page shows, the file at `here`, is in it."
   [s ix here {:keys [dirs files]}]
   [:ul.tree
    (for [{:keys [name path] :as d} dirs :let [open? (get-in s [:ui :open path] (files/within? path here))]]
@@ -1233,8 +1166,8 @@
    (for [f files] (file-node s ix here f))])
 
 (defn- files-pane
-  "The left pane's files of the route's change, as a tree, between the views it brings and
-  the kinds it declares."
+  "The left pane's files of the route's change, as a tree, between the views it
+  brings and the kinds it declares."
   [{:keys [route] :as s}]
   (let [c (state/change-of s)
         ix (when c (state/code-of s))
@@ -1257,10 +1190,6 @@
                 (tree-node (= id (:view/id (state/view-of-route s))) [:span.twisty] (link (in-change s {:page :view :id (str id)}) (:view/name v)))])]))
          [:h3 "Files"]
          (dir-nodes s ix here (files/tree all))
-         (when (and (state/writer? s) (not (:change/immutable? c)))
-           [:div.row
-            (text-input s :new-ns "new.namespace" [:ns/create (:change/id c) :ui/value])
-            (button "New" [:ns/create (:change/id c)] {:class ["small"]})])
          (when-let [ks (seq (:kinds own))]
            (list
             [:h3 "Kinds"]
@@ -1278,8 +1207,8 @@
     [:nav.tabs (tab :log (not ops?) "Changes") (tab :ops ops? "Operations")]))
 
 (defn- change-head
-  "Above what is in the route's change: the way back to the project's changes, and
-  which change it is."
+  "Above what is in the route's change: the way back to the project's changes,
+  and which change it is."
   [{:keys [route] :as s}]
   (let [{:change/keys [id description branches conflicted?]} (state/change-of s)]
     [:div.side-change
@@ -1292,7 +1221,8 @@
         (when conflicted? [:span.badge.conflict "conflict"])])]))
 
 (defn- side-pane
-  "The left pane, one level at a time: the project's changes, or what is in one."
+  "The left pane, one level at a time: the project's changes, or what is in
+  one."
   [s]
   (let [level (state/side-level s)
         [head body] (case level :project [project-head changes-pane] :change [change-head files-pane])]

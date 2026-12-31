@@ -45,15 +45,15 @@
   (str (:ns/name (ns-of-var ix v)) "/" (:var/name v)))
 
 (defn aliased
-  "The namespace that alias `a` is of in namespace `ns`: nil when it is of none, or
-  of another on another platform."
+  "The namespace that alias `a` is of in namespace `ns`: nil when it is of none,
+  or of another on another platform."
   [ns a]
   (let [targets (distinct (keep (fn [{:require/keys [as as-alias] :as r}] (when (= a (or as as-alias)) (:require/ns r))) (:ns/requires ns)))]
     (when-not (next targets) (first targets))))
 
 (defn alias-of
-  "How namespace `ns` (the one code is in) names namespace `target-id`:
-  its alias, or nil. On another platform it may be another's. The alias of another
+  "How namespace `ns` (the one code is in) names namespace `target-id`: its
+  alias, or nil. On another platform it may be another's. The alias of another
   namespace of its name, as a/b.cljs beside its macros in a/b.clj, is its too."
   [ix ns target-id]
   (let [nm #(get-in ix [:ns-by-id % :ns/name])
@@ -76,8 +76,8 @@
 (defn prefix-of [kind] (prefixes kind))
 
 (defn- ref-text
-  "A reference to var `var-id`, spelled `spelling`, in namespace `ns`; where it says
-  something else on another platform, as a conditional."
+  "A reference to var `var-id`, spelled `spelling`, in namespace `ns`; where it
+  says something else on another platform, as a conditional."
   [ix ns {:ref/keys [var targets spelling name]}]
   (let [text (fn [var]
                (if-let [v (get-in ix [:var-by-id var])]
@@ -187,8 +187,8 @@
 (defn- kw [s] {:node/kind :keyword :keyword/name s})
 
 (defn- on-branch
-  "`node` of a require as it stands in a conditional: alone in one of its own, as
-  each says for itself where it holds."
+  "`node` of a require as it stands in a conditional: alone in one of its own,
+  as each says for itself where it holds."
   [{:require/keys [on unless]} node]
   (cond (not on) node
         (seq unless) {:node/kind :reader-conditional :conditional/splicing? true

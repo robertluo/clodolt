@@ -28,9 +28,9 @@
          {:path path :route {:page :entity :kind (name k) :id (str (own/id e))}})))
 
 (defn listed
-  "Every file of a change, of the index of its code `ix`, its `assets` and `pages`,
-  those of each kind that is files: [{:path :route}], the route within the change, with the
-  `:ns` whose file it is, or the `:asset`."
+  "Every file of a change, of the index of its code `ix`, its `assets` and
+  `pages`, those of each kind that is files: [{:path :route}], the route within
+  the change, with the `:ns` whose file it is, or the `:asset`."
   [ix assets pages]
   (let [nses (:ns-by-id ix)
         files (for [{:file/keys [path ns] :as f} (:files ix) :let [n (when-not (data? f) (nses ns))]]
@@ -74,9 +74,9 @@
               (cond-> at (assoc :at at))))))
 
 (defn tree
-  "`files`, each with a `:path`, as directories and files, by name: {:dirs :files}, a
-  directory having its `:name` and `:path` too, a file its `:name`. One that holds
-  another only is one with it, `src/a`."
+  "`files`, each with a `:path`, as directories and files, by name: {:dirs
+  :files}, a directory having its `:name` and `:path` too, a file its `:name`.
+  One that holds another only is one with it, `src/a`."
   {:examples {[[]] {:dirs [] :files []}
               [[{:path "b"} {:path "A"} {:path "x/y/c"} {:path "x/y/z/d"}]]
               {:dirs [{:name "x/y" :path "x/y" :files [{:path "x/y/c" :name "c"}]
@@ -95,7 +95,8 @@
     (level "" (map #(assoc % :to (str/split (:path %) #"/")) files))))
 
 (defn at
-  "The path, among `files` as `listed`, of the one that `route` shows something of."
+  "The path, among `files` as `listed`, of the one that `route` shows something
+  of."
   {:examples {[[{:path "a.clj" :route {:page :ns :ns "a"}}] {:page :var :ns "a" :name "f"}] "a.clj"
               [[{:path "a.clj" :route {:page :ns :ns "a"}}] {:page :file :path "a.clj"}] "a.clj"
               [[{:path "a.md" :route {:page :entity :kind "pages" :id "1"}}] {:page :history :of :entity :kind "pages" :id "1"}] "a.md"

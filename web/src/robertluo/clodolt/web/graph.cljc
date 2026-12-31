@@ -14,8 +14,9 @@
     (when (and (seq above) (seq below)) (vec above))))
 
 (defn versions
-  "`changes`, each with the `:node` it is in the graph, its id, or, of one that is there
-  in several versions, its commit; and the nodes `:on` which it is, its parents'."
+  "`changes`, each with the `:node` it is in the graph, its id, or, of one that
+  is there in several versions, its commit; and the nodes `:on` which it is, its
+  parents'."
   {:examples {[[{:change/id "b" :change/parents ["a"]} {:change/id "a" :change/parents []}]]
               [{:change/id "b" :change/parents ["a"] :node "b" :on ["a"]} {:change/id "a" :change/parents [] :node "a" :on []}]
               [[{:change/id "b" :change/commit "3" :change/parents ["a"] :change/parent-commits ["1"]}
@@ -31,12 +32,12 @@
           changes)))
 
 (defn rows
-  "The rows of `changes` (newest first, each {:node :on}, as `versions`
-  has them). A row is {:change node :lane i :lanes n :lines [[from to] ...]}: the change's
-  lane, how many lanes the row spans, and its lines, each from a point to
-  another, a point [lane y] with y 0 (the row's top), 0.5 (the change) or
-  1 (its bottom). A parent not among `changes` ends its line at the
-  change, or, when there are `more?` changes than these, goes on below them."
+  "The rows of `changes` (newest first, each {:node :on}, as `versions` has
+  them). A row is {:change node :lane i :lanes n :lines [[from to] ...]}: the
+  change's lane, how many lanes the row spans, and its lines, each from a point
+  to another, a point [lane y] with y 0 (the row's top), 0.5 (the change) or 1
+  (its bottom). A parent not among `changes` ends its line at the change, or,
+  when there are `more?` changes than these, goes on below them."
   ([changes] (rows changes false))
   ([changes more?]
    (let [shown (if more? (constantly true) (set (map :node changes)))]

@@ -158,7 +158,7 @@
           page (texts (views/page s))]
       (is (contains? (:data s) [:units "alpha" main "src/a/core.clj" [ns-id def-id]]))
       (is (str/includes? page "(defn run [] run)"))
-      (is (str/includes? page "Edit in a new change") "an immutable change is edited on top")))
+      (is (not (re-find #"Edit|new\.namespace" (texts (views/page s)))) "nothing is written here")))
   (testing "a var: its definition and uses"
     (let [page (texts (views/page (page-at "/p/alpha/c/main/v/a.core/run")))]
       (is (str/includes? page "(defn run [] run)"))

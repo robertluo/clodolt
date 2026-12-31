@@ -1,8 +1,8 @@
 (ns robertluo.clodolt.web.actions
   "What the web client's actions do, pure: `(act state action)` answers
   [state effects]. Actions are data, from the pages (Replicant's event
-  data) and from the client (a write answered, a key pressed). Effects are
-  data the client runs: those of `web.editor`, and
+  data) and from the client (a write answered). Effects are data the client
+  runs:
 
     [:write {:pattern p :what \"Describe\" :then action}]
         one write on the API (POST /api); answered by [:wrote what result
@@ -15,7 +15,6 @@
   it did through their subscriptions."
   (:require [clojure.string :as str]
             [robertluo.clodolt.web.brought :as brought]
-            [robertluo.clodolt.web.editor :as editor]
             [robertluo.clodolt.web.graph :as graph]
             [robertluo.clodolt.web.state :as state]))
 
@@ -224,59 +223,3 @@
 (defmethod act* :conflict/resolve
   [s [_ c id]]
   [s [(write s "Resolve" {:conflicts {[{:change/id c :conflict/id id} nil] '?conflicts}})]])
-
-(defn- ns-file
-  "The path of a new namespace's file, by the project's habit: under the
-  source folder of its other namespaces."
-  [ix nm]
-  (let [rel (str (-> nm (str/replace "-" "_") (str/replace "." "/")) ".clj")
-        sample (some #(when-let [f (:ns/file %)] [(:ns/name %) f]) (remove :ns/external? (:namespaces ix)))
-        root (if-let [[n f] sample]
-               (let [own (str (-> n (str/replace "-" "_") (str/replace "." "/")))]
-                 (if-let [i (str/index-of f own)] (subs f 0 i) "src/"))
-               "src/")]
-    (str root rel)))
-
-(defmethod act* :ns/create
-  [s [_ c nm]]
-  (let [nm (str/trim (or nm (get-in s [:ui :new-ns]) ""))]
-    (if-not (re-matches #"[a-zA-Z][\w.*+!?<>=-]*" nm)
-      [(state/toast s :error "A namespace's name is a symbol: a.b.c") []]
-      [(update s :ui dissoc :new-ns)
-       [(write s (str "New namespace " nm)
-               {:namespaces {[nil {:change/id c :ns/name nm :ns/file (ns-file (state/code-of s) nm)}] '?namespaces}}
-               [:navigate {:page :ns :ns nm}])]])))
-
-(defmethod act* :ns/delete
-  [s [_ c id]]
-  [s [(write s "Delete namespace" {:namespaces {[{:change/id c :ns/id id} nil] '?namespaces}} [:navigate {:page :change}])]])
-
-;; ---------------------------------------------------------------------------
-;; Editing
-
-(defmethod act* :edit/start
-  [s [_ c path]]
-  (editor/start s (project s) c path))
-
-(defmethod act* :edit/stop [s _] (editor/stop s))
-
-(defmethod act* :edit/create
-  [s [_ text]]
-  (let [[s fx] (editor/create s (or text (get-in s [:ui :new-def])))]
-    [(update s :ui dissoc :new-def) fx]))
-(defmethod act* :edit/select [s [_ k path]] (editor/select s k path))
-(defmethod act* :edit/key [s [_ k]] (editor/key-down s k))
-(defmethod act* :edit/input [s [_ text]] (editor/input-text s text))
-(defmethod act* :edit/input-key [s [_ k]] (editor/input-key s k))
-(defmethod act* :edit/choose [s [_ i]] (editor/input-choose s i))
-(defmethod act* :edit/commit [s [_ k]] (editor/commit s k))
-(defmethod act* :edit/discard [s [_ k]] (editor/discard s k))
-(defmethod act* :edit/idle [s [_ n]] (editor/idle s n))
-(defmethod act* :live/data [s [_ data]] (editor/live-data s data))
-(defmethod act* :live/status [s [_ st]] (editor/status s st))
-(defmethod act* :live/saved [s [_ k]] (editor/saved s k))
-(defmethod act* :live/refused [s [_ k error]] (editor/refused s k error))
-
-(defmethod act* :live/failed
-  [s [_ what error]]
-  [(state/toast s :error (str what ": " (state/error-message error))) []])

@@ -16,8 +16,8 @@
   (concat (for [x (sort-by pr-str (remove is was))] {:path [] :was x}) (for [x (sort-by pr-str (remove was is))] {:path [] :is x})))
 
 (defn- in-vector
-  "Elements that took the place of others are compared with them; one that was taken
-  out is at the place it had, all else at the place it has."
+  "Elements that took the place of others are compared with them; one that was
+  taken out is at the place it had, all else at the place it has."
   [was is]
   (loop [ops (or (diff/aligned was is 200000) (concat (repeat (count was) [:del]) (repeat (count is) [:add]))), i 0, j 0, out []]
     (if-let [[op] (first ops)]

@@ -13,9 +13,9 @@
 (defn id [e] (get e (id-attribute e)))
 
 (defn index
-  "What the pages look up of kinds `kinds` and their entities `entities`, nil while these
-  are not here: {:kinds {name kind} :of {link entity} :by-kind {name [entity]}
-  :kind-of {id-attribute name}}."
+  "What the pages look up of kinds `kinds` and their entities `entities`, nil
+  while these are not here: {:kinds {name kind} :of {link entity} :by-kind {name
+  [entity]} :kind-of {id-attribute name}}."
   [kinds entities]
   (let [kind-of (into {} (for [{:kind/keys [name attributes]} kinds] [(keyword (namespace (key (first attributes))) "id") name]))]
     {:kinds (into (sorted-map) (map (juxt :kind/name identity)) kinds)
@@ -41,7 +41,8 @@
   (boolean (some #(= :data (get-in % [:kind/attributes a :type])) (vals (:kinds index)))))
 
 (defn text?
-  "Whether value `v` is a text that links to code: strings and links, which have a :name."
+  "Whether value `v` is a text that links to code: strings and links, which have
+  a :name."
   [v]
   (boolean (and (sequential? v) (some :name v))))
 
@@ -52,14 +53,14 @@
     (or (first (remove str/blank? (str/split-lines s))) "")))
 
 (defn naming
-  "The attribute of `kind` that says what one of it is called: :title or :name, or its
-  :path, if it has one."
+  "The attribute of `kind` that says what one of it is called: :title or :name,
+  or its :path, if it has one."
   [{:kind/keys [attributes]}]
   (some (fn [n] (first (for [[a {:keys [type many?]}] attributes :when (and (= n (name a)) (#{:string :text} type) (not many?))] a))) ["title" "name" "path"]))
 
 (defn title
-  "What to call entity `e` of `kind`: its :title or :name, else the first text it has,
-  else the start of its id."
+  "What to call entity `e` of `kind`: its :title or :name, else the first text
+  it has, else the start of its id."
   [kind e]
   (let [texts (for [[a {:keys [type many?]}] (sort-by (comp str key) (:kind/attributes kind))
                     :when (and (#{:string :text} type) (not many?) (seq (get e a)))]
@@ -67,8 +68,8 @@
     (if-let [a (or (some #{(naming kind)} texts) (first texts))] (first-line (get e a)) (subs (str (id e)) 0 8))))
 
 (defn parts
-  "The attribute by which entities of `kind`, which are files, have their parts in
-  order, nil for a kind that is none."
+  "The attribute by which entities of `kind`, which are files, have their parts
+  in order, nil for a kind that is none."
   {:examples {[{:kind/format {:markdown ["*"]} :kind/attributes {:page/path {:type :string} :page/sections {:type [:ref :section/id] :many? true :ordered? true}}}] :page/sections
               [{:kind/attributes {:a/b {:type [:ref :c/id] :many? true :ordered? true}}}] nil}}
   [{:kind/keys [format attributes]}]
@@ -80,7 +81,8 @@
   (sort-by (comp str key) (dissoc e :change/id (id-attribute e))))
 
 (defn changed
-  "What of an entity or a kind differs between `old` and `new`: [[attribute old new]]."
+  "What of an entity or a kind differs between `old` and `new`: [[attribute old
+  new]]."
   [old new]
   (for [a (sort-by str (distinct (mapcat keys [old new]))) :when (and (not= :change/id a) (not= (get old a) (get new a)))]
     [a (get old a) (get new a)]))

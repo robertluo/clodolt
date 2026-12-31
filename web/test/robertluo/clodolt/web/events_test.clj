@@ -1,5 +1,5 @@
 (ns robertluo.clodolt.web.events-test
-  (:require [clojure.test :refer [are deftest is testing]]
+  (:require [clojure.test :refer [are deftest is]]
             [robertluo.clodolt.web.events :as events]))
 
 (deftest what-the-api-said
@@ -18,36 +18,12 @@
 
 (deftest toasts (is (= [3] (events/new-toasts [{:id 1} {:id 2}] [{:id 2} {:id 3}]))))
 
-(deftest live-editing
-  (testing "what each effect does to the replica"
-    (are [after fx] (= after ((:edit (events/live-edit fx)) {}))
-      {:definitions {{:definition/id 1} {:definition/form 2 :definition/file 3}}} [:live/change [:definitions 1] {:definition/form 2 :definition/file 3}]
-      {:methods {{:method/id 1} nil}} [:live/delete [:methods 1]]
-      {:extensions [{:extension/id 1}]} [:live/create :extensions {:extension/id 1}]
-      {:vars {{:var/id 1} {:var/name "f"}}} [:live/rename 1 "f"]
-      {:files {{:file/path "a"} {:file/order [1 2]}}} [:live/order "a" [1 2]]))
-  (testing "and what follows"
-    (are [saved refused fx] (= [saved refused] (map (:done (events/live-edit fx)) [nil :e]))
-      [:live/saved [:methods 1]] [:live/refused [:methods 1] :e] [:live/change [:methods 1] {}]
-      nil [:live/failed "Delete" :e] [:live/delete [:methods 1]]
-      nil [:live/failed "New definition" :e] [:live/create :definitions {}]
-      nil [:live/failed "Rename" :e] [:live/rename 1 "f"]
-      nil [:live/failed "Move" :e] [:live/order "a" []]))
-  (is (= {:namespaces [] :vars [1] :definitions [] :methods [] :extensions [] :files [] :conflicts []} (events/live-data {:vars '(1) :other [2]})))
-  (is (= [[:live/status :open] [:live/status :closed]] (map events/live-status [:open :connecting]))))
+(deftest the-examples-hold
+  (doseq [v (vals (ns-interns 'robertluo.clodolt.web.events)), [args expected] (:examples (meta v))]
+    (is (= expected (apply @v args)) (str v " " args))))
 
-(deftest keys-and-clicks
-  (is (= [:edit/type "v" {:key "a"} 1] (events/fill [:edit/type :event.target/value :event/key 1] "v" {:key "a"})))
-  (is (= [true true false false] (map (partial events/ours? "keydown") [[:edit/choose 1] [:edit/input-key {:key "Tab"}] [:edit/input-key {:key "a"}] [:edit/type {:key "Tab"}]])))
-  (is (events/ours? "submit" [:view/set :a 1]))
-  (are [ours k] (= ours (events/editor-key? k))
-    true {:key "Delete"}
-    true {:key "Enter" :ctrl? true}
-    true {:key "a"}
-    true {:key "s" :meta? true}
-    false {:key "c" :meta? true}
-    false {:key "r" :ctrl? true}
-    false {:key "Shift"})
+(deftest clicks
+  (is (= [:x "v" {:key "a"} 1] (events/fill [:x :event.target/value :event/key 1] "v" {:key "a"})))
   (let [link {:path "/p/t" :origin "o" :button 0}]
     (is (= "/p/t" (events/own-path link "o")))
     (is (= "/apis" (events/own-path (assoc link :path "/apis") "o")))

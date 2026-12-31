@@ -109,8 +109,8 @@ undoing. So a step of work is one operation that says why; edits that do not are
 one, but the log itself keeps every operation."
   :about [robertluo.clodolt/transact]}
 
- {:name "web-edits-structure"
-  :why "The web client edits code as structure: typed text is never parsed into
-code there. All Clojure and EDN is in the graph, wherever its file is, so a fact is kept
+ {:name "web-writes-no-code"
+  :why "The web client writes no code: its structural editor was removed. Should it
+write any again, then as structure: typed text is never parsed into code there. All Clojure and EDN is in the graph, wherever its file is, so a fact is kept
 once; a namespace's file is where it is exported to, no more."
-  :about [robertluo.clodolt.web.edit]}]
+  :about [robertluo.clodolt.web.actions]}]

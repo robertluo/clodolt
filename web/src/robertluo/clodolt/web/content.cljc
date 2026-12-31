@@ -40,8 +40,8 @@
                                 (.apply js/String.fromCharCode nil (.subarray bs i (+ i 8192))))))))
 
 (defn shown
-  "File `a` with its `:asset/text`, where it is text, and its `:asset/picture`, an
-  address that holds it, where it is one: a script in it does not run there."
+  "File `a` with its `:asset/text`, where it is text, and its `:asset/picture`,
+  an address that holds it, where it is one: a script in it does not run there."
   [{:asset/keys [path content] :as a}]
   (when a
     (let [t (text content), p (picture-type path)]

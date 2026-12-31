@@ -1,12 +1,10 @@
 (ns robertluo.clodolt.web.core
   "The web client's entry: the state atom, rendering, routing by the
   browser's history, and running effects: subscriptions to what the pages
-  need (/sync, `:view` mode), writes (POST /api), and the live replica of
-  the change being edited (/live). Everything that decides is pure and
-  elsewhere (`web.state`, `web.actions`, `web.editor`, `web.events`); this namespace only
-  does what they answer."
-  (:require [cljs.reader :as reader]
-            [cognitect.transit :as t]
+  need (/sync, `:view` mode), and writes (POST /api). Everything that decides
+  is pure and elsewhere (`web.state`, `web.actions`, `web.events`); this
+  namespace only does what they answer."
+  (:require [cognitect.transit :as t]
             [replicant.dom :as r]
             [robertluo.clodolt.web.actions :as actions]
             [robertluo.clodolt.web.events :as events]
@@ -17,12 +15,10 @@
             [shadow.lazy :as lazy]
             [sg.flybot.lasagna.remote.sync :as remote-sync]
             [sg.flybot.lasagna.remote.sync.sse :as sse]
-            [sg.flybot.lasagna.sync.connection :as conn]
-            [sg.flybot.lasagna.sync.lww :as lww]))
+            [sg.flybot.lasagna.sync.connection :as conn]))
 
 (defonce app (atom state/initial))
 (defonce ^:private subs-conn (atom nil))
-(defonce ^:private live (atom nil))
 (defonce ^:private client-id (str (random-uuid)))
 
 (declare dispatch!)
@@ -110,46 +106,9 @@
                  (fn [e] (swap! app state/programmed of {:error {:message (str "What draws it did not come: " e)}}))))))
 
 ;; ---------------------------------------------------------------------------
-;; The live replica
-
-(defn- live-connect! [p change]
-  (when-let [{old :conn} @live] (remote-sync/close! old))
-  (let [c (remote-sync/connect (sse/transport (str "/live/" p "/" change))
-                               {:client-id client-id
-                                :replica (lww/replica (assoc wire/layout :actor client-id))
-                                :handlers wire/handlers
-                                :on-status #(dispatch! (events/live-status %))})
-        on-data (fn [{:keys [error]}]
-                  (if error
-                    (dispatch! [:live/failed "Editing" error])
-                    (dispatch! [:live/data (events/live-data (conn/data c :code))])))]
-    (reset! live {:conn c :project p :change change})
-    (conn/subscribe! c :code events/live-pattern {:mode :replica} on-data on-data)))
-
-(defn- live-disconnect! []
-  (when-let [{c :conn} @live]
-    (remote-sync/close! c)
-    (reset! live nil)))
-
-(defn- run-live!
-  "Edits the replica; what the server answers is an action, or nothing."
-  [fx]
-  (let [{:keys [edit done]} (events/live-edit fx)
-        answered (fn [{:keys [error]}] (some-> (done error) dispatch!))]
-    (if-let [{c :conn} @live]
-      (conn/change! c :code edit answered)
-      (answered {:error {:type :closed :message "Not connected"}}))))
-
-;; ---------------------------------------------------------------------------
 ;; Rendering and routing
 
 (defonce ^:private frame (atom nil))
-
-(defn- focus-input! []
-  (when-let [i (js/document.querySelector "input.token")]
-    (when-not (= i js/document.activeElement)
-      (.focus i #js {:preventScroll true})
-      (.scrollIntoView i #js {:block "nearest" :inline "nearest"}))))
 
 (defonce ^:private shown (atom nil))
 
@@ -164,7 +123,6 @@
 
 (defn render! []
   (r/render (js/document.getElementById "app") (views/page @app))
-  (focus-input!)
   (reveal-in-side!))
 
 (defn- schedule-render!
@@ -202,7 +160,7 @@
           (some-> (js/document.querySelector "main.pane.content") (.scrollTo 0 0))))))
 
 (defn- run-effects! [effects]
-  (doseq [[kind & args :as fx] effects]
+  (doseq [[kind & args] effects]
     (case kind
       :write (write! (first args))
       :navigate (go! (route/path (events/target (:route @app) (first args))))
@@ -218,9 +176,7 @@
               (-> (.writeText c (first args)) (.then #(dispatch! [:copied true])) (.catch #(dispatch! [:copied false])))
               (dispatch! [:copied false]))
       :later (let [[ms action] args] (js/setTimeout #(dispatch! action) ms))
-      :live/connect (apply live-connect! args)
-      :live/disconnect (live-disconnect!)
-      (run-live! fx))))
+      nil)))
 
 ;; ---------------------------------------------------------------------------
 ;; Events
@@ -238,7 +194,7 @@
 (defn- on-dom-action [{:replicant/keys [dom-event]} actions]
   (doseq [a actions]
     (let [a (events/fill a (some-> dom-event .-target .-value) (some-> dom-event key-of))]
-      (when (events/ours? (some-> dom-event .-type) a) (.preventDefault dom-event))
+      (when (events/ours? (some-> dom-event .-type)) (.preventDefault dom-event))
       (dispatch! a))))
 
 (defn- link-of [e]
@@ -248,23 +204,9 @@
      :target? (.hasAttribute a "target") :download? (.hasAttribute a "download")}))
 
 (defn- on-click [e]
-  (if-let [p (events/own-path (link-of e) js/location.origin)]
-    (do (.preventDefault e) (go! p))
-    (when (:editor @app)
-      (when-let [node (some-> (.-target e) (.closest "[data-path]"))]
-        (when-let [u (some-> node (.closest "[data-unit]"))]
-          (dispatch! [:edit/select (reader/read-string (.getAttribute u "data-unit"))
-                      (reader/read-string (.getAttribute node "data-path"))]))))))
-
-(defn- typing? [e]
-  (let [t (.-target e)]
-    (or (#{"INPUT" "TEXTAREA" "SELECT"} (.-tagName t)) (.-isContentEditable t))))
-
-(defn- on-key [e]
-  (when (and (get-in @app [:editor :sel]) (not (typing? e)))
-    (let [k (key-of e)]
-      (when (events/editor-key? k) (.preventDefault e))
-      (dispatch! [:edit/key k]))))
+  (when-let [p (events/own-path (link-of e) js/location.origin)]
+    (.preventDefault e)
+    (go! p)))
 
 (defn- on-change [_ _ old new]
   (when-not (identical? old new)
@@ -277,7 +219,6 @@
 (defn init! []
   (r/set-dispatch! on-dom-action)
   (js/document.addEventListener "click" on-click)
-  (js/document.addEventListener "keydown" on-key)
   (js/window.addEventListener "popstate" (fn [_] (swap! app state/navigate (location-route))))
   (add-watch app ::changed on-change)
   (swap! app state/navigate (location-route)))

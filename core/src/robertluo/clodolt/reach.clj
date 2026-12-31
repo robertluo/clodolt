@@ -19,7 +19,7 @@
             [robertluo.clodolt.definition :as definition]
             [robertluo.clodolt.platforms :as platforms]
             [robertluo.clodolt.syntax :as syntax]
-            [robertluo.clodolt.twins :as twins])
+            [robertluo.clodolt.uses :as uses :refer [all-nodes called nodes open-name space var-name]])
   (:import (java.security MessageDigest)
            (java.util HexFormat)))
 
@@ -77,17 +77,6 @@
 ;; ---------------------------------------------------------------------------
 ;; A unit
 
-(defn- nodes [x] (tree-seq :children :children x))
-(defn- all-nodes [u] (mapcat nodes (:items u)))
-(defn- space [g id] (get-in g [:namespaces id :name]))
-(defn- var-name [g id] (let [{:keys [ns name]} (get-in g [:vars id])] (str (space g ns) "/" name)))
-
-(defn- open-name
-  "What symbol `node` says, when it is resolved to nothing: a local, a class,
-  or a name the analyzer does not follow."
-  [node]
-  (when (and (= :symbol (:tag node)) (not (:role node))) (:value node)))
-
 (defn- js-call
   "What a call, `texts` being what it is made of as far as those are names,
   asks of JavaScript: the time, or chance."
@@ -101,74 +90,6 @@
       (#{["js/Date."] ["new" "js/Date"]} (vec texts)) "js/Date."
       (= "js/Date" head) "js/Date"
       (#{["js/Date" "now"] ["js/Math" "random"]} [of method]) (str of "." method))))
-
-(defn called "The head of `node`, a call." [node] (when (= :list (:tag node)) (first (syntax/code-children node))))
-
-(defn running
-  "Unit `u` without the code in it that never runs: `(comment …)`, and what
-  the reader leaves out."
-  [g u]
-  (let [dead? (fn [n] (or (= :uneval (:tag n))
-                          (contains? #{"clojure.core/comment" "cljs.core/comment"} (some->> (called n) :target-var (var-name g)))))
-        alive (fn alive [n] (cond (dead? n) {:tag :comment :value ""}
-                                  (some dead? (nodes n)) (update n :children (partial mapv alive))
-                                  :else n))]
-    (update u :items (partial mapv alive))))
-
-(def ^:private partly-followed
-  "Calls whose names the analyzer does not all resolve: only `is` knows what the
-  first two are, names of methods are none it knows, and in a project not read again
-  since (`reread`) their bodies are left as they were."
-  #{"thrown?" "thrown-with-msg?" "defrecord" "deftype" "reify" "proxy" "extend-type" "extend-protocol" "extend"})
-
-(defn- not-followed?
-  "Whether names in `node` may be uses that are not resolved, though a local has
-  that name too: it is a call to a macro of the project's, to anything of a
-  library, which may be a macro for all that is known here, or one of those
-  followed in part."
-  [g node]
-  (when-let [head (called node)]
-    (let [{:keys [ns name macro? external?]} (get-in g [:vars (:target-var head)])]
-      (or (contains? partly-followed (or name (:value head)))
-          (and (or macro? external?) (not (contains? #{"clojure.core" "clojure.test" "cljs.core" "cljs.test"} (space g ns))))))))
-
-(defn- bound
-  "The names unit `u` may bind to locals: those standing in its vectors, taken
-  apart or not, but in no call there."
-  [u]
-  (into #{} (comp (filter #(= :vector (:tag %)))
-                  (mapcat #(tree-seq (comp #{:vector :map :meta :meta*} :tag) :children %))
-                  (keep open-name))
-        (all-nodes u)))
-
-(defn names-of
-  "By namespace `ns`, what a symbol in it that is not resolved may name:
-  answers a function of its text, to vars: several where an alias is another
-  on another platform. With `bare?`, one without an alias too, though it may
-  be a local; one with an alias is none."
-  [g]
-  (let [vars (into {} (for [[id v] (:vars g)] [[(:ns v) (:name v)] id]))
-        spaces (twins/by-name g), homes (twins/homes g)
-        aliases (update-vals (:requires g) (fn [items] (reduce (fn [m {:keys [edge]}] (cond-> m (:alias edge) (update (:alias edge) (fnil conj []) (:target edge)))) {} items)))]
-    (fn [ns bare? text]
-      (let [[_ alias nm] (re-matches #"(?:([^/]+)/)?(.+)" text)
-            ;; a record's constructors, and its class
-            record (second (or (re-matches #"(?:map)?->(.+)" nm) (re-matches #"([A-Z][^.]*)\.?" nm)))
-            in (if-not alias [ns] (or (get-in aliases [ns alias]) (some->> (seq (spaces alias)) (twins/ordered nil (homes ns)) (map :id))))]
-        (keep (fn [in] (or (when (or alias bare?) (vars [in nm]))
-                           (when record (vars [in record]))))
-              in)))))
-
-(defn uses
-  "The vars unit `u` of namespace `ns` uses or may use: a name bound to
-  nothing in it is no local, and one that is may still be a use where names
-  are not followed."
-  [g named ns u]
-  (let [loose (into #{} (comp (filter #(not-followed? g %)) (mapcat nodes) (keep open-name)) (all-nodes u))
-        local? (into #{} (remove loose) (bound u))]
-    (into (affected/uses u)
-          (mapcat (fn [n] (when-let [text (open-name n)] (named ns (not (local? text)) text))))
-          (all-nodes u))))
 
 (defn- modules
   "What names in namespace `ns` are of a module of Node that asks the world,
@@ -258,10 +179,10 @@
 (defn- own-facts
   "What unit `u` in namespace `ns` uses and asks, its examples apart."
   [g named ns u]
-  (let [does (definition/itself g u), vars (uses g named ns does), examples (definition/examples g u)]
+  (let [does (definition/itself g u), vars (uses/uses g named ns does), examples (definition/examples g u)]
     (cond-> {:unit does :ns ns :uses vars :mark (definition/impure g u) :asks (asks g ns vars does)}
       ;; a unit of its own, of the same names
-      examples (assoc :examples (let [u {:kind :examples :items [examples]}, vars (uses g named ns u)]
+      examples (assoc :examples (let [u {:kind :examples :items [examples]}, vars (uses/uses g named ns u)]
                                   {:unit u :uses vars :asks (asks g ns vars u)})))))
 
 (defn- marked
@@ -280,7 +201,7 @@
       own
       (let [beside (mapv #(merge (own-facts g named ns %) {:as %}) others)
             alone (definition/without unit others)
-            parts (cons (assoc own :asks (asks g ns (uses g named ns alone) alone)) beside)]
+            parts (cons (assoc own :asks (asks g ns (uses/uses g named ns alone) alone)) beside)]
         (assoc own :beside beside
                    :mark (marked (map :mark parts))
                    :asks (into (sorted-set) (mapcat :asks) (remove (comp false? :mark) parts)))))))
@@ -297,9 +218,9 @@
   loaded: a method or an extension of a library's, and forms beside a
   definition."
   [g]
-  (let [named (names-of g)
+  (let [named (uses/naming g)
         units (into {} (for [f (vals (:files g)), id (:units f), :let [u (get-in g [:units id])] :when u]
-                         [id (unit-facts g named (:ns f) (running g u))]))
+                         [id (unit-facts g named (:ns f) (uses/running g u))]))
         external? (fn [v] (get-in g [:vars v :external?]))
         beside? (fn [u] (next (remove #(or (= :comment (:tag %)) (#{"clojure.core/declare" "cljs.core/declare"} (some->> (called %) :target-var (var-name g)))) (:items u))))]
     {:units units

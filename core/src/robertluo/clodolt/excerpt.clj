@@ -2,12 +2,12 @@
   "What some definitions take to run, out of all there is: they, what they reach,
   and no more, as one platform reads it. For whoever runs code of a project
   somewhere that has none of it, a page in a browser say (docs/views.md). Pure."
-  (:require [robertluo.clodolt.affected :as affected]
-            [robertluo.clodolt.branches :as branches]
+  (:require [robertluo.clodolt.branches :as branches]
             [robertluo.clodolt.definition :as definition]
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.reach :as reach]
             [robertluo.clodolt.requires :as requires]
+            [robertluo.clodolt.uses :as uses]
             [robertluo.clodolt.view :as view]))
 
 (defn- space [g id] (get-in g [:namespaces id :name]))
@@ -30,11 +30,11 @@
   "Unit `u` as `platform` runs it: without comments, code that never runs,
   and the examples it gives, which name what it does not need."
   [g platform u]
-  (-> (reach/running g (definition/itself g u))
+  (-> (uses/running g (definition/itself g u))
       (update :items #(into [] (mapcat (partial bare platform)) %))
       (dissoc :anchor)))
 
-(defn- declare? [g form] (contains? #{"clojure.core/declare" "cljs.core/declare"} (some->> (reach/called form) :target-var (full-name g))))
+(defn- declare? [g form] (contains? #{"clojure.core/declare" "cljs.core/declare"} (some->> (uses/called form) :target-var (full-name g))))
 
 (defn- declaring
   "Unit `u`, as it goes with what is taken: of its forms that declare those
@@ -52,7 +52,7 @@
     (reduce (fn [m [ns id]] (update m ns (fnil conj #{}) id))
             {}
             (for [f files, id (:units f) :let [{:keys [kind var]} (get-in g [:units id])]
-                  :when (or (case kind :method (external? var) :extend (some external? (affected/uses (unit id))) false)
+                  :when (or (case kind :method (external? var) :extend (some external? (uses/referred (unit id))) false)
                             (next (remove (partial declare? g) (:items (unit id)))))]
               [(:ns f) id]))))
 
@@ -104,8 +104,8 @@
   (let [files (sort-by :path (filter :ns (vals (:files g))))
         space-of (into {} (for [f files, id (:units f)] [id (:ns f)]))
         unit (memoize (fn [id] (some->> (get-in g [:units id]) (as-run g platform))))
-        named (reach/names-of g), saying (reach/saying g)
-        uses (memoize (fn [id] (reach/uses g named (space-of id) (unit id))))
+        naming (uses/naming g), saying (reach/saying g)
+        uses (memoize (fn [id] (uses/uses g naming (space-of id) (unit id))))
         ids (reach/closure {:units (fn [id] (when (space-of id) {:ns (space-of id) :uses (uses id)}))
                             :of saying
                             :loading (loading g files unit)}
@@ -125,7 +125,7 @@
     {:namespaces (vec (for [{:keys [ns path taken]} taken]
                         {:ns (space g ns) :path path
                          :units (mapv (fn [u] {:id (:id u) :name (name-of u) :text (view/unit-text g2 (cond-> u (empty? (get-in g2 [:requires ns])) without-requires))}) taken)}))
-     :outside (vec (for [[nm by] (sort-by key (group-by first (for [{:keys [taken]} taken, u taken, v (affected/uses u)
+     :outside (vec (for [[nm by] (sort-by key (group-by first (for [{:keys [taken]} taken, u taken, v (uses/referred u)
                                                                    :when (get-in g [:vars v :external?])]
                                                                [(full-name g v) (name-of u)])))]
                      {:name nm :by (vec (sort (distinct (map second by))))}))}))

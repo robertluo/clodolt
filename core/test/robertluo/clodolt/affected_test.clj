@@ -121,3 +121,13 @@
     (is (= ["a.c" "a.f"] (told :cljs)) "for ClojureScript alone")
     (is (= ["a.f"] (told :cljr)) "nothing runs there")
     (is (= ["a.c" "a.f"] (:tests (affected/affected g (assoc after :platforms {:clj {:name :clj :in #{"b"}} :cljs {:name :cljs :in #{"a"}}})))) "each by its directories")))
+
+(deftest names-resolved-to-nothing
+  (let [files {"a/b.clj" "(ns a.b)\n\n(defn f {:examples {[1] 1}} [x] (+ x 1))\n\n(defn g [x] (+ x 2))\n\n(defn h [] (comment (g 1)))\n"
+               "a/laws.clj" "(ns a.laws\n  (:require [a.b :as b]\n            [lib.check :as check]\n            [clojure.test :refer [deftest is]]))\n\n(deftest law (is (check/for-all [x 1] (b/g x))))\n"
+               "a/made.clj" "(ns a.made\n  (:require [a.b]\n            [clojure.test :refer [deftest is]]))\n\n(deftest examples (doseq [v (vals (ns-interns 'a.b)), [in out] (:examples (meta v))] (is (= out (apply @v in)))))\n"
+               "a/dead.clj" "(ns a.dead\n  (:require [a.b :as b]\n            [lib.check :as check]\n            [clojure.test :refer [deftest is]]))\n\n(deftest law (is true) (comment (check/for-all [x 1] (b/g x))))\n"}
+        g (graphs/graph files)
+        tests (fn [from to] (:tests (affected/affected g (:graph (sync/reconcile g (graphs/graph (update files "a/b.clj" str/replace from to)))))))]
+    (is (= ["a.laws"] (tests "(+ x 2)" "(+ 2 x)")) "in a macro not known; not where it never runs")
+    (is (= ["a.made"] (tests "(+ x 1)" "(+ 1 x)")) "by the examples of a namespace")))

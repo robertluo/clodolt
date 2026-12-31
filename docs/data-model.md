@@ -428,10 +428,20 @@ them.
 - **A part reaches the whole's users**: a method those of its multimethod; a
   record, a type or an extension those of the methods of the protocols it
   names.
-- **It is at least what is affected, never only that.** It knows references:
-  not a var looked up by name, a function passed along as data beyond who
-  passes it, a `reify`'s protocol, a symbol in a macro not expanded, nor what
-  an EDN file or other file is for. So tests it does not name may still fail.
+- **A name resolved to nothing counts as a use of what it may name**, as it does
+  for what tests reach (Tests): one in a macro that is not expanded, above all.
+  What lists a namespace it names (`(ns-interns 'a.b)`) uses what is in it; when
+  it is after `:examples`, only the definitions that have some.
+- **It is nearly all that is affected, and more than that.** It does not know of
+  a var looked up by a name that is made, a `reify`'s protocol, nor what an EDN
+  file or other file is for. So a test it does not name may still fail: run all
+  before a merge.
+- **Measured** on this project (2027-01-01): 529 tests ran with each method telling
+  when it was called, and what ran each of 2,119 functions was compared with what
+  another body of it is said to affect. Of the tests that run a function 99.93% are
+  told, and all of their namespaces: the 44 pairs missed are of fixtures. It tells
+  of more: 37 tests in the middle where 9 run it, in `core` 129 where 20 do. What
+  tests start in other processes was not followed.
 
 - **It says which decisions to read again**: those about a var, or a
   namespace, whose doing changed or that is gone. So it does for what is of the

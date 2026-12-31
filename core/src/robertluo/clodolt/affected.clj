@@ -13,20 +13,19 @@
     :requires   the namespaces its ns form asks for by hand
     :text       only how it reads: docs, comments, spelling
   A rename, examples and a text reach no further: every use follows the first,
-  none sees the others. The rest reach what uses the unit's vars, and what uses
+  none sees the others. The rest reach what uses the unit's vars, or may, by a
+  name that is resolved to nothing (`robertluo.clodolt.uses`), and what uses
   that, and so on."
   (:require [clojure.set :as set]
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.platforms :as platforms]
             [robertluo.clodolt.definition :as definition]
-            [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.mentions :as mentions]
-            [robertluo.clodolt.syntax :as syntax]))
+            [robertluo.clodolt.syntax :as syntax]
+            [robertluo.clodolt.uses :as uses :refer [references]]))
 
 ;; ---------------------------------------------------------------------------
 ;; A unit
-
-(defn- nodes-of [unit] (mapcat #(tree-seq :children :children %) (:items unit)))
 
 (defn- read-as
   "The items of `unit` as they read, but for where an ns form prints its
@@ -127,16 +126,6 @@
   [g]
   (for [f (sort-by :path (vals (:files g))), uid (:units f), :let [u (get-in g [:units uid])] :when u] u))
 
-(defn- references
-  "The vars unit `u` refers to, on any platform, once per reference."
-  [u]
-  (mapcat graph/named (filter #(= :reference (:role %)) (nodes-of u))))
-
-(defn uses
-  "The vars unit `u` refers to, or was expanded by."
-  [u]
-  (into (set (:macros u)) (references u)))
-
 (defn provided
   "Of graph `g`: {unit-id {:own vars :part vars}}, what depends on a unit being
   what uses these: the vars it defines, and those it is a part of, the
@@ -150,7 +139,7 @@
                          :part (cond
                                  (= :method (:kind u)) #{(:var u)}
                                  (or (= :extend (:kind u)) (definition/defined-with? g u #{"defrecord" "deftype"}))
-                                 (into #{} (mapcat protocols) (uses u))
+                                 (into #{} (mapcat protocols) (uses/referred u))
                                  :else #{})}]))))
 
 (defn entry
@@ -246,6 +235,8 @@
         changed (concat (for [u units :let [h (how before after (was (:id u)) u)] :when h] [u h])
                         (for [u (placed before) :when (not (is (:id u)))] [u #{:removed}]))
         does (remove (fn [[_ h]] (empty? (disj h :renamed :examples :text))) changed)
+        naming (uses/naming after)
+        may-use (fn [u] (uses/uses after naming (get-in after [:files (:file u) :ns]) u))
         [before-has after-has] (map provided [before after])
         ;; var -> the units changed that it depends on
         seeds (reduce (fn [m [v uid]] (update m v (fnil conj #{}) uid))
@@ -258,7 +249,7 @@
                         [v (:id u)]))
         users (reduce (fn [m [v uid]] (update m v (fnil conj #{}) uid))
                       {}
-                      (for [u units, v (uses (definition/itself after u))] [v (:id u)]))
+                      (for [u units, v (may-use (definition/itself after u))] [v (:id u)]))
         direct (reduce (fn [m [uid of]] (update m uid (fnil into #{}) of))
                        {}
                        (for [[v of] seeds, uid (users v) :let [others (disj of uid)] :when (seq others)] [uid others]))
@@ -269,7 +260,7 @@
                       (recur (into seen more) (into (pop todo) (distinct) more)))
                     seen))
         ;; what only its examples depend on it by reaches a unit, and no further
-        examples (for [u units :let [node (definition/examples after u)] :when node] [(:id u) (disj (set (references {:items [node]})) (:var u))])
+        examples (for [u units :let [node (definition/examples after u)] :when node] [(:id u) (disj (may-use {:kind :examples :file (:file u) :items [node]}) (:var u))])
         moved (into #{} (mapcat (comp (fn [{:keys [own part]}] (concat own part)) after-has)) reached)
         direct (reduce (fn [m [uid vars]] (let [of (disj (into #{} (mapcat seeds) vars) uid)] (cond-> m (seq of) (update uid (fnil into #{}) of))))
                        direct examples)

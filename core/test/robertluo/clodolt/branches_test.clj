@@ -12,7 +12,8 @@
             [robertluo.clodolt.graph :as graph]
             [robertluo.clodolt.graphs :as graphs]
             [robertluo.clodolt.sync :as sync]
-            [robertluo.clodolt.syntax :as syntax]))
+            [robertluo.clodolt.syntax :as syntax]
+            [robertluo.clodolt.uses :as uses]))
 
 (defn- parsed [text] (first (syntax/parse text)))
 (defn- told [entries] (mapv (fn [[n at]] [(syntax/node->str n) at]) entries))
@@ -150,7 +151,7 @@
   (testing "a macro on one of them: what it is given is not followed"
     (let [used (fn [head] (let [g (graphs/graph (assoc others "c/m.clj" "(ns c.m)\n(defmacro go [x] x)\n"
                                                        "x.cljc" (str "(ns x (:require #?(:clj [j.s :as s] :cljs [c.m :as s :include-macros true])))\n(defn g [] 1)\n(defn f [] (" head " (g)))\n")))]
-                            (contains? (affected/uses (get-in g [:units (graphs/unit-id g "x" "f")])) (graphs/var-id g "x" "g"))))]
+                            (contains? (uses/referred (get-in g [:units (graphs/unit-id g "x" "f")])) (graphs/var-id g "x" "g"))))]
       (is (used "do")) (is (not (used "s/go")))))
   (testing "one namespace, required more than once"
     (is (= [[["j.s" "s"] ["j.s" :clj]] "(ns x (:require [j.s :as s] #?(:clj [j.s :refer [go]])))" #{"j.s"}]
@@ -219,7 +220,7 @@
         changed (:graph (sync/reconcile g (graphs/graph (assoc files "c/s.cljs" "(ns c.s)\n\n(defn go [x] [x])\n\n(defn only [x] x)\n"))))
         renamed (:graph (sync/reconcile g (graphs/graph (assoc files "c/s.cljs" "(ns c.s)\n\n(defn run [x] x)\n\n(defn only [x] x)\n"))))]
     (is (= ["x/f"] (map :name (:direct (affected/affected g changed)))) "in what a change affects")
-    (is (= #{id (graphs/var-id g "j.s" "go")} (set (filter #(= "go" (get-in g [:vars % :name])) (affected/uses (get-in g [:units (graphs/unit-id g "x" "f")]))))))
+    (is (= #{id (graphs/var-id g "j.s" "go")} (set (filter #(= "go" (get-in g [:vars % :name])) (uses/referred (get-in g [:units (graphs/unit-id g "x" "f")]))))))
     (is (every? (:vars changed) (mapcat graph/named (mapcat #(tree-seq :children :children %) (mapcat :items (vals (:units changed)))))))
     (let [edited (:graph (sync/reconcile g (graphs/graph (update files "x.cljc" str/replace "(s/go x)" "(s/go [x])"))))]
       (is (every? (:vars edited) (mapcat graph/named (mapcat #(tree-seq :children :children %) (mapcat :items (vals (:units edited))))))

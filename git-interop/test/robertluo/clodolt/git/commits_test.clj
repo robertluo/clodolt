@@ -36,10 +36,11 @@
       (is (= [(at "a")] (second (at "b"))))
       (is (re-find #"^b\n\nStands for Git's \w too, .*\n\nStands for Git's \w too" (peek (at "b"))))
       (is (= "c" (peek (at "c"))) "once")))
-  (testing "nothing is after one that stopped"
-    (let [{:keys [at stop] :as r} (bring [["a" ["0"]] ["b" ["a"]] ["c" ["b"]]] "0" #{} "b")
-          above {"a" ["0"] "b" ["a"] "c" ["b"]}]
-      (is (= ["b" "torn"] stop))
-      (is (= #{"0" "a"} (set (keys at))))
-      (is (= {"main" (at "a")} (commits/tips r above {"main" "c"})) "the branch is at the last that is here")
-      (is (= {"main" {:commit "b" :why "torn" :since 1}} (commits/failing r {"main" "c"} {} 1))))))
+  (testing "one that stopped holds up who is after it, and no other branch"
+    (let [history [["a" ["0"]] ["b" ["a"]] ["c" ["b"]] ["e" ["a"]] ["2" ["3"]]]
+          {:keys [at stopped] :as r} (bring history "0" #{} "b")
+          there {"main" "c" "other" "e" "old" "2"}, tips (commits/tips r (into {} history) there), failing (commits/failing r there {} 1)]
+      (is (= {"b" ["b" "torn"] "c" ["b" "torn"]} stopped))
+      (is (= {"main" (at "a") "other" (at "e")} tips) "a branch is at the last that is here")
+      (is (= {"main" {:commit "b" :why "torn" :since 1}} failing))
+      (is (= ["old"] (keys (commits/older tips there failing)))))))

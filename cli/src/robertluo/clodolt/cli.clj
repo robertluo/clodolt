@@ -195,9 +195,12 @@
 
 (defn- remote
   ([{:keys [db]} _] (text/remotes (clodolt/remotes @db)))
-  ([{:keys [conn db] :as with} {:keys [project git-commit at branch]} name url]
+  ([{:keys [conn db]} {:keys [branches]} name]
+   (clodolt/transact @conn (command/kept-in-step (:name @conn) (clodolt/remotes @db) name branches))
+   (text/remotes (select-keys (clodolt/remotes (clodolt/db @conn)) [name])))
+  ([{:keys [conn db] :as with} {:keys [project git-commit at branches]} name url]
    (if git-commit
-     (text/fetched name ((:start (git-remotes with)) @conn name (cond-> {:url url :git-commit git-commit} at (assoc :rev at) branch (assoc :branch branch))))
+     (text/fetched name ((:start (git-remotes with)) @conn name (cond-> {:url url :git-commit git-commit} at (assoc :rev at) (set? branches) (assoc :branches branches))))
    (let [{:keys [db-after]} (clodolt/transact @conn (command/remote (:name @conn) (clodolt/remotes @db) name url project))]
      (str name " is project " project " at " (:url (get (clodolt/remotes db-after) name)))))))
 

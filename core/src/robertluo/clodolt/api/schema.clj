@@ -109,13 +109,14 @@
 
 (def ^:private remotes
   "The projects elsewhere it fetches from and pushes to, by name. One of
-  `:kind` :git is a Git repository: `:in` are its branches brought here,
-  `:starts` the Git commits that are commits here, what came before them being
-  left there, and `:failing`, by branch, the one that could not be brought."
+  `:kind` :git is a Git repository: `:branches` are those it is kept in
+  step with, all there are when it has none; `:starts` the Git commits that
+  are commits here, what came before them being left there, and `:failing`, by
+  branch, the one that could not be brought."
   [:map-of [:string {:min 1}]
    (closed [:url [:string {:min 1}]] [:project [:string {:min 1}]]
            (opt :kind [:= :git])
-           (opt :in [:vector [:string {:min 1}]])
+           (opt :branches [:set [:string {:min 1}]])
            (opt :starts [:map-of :string :string])
            (opt :failing [:map-of :string (closed [:commit :string] [:why :string] [:since inst?])]))])
 

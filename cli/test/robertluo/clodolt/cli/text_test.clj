@@ -73,7 +73,11 @@
   (let [failing {"main" {:commit "abcdefabcdef" :why "no end" :since #inst "2026-01-02"}}
         said #(str/replace % #"since [-\d]+ [:\d]+\d" "since T")
         line "  main is further there: abcdefab could not be brought, since T: no end"]
-    (is (= (lines "g u a/b (git)" line) (said (text/remotes {"g" {:url "u" :project "a/b" :kind :git :failing failing}}))))
+    (is (= (lines "g u a/b (git, all branches)" line) (said (text/remotes {"g" {:url "u" :project "a/b" :kind :git :failing failing}}))))
+    (is (= "g u a/b (git, branches: a, b)" (text/remotes {"g" {:url "u" :project "a/b" :kind :git :branches #{"b" "a"}}})))
+    (is (= (lines "p, from g: Got 1 commits" "  old is not followed: why" "  main@g 11111111: main moved along")
+           (text/kept-in-step {:project "p" :remote "g" :commits 1 :left {"old" "why"}
+                               :branches [{:branch "main" :commit c1 :local :moved} {:branch "b" :commit c1 :local :untracked}]})))
     (is (= (lines "Got 1 commits" "  Passed over 12345678, a later one stands for it: bad" line "  main@g 11111111, rewritten there: main moved along")
            (said (text/fetched "g" {:commits 1 :passed {"1234567890" "bad" "abcdefabcdef" "no end"} :failing failing
                                     :branches [{:branch "main" :commit c1 :local :moved :rewritten? true}]})))))

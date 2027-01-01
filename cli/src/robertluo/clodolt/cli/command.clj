@@ -52,11 +52,15 @@
   remote               the remotes
   remote <name> <url> --project <p>
                        name a project served elsewhere
-  remote <name> <url> --git <commit> [--at <rev>] [--branch <b>]
+  remote <name> <url> --git <commit> [--at <rev>] [--branches <b>,<b>]
                        name a Git repository, by https, ssh or a path here. Its
                        <commit> is what <rev> (main) says, which is checked, or
                        what a project starts with that has no code yet. `fetch
-                       --remote <name>` brings each commit after it as a change
+                       --remote <name>` brings each commit after it as a change,
+                       of every branch there, or of those named
+  remote <name> --branches <b>,<b>
+                       keep these branches in step with that Git repository and
+                       no others; '*' for all there are
   backup <dir> [<project>]
                        add a point to go back to in <dir>, on another disk say:
                        of the server here, with all its projects, or of one
@@ -111,6 +115,8 @@
    "--remote" [:remote identity]
    "--git" [:git-commit identity]
    "--at" [:at identity]
+   ;; no branch of Git's is called *
+   "--branches" [:branches #(if (= "*" %) :all (set (remove str/blank? (str/split % #","))))]
    "--backup" [:backup identity]
    "--takes-backups" [:takes-backups identity]})
 
@@ -118,7 +124,7 @@
   "How many arguments each command takes."
   {"import" #{1} "export" #{2} "sync" #{1} "check" #{1} "link" #{2} "checkout" #{2} "log" #{0} "new" #{1 2}
    "describe" #{1} "abandon" #{1} "squash" #{1} "reread" #{1} "rebase" #{2} "branch" #{2} "merge" #{1} "status" #{1}
-   "op log" #{0} "op restore" #{1} "undo" #{0} "clone" #{2} "fetch" #{0} "push" #{0} "remote" #{0 2} "serve" #{0}
+   "op log" #{0} "op restore" #{1} "undo" #{0} "clone" #{2} "fetch" #{0} "push" #{0} "remote" #{0 1 2} "serve" #{0}
    "backup" #{1 2} "backup list" #{1} "backup check" #{1 2} "backup restore" #{2 3}})
 
 (defn line-of
@@ -139,14 +145,15 @@
   "What `args` ask for: {:command name :args [argument] :opts {option value}}, or
   {:usage text}, what to say when they ask for nothing there is."
   [args]
-  (let [{[a & more :as all] :positional :keys [error message server project git-commit] :as opts} (parse args)
+  (let [{[a & more :as all] :positional :keys [error message server project git-commit branches] :as opts} (parse args)
         [command args] (if (or (= "op" a) (and (= "backup" a) (#{"list" "check" "restore"} (first more)))) [(str/join " " (take 2 all)) (vec (rest more))] [a (vec more)])
         wrong (fn [why] {:usage (str why "\n\n" usage)})]
     (cond
       error (wrong error)
       (not (contains? (commands command) (count args))) {:usage usage}
       (and (#{"export" "link"} command) server (not project)) (wrong "--server needs --project")
-      (and (= "remote" command) (seq args) (not project) (not git-commit)) (wrong "remote needs --project, or --git")
+      (and (= "remote" command) (= 1 (count args)) (not branches)) (wrong "remote <name> needs --branches")
+      (and (= "remote" command) (= 2 (count args)) (not project) (not git-commit)) (wrong "remote needs --project, or --git")
       (and (= "describe" command) (not message)) {:usage usage}
       :else {:command command :args args :opts (dissoc opts :positional)})))
 
@@ -160,6 +167,17 @@
               [{:reach 1} {}] {}}}
   [has to]
   (into to (filter val) (select-keys has (cond (:url to) [:reach] (:directory to) [:formats :folder] :else [:formats]))))
+
+(defn kept-in-step
+  "The effect that has remote `remote` of project `project`, which has
+  `remotes`, for `branches`, a set, or :all."
+  {:examples {["p" {"g" {:kind :git :url "u"}} "g" #{"a"}] [[:project {:project/name "p"} {:project/remotes {"g" {:kind :git :url "u" :branches #{"a"}}}}]]
+              ["p" {"g" {:kind :git :url "u" :branches #{"a"}}} "g" :all] [[:project {:project/name "p"} {:project/remotes {"g" {:kind :git :url "u"}}}]]}}
+  [project remotes remote branches]
+  (when-not (= :git (:kind (get remotes remote)))
+    (throw (ex-info (str "No remote " remote " that is a Git repository") {:type :not-found})))
+  [[:project {:project/name project}
+    {:project/remotes (update remotes remote #(if (= :all branches) (dissoc % :branches) (assoc % :branches branches)))}]])
 
 (defn address?
   "Whether a place for backups is told by an address, not a directory."

@@ -51,15 +51,19 @@ says so, and which branches it is for:
 {"github" {:kind :git
            :url "https://github.com/owner/repo.git"
            :project "owner/repo"
-           :in  ["main"]                  ; brought here
+           :branches #{"main" "next"}     ; kept in step; without it, every branch there is
            :starts {"8354fc83…" "117eebe2…"} ; a Git commit, and the one here it is (section 4)
            :failing {"main" {:commit "…" :why "…" :since #inst "…"}}}} ; only where it is so
 ```
 
-`:out`, the branches sent there, comes with step 4.
+- **Every named branch is kept in step, unless a set says which** (decided 2027-01-01). One
+  that is there and not here is seen as `next@github`; no local branch is made of it. One
+  deleted there is no longer said to be there; its commits stay. An empty set is none.
+- **What cannot be followed is told**: a branch that parted before the commit this starts at,
+  one with an `@` in its name, one the set names and that is not there.
 
-- **In is by itself, out is by name.** Pushing makes public, so a branch goes out only when
-  an admin has named it, and `main` is no exception.
+- **Whether what goes out goes by the same set is open** until step 4. It was agreed that a
+  branch goes out only when an admin has named it, as pushing makes public.
 - **Logins are Git's own** on the machine, its credential helper or ssh. CloDolt stores none,
   and a URL with a password in it is refused. Git is run so that it never asks: a login that
   is missing fails, and is told.
@@ -112,16 +116,17 @@ An empty project starts at any commit: that one is its import.
 
     clodolt remote github https://github.com/owner/repo.git --git 8354fc83
     clodolt fetch --remote github
+    clodolt remote github --branches main,next     # '*': every one again
 
 ## 5. Going out
 
-For a branch in `:out` that is ahead, each change not there yet becomes one Git commit:
+For a branch that goes out (section 2) and is ahead, each change not there yet becomes one Git commit:
 
 - **The Git tree is the parent's, with what the change edits.** A file it does not touch keeps
   its bytes. In one it does, each top-level form that says the same stays as it is laid
   out there, so a diff on GitHub shows what was changed and no more.
 - **The message is the description**, the author and date the change's. **The author's email
-  goes along, and is public from then on**: naming a branch in `:out` shows the
+  goes along, and is public from then on**: letting a branch out shows the
   names and emails that would go first.
 - **Forward only.** When GitHub refuses, someone was faster: it is fetched, and the state says
   what is so now.
@@ -144,6 +149,7 @@ remote (`robertluo.clodolt.git.remote/keep-up`), and prints what it did.
   not read is read once, not each minute. What stopped for another reason, a library
   that could not be looked up, is tried again after an hour, or with the next commit.
 - **What was undone stays so** until there is something new there, or the server starts anew.
+- **A commit that stops** holds up those after it, and no other branch.
 - **A project that cannot be read**, or a repository that does not answer, is told of and is
   no hindrance to the others.
 - **A remote changed while it was fetched from** is as it was set: the fetch notes nothing.

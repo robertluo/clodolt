@@ -208,13 +208,14 @@
   (str "  " b " is further there: " (subs commit 0 (min 8 (count commit))) " could not be brought, since " (local-time (.toInstant ^java.util.Date since)) ": " why))
 
 (defn fetched
-  "What a fetch from `remote` brought; `:passed`, `:failing` and `:unread` are
-  of a Git repository."
-  [remote {:keys [commits branches passed failing] :as report}]
+  "What a fetch from `remote` brought; `:passed`, `:failing`, `:left` and
+  `:unread` are of a Git repository."
+  [remote {:keys [commits branches passed failing left] :as report}]
   (lines (str "Got " commits " commits")
          (for [[sha why] (sort passed) :when (not-any? #(= sha (:commit %)) (vals failing))]
            (str "  Passed over " (subs sha 0 (min 8 (count sha))) ", a later one stands for it: " why))
          (for [[b how] (sort failing)] (not-brought b how))
+         (for [[b why] (sort left)] (str "  " b " is not followed: " why))
          (for [{:keys [branch commit local rewritten?]} branches]
            (str "  " branch "@" remote " " (subs commit 0 8) (when rewritten? ", rewritten there") ": "
                 (case local
@@ -232,14 +233,15 @@
               [{:failed "No"}] "From Git: NOT fetched, and tried again: No"}}
   [{:keys [project remote failed] :as answer}]
   (str (if project (str project (when remote (str ", from " remote))) "From Git") ": "
-       (if failed (str "NOT fetched, and tried again: " failed) (fetched remote answer))))
+       (if failed (str "NOT fetched, and tried again: " failed) (fetched remote (update answer :branches (partial remove (comp #{:same :untracked} :local)))))))
 
 (defn sent [{:keys [commits branches]}]
   (lines (str "Sent " commits " commits") (moved-lines (map (juxt :branch :from :to) branches))))
 
 (defn remotes [remotes]
-  (lines (for [[name {:keys [url project kind failing]}] (sort-by key remotes)]
-           (into [(str name " " url " " project (when kind (str " (" (clojure.core/name kind) ")")))]
+  (lines (for [[name {:keys [url project kind failing branches]}] (sort-by key remotes)]
+           (into [(str name " " url " " project
+                       (when kind (str " (" (clojure.core/name kind) ", " (if branches (str "branches: " (str/join ", " (sort branches))) "all branches") ")")))]
                  (for [[b how] (sort-by key failing)] (not-brought b how))))))
 
 (defn serving [port {:user/keys [name email]} project]

@@ -105,8 +105,8 @@ all, until a server admin restores or purges it. `:project/directory`
 `:project/test-command` (an argv, `["clojure" "-X:test"]` by default) are
 how its tests run (`:test-runs`). `:project/remotes`, `{name {:url :project}}`,
 are the projects elsewhere it exchanges changes with; the server itself never
-goes there. Since `:version` 36 one may have `:kind :git`: a Git repository, with `:in`,
-`:starts` and `:failing` (git.md, The remote). `:project/trusted?` is true unless the project was cloned from another
+goes there. Since `:version` 36 one may have `:kind :git`: a Git repository, with `:branches`
+(a set; every branch without), `:starts` and `:failing` (git.md, The remote). `:project/trusted?` is true unless the project was cloned from another
 server and no one has said yet that its code may run by itself, as a view's does (views.md).
 A server admin sets these, nil removes one of the first three. They are settings, outside history: undo does not touch them.
 

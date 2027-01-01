@@ -19,18 +19,21 @@
     "remote" "remote" [] {}
     "remote n u --project p" "remote" ["n" "u"] {:project "p"}
     "remote n u --git c --at r" "remote" ["n" "u"] {:git-commit "c" :at "r"}
+    "remote n --branches a,b/c" "remote" ["n"] {:branches #{"a" "b/c"}}
+    "remote n --branches *" "remote" ["n"] {:branches :all}
     "sync d --server s" "sync" ["d"] {:server "s"}
     "push --remote r" "push" [] {:remote "r"}
     "serve --port 0" "serve" [] {:port 0})
   (testing "nothing there is"
     (are [s] (= {:usage command/usage} (asked s))
-      "" "nope" "import" "import a b" "log x" "new" "new a b c" "describe x" "op" "op nope" "op log x" "op restore" "undo x" "remote n" "serve x"))
+      "" "nope" "import" "import a b" "log x" "new" "new a b c" "describe x" "op" "op nope" "op log x" "op restore" "undo x" "remote n u v" "serve x"))
   (testing "it says what is wrong"
     (are [s why] (= (str why "\n\n" command/usage) (:usage (asked s)))
       "describe x -m" "-m needs a value"
       "op log --limit many" "--limit needs a value"
       "export x y --server s" "--server needs --project"
       "link x y --server s" "--server needs --project"
+      "remote n" "remote <name> needs --branches"
       "remote n u" "remote needs --project, or --git"))
   (testing "every command is told of"
     (doseq [c (keys @#'command/commands)] (is (str/includes? command/usage (str "\n  " c)) c))))

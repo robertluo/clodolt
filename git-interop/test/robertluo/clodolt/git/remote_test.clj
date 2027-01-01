@@ -100,3 +100,34 @@
         (is (= "Mended" (first (str/split-lines (:change/description (clodolt/change (clodolt/db conn) "main"))))))
         (finally (end))))
     (is (nil? (.poll told)))))
+
+(deftest which-branches
+  (let [root (.toFile (Files/createTempDirectory "clodolt-git" (make-array FileAttribute 0)))
+        conn (do (db/drop! (str dbname "_branches")) (clodolt/connect {:database (str dbname "_branches")}))
+        seen #(set (filter (fn [b] (str/includes? b "@")) (map :branch/name ('bs (clodolt/pull (clodolt/db conn) '{:branches ?bs})))))
+        choose (fn [f] (clodolt/transact conn [[:project {:project/name (:name conn)} {:project/remotes (update (clodolt/remotes (clodolt/db conn)) "github" f)}]]))]
+    (git root "init" "-q" "-b" "main")
+    (commit! root "Before" {"a.clj" "(ns a)\n"})
+    (git root "checkout" "-q" "-b" "old")
+    (commit! root "Old" {"old.clj" "(ns old)\n"})
+    (git root "checkout" "-q" "main")
+    (commit! root "Start" {"a.clj" "(ns a)\n\n(def x 1)\n"})
+    (remote/start conn "github" {:url (str root) :git-commit "main"})
+    (git root "checkout" "-q" "-b" "feat/one")
+    (commit! root "One" {"one.clj" "(ns one)\n"})
+    (git root "branch" "npm/@x/y")
+    (testing "all there are, but those that cannot be"
+      (is (= [1 #{"old" "npm/@x/y"}] ((juxt :commits (comp set keys :left)) (remote/fetch conn "github"))))
+      (is (= #{"main@github" "feat/one@github"} (seen))))
+    (testing "or those chosen"
+      (choose #(assoc % :branches #{"main"}))
+      (is (= {} (:left (remote/fetch conn "github"))))
+      (is (= #{"main@github"} (seen)))
+      (choose #(dissoc % :branches))
+      (is (= 0 (:commits (remote/fetch conn "github"))) "they are here still")
+      (is (= #{"main@github" "feat/one@github"} (seen))))
+    (testing "one that is there no more is not said to be"
+      (git root "checkout" "-q" "main")
+      (git root "branch" "-D" "feat/one")
+      (remote/fetch conn "github")
+      (is (= #{"main@github"} (seen))))))

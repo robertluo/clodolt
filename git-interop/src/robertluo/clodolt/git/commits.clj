@@ -86,6 +86,26 @@
                            (for [[sha why] passed] (str "Stands for Git's " (short-sha sha) " too, which does not read: " why))
                            (when (< 2 parents) [(str "Merges " parents " in Git; here it sits on the first two")]))))
 
+(defn heads
+  "What `git for-each-ref` printed of the branches: {branch sha}."
+  {:examples {["1 refs/heads/main\n2 refs/heads/a/b\n"] {"main" "1" "a/b" "2"}, [""] {}}}
+  [out]
+  (into {} (for [line (str/split-lines out) :when (seq line), :let [[sha ref] (str/split line #" " 2)]] [(subs ref (count "refs/heads/")) sha])))
+
+(defn followed
+  "Those of `there`, {branch sha}, that a remote is for, `branches` being its
+  set, or nil for all: {:there {branch sha} :left {branch why}}, the last
+  those it cannot be."
+  {:examples {[nil {"main" 1 "b" 2}] {:there {"main" 1 "b" 2} :left {}}
+              [#{"b" "c"} {"main" 1 "b" 2}] {:there {"b" 2} :left {"c" "there is no such branch there"}}
+              [#{} {"main" 1}] {:there {} :left {}}
+              [nil {"main" 1 "npm/@x/y" 2}] {:there {"main" 1} :left {"npm/@x/y" "no branch here has an @ in its name"}}}}
+  [branches there]
+  (let [fit? #(not (str/includes? % "@")), chosen (if branches (select-keys there branches) there)]
+    {:there (into {} (filter (comp fit? key)) chosen)
+     :left (into {} (concat (for [b branches :when (not (there b))] [b "there is no such branch there"])
+                            (for [[b] chosen :when (not (fit? b))] [b "no branch here has an @ in its name"])))}))
+
 (defn brought
   "`commits`, as `told` has them, parents first, made ours by `read`, a
   function of one and its parents here. `at` are those that are already, {sha
@@ -94,22 +114,26 @@
 
   A commit that does not read is passed over: who comes after stands for it.
   One that is on nothing here came before where it starts, and is left.
-  Answers {:at :passed :stop :unread}, `:stop` [sha why] when one could not be
-  brought for no fault of its own: none is after it; `:unread` are the
-  libraries that `read` said, as :unread, could not be told."
+  Answers {:at :passed :stopped :unread}: `:stopped`, {sha [sha why]}, are
+  those that could not be brought for no fault of their own, and who is after
+  one, each with the one it was; `:unread` are the libraries that `read` said,
+  as :unread, could not be told."
   [read at above commits]
-  (reduce (fn [{:keys [at passed] :as r} {:keys [sha] :as c}]
+  (reduce (fn [{:keys [at passed stopped] :as r} {:keys [sha] :as c}]
             (let [theirs (above sha)
                   ps (vec (take 2 (distinct (keep #(standing at above %) theirs))))
-                  over (select-keys passed (mapcat #(stood-for at above passed %) theirs))]
-              (if (empty? ps)
-                r
+                  over (select-keys passed (mapcat #(stood-for at above passed %) theirs))
+                  behind (some stopped theirs)]
+              (cond
+                behind (assoc-in r [:stopped sha] behind)
+                (empty? ps) r
+                :else
                 (let [{:keys [commit unread unreadable stop]}
                       (read (assoc c :change (change-id sha) :parents ps :description (description c (count theirs) over)))]
                   (cond commit (-> r (assoc-in [:at sha] commit) (update :unread into unread))
                         unreadable (assoc-in r [:passed sha] unreadable)
-                        :else (reduced (assoc r :stop [sha stop])))))))
-          {:at at :passed {} :stop nil :unread (sorted-set)}
+                        :else (assoc-in r [:stopped sha] [sha stop]))))))
+          {:at at :passed {} :stopped {} :unread (sorted-set)}
           commits))
 
 (defn tips
@@ -123,12 +147,18 @@
   :since}, as it was in `before` while it is the same, or as of `now`."
   {:examples {[{:at {"a" 1} :passed {"b" "no end"}} {"main" "a" "dev" "b"} {} 9] {"dev" {:commit "b" :why "no end" :since 9}}
               [{:at {} :passed {"b" "no end"}} {"dev" "b"} {"dev" {:commit "b" :why "no end" :since 1}} 9] {"dev" {:commit "b" :why "no end" :since 1}}
-              [{:at {} :passed {} :stop ["a" "torn"]} {"dev" "b"} {} 9] {"dev" {:commit "a" :why "torn" :since 9}}}}
-  [{:keys [at passed stop]} there before now]
-  (into {} (for [[b sha] there :when (not (at sha))
-                 :let [[commit why] (if (passed sha) [sha (passed sha)] (or stop [sha "It is on nothing that is here"]))
-                       was (before b)]]
+              [{:at {} :stopped {"b" ["a" "torn"]}} {"dev" "b" "old" "c"} {} 9] {"dev" {:commit "a" :why "torn" :since 9}}}}
+  [{:keys [passed stopped]} there before now]
+  (into {} (for [[b sha] there
+                 :let [[commit why] (if-let [why (get passed sha)] [sha why] (get stopped sha)), was (before b)] :when commit]
              [b (if (= [commit why] ((juxt :commit :why) was)) was {:commit commit :why why :since now})])))
+
+(defn older
+  "Those of `there` that parted before where it starts, and have nothing here:
+  {branch why}."
+  {:examples {[{"main" 1} {"main" "a" "old" "b" "torn" "c"} {"torn" {}}] {"old" "it parted before the commit this starts at"}}}
+  [tips there failing]
+  (into {} (for [[b] there :when (not (or (tips b) (failing b)))] [b "it parted before the commit this starts at"])))
 
 (defn due?
   "Whether a remote, told as `told`, whose branches are `there`, {branch sha},
@@ -147,13 +177,15 @@
 
 (defn news?
   "Whether fetch `now` is to be told, `before` being the one before it: it
-  brought something, or what could not be brought is another."
+  brought something, or what could not be brought, or is left, is another."
   {:examples {[nil {:commits 0 :branches [{:local :same}] :failing {}}] false
               [nil {:commits 0 :branches [{:local :moved}] :failing {}}] true
+              [nil {:commits 0 :branches [] :left {"old" "why"}}] true
               [{:failing {"main" 1}} {:commits 0 :branches [] :failing {"main" 1}}] false
               [{:failing {"main" 1}} {:commits 0 :branches [] :failing {}}] true}}
-  [before {:keys [commits branches failing]}]
-  (boolean (or (pos? commits) (some (comp #{:moved} :local) branches) (not= failing (:failing before {})))))
+  [before {:keys [commits branches] :as now}]
+  (boolean (or (pos? commits) (some (comp #{:moved} :local) branches)
+               (some #(not= (get now % {}) (get before % {})) [:failing :left]))))
 
 (defn project-of
   "What the repository at `url` is called: its owner and name."

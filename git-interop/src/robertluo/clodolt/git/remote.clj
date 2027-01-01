@@ -38,15 +38,20 @@
 (defn- git [dir & args] (git-in dir args []))
 
 (defn- mirror
-  "The repository kept of remote `remote` of project `db`, with what the
-  branches `in` of `url` have now."
-  [db remote {:keys [url in]}]
+  "The repository kept of remote `remote` of project `db`, with the branches
+  that `url` has now."
+  [db remote {:keys [url]}]
   (let [dir (io/file (clodolt/data-directory) ".git-remotes" (:db db) (str remote ".git"))]
     (when-not (.isDirectory dir)
       (io/make-parents dir)
       (git dir "init" "-q" "--bare"))
-    (apply git dir "fetch" "-q" "--no-tags" "--no-write-fetch-head" "--" url (for [b in] (str "+refs/heads/" b ":refs/heads/" b)))
+    (git dir "fetch" "-q" "--no-tags" "--prune" "--no-write-fetch-head" "--" url "+refs/heads/*:refs/heads/*")
     dir))
+
+(defn- there-of
+  "`commits/followed` of remote `told`, whose repository is kept at `repo`."
+  [repo {:keys [branches]}]
+  (commits/followed branches (commits/heads (git repo "for-each-ref" "--format=%(objectname) %(refname)" "refs/heads"))))
 
 (defn- sha-of [repo rev] (str/trim (git repo "rev-parse" "--verify" "--quiet" "--end-of-options" (str rev "^{commit}"))))
 
@@ -127,14 +132,14 @@
 (defn start
   "Makes the Git repository at `url` remote `remote` of the project at `conn`:
   its commit `git-commit` is the change at `rev` (\"main\"), and what comes
-  after it on `branch` (\"main\") is for `fetch` to bring. Refused when the
-  two do not say the same. Where `rev` holds no code yet, the commit is
-  brought as what the project starts with. Answers `clodolt/incoming`'s
-  report."
-  [conn remote {:keys [url git-commit rev branch] :or {rev "main" branch "main"}}]
+  after it is for `fetch` to bring, of every branch there, or of those in the
+  set `branches`. Refused when the two do not say the same. Where branch `rev`
+  holds no code yet, the commit is brought as what it starts with. Answers
+  `clodolt/incoming`'s report."
+  [conn remote {:keys [url git-commit rev branches] :or {rev "main"}}]
   (let [db (clodolt/db conn)
         _ (when (get (clodolt/remotes db) remote) (refuse "There is a remote " remote " already"))
-        told {:kind :git :url url :project (commits/project-of url) :in [branch]}
+        told (cond-> {:kind :git :url url :project (commits/project-of url)} branches (assoc :branches (set branches)))
         ;; refused here when it is no URL to run git on
         _ (clodolt/with db [[:project {:project/name (:name conn)} {:project/remotes {remote told}}]])
         repo (mirror db remote told)
@@ -148,39 +153,53 @@
       (refuse "What Git's " (commits/short-sha sha) " says cannot be held here: " (str/join ", " (take 5 (:differing made)))))
     (when-not (or bare? (:same? made))
       (refuse "Git's " (commits/short-sha sha) " does not say what change " (subs id 0 12) " says: " (pr-str (:units (:report made)))))
-    (when bare? (clodolt/transact conn (:tx-data made)))
+    (when bare?
+      (clodolt/transact conn (:tx-data made))
+      ;; it moves as one that follows does; where that branch is there is told next
+      (clodolt/transact conn (clodolt/incoming (clodolt/db conn) {:tips {rev (:commit made)}} {:remote remote})))
     (let [here (if bare? (:commit made) commit)]
-      (noted conn remote nil (assoc told :starts {sha here}) {branch here}))))
+      (noted conn remote nil (assoc told :starts {sha here})
+             (if (contains? (:there (there-of repo told)) rev) {rev here} {})))))
 
 (defn fetch
   "Brings the project at `conn` what its remote `remote`, a Git repository,
-  has and it has not: each commit as one change, and where the branches are,
-  `main@github` say. A local branch moves along when nothing was added to it
-  here. Answers `clodolt/incoming`'s report, `:commits` being how many were
-  brought, with `:passed`, {sha why}, those that do not read and that a later
-  one stands for, `:failing`, by branch, what could not be brought:
-  {:commit :why :since}, `:stopped?` whether that was for no fault of the
-  commit's own, and `:unread`, the libraries that could not be told.
+  has and it has not, of the branches it is for: each commit as one change, and
+  where the branches are, `main@github` say. A local branch moves along when
+  nothing was added to it here; one that is not here is not made. Answers
+  `clodolt/incoming`'s report, `:commits` being how many were brought, with
+
+  - `:passed`, {sha why}, those that do not read and that a later one stands for;
+  - `:failing`, by branch, what could not be brought: {:commit :why :since}, and
+    `:stopped?`, whether any was for no fault of the commit's own;
+  - `:left`, {branch why}, the branches that cannot be followed;
+  - `:unread`, the libraries that could not be told.
 
   `due?` is asked first, of the remote and where its branches are there,
   {branch sha}: when it says no, nothing is done, and the answer is nil."
   [conn remote & {:keys [due?] :or {due? (constantly true)}}]
   (let [db (clodolt/db conn)
-        {:keys [in starts] :as told} (get (clodolt/remotes db) remote)
+        {:keys [starts] :as told} (get (clodolt/remotes db) remote)
         _ (when-not (= :git (:kind told)) (refuse "No remote " remote " that is a Git repository"))
         repo (mirror db remote told)
-        there (into {} (for [b in] [b (sha-of repo (str "refs/heads/" b))]))]
+        {:keys [there left]} (there-of repo told)]
     (when (due? told there)
-      (let [listed (commits/lineage (apply git repo "rev-list" "--parents" (concat (vals there) ["--not"] (keys starts) ["--"])))
+      (let [lines (fn [xs] [:in (str (str/join "\n" xs) "\n")])
+            listed (if (seq there)
+                     (commits/lineage (git-in repo ["rev-list" "--parents" "--stdin"] (lines (concat (vals there) (map #(str "^" %) (keys starts))))))
+                     [])
             above (into {} listed)
             made (clodolt/first-commits db)
             at (into starts (for [[sha] listed, :let [c (made (commits/change-id sha))] :when c] [sha c]))
-            new (commits/told (git-in repo ["log" "-z" "--topo-order" "--reverse" commits/log-format "--stdin"]
-                                      [:in (str (str/join "\n" (concat (vals there) (map #(str "^" %) (keys at)))) "\n")]))
-            {:keys [passed stop unread] :as r} (with-folder db repo (fn [show] (commits/brought (partial bring conn show (atom nil)) at above new)))
+            new (if (seq there)
+                  (commits/told (git-in repo ["log" "-z" "--topo-order" "--reverse" commits/log-format "--stdin"]
+                                        (lines (concat (vals there) (map #(str "^" %) (keys at))))))
+                  [])
+            {:keys [passed stopped unread] :as r} (with-folder db repo (fn [show] (commits/brought (partial bring conn show (atom nil)) at above new)))
             failing (commits/failing r there (:failing told {}) (java.util.Date.))
-            report (noted conn remote told (cond-> (dissoc told :failing) (seq failing) (assoc :failing failing)) (commits/tips r above there))]
-        (assoc report :commits (- (count (:at r)) (count at)) :passed passed :failing failing :stopped? (some? stop) :unread unread)))))
+            tips (commits/tips r above there)
+            report (noted conn remote told (cond-> (dissoc told :failing) (seq failing) (assoc :failing failing)) tips)]
+        (assoc report :commits (- (count (:at r)) (count at)) :passed passed :failing failing :stopped? (boolean (seq stopped))
+               :left (merge left (commits/older tips there failing)) :unread unread)))))
 
 ;; ---------------------------------------------------------------------------
 ;; In the background

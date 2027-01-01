@@ -1,8 +1,9 @@
 (ns robertluo.clodolt.git.remote
   "A project's remote that is a Git repository (docs/git.md): `start` says
-  which of its commits is which change here, `fetch` brings those after it.
-  What becomes what is `robertluo.clodolt.git.commits`'; here git is run, and
-  the project written to.
+  which of its commits is which change here, `fetch` brings those after it,
+  and `send-out` takes there what the branches named for that have here. What
+  becomes what is `robertluo.clodolt.git.commits`'; here git is run, and the
+  project written to.
 
   The repository is fetched into a bare one beside the databases, which is a
   cache: it may be thrown away."
@@ -27,21 +28,31 @@
 
 (defn- git-in
   "What git answers to `args` in repository `dir`, `opts` being those of
-  `shell/sh`."
+  `shell/sh`, but :env, which is added to what is there."
   [dir args opts]
-  (let [{:keys [exit out err]} (apply shell/sh (concat ["git" "--git-dir" (str dir) "-c" "http.lowSpeedLimit=1000" "-c" "http.lowSpeedTime=30"] args
-                                                       [:env (merge (into {} (System/getenv)) env)] opts))]
+  (let [{more :env :as opts} (apply hash-map opts)
+        {:keys [exit out err]} (apply shell/sh (concat ["git" "--git-dir" (str dir) "-c" "http.lowSpeedLimit=1000" "-c" "http.lowSpeedTime=30"] args
+                                                       [:env (merge (into {} (System/getenv)) env more)] (mapcat identity (dissoc opts :env))))]
     (when-not (zero? exit)
       (throw (ex-info (str "git " (first args) ": " (str/trim err)) {:type :git})))
     out))
 
 (defn- git [dir & args] (git-in dir args []))
 
+(defn- repository "Where the repository kept of remote `remote` of project `db` is." [db remote]
+  (io/file (clodolt/data-directory) ".git-remotes" (:db db) (str remote ".git")))
+
+(defn- standings-of [db remote]
+  (:remote/branches (some #(when (= remote (:remote/name %)) %) ('rs (clodolt/pull db '{:remotes ?rs})))))
+
+(defn- there-seen "Where the branches of `remote` were when last seen: {branch commit}." [db remote]
+  (into {} (for [{:branch/keys [name there]} (standings-of db remote) :when there] [name there])))
+
 (defn- mirror
   "The repository kept of remote `remote` of project `db`, with the branches
   that `url` has now."
   [db remote {:keys [url]}]
-  (let [dir (io/file (clodolt/data-directory) ".git-remotes" (:db db) (str remote ".git"))]
+  (let [dir (repository db remote)]
     (when-not (.isDirectory dir)
       (io/make-parents dir)
       (git dir "init" "-q" "--bare"))
@@ -50,8 +61,8 @@
 
 (defn- there-of
   "`commits/followed` of remote `told`, whose repository is kept at `repo`."
-  [repo {:keys [branches]}]
-  (commits/followed branches (commits/heads (git repo "for-each-ref" "--format=%(objectname) %(refname)" "refs/heads"))))
+  [repo {:keys [branches out]}]
+  (commits/followed branches out (commits/heads (git repo "for-each-ref" "--format=%(objectname) %(refname)" "refs/heads"))))
 
 (defn- sha-of [repo rev] (str/trim (git repo "rev-parse" "--verify" "--quiet" "--end-of-options" (str rev "^{commit}"))))
 
@@ -88,6 +99,25 @@
   (when (.isDirectory f) (run! delete-all! (.listFiles f)))
   (.delete f))
 
+(defn- lines "`xs` as what git reads, one a line." [xs] [:in (str (str/join "\n" xs) "\n")])
+
+(defn- known-in
+  "What of the branches `there`, {branch sha}, is here: {:at {sha commit}
+  :above {sha [parent]}}, `told` noting where it starts and what was sent, and
+  `made` as `clodolt/first-commits`. A commit noted that the repository has no
+  more is no hindrance."
+  [repo {:keys [starts sent]} made there]
+  (let [listed (if (seq there)
+                 (commits/lineage (git-in repo ["rev-list" "--ignore-missing" "--parents" "--stdin"] (lines (concat (vals there) (map #(str "^" %) (keys starts))))))
+                 [])]
+    {:above (into {} listed)
+     :at (into (merge starts sent) (for [[sha] listed, :let [c (made (commits/change-id sha))] :when c] [sha c]))}))
+
+(defn- trees-of "The trees of `shas` in `repo`: {tree sha}." [repo shas]
+  (if (seq shas)
+    (commits/trees shas (git-in repo ["cat-file" "--batch-check=%(objectname)"] (lines (map #(str % "^{tree}") shas))))
+    {}))
+
 (defn- with-folder
   "`(f show)`, `show` answering the value of a folder that holds what commit
   `sha` of `repo` does, gone afterwards."
@@ -107,10 +137,10 @@
 (defn- bring
   "Commit `c`, as `commits/brought` gives it, stored in the project at `conn`.
   `known` holds what is known of its libraries, from one commit to the next."
-  [conn show known {:keys [sha] :as c}]
+  [conn show known {:keys [sha like] :as c}]
   (try
-    (let [{:keys [tx-data commit differing report] :as made} (clodolt/commit-of (clodolt/db conn) (show sha) (assoc c :was @known))]
-      (reset! known (:known made))
+    (let [{:keys [tx-data commit differing report] :as made} (clodolt/commit-of (clodolt/db conn) (when-not like (show sha)) (assoc c :was @known))]
+      (swap! known #(:known made %))
       (if (seq differing)
         {:stop (str "What would be here does not say what Git's files do: " (str/join ", " (take 5 differing)))}
         (do (clodolt/transact conn tx-data) {:commit commit :unread (:libraries-unread report)})))
@@ -197,6 +227,7 @@
   - `:failing`, by branch, what could not be brought: {:commit :why :since}, and
     `:stopped?`, whether any was for no fault of the commit's own;
   - `:left`, {branch why}, the branches that cannot be followed;
+  - `:withdrawn`, those deleted there that went out from here: they do no more;
   - `:unread`, the libraries that could not be told.
 
   `due?` is asked first, of the remote and where its branches are there,
@@ -206,27 +237,125 @@
         was (get (clodolt/remotes db) remote)
         _ (when-not (= :git (:kind was)) (refuse "No remote " remote " that is a Git repository"))
         {:keys [repo told]} (answering conn db remote was)
-        {:keys [starts]} told
         {:keys [there left]} (there-of repo told)]
     (when (due? told there)
-      (let [lines (fn [xs] [:in (str (str/join "\n" xs) "\n")])
-            listed (if (seq there)
-                     (commits/lineage (git-in repo ["rev-list" "--parents" "--stdin"] (lines (concat (vals there) (map #(str "^" %) (keys starts))))))
-                     [])
-            above (into {} listed)
-            made (clodolt/first-commits db)
-            at (into starts (for [[sha] listed, :let [c (made (commits/change-id sha))] :when c] [sha c]))
+      (let [{:keys [at above]} (known-in repo told (clodolt/first-commits db) there)
             new (if (seq there)
-                  (commits/told (git-in repo ["log" "-z" "--topo-order" "--reverse" commits/log-format "--stdin"]
+                  (commits/told (git-in repo ["log" "-z" "--ignore-missing" "--topo-order" "--reverse" commits/log-format "--stdin"]
                                         (lines (concat (vals there) (map #(str "^" %) (keys at))))))
                   [])
-            {:keys [passed stopped unread] :as r} (with-folder db repo (fn [show] (commits/brought (partial bring conn show (atom nil)) at above new)))
+            {:keys [passed stopped unread] :as r} (with-folder db repo (fn [show] (commits/brought (partial bring conn show (atom nil)) at above
+                                                                                                            (if (seq new) (update-vals (trees-of repo (keys at)) at) {}) new)))
             failing (commits/failing r there (:failing told {}) (java.util.Date.))
             tips (commits/tips r above there)
             left (merge left (commits/older tips there failing))
-            report (noted conn remote told #(commits/seen told failing left (:branches %) (set (keys there)) (java.util.Date.)) tips)]
+            gone (commits/withdrawn (:out told) (there-seen db remote) there)
+            report (noted conn remote told
+                          #(commits/without-out (commits/seen told failing left (:branches %) (set (keys there)) (java.util.Date.)) gone) tips)]
         (assoc report :commits (- (count (:at r)) (count at)) :passed passed :failing failing :stopped? (boolean (seq stopped))
-               :left left :unread unread)))))
+               :left left :withdrawn gone :unread unread)))))
+
+;; ---------------------------------------------------------------------------
+;; Out
+
+(defn- made-git!
+  "Commit `c`, as `clodolt/unsent` has it, made one of `repo`, on those its
+  parents are in `at`, {commit sha}: {:sha}, or {:why} it cannot be. Its tree
+  is that of its first parent with what it changes, and is read again to see
+  that it says what the commit does. `known` is as `bring` has it."
+  [db repo show known at {:keys [commit parents] :as c}]
+  (let [[base & more :as shas] (mapv at parents)
+        ;; the first is shown last, and is what the folder holds then
+        others (mapv (comp :files show) more)
+        d (show base)
+        {:keys [write] :as laid} (clodolt/laid-out db d commit {:others others :was @known})
+        index (str (io/file repo (str "clodolt-index-" (random-uuid))))
+        in-index (fn [args & opts] (git-in repo args (into [:env {"GIT_INDEX_FILE" index}] opts)))
+        blob (fn [{:keys [text content]}] (str/trim (git-in repo ["hash-object" "-w" "--stdin"] [:in (or text content)])))
+        was (commits/tree (git repo "ls-tree" "-r" "-z" "--full-tree" base))
+        tree (try
+               (in-index ["read-tree" base])
+               (in-index ["update-index" "-z" "--index-info"] :in
+                         (commits/index-info was (update-vals write #(some-> % blob)) (into {} (for [[p f] write :when (:content f)] [p (:executable? f)]))))
+               (str/trim (in-index ["write-tree"]))
+               (finally (io/delete-file index true)))
+        sha (str/trim (git-in repo ["hash-object" "-t" "commit" "-w" "--stdin"] [:in (commits/commit-text c tree shas)]))
+        {:keys [differing] :as read} (clodolt/differing db (show sha) commit {:was (:known laid)})]
+    (reset! known (:known read))
+    (if (seq differing)
+      {:why (str "Git's files would not say what it does: " (str/join ", " (take 5 differing)))}
+      {:sha sha})))
+
+(defn- sent-to
+  "Where `repo`'s branches are, and what of it is here, for what is to go
+  out."
+  [db repo told]
+  (let [{:keys [there]} (there-of repo told)
+        {:keys [at]} (known-in repo told (clodolt/first-commits db) there)]
+    (into {} (map (fn [[sha c]] [c sha])) at)))
+
+(defn- ^:impure send-branch!
+  "Takes what `branch` has here to remote `remote` of the project at `conn`,
+  told as `told`: {:told :sent :held}, how it is told then. That a commit
+  there is one here is noted before it goes: cut short after, it would come
+  back as another's."
+  [conn repo remote told branch]
+  (let [db (clodolt/db conn)
+        at (sent-to db repo told)
+        cs (clodolt/unsent db branch (keys at))
+        {made :at whys :whys} (with-folder db repo
+                                (fn [show] (commits/made (partial made-git! db repo show (atom nil)) at (:send (commits/sendable at cs)))))
+        {:keys [send held]} (commits/sendable at (map #(merge % (whys (:commit %))) cs))]
+    (if-let [{:keys [commit change]} (peek send)]
+      (let [sha (made commit)
+            note (fn [was now] (clodolt/transact conn (vec (as-told conn (remote-now (clodolt/db conn) remote was) remote now))) now)
+            noted-first (note told (update told :sent (fnil into {}) (map (juxt (comp made :commit) :commit)) send))
+            why (try (git repo "push" "-q" "--no-verify" "--" (:url told) (str sha ":refs/heads/" branch)) nil
+                     (catch clojure.lang.ExceptionInfo e (ex-message e)))]
+        (if why
+          {:told (note noted-first told) :held {:change change :why why}}
+          (do (noted conn remote noted-first (constantly noted-first) (assoc (there-seen (clodolt/db conn) remote) branch commit))
+              {:told noted-first :held held :sent {:branch branch :commits (count send) :to sha}})))
+      {:told told :held held})))
+
+(defn send-out
+  "Takes to remote `remote` of the project at `conn`, a Git repository, what
+  its branches that go out (`:out`) have here and not there, as it was when
+  last fetched from: each change one commit, its tree that of its parent with
+  what the change edits, and its author's name and email. Forward only: what
+  Git refuses is told. Answers {:sent [{:branch :commits :to}] :unsent {branch
+  {:change :why :since}}}, or nil when there is nothing to send, or
+  `sending?`, asked of what there is, says no."
+  [conn remote & {:keys [sending?] :or {sending? seq}}]
+  (let [db (clodolt/db conn)
+        {:keys [kind] :as was} (get (clodolt/remotes db) remote)
+        _ (when-not (= :git kind) (refuse "No remote " remote " that is a Git repository"))
+        standings (standings-of db remote)
+        branches (commits/to-send was standings)
+        what (filterv (comp (set branches) :branch/name) standings)]
+    (when (or (sending? what) (and (empty? what) (:unsent was)))
+      (let [repo (when (seq branches) (repository db remote))
+            {:keys [told sent held]} (reduce (fn [r b]
+                                               (let [{:keys [told sent held]} (send-branch! conn repo remote (:told r) b)]
+                                                 (cond-> (assoc r :told told) sent (update :sent conj sent) held (assoc-in [:held b] held))))
+                                             {:told was :sent [] :held {}} branches)
+            unsent (commits/unsent held (:unsent was) (java.util.Date.))]
+        (clodolt/transact conn (vec (as-told conn (remote-now (clodolt/db conn) remote told) remote
+                                             (cond-> (dissoc told :unsent) (seq unsent) (assoc :unsent unsent)))))
+        {:sent sent :unsent unsent}))))
+
+(defn would-go
+  "What would go out first if `branches` of the project at `conn` were named
+  for it, of its remote `remote`, a Git repository: {branch {:commits n
+  :people [[name email n]] :held}}, `:held` being the change that stays, and
+  why. A branch that is not here has nil."
+  [conn remote branches]
+  (let [db (clodolt/db conn)
+        told (get (clodolt/remotes db) remote)
+        _ (when-not (= :git (:kind told)) (refuse "No remote " remote " that is a Git repository"))
+        at (sent-to db (mirror db remote told) (dissoc told :branches))]
+    (into {} (for [b branches, :let [cs (clodolt/unsent db b (keys at)), {:keys [send held]} (commits/sendable at cs)]]
+               [b (when cs {:commits (count send) :people (commits/who-goes send) :held held})]))))
 
 ;; ---------------------------------------------------------------------------
 ;; In the background
@@ -241,7 +370,16 @@
                                           (reset! asked {:told told :there there :at now})
                                           (commits/due? was told there now again-ms)))]
     (when (and answer (commits/news? (:answer was) answer)) (tell answer))
-    (if answer (assoc @asked :stopped? (:stopped? answer) :answer answer) was)))
+    (merge was (when answer (assoc @asked :stopped? (:stopped? answer) :answer answer)))))
+
+(defn- ^:impure send!
+  "Sends what is to go to remote `remote`, after a look at it. As `look!`,
+  what was last sent being :sending."
+  [conn remote tell again-ms {was :sending :as looked}]
+  (let [asked (atom nil), now (System/currentTimeMillis)
+        answer (send-out conn remote :sending? (fn [what] (reset! asked what) (commits/sending? was what now again-ms)))]
+    (when (and answer (commits/sent-news? (:answer was) answer)) (tell answer))
+    (cond-> looked answer (assoc :sending {:what @asked :held? (boolean (seq (:unsent answer))) :at now :answer answer}))))
 
 (defn- ^:impure attempt!
   "Calls `f`. What it fails by is told, once, not each time it is tried:
@@ -267,14 +405,15 @@
                             (let [conn (clodolt/connect {:registry server :project project :user (:author server)})]
                               (doseq [[remote {:keys [kind]}] (clodolt/remotes (clodolt/db conn)) :when (= :git kind)
                                       :let [k [project remote], say #(say (assoc % :remote remote))]]
-                                (attempt! failed k say #(swap! looks assoc k (look! conn remote say again-ms (@looks k))))))))))))
+                                (attempt! failed k say #(swap! looks assoc k (send! conn remote say again-ms (look! conn remote say again-ms (@looks k)))))))))))))
 
 (defn keep-up
   "Fetches for the projects of `server`, a connection to one here, from their
   remotes that are Git repositories, from now on, each `:every-ms` (a minute),
   one after the other. What stopped for no fault of a commit's own is tried
-  again after `:again-ms` (an hour), or when there is something new. `:tell`
-  is called with what is new: `fetch`'s answer, or {:failed message}, with the
+  again after `:again-ms` (an hour), or when there is something new. Then what
+  the branches that go out have is sent. `:tell` is called with what is new:
+  `fetch`'s answer, `send-out`'s, or {:failed message}, with the
   :project and :remote it is about. Answers a function that ends it."
   [server {:keys [every-ms again-ms tell] :or {every-ms 60000 again-ms 3600000 tell (constantly nil)}}]
   (let [looks (atom {}), failed (atom {})

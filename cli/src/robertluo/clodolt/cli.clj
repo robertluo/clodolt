@@ -183,7 +183,13 @@
       (clodolt/transact @conn effects)
       (text/fetched remote (:report effects)))))
 
-(defn- push [{:keys [connect conn db]} {:keys [remote branch] :or {remote "origin" branch "main"}}]
+(defn- push-git [{:keys [conn] :as with} remote]
+  (let [{:keys [fetch send-out]} (git-remotes with), got (fetch @conn remote)]
+    (text/lines (text/fetched remote got) (text/sent-out (send-out @conn remote)))))
+
+(defn- push [{:keys [connect conn db] :as with} {:keys [remote branch] :or {remote "origin" branch "main"}}]
+  (if (= :git (:kind (get (clodolt/remotes @db) remote)))
+    (push-git with remote)
   (let [there (elsewhere connect @db remote)
         {:keys [report tx-data] :as effects} (clodolt/outgoing @db (clodolt/db there) {:branches [branch]})]
     (if (empty? tx-data)
@@ -191,13 +197,24 @@
       (let [{:keys [db-after]} (clodolt/transact there effects)]
         ;; noted here, where it is there
         (clodolt/transact @conn (clodolt/incoming @db db-after {:remote remote}))
-        (text/sent report)))))
+        (text/sent report))))))
+
+(defn- let-out
+  "Names the branches `out` to go out to `name`, once told what would:
+  `yes?`."
+  [{:keys [conn db] :as with} name out yes?]
+  (if (or yes? (empty? out))
+    (do (clodolt/transact @conn (command/let-out (:name @conn) (clodolt/remotes @db) name out))
+        (text/remotes (select-keys (clodolt/remotes (clodolt/db @conn)) [name])))
+    (text/would-go name ((:would-go (git-remotes with)) @conn name out))))
 
 (defn- remote
   ([{:keys [db]} _] (text/remotes (clodolt/remotes @db)))
-  ([{:keys [conn db]} {:keys [branches]} name]
-   (clodolt/transact @conn (command/kept-in-step (:name @conn) (clodolt/remotes @db) name branches))
-   (text/remotes (select-keys (clodolt/remotes (clodolt/db @conn)) [name])))
+  ([{:keys [conn db] :as with} {:keys [branches out yes?]} name]
+   (if out
+     (let-out with name out yes?)
+     (do (clodolt/transact @conn (command/kept-in-step (:name @conn) (clodolt/remotes @db) name branches))
+         (text/remotes (select-keys (clodolt/remotes (clodolt/db @conn)) [name])))))
   ([{:keys [conn db] :as with} {:keys [project git-commit at branches]} name url]
    (if git-commit
      (text/fetched name ((:start (git-remotes with)) @conn name (cond-> {:url url :git-commit git-commit} at (assoc :rev at) (set? branches) (assoc :branches branches))))

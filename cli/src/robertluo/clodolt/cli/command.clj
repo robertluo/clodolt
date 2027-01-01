@@ -61,6 +61,12 @@
   remote <name> --branches <b>,<b>
                        keep these branches in step with that Git repository and
                        no others; '*' for all there are
+  remote <name> --out <b>,<b> [--yes]
+                       let these branches go out to that Git repository, and no
+                       others: what is here and not there is pushed, by the
+                       server or `push --remote <name>`, never by force. Says
+                       first what would go, with the names and emails that would
+                       be public; `--yes` does it. '' for none
   backup <dir> [<project>]
                        add a point to go back to in <dir>, on another disk say:
                        of the server here, with all its projects, or of one
@@ -117,6 +123,7 @@
    "--at" [:at identity]
    ;; no branch of Git's is called *
    "--branches" [:branches #(if (= "*" %) :all (set (remove str/blank? (str/split % #","))))]
+   "--out" [:out #(set (remove str/blank? (str/split % #",")))]
    "--backup" [:backup identity]
    "--takes-backups" [:takes-backups identity]})
 
@@ -137,6 +144,7 @@
     (cond
       (nil? a) out
       (= "--expand" a) (recur more (assoc out :expand? true))
+      (= "--yes" a) (recur more (assoc out :yes? true))
       (options a) (let [[k f] (options a), v (some-> (first more) f)]
                     (if v (recur (rest more) (assoc out k v)) (assoc out :error (str a " needs a value"))))
       :else (recur more (update out :positional conj a)))))
@@ -145,14 +153,14 @@
   "What `args` ask for: {:command name :args [argument] :opts {option value}}, or
   {:usage text}, what to say when they ask for nothing there is."
   [args]
-  (let [{[a & more :as all] :positional :keys [error message server project git-commit branches] :as opts} (parse args)
+  (let [{[a & more :as all] :positional :keys [error message server project git-commit branches out] :as opts} (parse args)
         [command args] (if (or (= "op" a) (and (= "backup" a) (#{"list" "check" "restore"} (first more)))) [(str/join " " (take 2 all)) (vec (rest more))] [a (vec more)])
         wrong (fn [why] {:usage (str why "\n\n" usage)})]
     (cond
       error (wrong error)
       (not (contains? (commands command) (count args))) {:usage usage}
       (and (#{"export" "link"} command) server (not project)) (wrong "--server needs --project")
-      (and (= "remote" command) (= 1 (count args)) (not branches)) (wrong "remote <name> needs --branches")
+      (and (= "remote" command) (= 1 (count args)) (not branches) (not out)) (wrong "remote <name> needs --branches or --out")
       (and (= "remote" command) (= 2 (count args)) (not project) (not git-commit)) (wrong "remote needs --project, or --git")
       (and (= "describe" command) (not message)) {:usage usage}
       :else {:command command :args args :opts (dissoc opts :positional)})))
@@ -178,6 +186,17 @@
     (throw (ex-info (str "No remote " remote " that is a Git repository") {:type :not-found})))
   [[:project {:project/name project}
     {:project/remotes (update remotes remote #(if (= :all branches) (dissoc % :branches) (assoc % :branches branches)))}]])
+
+(defn let-out
+  "The effect that has the branches `out`, a set, of project `project`, which
+  has `remotes`, go out to its remote `remote`, and no others."
+  {:examples {["p" {"g" {:kind :git :url "u"}} "g" #{"a"}] [[:project {:project/name "p"} {:project/remotes {"g" {:kind :git :url "u" :out #{"a"}}}}]]
+              ["p" {"g" {:kind :git :url "u" :out #{"a"}}} "g" #{}] [[:project {:project/name "p"} {:project/remotes {"g" {:kind :git :url "u"}}}]]}}
+  [project remotes remote out]
+  (when-not (= :git (:kind (get remotes remote)))
+    (throw (ex-info (str "No remote " remote " that is a Git repository") {:type :not-found})))
+  [[:project {:project/name project}
+    {:project/remotes (update remotes remote #(if (seq out) (assoc % :out out) (dissoc % :out :unsent)))}]])
 
 (defn address?
   "Whether a place for backups is told by an address, not a directory."

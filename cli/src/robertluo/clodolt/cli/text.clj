@@ -212,12 +212,13 @@
 (defn fetched
   "What a fetch from `remote` brought; `:passed`, `:failing`, `:left` and
   `:unread` are of a Git repository."
-  [remote {:keys [commits branches passed failing left] :as report}]
+  [remote {:keys [commits branches passed failing left withdrawn] :as report}]
   (lines (str "Got " commits " commits")
          (for [[sha why] (sort passed) :when (not-any? #(= sha (:commit %)) (vals failing))]
            (str "  Passed over " (subs sha 0 (min 8 (count sha))) ", a later one stands for it: " why))
          (for [[b how] (sort failing)] (not-brought b how))
          (left-alone left)
+         (for [b (sort withdrawn)] (str "  " b " was deleted there: it goes out no more"))
          (for [{:keys [branch commit local rewritten?]} branches]
            (str "  " branch "@" remote " " (subs commit 0 8) (when rewritten? ", rewritten there") ": "
                 (case local
@@ -228,24 +229,58 @@
                   :untracked (str "no branch " branch " here"))))
          (unread (:unread report))))
 
+(defn- not-sent "What of branch `b` did not go out, `unsent` telling it." [b {:keys [change why since]}]
+  (str "  " b " did not go out from change " (subs change 0 (min 12 (count change))) " on, since " (local-time (.toInstant ^java.util.Date since)) ": " why))
+
+(defn sent-out
+  "What was sent to a Git repository."
+  {:examples {[nil] "Nothing to push", [{:sent [{:branch "a" :commits 2 :to "0123456789"}] :unsent {}}] "Sent 2 commits of a: it is at 01234567 there"}}
+  [{:keys [sent unsent]}]
+  (or (not-empty (lines (for [{:keys [branch commits to]} sent]
+                          (str "Sent " commits (if (= 1 commits) " commit" " commits") " of " branch ": it is at " (subs to 0 (min 8 (count to))) " there"))
+                        (for [[b how] (sort-by key unsent)] (not-sent b how))))
+      "Nothing to push"))
+
+(defn would-go
+  "What would go out to remote `remote`, by branch, before it is let out."
+  {:examples {["g" {"a" {:commits 3 :people [["Ann" "a@x" 2] ["Bea" "b@x" 1]]} "b" nil}]
+              "To g would go, and be public where that is:\n  a: 3 commits\n    2 by Ann <a@x>\n    1 by Bea <b@x>\n  b: no such branch here yet\nand what is added to them later. Say it again with --yes to let them out"
+              ["g" {"a" {:commits 0 :people [] :held {:change "kkkkkkkkkkkkkkkk" :why "no"}}}]
+              "To g would go, and be public where that is:\n  a: 0 commits\n    not from change kkkkkkkkkkkk on: no\nand what is added to them later. Say it again with --yes to let them out"}}
+  [remote branches]
+  (lines (str "To " remote " would go, and be public where that is:")
+         (for [[b {:keys [commits people held] :as goes}] (sort-by key branches)]
+           (if goes
+             (lines (str "  " b ": " commits (if (= 1 commits) " commit" " commits"))
+                    (for [[who email n] people] (str "    " n " by " who " <" email ">"))
+                    (when held [(str "    not from change " (subs (:change held) 0 (min 12 (count (:change held)))) " on: " (:why held))]))
+             (str "  " b ": no such branch here yet")))
+         "and what is added to them later. Say it again with --yes to let them out"))
+
 (defn kept-in-step
   "What is said of a fetch made while serving, or of one that could not be."
   {:examples {[{:project "p" :remote "g" :failed "No"}] "p, from g: NOT fetched, and tried again: No"
               [{:project "p" :failed "No"}] "p: NOT fetched, and tried again: No"
               [{:failed "No"}] "From Git: NOT fetched, and tried again: No"}}
-  [{:keys [project remote failed] :as answer}]
+  [{:keys [project remote failed sent unsent] :as answer}]
   (str (if project (str project (when remote (str ", from " remote))) "From Git") ": "
-       (if failed (str "NOT fetched, and tried again: " failed) (fetched remote (update answer :branches (partial remove (comp #{:same :untracked} :local)))))))
+       (cond
+         failed (str "NOT fetched, and tried again: " failed)
+         (or sent unsent) (sent-out answer)
+         :else
+         (fetched remote (update answer :branches (partial remove (comp #{:same :untracked} :local)))))))
 
 (defn sent [{:keys [commits branches]}]
   (lines (str "Sent " commits " commits") (moved-lines (map (juxt :branch :from :to) branches))))
 
 (defn remotes [remotes]
-  (lines (for [[name {:keys [url project kind failing branches away left]}] (sort-by key remotes)]
+  (lines (for [[name {:keys [url project kind failing branches away left out unsent]}] (sort-by key remotes)]
            (into [(str name " " url " " project
-                       (when kind (str " (" (clojure.core/name kind) ", " (if branches (str "branches: " (str/join ", " (sort branches))) "all branches") ")")))]
+                       (when kind (str " (" (clojure.core/name kind) ", " (if branches (str "branches: " (str/join ", " (sort branches))) "all branches")
+                                  (when (seq out) (str "; out: " (str/join ", " (sort out)))) ")")))]
                  (concat (when away [(str "  does not answer, since " (local-time (.toInstant ^java.util.Date (:since away))) ": " (:why away))])
                          (for [[b how] (sort-by key failing)] (not-brought b how))
+                         (for [[b how] (sort-by key unsent)] (not-sent b how))
                          (left-alone left))))))
 
 (defn serving [port {:user/keys [name email]} project]

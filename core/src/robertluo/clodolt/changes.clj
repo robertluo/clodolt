@@ -525,11 +525,18 @@
    :result moves
    :entry {:kind :push :description (str "Push of " (str/join ", " (sort (keys moves))))}})
 
+(defn same-code?
+  "Whether commits `a` and `b`, both of state `s`, hold the same, ids and
+  all."
+  [s a b]
+  (let [[a b] (map #(:code (commit s %)) [a b])] (and (some? a) (= a b))))
+
 (defn fetch
   "Notes that the branches of `remote` are where `there` says, {branch commit},
   all of them, their commits being here; and moves local branches along:
   `moves` is as `push` has it. A local branch only moves forward, unless it was
-  where the remote's was and is not protected: then it was rewritten there."
+  where the remote's was and is not protected: then it was rewritten there; or
+  holds the same as the remote's does now, which went on from where it was."
   [{protected :immutable} s remote there moves]
   (let [was (seen s remote)]
     (doseq [[b c] there]
@@ -541,7 +548,7 @@
       (check-branch-name b)
       (when (not= to (there b)) (refuse :invalid-mutation (str "Branch " b " of " remote " is not at " to)))
       (when (or (nil? now) (not= now from)) (refuse :conflict (str "Branch " b " has moved meanwhile")))
-      (when-not (or (forward? s now to) (and (= now (was b)) (not (contains? protected b))))
+      (when-not (or (forward? s now to) (and (= now (was b)) (not (contains? protected b))) (and (was b) (forward? s (was b) to) (same-code? s now to)))
         (refuse :invalid-mutation (str "Branch " b " holds what " (named b remote) " does not: merge it"))))
     (let [follow (fn [m] (update-keys m #(named % remote)))]
       {:state (normalized (-> s

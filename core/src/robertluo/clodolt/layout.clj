@@ -173,6 +173,14 @@
         (into kept)
         (into assets))))
 
+(defn untouched
+  "`writes`, `view-writes` of `disk`, which says what graph `previous` does,
+  without the files kept beside the code that are the same in `g`: however
+  `disk` has them, they stay."
+  [disk previous g writes]
+  (let [[was now] (map texts-beside [previous g])]
+    (into {} (remove (fn [[path _]] (and (disk path) (was path) (= (was path) (now path))))) writes)))
+
 (defn differing
   "The paths of `disk` that do not say what graph `g` says, in whatever way
   they do, and those only one of the two has. `read` is the code of `disk` as

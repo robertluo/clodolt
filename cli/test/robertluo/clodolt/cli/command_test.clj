@@ -21,6 +21,8 @@
     "remote n u --git c --at r" "remote" ["n" "u"] {:git-commit "c" :at "r"}
     "remote n --branches a,b/c" "remote" ["n"] {:branches #{"a" "b/c"}}
     "remote n --branches *" "remote" ["n"] {:branches :all}
+    "remote n --out a,b" "remote" ["n"] {:out #{"a" "b"}}
+    "remote n --out a --yes" "remote" ["n"] {:out #{"a"} :yes? true}
     "sync d --server s" "sync" ["d"] {:server "s"}
     "push --remote r" "push" [] {:remote "r"}
     "serve --port 0" "serve" [] {:port 0})
@@ -33,7 +35,7 @@
       "op log --limit many" "--limit needs a value"
       "export x y --server s" "--server needs --project"
       "link x y --server s" "--server needs --project"
-      "remote n" "remote <name> needs --branches"
+      "remote n" "remote <name> needs --branches or --out"
       "remote n u" "remote needs --project, or --git"))
   (testing "every command is told of"
     (doseq [c (keys @#'command/commands)] (is (str/includes? command/usage (str "\n  " c)) c))))

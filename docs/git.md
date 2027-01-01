@@ -1,7 +1,6 @@
 # A remote that is Git
 
-Status: design agreed 2027-01-01; steps 1 and 2 are built (section 7): a fetch, by hand and in the
-background. What is about going out and the web client is design still.
+Status: design agreed 2027-01-01; all four steps are built (section 7).
 
 A project here and a repository on GitHub, say, are kept in step by the running server, in
 the background. CloDolt stays the version control and needs no Git: this is for a project
@@ -52,6 +51,8 @@ says so, and which branches it is for:
            :url "https://github.com/owner/repo.git"
            :project "owner/repo"
            :branches #{"main" "next"}     ; kept in step; without it, every branch there is
+           :out #{"main"}                 ; go out; without it, none
+           :sent {"4941dafb…" "90aa21c7…"} ; Git commits made of commits here, and those
            :starts {"8354fc83…" "117eebe2…"} ; a Git commit, and the one here it is (section 4)
            :failing {"main" {:commit "…" :why "…" :since #inst "…"}}}} ; only where it is so
 ```
@@ -97,10 +98,14 @@ added here. So it is one step to undo, and one cut short goes on where it was.
 - **A commit that does not read** (a parenthesis missing, a var deleted that is still used)
   is passed over when a later one does: the change of the later stands for both, and says
   so. At the tip there is no later one: the state is failing until there is.
+- **One whose files are those of a commit known already**, the same Git tree, says what that
+  one does, and is not read: a branch of ours merged or folded there, or something taken
+  back, keeps every id.
 - **A squash merge** is a new commit that says what ours do. Where `main` here and there have
   parted but their code is the same, `main` moves to theirs. It is the one move that is not
-  forward: nothing is lost by it, it is told, and undone as one operation. This comes with
-  step 4: until something goes out from here, there is nothing to squash.
+  forward: nothing is lost by it, and it is undone as one operation. Not where theirs was
+  rewritten. When others' work went into `main` there before the squash, its files are no
+  commit's of ours: what the branch added is new, and the state is diverged.
 - **What CloDolt cannot hold**, a symbolic link or a submodule, makes a commit one that does
   not read. Neither this repository nor lasagna-pattern has any.
 - **Libraries are looked up** by running `clojure -Spath` on the commit's `deps.edn` in a
@@ -123,6 +128,12 @@ An empty project starts at any commit: that one is its import.
 
 For a branch that goes out (section 2) and is ahead, each change not there yet becomes one Git commit:
 
+```
+clodolt remote github --out main          # what would go, and whose names and emails
+clodolt remote github --out main --yes    # let it; '' for none
+clodolt push --remote github              # now; the server does it by itself, each minute
+```
+
 - **The Git tree is the parent's, with what the change edits.** A file it does not touch keeps
   its bytes. In one it does, each top-level form that says the same stays as it is laid
   out there, so a diff on GitHub shows what was changed and no more.
@@ -132,11 +143,17 @@ For a branch that goes out (section 2) and is ahead, each change not there yet b
 - **Forward only.** When GitHub refuses, someone was faster: it is fetched, and the state says
   what is so now.
 - **A change with an open conflict stays**, and so do those on top of it.
+  The state is then that of the branch there; what Git refused is told with it (`:unsent`).
+- **One deleted there goes out no more**, as GitHub does with a branch that was merged: it is
+  taken off the names, and not made again.
+- **The commit is the change's in all**: its committer and the time of it too, so making it
+  again makes the same one. Nothing in it says CloDolt.
 - **What went out is immutable here**, as what any remote's branch reaches: an edit after
   that is a new change on top. A branch whose changes are still being rewritten is
   better not named.
 
-Of each that went out the Git commit is noted, so that it is known when it comes back.
+Of each that goes out the Git commit is noted (`:sent`), before it is pushed, so that it is
+known when it comes back.
 
 ## 6. In the background
 
@@ -171,7 +188,7 @@ Core has a remote's kind and where it fails, and makes a commit of what a folder
    to measure what a commit takes.
 2. ✔ **In the background**, for `clodolt`, in only.
 3. ✔ **The state in the web client**, and where it failed: on the project's page.
-4. **Out**, tried against a bare repository on this machine before any on GitHub.
+4. ✔ **Out**, tried against a bare repository on this machine before any on GitHub.
 
 What decides, which commits are new, what a branch's state is, what is passed over, what
 may go out, is a pure function of what both sides hold, and tested as one. Running Git is
@@ -187,3 +204,4 @@ the rest.
 - **Pull requests** as something of their own: a branch goes out, and the request is made on
   GitHub.
 - **Tags** are not brought.
+- **`:sent` grows**, by some 90 bytes for each commit that goes out, in the project's settings.

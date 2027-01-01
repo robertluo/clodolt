@@ -55,8 +55,9 @@
 (defn- followed
   "What a fetch does to local branch `b`, at `here`, when the remote's went
   from `was` to `there`: :same, :moved (to be), :ahead, :diverged, or
-  :untracked when there is none."
-  [immutable commit b here was there]
+  :untracked when there is none. `same?` is whether two commits hold the
+  same."
+  [immutable commit same? b here was there]
   (let [above? (fn [x y] ((changes/ancestors-of commit [y]) x))]
     (cond (nil? here) :untracked
           (= here there) :same
@@ -64,6 +65,9 @@
           (above? there here) :ahead
           ;; rewritten there, and nothing of ours on it
           (and (= here was) (not (contains? immutable b))) :moved
+          ;; what is ours was folded into one there, say: nothing is lost, and
+          ;; nothing was rewritten there
+          (and was (above? was there) (same? here there)) :moved
           :else :diverged)))
 
 (defn- standing
@@ -73,7 +77,8 @@
   [commit here there was]
   (let [above #(changes/ancestors-of commit [%])]
     (cond
-      (nil? there) {:state :none}
+      (= nil here there) {:state :none}
+      (nil? there) {:state :here}
       (nil? here) {:state :there}
       (= here there) {:state :even :ahead 0 :behind 0}
       :else (let [ours (above here), theirs (above there)
@@ -90,20 +95,22 @@
   branches were when it was last seen, and what is in the way."
   [s remotes]
   (let [commit #(changes/commit s %), heads (changes/heads s)]
-    (for [[remote {:keys [url kind project branches failing away left rewritten]}] (sort-by key remotes)
+    (for [[remote {:keys [url kind project branches failing away left rewritten out unsent]}] (sort-by key remotes)
           :let [seen (changes/seen s remote)]]
       (cond-> {:remote/name remote :remote/url url :remote/project project
                :remote/branches
-               (vec (for [b (sort (into (set (keys seen)) (keys failing)))
+               (vec (for [b (sort (-> (set (keys seen)) (into (keys failing)) (into out)))
                           :let [here (heads b), there (seen b)
                                 {:keys [state ahead behind]} (standing commit here there (get-in rewritten [b :was]))]]
                       (cond-> {:branch/name b :branch/state state}
                         here (assoc :branch/here here)
                         there (assoc :branch/there there)
                         ahead (assoc :branch/ahead ahead :branch/behind behind)
-                        (get failing b) (assoc :branch/failing (get failing b)))))}
+                        (get failing b) (assoc :branch/failing (get failing b))
+                        (get unsent b) (assoc :branch/unsent (get unsent b)))))}
         kind (assoc :remote/kind kind)
         branches (assoc :remote/only branches)
+        (seq out) (assoc :remote/out (set out))
         away (assoc :remote/away away)
         (seq left) (assoc :remote/left left)))))
 
@@ -130,7 +137,7 @@
                   (if (or (by-id tip) (commit-here tip))
                     r
                     (let [cs (missing b (concat have (filter by-id (vals branches))))
-                          parents (into {} (map (juxt :commit/id #(select-keys (set/rename-keys % {:commit/parents :parents}) [:parents]))) cs)
+                          parents (into {} (map (juxt :commit/id #(select-keys (set/rename-keys % {:commit/parents :parents :commit/code :code}) [:parents :code]))) cs)
                           ;; the branch may have gone on since `there` was read
                           of-tip (changes/ancestors-of parents [tip])
                           new (for [{:commit/keys [id]} cs :when (and (of-tip id) (not (by-id id)) (not (commit-here id)))] id)]
@@ -139,8 +146,9 @@
                       (-> r (update :ids into new) (update :by-id merge (select-keys parents new))))))
                 {:ids [] :by-id {}} (sort branches))
         commit #(or (by-id %) (commit-here %))
+        same? #(let [[a b] (map (comp :code commit) [%1 %2])] (and a (= a b)))
         done (vec (for [[b h] (sort branches)]
-                    (cond-> {:branch b :commit h :local (followed immutable commit b (heads b) (was b) h)}
+                    (cond-> {:branch b :commit h :local (followed immutable commit same? b (heads b) (was b) h)}
                       (and (was b) (not ((changes/ancestors-of commit [h]) (was b)))) (assoc :rewritten? true :was (was b)))))
         moves (into {} (for [{:keys [branch commit local]} done :when (= :moved local)] [branch {:from (heads branch) :to commit}]))]
     {:tx-data (-> []
@@ -150,6 +158,17 @@
                     (conj [:operations nil (cond-> {:op/kind :fetch :op/remote remote :op/seen branches}
                                              (seq moves) (assoc :op/moves moves))])))
      :report {:commits (count ids) :branches done}}))
+
+(defn unsent
+  "The commits that branch `b` of state `s` reaches and none of `since` do,
+  parents first, to be told to another version control: [{:commit :change
+  :parents :description :author :date :conflict?}]; nil without such a branch.
+  `conflicts?` is asked of a commit."
+  [s conflicts? b since]
+  (when-let [tip (when-not (changes/hidden? b) ((changes/heads s) b))]
+    (vec (for [{:keys [author email] :as c} (missing s tip since)]
+           (assoc (select-keys c [:commit :change :parents :description :date])
+                  :author {:user/name author :user/email email} :conflict? (boolean (conflicts? c)))))))
 
 (defn outgoing
   "The effects bringing `there`, an end, what the `:branches` of a project here

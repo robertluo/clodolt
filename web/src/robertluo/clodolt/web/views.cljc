@@ -373,26 +373,29 @@
       :diverged [(str "diverged: " (n ahead) " here, " behind " there") "each has what the other lacks: merge the two"]
       :rewritten [(str "rewritten there: " (n ahead) " here, " behind " there") "what was there is there no more; nothing was moved here"]
       :there ["only there" "no branch of that name is here"]
+      :here ["only here" "it was not sent yet"]
       :none ["never brought" nil])))
 
 (defn- remote-section
   "A remote of the project: how each of its branches is to ours, and what is in
   the way."
-  [{:remote/keys [name url only away left branches]}]
+  [{:remote/keys [name url only out away left branches]}]
   (let [trouble (fn [what {:keys [why since]}] [:div.banner [:span what ", since " (date since) ": " why]])]
     [:section.remote {:replicant/key name}
      [:h3 name " " [:span.muted url]]
      (when only
        [:p.note (if (seq only) (str "Only " (str/join ", " (sort only)) (if (next only) " are" " is") " followed.") "No branch is followed.")])
+     [:p.note (if (seq out) (str "What is added to " (str/join ", " (sort out)) " here goes out.") "Nothing goes out.")]
      (when away (trouble "It does not answer" away))
      (if (seq branches)
        [:ul.plain
-        (for [{:branch/keys [failing state] :as b} branches
+        (for [{:branch/keys [failing unsent state] :as b} branches
               :let [[words meaning] (standing b)]]
           [:li {:replicant/key (:branch/name b)}
            [:span.badge.branch (:branch/name b)] " " [:span {:class ["standing" (clojure.core/name state)]} words]
            (when meaning [:span.muted " · " meaning])
-           (when failing (trouble (str "Commit " (subs (:commit failing) 0 (min 8 (count (:commit failing)))) " could not be brought") failing))])]
+           (when failing (trouble (str "Commit " (subs (:commit failing) 0 (min 8 (count (:commit failing)))) " could not be brought") failing))
+           (when unsent (trouble (str "Not sent from change " (short-id (:change unsent)) " on") unsent))])]
        [:p.note "None of its branches is here yet."])
      (when (seq left)
        [:ul.plain (for [[b why] (sort left)] [:li {:replicant/key b} [:span.badge b] [:span.muted " is not followed: " why]])])]))

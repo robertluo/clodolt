@@ -76,9 +76,9 @@
                            :change/branches ["main"] :change/author {:author/name "ann"}}]}]
     :ops [true {'ops []}]
     :branches [true {'branches [{:branch/name "main" :branch/change main :branch/protected? true}]}]
-    :remotes [true {'remotes [{:remote/name "github" :remote/url "https://h/a.git" :remote/project "a" :remote/kind :git
+    :remotes [true {'remotes [{:remote/name "github" :remote/url "https://h/a.git" :remote/project "a" :remote/kind :git :remote/out #{"main"}
                                :remote/away {:why "no route" :since created} :remote/left {"old" "before the start"}
-                               :remote/branches [{:branch/name "main" :branch/state :ahead :branch/ahead 2 :branch/behind 0}
+                               :remote/branches [{:branch/name "main" :branch/state :ahead :branch/ahead 2 :branch/behind 0 :branch/unsent {:change "kmoqtzuvwlxs" :why "rejected" :since created}}
                                                  {:branch/name "torn" :branch/state :none :branch/failing {:commit "0123456789" :why "EOF" :since created}}]}]}]
     :change [true (if (#{"main" "kmoqtzuvwlxs"} (nth k 2))
                     {'b nil 'c {:change/id main :change/parents [] :change/description "Import" :change/immutable? true}}
@@ -153,7 +153,7 @@
   (testing "the log"
     (let [page (texts (views/page (page-at "/p/alpha")))]
       (is (every? #(str/includes? page %) ["Import" "kmoqtzuvwlxs" "main" "Operations"]))
-      (is (every? #(str/includes? page %) ["github" "https://h/a.git" "2 changes ahead" "does not answer" "no route" "01234567 could not be brought" "EOF" "before the start"]))))
+      (is (every? #(str/includes? page %) ["github" "https://h/a.git" "2 changes ahead" "does not answer" "no route" "01234567 could not be brought" "EOF" "before the start" "added to main here goes out" "Not sent from change kmoqtzuvwlxs on" "rejected"]))))
   (testing "a change by its branch: its code, what it changed"
     (let [s (page-at "/p/alpha/c/main")
           page (texts (views/page s))]

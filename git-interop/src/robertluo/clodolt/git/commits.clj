@@ -23,17 +23,17 @@
   [out]
   (vec (for [line (str/split-lines out) :when (seq line), :let [[sha & ps] (str/split line #" ")]] [sha (vec ps)])))
 
-(def log-format "How `git log -z` is to print what `told` reads." "--format=%H%x00%an%x00%ae%x00%at%x00%B")
+(def log-format "How `git log -z` is to print what `told` reads." "--format=%H%x00%T%x00%an%x00%ae%x00%at%x00%B")
 
 (defn told
-  "What `git log -z` in `log-format` printed: [{:sha :author :date
+  "What `git log -z` in `log-format` printed: [{:sha :tree :author :date
   :description}], in its order."
-  {:examples {["s\u0000Ann\u0000a@x\u00002\u0000Fix\n\nWhy\n\u0000"]
-              [{:sha "s" :author {:user/name "Ann" :user/email "a@x"} :date #inst "1970-01-01T00:00:02" :description "Fix\n\nWhy"}]
+  {:examples {["s\u0000t\u0000Ann\u0000a@x\u00002\u0000Fix\n\nWhy\n\u0000"]
+              [{:sha "s" :tree "t" :author {:user/name "Ann" :user/email "a@x"} :date #inst "1970-01-01T00:00:02" :description "Fix\n\nWhy"}]
               [""] []}}
   [out]
-  (vec (for [[sha who email at message] (partition 5 (fields out))]
-         {:sha sha :author {:user/name who :user/email email} :date (java.util.Date. (* 1000 (parse-long at)))
+  (vec (for [[sha tree who email at message] (partition 6 (fields out))]
+         {:sha sha :tree tree :author {:user/name who :user/email email} :date (java.util.Date. (* 1000 (parse-long at)))
           :description (str/trimr message)})))
 
 (defn- outside? [path] (some #(or (#{"" "." ".."} %) (= ".git" (str/lower-case %))) (str/split path #"/" -1)))
@@ -94,16 +94,17 @@
 
 (defn followed
   "Those of `there`, {branch sha}, that a remote is for, `branches` being its
-  set, or nil for all: {:there {branch sha} :left {branch why}}, the last
-  those it cannot be."
-  {:examples {[nil {"main" 1 "b" 2}] {:there {"main" 1 "b" 2} :left {}}
-              [#{"b" "c"} {"main" 1 "b" 2}] {:there {"b" 2} :left {"c" "there is no such branch there"}}
-              [#{} {"main" 1}] {:there {} :left {}}
-              [nil {"main" 1 "npm/@x/y" 2}] {:there {"main" 1} :left {"npm/@x/y" "no branch here has an @ in its name"}}}}
-  [branches there]
-  (let [fit? #(not (str/includes? % "@")), chosen (if branches (select-keys there branches) there)]
+  set, or nil for all, and `out` those that go out: {:there {branch sha} :left
+  {branch why}}, the last those it cannot be."
+  {:examples {[nil nil {"main" 1 "b" 2}] {:there {"main" 1 "b" 2} :left {}}
+              [#{"b" "c"} #{"d"} {"main" 1 "b" 2}] {:there {"b" 2} :left {"c" "there is no such branch there"}}
+              [#{} nil {"main" 1}] {:there {} :left {}}
+              [#{} #{"main"} {"main" 1}] {:there {"main" 1} :left {}}
+              [nil nil {"main" 1 "npm/@x/y" 2}] {:there {"main" 1} :left {"npm/@x/y" "no branch here has an @ in its name"}}}}
+  [branches out there]
+  (let [fit? #(not (str/includes? % "@")), chosen (if branches (select-keys there (concat branches out)) there)]
     {:there (into {} (filter (comp fit? key)) chosen)
-     :left (into {} (concat (for [b branches :when (not (there b))] [b "there is no such branch there"])
+     :left (into {} (concat (for [b branches :when (not (or (there b) (contains? out b)))] [b "there is no such branch there"])
                             (for [[b] chosen :when (not (fit? b))] [b "no branch here has an @ in its name"])))}))
 
 (defn brought
@@ -117,9 +118,11 @@
   Answers {:at :passed :stopped :unread}: `:stopped`, {sha [sha why]}, are
   those that could not be brought for no fault of their own, and who is after
   one, each with the one it was; `:unread` are the libraries that `read` said,
-  as :unread, could not be told."
-  [read at above commits]
-  (reduce (fn [{:keys [at passed stopped] :as r} {:keys [sha] :as c}]
+  as :unread, could not be told. `trees`, {tree commit}, are of those that
+  are: `read` is told, as :like, which one has the same files."
+  ([read at above commits] (brought read at above {} commits))
+  ([read at above trees commits]
+  (reduce (fn [{:keys [at passed stopped trees] :as r} {:keys [sha tree] :as c}]
             (let [theirs (above sha)
                   ps (vec (take 2 (distinct (keep #(standing at above %) theirs))))
                   over (select-keys passed (mapcat #(stood-for at above passed %) theirs))
@@ -129,12 +132,13 @@
                 (empty? ps) r
                 :else
                 (let [{:keys [commit unread unreadable stop]}
-                      (read (assoc c :change (change-id sha) :parents ps :description (description c (count theirs) over)))]
-                  (cond commit (-> r (assoc-in [:at sha] commit) (update :unread into unread))
+                      (read (cond-> (assoc c :change (change-id sha) :parents ps :description (description c (count theirs) over))
+                              (get trees tree) (assoc :like (trees tree))))]
+                  (cond commit (-> r (assoc-in [:at sha] commit) (cond-> tree (assoc-in [:trees tree] commit)) (update :unread into unread))
                         unreadable (assoc-in r [:passed sha] unreadable)
                         :else (assoc-in r [:stopped sha] [sha stop]))))))
-          {:at at :passed {} :stopped {} :unread (sorted-set)}
-          commits))
+          {:at at :passed {} :stopped {} :unread (sorted-set) :trees trees}
+          commits)))
 
 (defn tips
   "Where the branches `there`, {branch sha}, are here, after `brought`:
@@ -161,7 +165,7 @@
   (into {} (for [[b] there :when (not (or (tips b) (failing b)))] [b "it parted before the commit this starts at"])))
 
 (defn- asked-for "What remote `told` is, what is in the way aside." [told]
-  (dissoc told :failing :away :left :rewritten))
+  (dissoc told :failing :away :left :rewritten :unsent))
 
 (defn away
   "Remote `told`, not answering for `why`, as of `now` or since it has not."
@@ -184,7 +188,8 @@
     (cond-> (asked-for told)
       (seq failing) (assoc :failing failing)
       (seq left) (assoc :left left)
-      (seq rewritten) (assoc :rewritten rewritten))))
+      (seq rewritten) (assoc :rewritten rewritten)
+      (:unsent told) (assoc :unsent (:unsent told)))))
 
 (defn due?
   "Whether a remote, told as `told`, whose branches are `there`, {branch sha},
@@ -205,13 +210,161 @@
   "Whether fetch `now` is to be told, `before` being the one before it: it
   brought something, or what could not be brought, or is left, is another."
   {:examples {[nil {:commits 0 :branches [{:local :same}] :failing {}}] false
+              [nil {:commits 0 :branches [] :withdrawn #{"a"}}] true
               [nil {:commits 0 :branches [{:local :moved}] :failing {}}] true
               [nil {:commits 0 :branches [] :left {"old" "why"}}] true
               [{:failing {"main" 1}} {:commits 0 :branches [] :failing {"main" 1}}] false
               [{:failing {"main" 1}} {:commits 0 :branches [] :failing {}}] true}}
-  [before {:keys [commits branches] :as now}]
-  (boolean (or (pos? commits) (some (comp #{:moved} :local) branches)
+  [before {:keys [commits branches withdrawn] :as now}]
+  (boolean (or (pos? commits) (seq withdrawn) (some (comp #{:moved} :local) branches)
                (some #(not= (get now % {}) (get before % {})) [:failing :left]))))
+
+;; ---------------------------------------------------------------------------
+;; Ours as Git's
+
+(defn withdrawn
+  "Those of the branches `out` that were there, `seen`, when last looked, and
+  are not in `there` now: deleted, as is done with one that was merged. They
+  are not to be made again."
+  {:examples {[#{"main" "topic" "new"} {"main" 1 "topic" 2} {"main" 3}] #{"topic"}, [nil {"main" 1} {}] #{}}}
+  [out seen there]
+  (into #{} (filter #(and (seen %) (not (there %)))) out))
+
+(defn without-out
+  "Remote `told`, of whose branches `gone` go out no more."
+  {:examples {[{:out #{"a" "b"} :unsent {"a" 1}} #{"a"}] {:out #{"b"}}, [{:out #{"a"}} #{"a"}] {}, [{:url "u"} #{}] {:url "u"}}}
+  [told gone]
+  (let [out (reduce disj (set (:out told)) gone), unsent (apply dissoc (:unsent told) gone)]
+    (cond-> (dissoc told :out :unsent) (seq out) (assoc :out out) (seq unsent) (assoc :unsent unsent))))
+
+(defn to-send
+  "Which branches of remote `told` have something to go out, `standings` being
+  the :remote/branches of the API's: those named that are ahead of theirs, or
+  that are not there. One whose end there could not be brought, or parted
+  before the start, waits."
+  {:examples {[{:out #{"a" "b" "c" "d" "e"} :failing {"d" {}} :left {"e" ""}}
+               [{:branch/name "a" :branch/state :ahead} {:branch/name "b" :branch/state :diverged} {:branch/name "c" :branch/state :here}
+                {:branch/name "d" :branch/state :ahead} {:branch/name "e" :branch/state :here} {:branch/name "f" :branch/state :ahead}]] ["a" "c"]
+              [{} [{:branch/name "a" :branch/state :ahead}]] []}}
+  [{:keys [out failing left]} standings]
+  (vec (for [{:branch/keys [name state]} standings
+             :when (and (contains? (set out) name) (#{:ahead :here} state) (not (contains? failing name)) (not (contains? left name)))]
+         name)))
+
+(defn sendable
+  "How far commits `cs`, parents first, as `clodolt/unsent` has them, can go
+  out, `at` being those that are there, {commit sha}: {:send [c] :held
+  {:change :why}}. What holds a conflict stays, and who is on it; so does what
+  is on what came before the start, and one with a `:why` of its own. The last
+  that goes is where the branch is to be."
+  {:examples {[{0 "s"} []] {:send [] :held nil}
+              [{0 "s"} [{:commit 1 :change "a" :parents [0]} {:commit 2 :change "b" :parents [1] :conflict? true} {:commit 3 :change "c" :parents [2]}]]
+              {:send [{:commit 1 :change "a" :parents [0]}] :held {:change "b" :why "it holds open conflicts"}}
+              [{0 "s"} [{:commit 1 :change "a" :parents []}]]
+              {:send [] :held {:change "a" :why "it came before the commit this starts at"}}
+              ;; two lines that meet where one cannot go: neither is the branch
+              [{0 "s"} [{:commit 1 :change "a" :parents [0]} {:commit 2 :change "b" :parents [0] :conflict? true} {:commit 3 :change "c" :parents [1 2]}]]
+              {:send [{:commit 1 :change "a" :parents [0]}] :held {:change "b" :why "it holds open conflicts"}}}}
+  [at cs]
+  (let [by-id (into {} (map (juxt :commit identity)) cs)
+        {:keys [fine held]}
+        (reduce (fn [{:keys [fine] :as r} {:keys [commit change parents conflict?] :as c}]
+                  (let [why (cond (:why c) (:why c)
+                                  conflict? "it holds open conflicts"
+                                  (or (empty? parents) (some #(not (or (at %) (by-id %))) parents)) "it came before the commit this starts at")]
+                    (cond why (update r :held #(or % {:change change :why why}))
+                          (every? #(or (at %) (fine %)) parents) (assoc-in r [:fine commit] c)
+                          :else r)))
+                {:fine {} :held nil} cs)
+        ;; the branch goes as far as its own line does
+        tip (->> (:commit (peek (vec cs))) (iterate #(first (:parents (by-id %)))) (take-while by-id) (filter fine) first)
+        under (loop [todo [tip], seen #{}]
+                (if-let [c (peek todo)]
+                  (recur (into (pop todo) (when-not (seen c) (filter fine (:parents (fine c))))) (conj seen c))
+                  seen))]
+    {:send (filterv (comp under :commit) cs) :held held}))
+
+(defn made
+  "`cs`, parents first, made Git's by `make`, a function of {commit sha} and
+  one of them that answers {:sha} or {:why}: {:at {commit sha} :whys {commit
+  {:why}}}. What is on one that could not be is not tried."
+  {:examples {[(fn [at c] (if (= 2 (:commit c)) {:why "no"} {:sha [(:commit c) (map at (:parents c))]}))
+               {0 "s"} [{:commit 1 :parents [0]} {:commit 2 :parents [1]} {:commit 3 :parents [2]}]]
+              {:at {0 "s" 1 [1 ["s"]]} :whys {2 {:why "no"}}}}}
+  [make at cs]
+  (reduce (fn [{:keys [at] :as r} {:keys [commit parents] :as c}]
+            (if (every? at parents)
+              (let [{:keys [sha why]} (make at c)] (if sha (assoc-in r [:at commit] sha) (assoc-in r [:whys commit] {:why why})))
+              r))
+          {:at at :whys {}} cs))
+
+(defn- said [s] (str/trim (str/replace (str s) #"[<>\p{Cntrl}]" "")))
+
+(defn commit-text
+  "Commit `c`, as `clodolt/unsent` has it, as Git keeps one, of `tree` on
+  `parents`, shas. It is the same each time it is made."
+  {:examples {[{:author {:user/name "Ann <x>" :user/email "a@x"} :date #inst "1970-01-01T00:00:02.5" :description "Fix\n\nWhy"} "t" ["p" "q"]]
+              "tree t\nparent p\nparent q\nauthor Ann x <a@x> 2 +0000\ncommitter Ann x <a@x> 2 +0000\n\nFix\n\nWhy\n"
+              [{:author {} :date #inst "1970-01-01" :description ""} "t" []] "tree t\nauthor unknown <> 0 +0000\ncommitter unknown <> 0 +0000\n\n\n"}}
+  [{:keys [author date description]} tree parents]
+  (let [who (str (or (not-empty (said (:user/name author))) "unknown") " <" (said (:user/email author)) "> " (quot (inst-ms date) 1000) " +0000")]
+    (str "tree " tree "\n" (str/join (for [p parents] (str "parent " p "\n")))
+         "author " who "\ncommitter " who "\n\n" description "\n")))
+
+(defn index-info
+  "What `git update-index -z --index-info` takes to have files `blobs`, {path
+  blob}, nil for one that goes, in place of what tree `was` has. A file that
+  could be run still can; `runs` says which that are new can."
+  {:examples {[{"a" {:executable? true}} {"a" "1" "b" "2" "c" nil "d" "3"} #{"d"}]
+              "100755 1\ta\u0000100644 2\tb\u00000 0000000000000000000000000000000000000000\tc\u0000100755 3\td\u0000"}}
+  [was blobs runs]
+  (str/join (for [[path blob] (sort-by key blobs)]
+              (str (cond (nil? blob) (str "0 " (str/join (repeat 40 "0")))
+                         (if (contains? runs path) (runs path) (:executable? (was path))) (str "100755 " blob)
+                         :else (str "100644 " blob))
+                   "\t" path "\u0000"))))
+
+(defn trees
+  "What `git cat-file --batch-check=%(objectname)` printed of the trees of
+  `shas`, in their order: {tree sha}. Those not there are left out."
+  {:examples {[["a" "b"] "t1\nb^{tree} missing\n"] {"t1" "a"}}}
+  [shas out]
+  (into {} (for [[sha line] (map vector shas (str/split-lines out)) :when (not (str/includes? line " "))] [line sha])))
+
+(defn who-goes
+  "Whose names go out with commits `cs`: [[name email how-many]], who made
+  most first."
+  {:examples {[[{:author {:user/name "B" :user/email "b"}} {:author {:user/name "A" :user/email "a"}} {:author {:user/name "B" :user/email "b"}}]]
+              [["B" "b" 2] ["A" "a" 1]]}}
+  [cs]
+  (vec (for [[[who email] n] (sort-by (juxt (comp - val) key) (frequencies (map (juxt (comp :user/name :author) (comp :user/email :author)) cs)))]
+         [who email n])))
+
+(defn unsent
+  "What of `held`, {branch {:change :why}}, is to be said of a remote: each
+  since `now`, or since it was so in `before`."
+  {:examples {[{"a" {:change "x" :why "no"} "b" {:change "y" :why "no"}} {"a" {:change "x" :why "no" :since 1} "b" {:change "y" :why "other" :since 1}} 9]
+              {"a" {:change "x" :why "no" :since 1} "b" {:change "y" :why "no" :since 9}}}}
+  [held before now]
+  (into {} (for [[b how] held, :let [was (get before b)]] [b (if (= how (dissoc was :since)) was (assoc how :since now))])))
+
+(defn sending?
+  "Whether what is to go out, `now`, is to be tried, `was` being the last
+  try: {:what :held? :at}. What was held then is tried again after `again-ms`,
+  or when there is another."
+  {:examples {[nil [] 0 10] false, [nil ["a"] 0 10] true
+              [{:what ["a"] :held? true :at 0} ["a"] 5 10] false, [{:what ["a"] :held? true :at 0} ["a"] 10 10] true
+              [{:what ["a"] :held? true :at 0} ["b"] 5 10] true, [{:what ["a"] :at 0} ["a"] 5 10] true}}
+  [was what now again-ms]
+  (boolean (and (seq what)
+                (not (and (:held? was) (= what (:what was)) (< (- now (:at was)) again-ms))))))
+
+(defn sent-news?
+  "Whether `answer`, `send-out`'s, is to be told, `before` being the last."
+  {:examples {[nil {:sent [] :unsent {}}] false, [nil {:sent [1]}] true, [{:unsent {"a" 1}} {:sent [] :unsent {"a" 1}}] false
+              [nil {:sent [] :unsent {"a" 1}}] true}}
+  [before {:keys [sent unsent]}]
+  (boolean (or (seq sent) (and (seq unsent) (not= unsent (:unsent before))))))
 
 (defn project-of
   "What the repository at `url` is called: its owner and name."

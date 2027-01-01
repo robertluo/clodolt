@@ -15,7 +15,8 @@
   {:email-of git/email
    :formats [markdown/format]
    :folder git/folder
-   :git {:start git-remote/start :fetch git-remote/fetch :keep-up git-remote/keep-up}
+   :git {:start git-remote/start :fetch git-remote/fetch :send-out git-remote/send-out :would-go git-remote/would-go
+         :keep-up git-remote/keep-up}
    :backups {:transact backup/transact
              :points backup/points
              :point backup/point-at

@@ -84,6 +84,11 @@
   (exchange/outgoing {:state (ops/state conn) :conflicts? #(store/conflicts? conn (:snapshot %)) :packed (partial history/packed db)}
                      (end-of there) opts))
 
+(defn unsent
+  "`exchange/unsent` of value `db`."
+  [{:keys [conn]} branch since]
+  (exchange/unsent (ops/state conn) #(store/conflicts? conn (:snapshot %)) branch since))
+
 (defn transact
   "Does `effects` to the project elsewhere at `conn`: commits, then at most one
   effect more. Commits show nowhere until a branch moves to them, so that one

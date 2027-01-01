@@ -106,7 +106,8 @@ all, until a server admin restores or purges it. `:project/directory`
 how its tests run (`:test-runs`). `:project/remotes`, `{name {:url :project}}`,
 are the projects elsewhere it exchanges changes with; the server itself never
 goes there. Since `:version` 36 one may have `:kind :git`: a Git repository, with `:branches`
-(a set; every branch without), `:starts` and `:failing` (git.md, The remote). **A project that cannot be read**, its
+(a set; every branch without), `:starts` and `:failing` (git.md, The remote), and since 39
+`:out`, the branches that go out, `:sent` and `:unsent`. **A project that cannot be read**, its
 database damaged or gone, has `:project/unreadable`, why, since `:version` 37: what is
 asked of it is an error, `:unreadable`, and the others are as they were. It is not
 trusted meanwhile, and can be deleted. `:project/trusted?` is true unless the project was cloned from another
@@ -238,12 +239,13 @@ asked of the remote.
 |---|---|
 | `:remote/name`, `:remote/url`, `:remote/project`, `:remote/kind` | as they are set; `:kind` is `:git` or not there |
 | `:remote/only` | the branches it is for, a set; not there: all |
+| `:remote/out` | those that go out, a set; not there: none |
 | `:remote/away` | `{:why :since}`: it does not answer |
 | `:remote/left` | `{branch why}`: those that cannot be followed |
-| `:remote/branches` | each `{:branch/name :branch/state}`, with `:branch/here` and `:branch/there`, commits; `:branch/ahead` and `:branch/behind`, how many each has that the other lacks; and `:branch/failing`, `{:commit :why :since}`, what could not be brought |
+| `:remote/branches` | each `{:branch/name :branch/state}`, with `:branch/here` and `:branch/there`, commits; `:branch/ahead` and `:branch/behind`, how many each has that the other lacks; and `:branch/failing`, `{:commit :why :since}`, what could not be brought, and `:branch/unsent`, `{:change :why :since}`, what did not go out |
 
 `:branch/state` is `:even`, `:behind`, `:ahead`, `:diverged`, `:rewritten` (git.md, section 1),
-`:there` (no branch of that name here) or `:none` (never brought).
+`:there` (no branch of that name here), `:here` (one that goes out and is not there yet) or `:none` (never brought).
 
 ### `:branches`
 

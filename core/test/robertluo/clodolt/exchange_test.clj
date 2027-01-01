@@ -160,3 +160,20 @@
         (is (= [["main" :even nil] ["new" :none failing]] (map (juxt :branch/name :branch/state :branch/failing) (:remote/branches r))))
         (is (= [#{"main" "new"} away {"old" "why"}] ((juxt :remote/only :remote/away :remote/left) r)))))
     (is (= [[] []] [(vec (exchange/standings both {})) (:remote/branches (first (exchange/standings both {"gh" {:url "u" :project "p"}})))]))))
+
+(deftest what-another-is-to-be-told
+  (let [s (more (more start 0 :f "f2") 1 :g "g2")
+        told (exchange/unsent s #(= "g2" (:g (:snapshot %))) "main" [(main start)])]
+    (is (= [false true] (map :conflict? told)) "parents first")
+    (is (= [(main start)] (:parents (first told))))
+    (is (= #{:commit :change :parents :description :date :author :conflict?} (set (keys (first told)))))
+    (is (= [] (exchange/unsent s (constantly false) "main" [(main s)])))
+    (is (nil? (exchange/unsent s (constantly false) "nope" [])))))
+
+(deftest folded-there
+  (let [ours (fetched (more (fetched start start) 0 :f "f2") start)
+        ;; one change there that says what two here do
+        there (more start 3 :f "f2")]
+    (is (= {"main" :moved} (followed (in ours there))))
+    (is (= (main there) (main (done ours (in ours there)))) "though it is no later one")
+    (is (= {"main" :diverged} (followed (in ours (more start 3 :f "f3")))))))

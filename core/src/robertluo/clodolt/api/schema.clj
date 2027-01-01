@@ -12,7 +12,7 @@
             [robertluo.clodolt.clojure :as clj]
             [sg.flybot.lasagna.pattern.malli :as pm]))
 
-(def version "38")
+(def version "39")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -108,6 +108,7 @@
   [:map [:user/name [:string {:min 1}]] [:user/email [:string {:min 1}]]])
 
 (def ^:private failing (closed [:commit :string] [:why :string] [:since inst?]))
+(def ^:private unsent (closed [:change :string] [:why :string] [:since inst?]))
 (def ^:private away (closed [:why :string] [:since inst?]))
 
 (def ^:private remotes
@@ -117,13 +118,19 @@
   commits here, what came before them being left there. What is in the way:
   `:failing`, by branch, the commit that could not be brought; `:away`, that
   it does not answer; `:left`, the branches that cannot be followed;
-  `:rewritten`, by branch, where it was there before it was written anew."
+  `:rewritten`, by branch, where it was there before it was written anew;
+  `:unsent`, by branch, the change that did not go out. `:out` are the
+  branches that go out: none when it has none; `:sent` the Git commits that
+  were made of commits here."
   [:map-of [:string {:min 1}]
    (closed [:url [:string {:min 1}]] [:project [:string {:min 1}]]
            (opt :kind [:= :git])
            (opt :branches [:set [:string {:min 1}]])
            (opt :starts [:map-of :string :string])
+           (opt :out [:set [:string {:min 1}]])
+           (opt :sent [:map-of :string :string])
            (opt :failing [:map-of :string failing])
+           (opt :unsent [:map-of :string unsent])
            (opt :away away)
            (opt :left [:map-of :string :string])
            (opt :rewritten [:map-of :string (closed [:was :string] [:since inst?])]))])
@@ -158,16 +165,18 @@
    ::remote (closed [:remote/name :string] [:remote/url :string] [:remote/project :string]
                     (opt :remote/kind [:= :git])
                     (opt :remote/only [:set :string])
+                    (opt :remote/out [:set :string])
                     (opt :remote/away away)
                     (opt :remote/left [:map-of :string :string])
                     [:remote/branches
                      [:vector (closed [:branch/name :string]
-                                      [:branch/state [:enum :even :behind :ahead :diverged :rewritten :there :none]]
+                                      [:branch/state [:enum :even :behind :ahead :diverged :rewritten :there :here :none]]
                                       (opt :branch/here :string)
                                       (opt :branch/there :string)
                                       (opt :branch/ahead :int)
                                       (opt :branch/behind :int)
-                                      (opt :branch/failing failing))]])
+                                      (opt :branch/failing failing)
+                                      (opt :branch/unsent unsent))]])
    ::branch (closed [:branch/name :string] [:branch/change change-id] [:branch/commit :string]
                     [:branch/protected? :boolean])
    ::commit (closed [:commit/id :string]

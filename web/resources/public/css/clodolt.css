@@ -363,6 +363,6 @@ section.history .step > h2 .meta { font-weight: 400; font-size: 0.85rem; color: 
 .remote h3 { margin-bottom: 0.3rem; }
 .remote h3 .muted { font-weight: normal; font-size: 0.85em; overflow-wrap: anywhere; }
 .standing.even { color: #2f7d32; }
-.standing.ahead, .standing.behind, .standing.there { color: var(--accent); }
+.standing.ahead, .standing.behind, .standing.there, .standing.here { color: var(--accent); }
 .standing.diverged, .standing.rewritten, .standing.none { color: var(--error); }
 .remote .banner { margin: 0.3rem 0 0.6rem; }

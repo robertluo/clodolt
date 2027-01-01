@@ -81,6 +81,12 @@
     (is (= (lines "Got 1 commits" "  Passed over 12345678, a later one stands for it: bad" line "  main@g 11111111, rewritten there: main moved along")
            (said (text/fetched "g" {:commits 1 :passed {"1234567890" "bad" "abcdefabcdef" "no end"} :failing failing
                                     :branches [{:branch "main" :commit c1 :local :moved :rewritten? true}]})))))
+  (let [unsent {"main" {:change "kkkkkkkkkkkkkkkk" :why "rejected" :since #inst "2026-01-02"}}
+        said #(str/replace % #"since [-\d]+ [:\d]+\d" "since T")
+        line "  main did not go out from change kkkkkkkkkkkk on, since T: rejected"]
+    (is (= (lines "g u a/b (git, all branches; out: main)" line) (said (text/remotes {"g" {:url "u" :project "a/b" :kind :git :out #{"main"} :unsent unsent}}))))
+    (is (= (str "p, from g: " line) (said (text/kept-in-step {:project "p" :remote "g" :sent [] :unsent unsent}))))
+    (is (= (lines "Got 0 commits" "  t was deleted there: it goes out no more") (text/fetched "g" {:commits 0 :withdrawn #{"t"}}))))
   (is (= "Serving the API at http://127.0.0.1:1/api as ann <a@x>, project t among them; Ctrl-C stops" (text/serving 1 {:user/name "ann" :user/email "a@x"} "t")))
   (is (= "Serving the API at http://127.0.0.1:1/api as ann <a@x>; Ctrl-C stops" (text/serving 1 {:user/name "ann" :user/email "a@x"} nil)))
   (is (= (lines "Error: Used" "  a.clj: (f) (g)") (text/failed "Used" [{:path "a.clj" :text "(f)" :var "g"}])))

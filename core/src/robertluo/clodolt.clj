@@ -383,10 +383,43 @@
   `:differing`, the paths of files that do not say what the commit does: there
   are to be none. `:known` is what was read of its libraries: given as `:was`
   for the next commit in the same folder, it spares reading them again. Throws
-  `:unreadable` where the files cannot be read as a project."
-  [db directory told]
+  `:unreadable` where the files cannot be read as a project.
+
+  With `:like`, a commit here whose files those are, in place of `directory`,
+  nothing is read: it says the same, every id included."
+  [db directory {:keys [like] :as told}]
   (here! db "A project elsewhere takes no commits of another kind")
-  (foreign/commit (project/known (:directory directory)) db directory told))
+  (if like
+    (foreign/alike db like told)
+    (foreign/commit (project/known (:directory directory)) db directory told)))
+
+(defn unsent
+  "The commits `branch` of `db` reaches and none of `since`, commits, do,
+  parents first, for another version control to be told: [{:commit :change
+  :parents :description :author :date :conflict?}], the last whether it holds
+  open conflicts. Nil when there is no such branch."
+  [db branch since]
+  (here! db "What a project elsewhere has is not sent on")
+  (remote/unsent db branch since))
+
+(defn laid-out
+  "What is to be written into `directory`, a value, which says what the first
+  parent of commit `c` of `db` does, for it to say what `c` does: {:write
+  {path {:text} or {:content :executable?}}}, nil for a file that goes. What
+  is said there already stays as it is laid out. `:others`, {path file} of its
+  other parents each, are where a file is taken from that says it there.
+  `:known` is what was read of its libraries, given as `:was` the next time."
+  [db directory c opts]
+  (here! db "Code of a project elsewhere is not read")
+  (foreign/laid-out (project/known (:directory directory)) db directory c opts))
+
+(defn differing
+  "The paths of the files of `directory`, a value, that do not say what commit
+  `c` of `db` does, read anew: {:differing [path]}, and `:known` as `laid-out`
+  has it, which takes `:was` too."
+  [db directory c opts]
+  (here! db "Code of a project elsewhere is not read")
+  (foreign/differing (project/known (:directory directory)) db directory c opts))
 
 (defn first-commits
   "What each change of `db` was when it got here, those no branch reaches too:

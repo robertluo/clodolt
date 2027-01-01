@@ -154,8 +154,10 @@ remote (`robertluo.clodolt.git.remote/keep-up`), and prints what it did.
 - **A project that cannot be read**, or a repository that does not answer, is told of and is
   no hindrance to the others.
 - **A remote changed while it was fetched from** is as it was set: the fetch notes nothing.
-- **Until step 3 the state is in the server's output**, the remote's `:failing` and
-  `clodolt remote` aside. That a repository does not answer is only in the output.
+- **The state is there to ask for** (`:remotes`, api.md), and on the project's page: each
+  branch as in section 1, what failed, which are left alone, and that the repository does
+  not answer, since when. It is as of the last fetch. That one was rewritten there is kept
+  until the branch here no longer has what was there.
 
 It is the `git-interop` component's (`robertluo.clodolt.git.remote`), over the API in process.
 Core has a remote's kind and where it fails, and makes a commit of what a folder says
@@ -168,7 +170,7 @@ Core has a remote's kind and where it fails, and makes a commit of what a folder
    `clodolt`; and on one of lasagna-pattern, which has merges and other people's layout,
    to measure what a commit takes.
 2. ✔ **In the background**, for `clodolt`, in only.
-3. **The state in the web client**, and where it failed.
+3. ✔ **The state in the web client**, and where it failed: on the project's page.
 4. **Out**, tried against a bare repository on this machine before any on GitHub.
 
 What decides, which commits are new, what a branch's state is, what is passed over, what

@@ -95,7 +95,7 @@ changes, and scrolls to what the right shows. It is resized by its corner.
 | Route | Right pane |
 |---|---|
 | `/` | projects the user holds a role in (one pane) |
-| `/p/<project>` | the project: its branches |
+| `/p/<project>` | the project: its branches, and for each remote how its branches are to ours (`:remotes`) |
 | `/p/<project>/ops` | the operation log, with undo and restore (admin) |
 | `/p/<project>/c/<change>` | a change: what it says of itself, as Markdown (`web.marked`), the first line its title; parents, what can be done to it, conflicts, what its tests come to, what differs marked in the values a check compared (`web.compared`), and a button for those not run yet (where the server runs code), what it changed, decisions among it |
 | `/p/<project>/c/<change>/ns/<ns>` | a namespace: its `ns` form, then its definitions in file order |

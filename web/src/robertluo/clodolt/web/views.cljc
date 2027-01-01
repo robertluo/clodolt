@@ -358,6 +358,45 @@
       "Pages it brings run once it is trusted: they may do what you may."]
      (if (state/server-admin? s) (confirm-button s "Trust this project" [:project/trust]) [:span.muted "A server admin can say so."])]))
 
+(defn- standing
+  "How a branch is to the same one of a remote, in words, and what that means:
+  [words meaning], the meaning nil where the words say it."
+  {:examples {[{:branch/state :even}] ["in step" nil]
+              [{:branch/state :ahead :branch/ahead 1 :branch/behind 0}] ["1 change ahead" "what is here is not there yet"]
+              [{:branch/state :diverged :branch/ahead 2 :branch/behind 1}] ["diverged: 2 changes here, 1 there" "each has what the other lacks: merge the two"]}}
+  [{:branch/keys [state ahead behind]}]
+  (let [n #(str % (if (= 1 %) " change" " changes"))]
+    (case state
+      :even ["in step" nil]
+      :ahead [(str (n ahead) " ahead") "what is here is not there yet"]
+      :behind [(str (n behind) " behind") "what is there has not moved the branch here"]
+      :diverged [(str "diverged: " (n ahead) " here, " behind " there") "each has what the other lacks: merge the two"]
+      :rewritten [(str "rewritten there: " (n ahead) " here, " behind " there") "what was there is there no more; nothing was moved here"]
+      :there ["only there" "no branch of that name is here"]
+      :none ["never brought" nil])))
+
+(defn- remote-section
+  "A remote of the project: how each of its branches is to ours, and what is in
+  the way."
+  [{:remote/keys [name url only away left branches]}]
+  (let [trouble (fn [what {:keys [why since]}] [:div.banner [:span what ", since " (date since) ": " why]])]
+    [:section.remote {:replicant/key name}
+     [:h3 name " " [:span.muted url]]
+     (when only
+       [:p.note (if (seq only) (str "Only " (str/join ", " (sort only)) (if (next only) " are" " is") " followed.") "No branch is followed.")])
+     (when away (trouble "It does not answer" away))
+     (if (seq branches)
+       [:ul.plain
+        (for [{:branch/keys [failing state] :as b} branches
+              :let [[words meaning] (standing b)]]
+          [:li {:replicant/key (:branch/name b)}
+           [:span.badge.branch (:branch/name b)] " " [:span {:class ["standing" (clojure.core/name state)]} words]
+           (when meaning [:span.muted " · " meaning])
+           (when failing (trouble (str "Commit " (subs (:commit failing) 0 (min 8 (count (:commit failing)))) " could not be brought") failing))])]
+       [:p.note "None of its branches is here yet."])
+     (when (seq left)
+       [:ul.plain (for [[b why] (sort left)] [:li {:replicant/key b} [:span.badge b] [:span.muted " is not followed: " why]])])]))
+
 (defn- project-page
   "The right pane before a change is chosen: the project, its branches."
   [{:keys [data] :as s}]
@@ -375,6 +414,10 @@
               [:li {:replicant/key name} [:span.badge.branch name] " " (change-link s change)
                (when protected? [:span.muted " · protected"])])]
            (waiting s k))
+         (when-let [remotes (seq (get data [:remotes p]))]
+           (list [:h2 "Remotes"]
+                 [:p.note "As they were when last fetched from."]
+                 (map remote-section remotes)))
          [:h2 "Operations"]
          [:p (link {:page :ops :project p} "The operation log") [:span.muted ": who did what, undo and restore."]]]))))
 

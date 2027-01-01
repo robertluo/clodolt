@@ -65,7 +65,27 @@
             (is (= id (:change/id (main "main@github")))))
           (commit! root "Mended" {"src/a/more.clj" "(ns a.more)\n"})
           (is (= {} (:failing (remote/fetch conn "github"))))
-          (is (nil? (:failing (get (clodolt/remotes (clodolt/db conn)) "github")))))))))
+          (is (nil? (:failing (get (clodolt/remotes (clodolt/db conn)) "github")))))
+        (testing "how the two are can be asked for"
+          (let [standing #(first ('rs (clodolt/pull (clodolt/db conn) '{:remotes ?rs})))
+                state #(:branch/state (first (:remote/branches (standing))))
+                elsewhere (io/file (str root "-away"))]
+            (is (= :even (state)))
+            (.renameTo root elsewhere)
+            (is (thrown? clojure.lang.ExceptionInfo (remote/fetch conn "github")))
+            (let [away (:remote/away (standing))]
+              (is (string? (:why away)))
+              (is (thrown? clojure.lang.ExceptionInfo (remote/fetch conn "github")))
+              (is (= away (:remote/away (standing))) "since it first did not"))
+            (.renameTo elsewhere root)
+            (remote/fetch conn "github")
+            (is (nil? (:remote/away (standing))))
+            (git root "reset" "-q" "--hard" "HEAD~1")
+            (commit! root "Otherwise" {"src/a/more.clj" "(ns a.more)\n\n(def x 1)\n"})
+            (remote/fetch conn "github")
+            (is (= :rewritten (state)))
+            (remote/fetch conn "github")
+            (is (= :rewritten (state)) "the next fetch, too")))))))
 
 (deftest kept-in-step
   (let [reg (str dbname "_reg"), _ (run! db/drop! [reg (str dbname "_p") (str dbname "_bad")])

@@ -117,17 +117,42 @@
     (catch clojure.lang.ExceptionInfo e
       (if (= :unreadable (:type (ex-data e))) {:unreadable (ex-message e)} {:stop (ex-message e)}))))
 
+(defn- remote-now
+  "The remotes of project `db`, when `remote` is still as it `was`: nil, one
+  that was not there."
+  [db remote was]
+  (let [known (clodolt/remotes db)]
+    (when (not= was (known remote)) (refuse "Remote " remote " was changed meanwhile"))
+    known))
+
+(defn- as-told
+  "The effects that have `remote`, among those `known`, as `told`: none when
+  it is."
+  [conn known remote told]
+  (when (not= told (known remote))
+    [[:project {:project/name (:name conn)} {:project/remotes (assoc known remote told)}]]))
+
 (defn- ^:impure noted
-  "Notes in the project at `conn` that remote `remote`, `told`, has its
-  branches at `tips`. Answers `clodolt/incoming`'s report."
+  "Notes in the project at `conn` that remote `remote`, which `was` so, has
+  its branches at `tips`, and is as `(told report)` says, of
+  `clodolt/incoming`'s report, the answer."
   [conn remote was told tips]
   (let [db (clodolt/db conn)
-        known (clodolt/remotes db)
-        _ (when (not= was (known remote)) (refuse "Remote " remote " was changed meanwhile"))
+        known (remote-now db remote was)
         {:keys [tx-data report]} (clodolt/incoming db {:tips tips} {:remote remote})]
-    (clodolt/transact conn (cond->> tx-data
-                             (not= told (known remote)) (into [[:project {:project/name (:name conn)} {:project/remotes (assoc known remote told)}]])))
+    (clodolt/transact conn (into (vec (as-told conn known remote (told report))) tx-data))
     report))
+
+(defn- ^:impure answering
+  "`mirror` of remote `remote`, `told`: {:repo :told}. That it does not answer
+  is noted, and that it does again."
+  [conn db remote told]
+  (let [note (fn [now] (clodolt/transact conn (vec (as-told conn (remote-now (clodolt/db conn) remote told) remote now))) now)]
+    (try
+      {:repo (mirror db remote told) :told (note (dissoc told :away))}
+      (catch clojure.lang.ExceptionInfo e
+        (when (= :git (:type (ex-data e))) (note (commits/away told (ex-message e) (java.util.Date.))))
+        (throw e)))))
 
 (defn start
   "Makes the Git repository at `url` remote `remote` of the project at `conn`:
@@ -158,7 +183,7 @@
       ;; it moves as one that follows does; where that branch is there is told next
       (clodolt/transact conn (clodolt/incoming (clodolt/db conn) {:tips {rev (:commit made)}} {:remote remote})))
     (let [here (if bare? (:commit made) commit)]
-      (noted conn remote nil (assoc told :starts {sha here})
+      (noted conn remote nil (constantly (assoc told :starts {sha here}))
              (if (contains? (:there (there-of repo told)) rev) {rev here} {})))))
 
 (defn fetch
@@ -178,9 +203,10 @@
   {branch sha}: when it says no, nothing is done, and the answer is nil."
   [conn remote & {:keys [due?] :or {due? (constantly true)}}]
   (let [db (clodolt/db conn)
-        {:keys [starts] :as told} (get (clodolt/remotes db) remote)
-        _ (when-not (= :git (:kind told)) (refuse "No remote " remote " that is a Git repository"))
-        repo (mirror db remote told)
+        was (get (clodolt/remotes db) remote)
+        _ (when-not (= :git (:kind was)) (refuse "No remote " remote " that is a Git repository"))
+        {:keys [repo told]} (answering conn db remote was)
+        {:keys [starts]} told
         {:keys [there left]} (there-of repo told)]
     (when (due? told there)
       (let [lines (fn [xs] [:in (str (str/join "\n" xs) "\n")])
@@ -197,9 +223,10 @@
             {:keys [passed stopped unread] :as r} (with-folder db repo (fn [show] (commits/brought (partial bring conn show (atom nil)) at above new)))
             failing (commits/failing r there (:failing told {}) (java.util.Date.))
             tips (commits/tips r above there)
-            report (noted conn remote told (cond-> (dissoc told :failing) (seq failing) (assoc :failing failing)) tips)]
+            left (merge left (commits/older tips there failing))
+            report (noted conn remote told #(commits/seen told failing left (:branches %) (set (keys there)) (java.util.Date.)) tips)]
         (assoc report :commits (- (count (:at r)) (count at)) :passed passed :failing failing :stopped? (boolean (seq stopped))
-               :left (merge left (commits/older tips there failing)) :unread unread)))))
+               :left left :unread unread)))))
 
 ;; ---------------------------------------------------------------------------
 ;; In the background

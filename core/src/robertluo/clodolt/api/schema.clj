@@ -12,7 +12,7 @@
             [robertluo.clodolt.clojure :as clj]
             [sg.flybot.lasagna.pattern.malli :as pm]))
 
-(def version "37")
+(def version "38")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -107,18 +107,26 @@
   name the user; commits it makes carry name and email as their author."
   [:map [:user/name [:string {:min 1}]] [:user/email [:string {:min 1}]]])
 
+(def ^:private failing (closed [:commit :string] [:why :string] [:since inst?]))
+(def ^:private away (closed [:why :string] [:since inst?]))
+
 (def ^:private remotes
   "The projects elsewhere it fetches from and pushes to, by name. One of
-  `:kind` :git is a Git repository: `:branches` are those it is kept in
-  step with, all there are when it has none; `:starts` the Git commits that
-  are commits here, what came before them being left there, and `:failing`, by
-  branch, the one that could not be brought."
+  `:kind` :git is a Git repository: `:branches` are those it is kept in step
+  with, all there are when it has none; `:starts` the Git commits that are
+  commits here, what came before them being left there. What is in the way:
+  `:failing`, by branch, the commit that could not be brought; `:away`, that
+  it does not answer; `:left`, the branches that cannot be followed;
+  `:rewritten`, by branch, where it was there before it was written anew."
   [:map-of [:string {:min 1}]
    (closed [:url [:string {:min 1}]] [:project [:string {:min 1}]]
            (opt :kind [:= :git])
            (opt :branches [:set [:string {:min 1}]])
            (opt :starts [:map-of :string :string])
-           (opt :failing [:map-of :string (closed [:commit :string] [:why :string] [:since inst?])]))])
+           (opt :failing [:map-of :string failing])
+           (opt :away away)
+           (opt :left [:map-of :string :string])
+           (opt :rewritten [:map-of :string (closed [:was :string] [:since inst?])]))])
 
 (def registry
   "Every shape of the schema, by name."
@@ -147,6 +155,19 @@
                     [:change/immutable? :boolean]
                     [:change/branches [:vector :string]]
                     [:change/conflicted? :boolean])
+   ::remote (closed [:remote/name :string] [:remote/url :string] [:remote/project :string]
+                    (opt :remote/kind [:= :git])
+                    (opt :remote/only [:set :string])
+                    (opt :remote/away away)
+                    (opt :remote/left [:map-of :string :string])
+                    [:remote/branches
+                     [:vector (closed [:branch/name :string]
+                                      [:branch/state [:enum :even :behind :ahead :diverged :rewritten :there :none]]
+                                      (opt :branch/here :string)
+                                      (opt :branch/there :string)
+                                      (opt :branch/ahead :int)
+                                      (opt :branch/behind :int)
+                                      (opt :branch/failing failing))]])
    ::branch (closed [:branch/name :string] [:branch/change change-id] [:branch/commit :string]
                     [:branch/protected? :boolean])
    ::commit (closed [:commit/id :string]
@@ -492,6 +513,7 @@
    [:changes [:listed (closed (opt :change/id change-id) (opt :change/commit :string) (opt :branch/name :string)) [:ref ::change]]]
    [:changes/found [:map-of (closed (opt :change/id change-id) (opt :branch/name :string) (opt :change/matching :string)) [:sequential [:ref ::change]]]]
    [:branches [:listed (closed [:branch/name :string]) [:ref ::branch]]]
+   [:remotes [:listed (closed [:remote/name :string]) [:ref ::remote]]]
    [:commits [:map-of [:or (closed [:commit/id :string])
                                            (closed [:branch/name :string] (opt :commit/since [:vector :string]))]
               [:or [:ref ::commit] [:sequential [:ref ::commit]]]]]

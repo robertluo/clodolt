@@ -135,3 +135,28 @@
     (is (= e (exchange/taken-by-server [e])))
     (is (= [:admins nil {:admin/user "a"}] (exchange/taken-by-server [[:admins nil {:admin/user "a"}]])))
     (doseq [bad [[e e] [[:changes nil {}]] [] 1]] (refused #"one effect" (exchange/taken-by-server bad)))))
+
+(deftest how-a-branch-is-to-the-one-of-a-remote
+  (let [c (main start), ours (more start 0 :f "f2"), both (more ours 1 :g "g2" "b")
+        o (main ours)
+        at-heads (fn [here there] (assoc both :heads (into {} (filter val) {"main" here "main@gh" there})))
+        standing (fn [here there & [told]]
+                   (-> (exchange/standings (at-heads here there) {"gh" (merge {:kind :git :url "u" :project "p"} told)})
+                       first :remote/branches first ((juxt :branch/state :branch/ahead :branch/behind))))]
+    (is (= [:even 0 0] (standing c c)))
+    (is (= [:ahead 1 0] (standing o c)))
+    (is (= [:behind 0 1] (standing c o)))
+    (is (= [:there nil nil] (standing nil c)))
+    (testing "each has what the other lacks"
+      (let [x (more start 2 :g "g3" "b"), t ((changes/heads x) "b")
+            s {:made (merge (:made both) (:made x)) :ops [] :heads {"main" o "main@gh" t}}
+            state (fn [told] (-> (exchange/standings s {"gh" told}) first :remote/branches first ((juxt :branch/state :branch/ahead :branch/behind))))]
+        (is (= [:diverged 1 1] (state {:url "u" :project "p"})))
+        (is (= [:rewritten 1 1] (state {:url "u" :project "p" :rewritten {"main" {:was o :since #inst "2026-01-01"}}})) "what was there is here still")
+        (is (= [:diverged 1 1] (state {:url "u" :project "p" :rewritten {"main" {:was "gone" :since #inst "2026-01-01"}}})))))
+    (testing "what is in the way"
+      (let [failing {:commit "abc" :why "No" :since #inst "2026-01-01"}, away {:why "No" :since #inst "2026-01-01"}
+            [r] (exchange/standings (at-heads c c) {"gh" {:kind :git :url "u" :project "p" :branches #{"main" "new"} :failing {"new" failing} :away away :left {"old" "why"}}})]
+        (is (= [["main" :even nil] ["new" :none failing]] (map (juxt :branch/name :branch/state :branch/failing) (:remote/branches r))))
+        (is (= [#{"main" "new"} away {"old" "why"}] ((juxt :remote/only :remote/away :remote/left) r)))))
+    (is (= [[] []] [(vec (exchange/standings both {})) (:remote/branches (first (exchange/standings both {"gh" {:url "u" :project "p"}})))]))))

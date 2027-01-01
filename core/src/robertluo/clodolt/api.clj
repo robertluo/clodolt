@@ -75,6 +75,7 @@
   "What `reads` reads `repo` by, as it is now."
   [{:keys [conn db immutable] :as repo}]
   {:state (ops/state conn)
+   :remotes (delay (ops/remotes conn))
    :immutable (set immutable)
    :graph-at (partial history/graph-at repo)
    :conflicted? #(store/conflicts? conn (history/snapshot-of repo %))
@@ -394,7 +395,7 @@
                     (reset! seen (:id op)))
                   (let [now (described)]
                     (when (not= now @last-described)
-                      (f {:changes [[:projects (keyword project) :project]]})
+                      (f {:changes [[:projects (keyword project) :project] [:projects (keyword project) :remotes]]})
                       (reset! last-described now)))
                   (catch Throwable e (on-error e)))
                 (try (Thread/sleep (long interval)) (catch InterruptedException _))))

@@ -228,6 +228,23 @@ Writing an immutable change is `:invalid-mutation`. Descendants are rebased
 by every write that rewrites a change. An update giving both a description
 and a parent is one operation. Rebasing onto two parents is not supported yet.
 
+### `:remotes`
+
+Since `:version` 38: how each remote of `:project/remotes` and the project are to each other,
+listed, or looked up by `{:remote/name n}`. Read-only, and as of the last fetch: nothing is
+asked of the remote.
+
+| Attribute | |
+|---|---|
+| `:remote/name`, `:remote/url`, `:remote/project`, `:remote/kind` | as they are set; `:kind` is `:git` or not there |
+| `:remote/only` | the branches it is for, a set; not there: all |
+| `:remote/away` | `{:why :since}`: it does not answer |
+| `:remote/left` | `{branch why}`: those that cannot be followed |
+| `:remote/branches` | each `{:branch/name :branch/state}`, with `:branch/here` and `:branch/there`, commits; `:branch/ahead` and `:branch/behind`, how many each has that the other lacks; and `:branch/failing`, `{:commit :why :since}`, what could not be brought |
+
+`:branch/state` is `:even`, `:behind`, `:ahead`, `:diverged`, `:rewritten` (git.md, section 1),
+`:there` (no branch of that name here) or `:none` (never brought).
+
 ### `:branches`
 
 | Attribute | Type | |

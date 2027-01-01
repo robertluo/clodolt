@@ -140,8 +140,8 @@
           (wait 3)
           (is (= :branch (get-in (nth @seen 2) [:op :kind])))
           (is (= [[:projects :t :changes] [:projects :t :changes/found] [:projects :t :branches]
-                  [:projects :t :operations]]
-                 (take 4 (:changes (nth @seen 2)))))
+                  [:projects :t :remotes] [:projects :t :operations]]
+                 (take 5 (:changes (nth @seen 2)))))
           (is (some #{[:projects :t :definitions {:change/id main}]}
                     (:changes (nth @seen 2)))
               "the code of the change a named branch moved to"))
@@ -149,7 +149,7 @@
           (ops/set-setting! (:conn repo) :trusted? false)
           (wait 4)
           (ops/set-setting! (:conn repo) :trusted? nil)
-          (is (= {:changes [[:projects :t :project]]} (nth @seen 3 nil)))))
+          (is (= {:changes [[:projects :t :project] [:projects :t :remotes]]} (nth @seen 3 nil)))))
       (finally (stop)))))
 
 (defn- collections-a-server-is-given [repo]

@@ -30,7 +30,7 @@
 
 (def reserved
   "What the API calls its own: no kind has such a name."
-  #{:project :registry :grants :changes :branches :commits :operations :kinds :entities
+  #{:project :registry :grants :changes :branches :remotes :commits :operations :kinds :entities
     :namespaces :vars :definitions :methods :extensions :files :assets :decisions :platforms :conflicts
     :references :mentions :diffs :affected :dead-names :stale-uses :untested :unused :violations :history})
 
@@ -38,7 +38,7 @@
   "Those of CloDolt's own attributes: no kind has its attributes in one."
   #{"affected" "asset" "author" "boolean" "branch" "change" "code" "comment" "commit" "conditional" "conflict" "db" "dead"
     "decision" "definition" "diff" "doc" "entity" "eval" "extension" "file" "grant" "history" "keyword" "kind" "literal"
-    "map" "mention" "meta" "method" "move" "name" "node" "ns" "op" "platform" "project" "ref" "reference" "require" "result"
+    "map" "mention" "meta" "method" "move" "name" "node" "ns" "op" "platform" "project" "ref" "reference" "remote" "require" "result"
     "setting" "stale" "symbol" "tagged" "text" "unit" "untested" "unused" "user" "var" "violation"})
 
 (defn own?

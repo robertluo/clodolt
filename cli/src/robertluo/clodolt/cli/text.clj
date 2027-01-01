@@ -204,6 +204,8 @@
 ;; ---------------------------------------------------------------------------
 ;; Projects elsewhere
 
+(defn- left-alone [left] (for [[b why] (sort left)] (str "  " b " is not followed: " why)))
+
 (defn- not-brought "What of branch `b` could not be brought, `failing` telling it." [b {:keys [commit why since]}]
   (str "  " b " is further there: " (subs commit 0 (min 8 (count commit))) " could not be brought, since " (local-time (.toInstant ^java.util.Date since)) ": " why))
 
@@ -215,7 +217,7 @@
          (for [[sha why] (sort passed) :when (not-any? #(= sha (:commit %)) (vals failing))]
            (str "  Passed over " (subs sha 0 (min 8 (count sha))) ", a later one stands for it: " why))
          (for [[b how] (sort failing)] (not-brought b how))
-         (for [[b why] (sort left)] (str "  " b " is not followed: " why))
+         (left-alone left)
          (for [{:keys [branch commit local rewritten?]} branches]
            (str "  " branch "@" remote " " (subs commit 0 8) (when rewritten? ", rewritten there") ": "
                 (case local
@@ -239,10 +241,12 @@
   (lines (str "Sent " commits " commits") (moved-lines (map (juxt :branch :from :to) branches))))
 
 (defn remotes [remotes]
-  (lines (for [[name {:keys [url project kind failing branches]}] (sort-by key remotes)]
+  (lines (for [[name {:keys [url project kind failing branches away left]}] (sort-by key remotes)]
            (into [(str name " " url " " project
                        (when kind (str " (" (clojure.core/name kind) ", " (if branches (str "branches: " (str/join ", " (sort branches))) "all branches") ")")))]
-                 (for [[b how] (sort-by key failing)] (not-brought b how))))))
+                 (concat (when away [(str "  does not answer, since " (local-time (.toInstant ^java.util.Date (:since away))) ": " (:why away))])
+                         (for [[b how] (sort-by key failing)] (not-brought b how))
+                         (left-alone left))))))
 
 (defn serving [port {:user/keys [name email]} project]
   (str "Serving the API at http://127.0.0.1:" port "/api as " name " <" email ">"

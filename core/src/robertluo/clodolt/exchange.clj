@@ -66,6 +66,47 @@
           (and (= here was) (not (contains? immutable b))) :moved
           :else :diverged)))
 
+(defn- standing
+  "How branch `b` is here, at `here`, and there, at `there`, each nil where it
+  is not: {:state :ahead :behind}, the two counted in commits. `was` is where
+  it was there before it was rewritten."
+  [commit here there was]
+  (let [above #(changes/ancestors-of commit [%])]
+    (cond
+      (nil? there) {:state :none}
+      (nil? here) {:state :there}
+      (= here there) {:state :even :ahead 0 :behind 0}
+      :else (let [ours (above here), theirs (above there)
+                  ahead (count (remove theirs ours)), behind (count (remove ours theirs))]
+              {:ahead ahead :behind behind
+               :state (cond (zero? ahead) :behind
+                            (zero? behind) :ahead
+                            (and was (ours was)) :rewritten
+                            :else :diverged)}))))
+
+(defn standings
+  "How each of `remotes`, as the project's settings have them, and the
+  project, whose state is `s`, are to each other, as the API has it: what its
+  branches were when it was last seen, and what is in the way."
+  [s remotes]
+  (let [commit #(changes/commit s %), heads (changes/heads s)]
+    (for [[remote {:keys [url kind project branches failing away left rewritten]}] (sort-by key remotes)
+          :let [seen (changes/seen s remote)]]
+      (cond-> {:remote/name remote :remote/url url :remote/project project
+               :remote/branches
+               (vec (for [b (sort (into (set (keys seen)) (keys failing)))
+                          :let [here (heads b), there (seen b)
+                                {:keys [state ahead behind]} (standing commit here there (get-in rewritten [b :was]))]]
+                      (cond-> {:branch/name b :branch/state state}
+                        here (assoc :branch/here here)
+                        there (assoc :branch/there there)
+                        ahead (assoc :branch/ahead ahead :branch/behind behind)
+                        (get failing b) (assoc :branch/failing (get failing b)))))}
+        kind (assoc :remote/kind kind)
+        branches (assoc :remote/only branches)
+        away (assoc :remote/away away)
+        (seq left) (assoc :remote/left left)))))
+
 (defn incoming
   "The effects bringing a project here what the branches of `there`, an end, hold
   and it does not. It is told as {:project :state :remotes :immutable :admin?},
@@ -100,7 +141,7 @@
         commit #(or (by-id %) (commit-here %))
         done (vec (for [[b h] (sort branches)]
                     (cond-> {:branch b :commit h :local (followed immutable commit b (heads b) (was b) h)}
-                      (and (was b) (not ((changes/ancestors-of commit [h]) (was b)))) (assoc :rewritten? true))))
+                      (and (was b) (not ((changes/ancestors-of commit [h]) (was b)))) (assoc :rewritten? true :was (was b)))))
         moves (into {} (for [{:keys [branch commit local]} done :when (= :moved local)] [branch {:from (heads branch) :to commit}]))]
     {:tx-data (-> []
                   (cond-> (seq settings) (conj [:project {:project/name project} settings]))

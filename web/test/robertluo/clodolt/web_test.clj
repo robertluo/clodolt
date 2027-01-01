@@ -76,6 +76,10 @@
                            :change/branches ["main"] :change/author {:author/name "ann"}}]}]
     :ops [true {'ops []}]
     :branches [true {'branches [{:branch/name "main" :branch/change main :branch/protected? true}]}]
+    :remotes [true {'remotes [{:remote/name "github" :remote/url "https://h/a.git" :remote/project "a" :remote/kind :git
+                               :remote/away {:why "no route" :since created} :remote/left {"old" "before the start"}
+                               :remote/branches [{:branch/name "main" :branch/state :ahead :branch/ahead 2 :branch/behind 0}
+                                                 {:branch/name "torn" :branch/state :none :branch/failing {:commit "0123456789" :why "EOF" :since created}}]}]}]
     :change [true (if (#{"main" "kmoqtzuvwlxs"} (nth k 2))
                     {'b nil 'c {:change/id main :change/parents [] :change/description "Import" :change/immutable? true}}
                     {'b nil 'c nil})]
@@ -132,6 +136,10 @@
 
 (defn- page-at [path] (run (state/navigate state/initial (route/parse path))))
 
+(deftest the-views-examples-hold
+  (doseq [v (vals (ns-interns 'robertluo.clodolt.web.views)), [args expected] (:examples (meta v))]
+    (is (= expected (apply @v args)) (str v args))))
+
 (deftest pages-ask-for-what-they-show
   (testing "every request is a subscription but the schema"
     (doseq [k [[:log "p"] [:log "p" w50] [:ops "p" w50] [:diff-units "p" main w50] [:branches "p"] [:change "p" "main"] [:code "p" main] [:units "p" main "f" [def-id]] [:diff "p" main]]]
@@ -144,7 +152,8 @@
       (is (str/includes? (texts (views/page (assoc-in s [:data [:projects ["alpha" "beta"]] "beta" :project/unreadable] "Torn"))) "It cannot be read: Torn"))))
   (testing "the log"
     (let [page (texts (views/page (page-at "/p/alpha")))]
-      (is (every? #(str/includes? page %) ["Import" "kmoqtzuvwlxs" "main" "Operations"]))))
+      (is (every? #(str/includes? page %) ["Import" "kmoqtzuvwlxs" "main" "Operations"]))
+      (is (every? #(str/includes? page %) ["github" "https://h/a.git" "2 changes ahead" "does not answer" "no route" "01234567 could not be brought" "EOF" "before the start"]))))
   (testing "a change by its branch: its code, what it changed"
     (let [s (page-at "/p/alpha/c/main")
           page (texts (views/page s))]
@@ -174,7 +183,7 @@
     (let [s (page-at "/p/alpha/c/main/ns/a.core")
           s (state/navigate s (route/parse "/p/alpha"))]
       (is (contains? (state/to-drop s) [:code "alpha" main]))
-      (is (= #{[:schema] [:log "alpha" w50] [:branches "alpha"] [:projects ["alpha"]]} (set (keys (:data (run s))))))))
+      (is (= #{[:schema] [:log "alpha" w50] [:branches "alpha"] [:remotes "alpha"] [:projects ["alpha"]]} (set (keys (:data (run s))))))))
   (testing "a project from outside, until it is trusted"
     (let [s (page-at "/p/alpha")
           admin (assoc-in s [:data [:schema]] (served-schema {"alpha" :admin} true))

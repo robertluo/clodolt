@@ -227,7 +227,7 @@
   (let [paths (fn [changes & [change-of]] (reads/changed-paths "t" {:changes changes} (or change-of (constantly nil)) [:counts]))
         x (apply str (repeat 32 "x"))]
     (is (= [] (paths [])))
-    (is (= [[:projects :t :changes] [:projects :t :changes/found] [:projects :t :branches] [:projects :t :operations]] (paths [["b" nil "c"]])))
+    (is (= [[:projects :t :changes] [:projects :t :changes/found] [:projects :t :branches] [:projects :t :remotes] [:projects :t :operations]] (paths [["b" nil "c"]])))
     (let [p (paths [[(str "clodolt/change/" x) nil "c"]])]
       (doseq [k [:definitions :files/text :affected :history :counts]] (is (some #{[:projects :t k {:change/id x}]} p) k))
       (is (= p (distinct p)))

@@ -358,3 +358,11 @@ section.history .step > h2 .meta { font-weight: 400; font-size: 0.85rem; color: 
 .c-emphasis { font-style: italic; }
 .c-addition { background: rgba(46, 160, 67, 0.18); }
 .c-deletion { background: rgba(218, 54, 51, 0.16); }
+
+/* how a branch is to the one of a remote */
+.remote h3 { margin-bottom: 0.3rem; }
+.remote h3 .muted { font-weight: normal; font-size: 0.85em; overflow-wrap: anywhere; }
+.standing.even { color: #2f7d32; }
+.standing.ahead, .standing.behind, .standing.there { color: var(--accent); }
+.standing.diverged, .standing.rewritten, .standing.none { color: var(--error); }
+.remote .banner { margin: 0.3rem 0 0.6rem; }

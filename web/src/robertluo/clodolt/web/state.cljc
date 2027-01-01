@@ -122,6 +122,7 @@
     :log [:sub (in-project p {:changes (first-of c '?changes)})]
     :found [:sub (in-project p {:changes/found {c (first-of x '?changes)}})]
     :branches [:sub (in-project p '{:branches ?branches})]
+    :remotes [:sub (in-project p '{:remotes ?remotes})]
     :ops [:sub (in-project p {:operations (first-of c '?ops)})]
     :change [:sub (in-project p {:changes {{:branch/name c} '?b {:change/id c} '?c}})]
     :there [:sub (in-project p {:changes (into {} (map-indexed (fn [i id] [{:change/id id} (symbol (str "?c" i))])) c)})]
@@ -484,7 +485,7 @@
       seen? (conj (shown (log-key s)) [:branches p] (search-key s))
       ;; all of them: to go down the line to one, and to find the versions of one
       (and seen? (or (= :squash (get-in s [:ui :pick :kind])) (no-change? s))) (conj [:log p])
-      (and seen? (= :log page)) (conj [:projects [p]])
+      (and seen? (= :log page)) (conj [:projects [p]] [:remotes p])
       (and seen? (= :ops page)) (conj (shown [:ops p]) (there-key s))
       (and seen? (route/change-route? route)) (conj [:change p (:rev route)])
       (and seen? c (route/change-route? route)) (conj [:code p c] [:assets p c] [:kinds p c] (pages-key s))
@@ -553,6 +554,7 @@
     :projects (into (sorted-map) (for [[v p] body] [(name v) p]))
     (:log :found) (or (get body 'changes) [])
     :branches (or (get body 'branches) [])
+    :remotes (or (get body 'remotes) [])
     :ops (or (get body 'ops) [])
     :change (or (get body 'b) (get body 'c) ::none)
     :there (into #{} (keep :change/id) (vals body))

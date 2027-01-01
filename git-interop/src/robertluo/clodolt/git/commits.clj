@@ -160,6 +160,32 @@
   [tips there failing]
   (into {} (for [[b] there :when (not (or (tips b) (failing b)))] [b "it parted before the commit this starts at"])))
 
+(defn- asked-for "What remote `told` is, what is in the way aside." [told]
+  (dissoc told :failing :away :left :rewritten))
+
+(defn away
+  "Remote `told`, not answering for `why`, as of `now` or since it has not."
+  {:examples {[{:url "u"} "no" 9] {:url "u" :away {:why "no" :since 9}}
+              [{:url "u" :away {:why "no" :since 1}} "no" 9] {:url "u" :away {:why "no" :since 1}}}}
+  [told why now]
+  (assoc told :away {:why why :since (get-in told [:away :since] now)}))
+
+(defn seen
+  "Remote `told` after a fetch: with what is in the way now, and nothing that
+  was. Of `branches`, `clodolt/incoming`'s, those rewritten there are noted
+  with where they were, when what is here went on from that."
+  {:examples {[{:url "u" :away 1 :failing {"b" 1}} {} {} [] #{"main"} 9] {:url "u"}
+              [{:url "u" :rewritten {"a" 1 "b" 2}} {"a" 3} {"c" "why"} [{:branch "main" :local :diverged :rewritten? true :was "x"} {:branch "d" :local :moved :rewritten? true :was "y"}]
+               #{"main" "a" "d"} 9]
+              {:url "u" :failing {"a" 3} :left {"c" "why"} :rewritten {"a" 1 "main" {:was "x" :since 9}}}}}
+  [told failing left branches there now]
+  (let [rewritten (into (select-keys (:rewritten told) there)
+                        (for [{:keys [branch local rewritten? was]} branches :when (and rewritten? (= :diverged local))] [branch {:was was :since now}]))]
+    (cond-> (asked-for told)
+      (seq failing) (assoc :failing failing)
+      (seq left) (assoc :left left)
+      (seq rewritten) (assoc :rewritten rewritten))))
+
 (defn due?
   "Whether a remote, told as `told`, whose branches are `there`, {branch sha},
   is to be fetched from, `was` being what was so when it last was: {:told
@@ -172,7 +198,7 @@
               [{:told {:url "u"} :there {"main" "a"} :at 0 :stopped? true} {:url "u"} {"main" "a"} 9 10] false
               [{:told {:url "u"} :there {"main" "a"} :at 0 :stopped? true} {:url "u"} {"main" "a"} 10 10] true}}
   [was told there now again-ms]
-  (boolean (or (not= [(dissoc (:told was) :failing) (:there was)] [(dissoc told :failing) there])
+  (boolean (or (not= [(asked-for (:told was)) (:there was)] [(asked-for told) there])
                (and (:stopped? was) (<= again-ms (- now (:at was)))))))
 
 (defn news?

@@ -95,6 +95,8 @@
      ;; a remote's branch is no one's to move here
      :branch/protected? (or (contains? immutable b) (changes/remote-branch? b))}))
 
+(defn- list-remotes [{:keys [state remotes]}] (exchange/standings state (force remotes)))
+
 (defn- find-commits
   "Commits as another CloDolt takes them: one, packed; or those a branch
   reaches and none of `:commit/since` do, parents first, without packs."
@@ -524,6 +526,7 @@
   (merge {:changes {:all list-changes :one find-change}
           :changes/found {:one find-changes}
           :branches {:all list-branches :one (by :branch/name list-branches)}
+          :remotes {:all list-remotes :one (by :remote/name list-remotes)}
           :operations {:all list-operations :one (by :op/id list-operations)}
           :commits {:one find-commits}
           :references {:one (of-graph references)}
@@ -573,7 +576,7 @@
 
 (def ^:private code-collections
   "Those whose answers follow a change's code."
-  (remove #{:changes :changes/found :branches :operations :commits} (keys collections)))
+  (remove #{:changes :changes/found :branches :remotes :operations :commits} (keys collections)))
 
 (defn changed-paths
   "Where operation `op` (an entry of `ops/log`) of project `project`
@@ -597,5 +600,5 @@
                                            (some-> to change-of))]
                                  :when c]
                              c))]
-       (into [(conj at :changes) (conj at :changes/found) (conj at :branches) (conj at :operations)]
+       (into [(conj at :changes) (conj at :changes/found) (conj at :branches) (conj at :remotes) (conj at :operations)]
              (for [c moved, k (concat code-collections more)] (conj at k {:change/id c})))))))

@@ -148,6 +148,8 @@ knows nothing of it: a server is given its collections (api.md, section 7).
   (`runtime.running`): evaluation, on each platform, and the test command with all it
   started.
 - `:jvm-opts` of the project's aliases are not used. ClojureScript is not run.
+- An exception has its message and stack trace however often it was thrown: the JVM
+  runs with `-XX:-OmitStackTraceInFastThrow`.
 
 **A process that is kept** is brought from the graph it ran to the next one:
 

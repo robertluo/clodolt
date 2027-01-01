@@ -7,7 +7,7 @@
            (java.util.concurrent TimeUnit)))
 
 (deftest examples-hold
-  (doseq [v [#'running/begun #'running/ended #'running/to-end #'running/bound]]
+  (doseq [v [#'running/begun #'running/ended #'running/to-end #'running/bound #'running/loading]]
     (is (= [] (:failures (examples/result @v (fn [t] {:type "" :message (ex-message t)}) (:examples (meta v))))))))
 
 (defn- started ^Process [& command]

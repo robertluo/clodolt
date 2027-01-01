@@ -15,7 +15,6 @@
   This runs the project's code: callers opt in."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
-            [clojure.string :as str]
             [robertluo.clodolt :as clodolt]
             [robertluo.clodolt.runtime.classpath :as classpath]
             [robertluo.clodolt.runtime.code :as code]
@@ -67,9 +66,8 @@
             log (io/file work "log")
             _ (write-loader! work)
             process (-> (ProcessBuilder. ^java.util.List
-                                         [(str (io/file (System/getProperty "java.home") "bin" "java"))
-                                          "-cp" (str/join File/pathSeparator (cons (str work) cp))
-                                          "clojure.main" "-m" loader-ns])
+                                         (running/loading (System/getProperty "java.home") File/pathSeparator
+                                                          (cons (str work) cp) loader-ns))
                         (.directory (directory/in dir at))
                         (.redirectError ^File log)
                         (running/process!))]

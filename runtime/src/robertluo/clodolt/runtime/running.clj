@@ -1,6 +1,7 @@
 (ns robertluo.clodolt.runtime.running
   "What there is of this process outside it, processes and the directories they run
   in: ended with it, whatever they are doing then."
+  (:require [clojure.string :as str])
   (:import (java.lang ProcessHandle)
            (java.util.concurrent TimeUnit)))
 
@@ -75,6 +76,15 @@ exit \"$s\"")
   {:examples {[["node" "a b.js"]] ["sh" "-c" (fn [script] (string? script)) "sh" "node" "a b.js"]}}
   [command]
   (into ["sh" "-c" bound-script "sh"] (map str) command))
+
+(defn loading
+  "The command for a JVM, the one at `home`, that runs `main` with `classpath`, its
+  entries. It is kept long: without the option HotSpot throws what code has thrown
+  often, a ClassCastException say, without its message and stack trace."
+  {:examples {["/jdk" ":" ["work" "src"] "a.main"]
+              ["/jdk/bin/java" "-XX:-OmitStackTraceInFastThrow" "-cp" "work:src" "clojure.main" "-m" "a.main"]}}
+  [home separator classpath main]
+  [(str home "/bin/java") "-XX:-OmitStackTraceInFastThrow" "-cp" (str/join separator classpath) "clojure.main" "-m" main])
 
 (defn process! "The process of `builder`, started." ^Process [^ProcessBuilder builder]
   (begin! (.start builder) kill!))

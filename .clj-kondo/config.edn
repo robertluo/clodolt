@@ -44,6 +44,9 @@
    robertluo.clodolt.clojure.unused {:message "A detail of the clojure component: use robertluo.clodolt"}
    robertluo.clodolt.clojure.uses {:message "A detail of the clojure component: use robertluo.clodolt"}
    robertluo.clodolt.clojure.view {:message "A detail of the clojure component: use robertluo.clodolt"}
+   robertluo.clodolt.clojure.check {:message "A detail of the clojure component: use robertluo.clodolt"}
+   robertluo.clodolt.clojure.lists {:message "A detail of the clojure component: use robertluo.clodolt"}
+   robertluo.clodolt.clojure.merge {:message "A detail of the clojure component: use robertluo.clodolt"}
    robertluo.clodolt.changes {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.checkout {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.db {:message "A detail of core: use robertluo.clodolt"}

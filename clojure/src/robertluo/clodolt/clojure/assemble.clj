@@ -8,8 +8,9 @@
 (defn- env [g* ns] {:g g* :ns ns :defined (volatile! {}) :as-is? true})
 
 (defn- with-derived
-  "Items whose definitions carry those of `derived`, vars that no form names, that
-  are theirs: a record its constructors, by `name-of` a var; the first the others."
+  "Items whose definitions carry those of `derived`, vars that no form names,
+  that are theirs: a record its constructors, by `name-of` a var; the first
+  the others."
   [items derived name-of]
   (if (empty? derived)
     items

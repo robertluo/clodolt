@@ -1,14 +1,7 @@
-(ns robertluo.clodolt.lists-test
+(ns robertluo.clodolt.clojure.lists-test
   "Lists whose order counts, merged."
   (:require [clojure.test :refer [deftest is]]
-            [robertluo.clodolt.lists :as lists]
-            [robertluo.clodolt.merge]
-            [robertluo.clodolt.platforms]
-            [robertluo.clodolt.things]))
-
-(deftest the-examples-hold
-  (doseq [n '[robertluo.clodolt.lists robertluo.clodolt.merge robertluo.clodolt.platforms robertluo.clodolt.things], v (vals (ns-interns n)), [args expected] (:examples (meta v))]
-    (is (= expected (apply @v args)) (str v " " args))))
+            [robertluo.clodolt.clojure.lists :as lists]))
 
 (defn- pick [^java.util.Random r n] (.nextInt r (int n)))
 (defn- shuffled [^java.util.Random r xs] (let [l (java.util.ArrayList. ^java.util.Collection xs)] (java.util.Collections/shuffle l r) (vec l)))

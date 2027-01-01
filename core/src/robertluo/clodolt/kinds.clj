@@ -22,7 +22,7 @@
             [robertluo.clodolt.data :as data]
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.functions :as functions]
-            [robertluo.clodolt.lists :as lists]
+            [robertluo.clodolt.clojure :as clj]
             [robertluo.clodolt.parts :as parts]
             [robertluo.clodolt.prose :as prose]))
 
@@ -554,7 +554,7 @@
     (cond (or (= o t) (= t b)) [o false]
           (= o b) [t false]
           (data? (attributes a)) (let [{:keys [value paths]} (merged-data b o t :ours)] [value (boolean (seq paths))])
-          (:ordered? (attributes a)) (let [[v clash?] (lists/merged b o t)] [(not-empty v) clash?])
+          (:ordered? (attributes a)) (let [[v clash?] (clj/merged-list b o t)] [(not-empty v) clash?])
           (and (text? (attributes a)) (every? vector? [b o t])) (if-let [v (prose/merged b o t)] [v false] [o true])
           :else (if-let [[v] (by-rule (attributes a) b o t)] [v false] [o true]))))
 

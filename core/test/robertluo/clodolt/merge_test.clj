@@ -1,126 +1,49 @@
 (ns robertluo.clodolt.merge-test
-  (:require [clojure.string :as str]
-            [clojure.test :refer [deftest is testing]]
-            [robertluo.clodolt.clojure.graph :as graph]
-            [robertluo.clodolt.merge :as merge]
-            [robertluo.clodolt.clojure.syntax :as syntax]
+  "What a merge makes of other files, and of all that a graph has at once. Of code
+  alone: `robertluo.clodolt.clojure.merge-test`."
+  (:require [clojure.test :refer [deftest is testing]]
             [robertluo.clodolt.clojure.sync :as sync]
-            [robertluo.clodolt.clojure.view :as view]))
+            [robertluo.clodolt.graphs :as graphs]
+            [robertluo.clodolt.merge :as merge]
+            [robertluo.clodolt.platforms]
+            [robertluo.clodolt.things :as things]))
 
-(def ^:private base-files
-  {"src/a/util.clj" "(ns a.util)\n\n(defn helper [x] (inc x))\n\n(defn other [x] (helper x))\n"
-   "src/a/core.clj" "(ns a.core\n  (:require [a.util :as u]))\n\n(defn run [x] (u/helper x))\n"})
+(deftest the-examples-hold
+  (doseq [n '[robertluo.clodolt.merge robertluo.clodolt.platforms robertluo.clodolt.things]
+          v (vals (ns-interns n)), [args expected] (:examples (meta v))]
+    (is (= expected (apply @v args)) (str v " " args))))
 
-(defn- build [files] (graph/build (for [[p t] files] {:path p :text t})))
+(def ^:private binary (byte-array [-1 -2 0]))
+(defn- bytes-of [x] (if (string? x) (.getBytes ^String x) x))
+(defn- with [g files]
+  (assoc g :assets (into {} (for [[path x] files :when x] [path {:path path :content (bytes-of x) :executable? false}]))))
 
-(defn- edit
-  "The graph after editing the view of `g`: `f` takes and answers {path text}."
-  [g f]
-  (let [files (into {} (for [[id {:keys [path]}] (:files g)] [path (view/render g id)]))]
-    (:graph (sync/reconcile g (build (f files))))))
+(defn- edited [g files] (:graph (sync/reconcile g (graphs/graph files))))
 
-(defn- change [path from to] (fn [files] (update files path str/replace from to)))
+(deftest other-files
+  (let [g (graphs/graph {"a.clj" "(ns a)\n"})
+        merged (fn [b o t] (merge/merge3 (with g {"x" b}) (with g {"x" o}) (with g {"x" t}) {:labels {:ours "o" :theirs "t"}}))
+        text (fn [b o t] (some-> (get-in (merged b o t) [:graph :assets "x" :content]) bytes-of String.))]
+    (testing "changed on one side, it is as there"
+      (is (= ["2" "2" "2" nil nil "1"] [(text "1" "2" "1") (text "1" "1" "2") (text "1" "2" "2") (text "1" nil "1") (text "1" "1" nil) (text nil "1" nil)])))
+    (testing "on both, it has both, and a conflict"
+      (let [{:keys [graph report]} (merged "1" "2" "3"), [[id c]] (seq (:conflicts graph)), tag (subs (str id) 0 8)]
+        (is (= (str "<<<<<<< conflict " tag ": o\n2\n||||||| base\n1\n======= t\n3\n>>>>>>> conflict " tag "\n") (String. ^bytes (get-in graph [:assets "x" :content]))))
+        (is (= {:id id :kind :asset :path "x" :labels {:ours "o" :theirs "t"}} c))
+        (is (= [{:id id :kind :asset :subject "x"}] (:conflicts report)))
+        (testing "which goes on in the next merge, and not once a side resolved it"
+          (is (= [id] (map :id (:conflicts (:report (merge/merge3 graph graph graph {}))))))
+          (is (= [] (:conflicts (:report (merge/merge3 graph graph (dissoc graph :conflicts) {}))))))))
+    (testing "what is no text stays as on ours, and is told"
+      (let [{:keys [graph report]} (merged "1" binary "3")]
+        (is (= [-1 -2 0] (vec (get-in graph [:assets "x" :content]))))
+        (is (= [["x: binary, changed on both sides; kept as on o"] []] ((juxt :repairs :conflicts) report)))))))
 
-(def ^:private labels {:ours "main" :theirs "feature"})
-
-(defn- merged [ours-edit theirs-edit]
-  (let [base (build base-files)
-        {:keys [graph report]} (merge/merge3 base (edit base ours-edit) (edit base theirs-edit) {:labels labels})]
-    {:graph graph :report report
-     :text (into {} (for [[id {:keys [path]}] (:files graph)] [path (view/render graph id)]))}))
-
-(defn- kinds [report] (sort (map :kind (:conflicts report))))
-
-(deftest clean-merges
-  (testing "a rename on one side, a body edited on the other"
-    (let [{:keys [report text]} (merged (change "src/a/util.clj" "(defn helper" "(defn assist")
-                                        (change "src/a/util.clj" "(inc x)" "(+ x 2)"))]
-      (is (empty? (:conflicts report)))
-      (is (str/includes? (text "src/a/util.clj") "(defn assist [x] (+ x 2))"))
-      (is (str/includes? (text "src/a/util.clj") "(defn other [x] (assist x))"))
-      (is (str/includes? (text "src/a/core.clj") "(u/assist x)") "the rename reaches the other file")))
-  (testing "new code on both sides, in the same file"
-    (let [{:keys [report text]} (merged (change "src/a/util.clj" "(defn other" "(defn mine [] 1)\n\n(defn other")
-                                        (change "src/a/util.clj" "(defn other [x] (helper x))\n" "(defn other [x] (helper x))\n\n(defn yours [] 2)\n"))]
-      (is (empty? (:conflicts report)))
-      (is (re-find #"(?s)defn helper.*defn mine.*defn other.*defn yours" (text "src/a/util.clj"))))))
-
-(deftest a-definition-one-side-moved-is-where-it-moved-it
-  (let [other "(defn other [x] (helper x))\n", path "src/a/util.clj"
-        ;; `helper` uses what is added after it, so it stands after that
-        moves (fn [files] (assoc files path (str "(ns a.util)\n\n" other "\n(defn added [] 1)\n\n(defn helper [x] (+ x (added)))\n")))
-        order (fn [{:keys [text]}] (map second (re-seq #"\(defn (\S+)" (text path))))]
-    (doseq [[what stays] {"another file" (change "src/a/core.clj" "(u/helper x)" "(u/other x)")
-                          "nothing" identity}]
-      (is (= ["other" "added" "helper"] (order (merged stays moves)) (order (merged moves stays))) what))
-    (testing "the other side adding to the file"
-      (let [adds (change path other (str other "\n(defn mine [] 2)\n"))]
-        (doseq [m [(merged adds moves) (merged moves adds)], :let [names (order m)]]
-          (is (= #{"other" "added" "helper" "mine"} (set names)))
-          (is (= ["other" "added" "helper"] (remove #{"mine"} names)))
-          (is (empty? (:conflicts (:report m)))))))))
-
-(deftest conflicts-are-values
-  (testing "the same unit changed on both sides"
-    (let [{:keys [report text graph]} (merged (change "src/a/util.clj" "(inc x)" "(+ x 1)")
-                                              (change "src/a/util.clj" "(inc x)" "(+ x 2)"))
-          t (text "src/a/util.clj")]
-      (is (= [:unit] (kinds report)))
-      (is (re-find #";; <<<<<<< conflict \w+: main\n\(defn helper \[x\] \(\+ x 1\)\)\n+;; \|\|\|\|\|\|\| base\n\(defn helper \[x\] \(inc x\)\)\n+;; ======= feature\n\(defn helper \[x\] \(\+ x 2\)\)\n+;; >>>>>>> conflict" t))
-      (is (= (syntax/parse t) (syntax/parse t)) "the file still parses")
-      (is (some #(= "helper" (:name %)) (vals (:vars graph))) "the var stays")))
-  (testing "deleted on one side, used anew on the other"
-    (let [{:keys [report text]} (merged (change "src/a/core.clj" "(u/helper x)" "(u/other x)")
-                                        (change "src/a/util.clj" "(defn other [x] (helper x))\n" ""))]
-      (is (= [:unit] (kinds report)))
-      (is (str/includes? (text "src/a/util.clj") ";; ======= feature\n;; (none)"))))
-  (testing "renamed on both sides, differently"
-    (let [{:keys [report text]} (merged (change "src/a/util.clj" "(defn other" "(defn other1")
-                                        (change "src/a/util.clj" "(defn other" "(defn other2"))]
-      (is (= [:rename] (kinds report)))
-      (is (re-find #";; conflict \w+: renamed on both sides, from other to other1 \(main\) and other2 \(feature\)"
-                   (text "src/a/util.clj")))))
-  (testing "the same name added on both sides"
-    (let [{:keys [report text]} (merged (change "src/a/util.clj" "(defn other" "(defn same [] 1)\n\n(defn other")
-                                        (change "src/a/util.clj" "(defn other" "(defn same [] 2)\n\n(defn other"))]
-      (is (= [:name-clash] (kinds report)))
-      (is (str/includes? (text "src/a/util.clj") "(defn same [] 1)"))
-      (is (str/includes? (text "src/a/util.clj") "(defn same__feature [] 2)")))))
-
-(deftest namespaces-that-go
-  (let [files {"src/a/u.clj" "(ns a.u)\n\n(defn helper [x] x)\n" "src/a/c.clj" "(ns a.c\n  (:require [a.u :refer [helper]]))\n"}
-        base (build files)
-        without (fn [& paths] (edit base #(apply dissoc % paths)))
-        merged (fn [ours theirs] (:graph (merge/merge3 base ours theirs {:labels labels})))
-        left (fn [g] [(set (map :name (vals (:namespaces g)))) (set (map :name (vals (:vars g)))) (set (map :path (vals (:files g))))])
-        all-gone [#{} #{} #{}]]
-    (is (= all-gone (left (merged base (without "src/a/u.clj" "src/a/c.clj"))) (left (merged (without "src/a/u.clj" "src/a/c.clj") base)))
-        "what only they referred to goes with them")
-    (testing "also where the other side required more in one"
-      (let [more (edit base (change "src/a/c.clj" "[a.u :refer [helper]]" "[a.u :refer [helper]] [clojure.set :as s]"))]
-        (is (= all-gone (left (merged more (without "src/a/u.clj" "src/a/c.clj")))))))
-    (is (= [#{"a.u" "clojure.core"} #{"helper" "defn"} #{"src/a/u.clj"}] (left (merged base (without "src/a/c.clj")))))
-    (is (contains? (second (left (merged base base))) "helper"))))
-
-(deftest requires-on-platforms
-  (let [core "src/a/core.cljc"
-        base (build {"src/a/util.cljc" "(ns a.util)\n\n(defn helper [x] x)\n"
-                     core "(ns a.core\n  (:require #?(:clj [a.util :as u] :cljs [a.util :as u :refer [helper]])))\n\n(defn run [x] (u/helper x))\n"})
-        printed (fn [ours theirs]
-                  (let [{:keys [graph report]} (merge/merge3 base (edit base ours) (edit base theirs) {:labels labels})]
-                    (is (= [] (vec (:conflicts report)) (vec (:repairs report))))
-                    (str/replace (first (str/split (some (fn [[id f]] (when (= core (:path f)) (view/render graph id))) (:files graph)) #"\n\n")) #"\s+" " ")))]
-    (is (= "(ns a.core (:require #?(:clj [a.util :as u] :cljs [a.util :as u]) #?(:clj lib.x)))"
-           (printed (change core " :refer [helper]" "") (change core ":cljs [a.util :as u :refer [helper]]" ":cljs [a.util :as u :refer [helper]]) #?(:clj [lib.x]")))
-        "each entry by itself")
-    (is (= "(ns a.core (:require [a.util :as u]))"
-           (printed (change core #"(?s)#\?.*\]\)\)\)" "[a.util :as u]))") identity))
-        "one that is still required otherwise does not come back")))
-
-(deftest a-require-of-one-platform-comes-back
-  (let [x "x.cljc"
-        base (build {"j/s.clj" "(ns j.s)\n\n(defn go [x] x)\n" "c/s.cljs" "(ns c.s)\n\n(defn go [x] x)\n"
-                     x "(ns x\n  (:require #?(:clj [j.s :as s] :cljs [c.s :as s])))\n\n(defn f [x] x)\n"})
-        {:keys [graph report]} (merge/merge3 base (edit base (change x #"\s+:cljs \[c.s :as s\]" "")) (edit base (change x "[x] x" "[x] (s/go x)")) {:labels labels})]
-    (is (= 1 (count (:repairs report))))
-    (is (str/includes? (some (fn [[id f]] (when (= x (:path f)) (view/render graph id))) (:files graph)) "[c.s :as s]"))))
+(deftest what-both-added-is-one-in-what-is-beside-the-code-too
+  (let [base (graphs/graph {"a.clj" "(ns a)\n"})
+        side (fn [nm] (edited base {"a.clj" "(ns a)\n" (str nm ".clj") (str "(ns " nm " (:require [lib.x :as x]))\n\n(defn " nm " [] (x/go))\n")}))
+        about (fn [g] (let [id (random-uuid)] (assoc g :decisions {id {:id id :name "d" :why "Why." :about #{[:ns (graphs/ns-id g "lib.x")]}}})))
+        ours (side "b"), theirs (about (side "c"))
+        {:keys [graph]} (merge/merge3 base ours theirs {:labels {:ours "o" :theirs "t"}})]
+    (is (= [#{[:ns (graphs/ns-id ours "lib.x")]}] (map :about (vals (:decisions graph)))))
+    (is (nil? (things/check graph {})))))

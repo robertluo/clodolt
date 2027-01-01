@@ -1,4 +1,4 @@
-(ns robertluo.clodolt.lists
+(ns robertluo.clodolt.clojure.lists
   "Lists whose order counts, each item in them once, and how two sides of one are merged:
   pure (docs/data-model.md, Kinds).")
 
@@ -15,7 +15,8 @@
     (set (some-> (last ends) val))))
 
 (defn- moved
-  "Which items of `side`, all of them in `base`, do not stand there as in `base`."
+  "Which items of `side`, all of them in `base`, do not stand there as in
+  `base`."
   {:examples {[[:a :b :c] [:a :b :c]] #{}, [[:a :b :c] [:c :a :b]] #{:c}, [[:a :b :c] [:b :c]] #{}}}
   [base side]
   (let [at (zipmap base (range)), stay (longest-rising (map at side))]
@@ -28,7 +29,8 @@
   (zipmap xs (cons nil xs)))
 
 (defn- put-after
-  "`xs` with `x` after `item`, at the start for nil, and after those `ours?` that follow it."
+  "`xs` with `x` after `item`, at the start for nil, and after those `ours?`
+  that follow it."
   {:examples {[[:a :b] #{} :x :a] [:a :x :b], [[:a :b] #{} :x nil] [:x :a :b], [[:a :o :b] #{:o} :x :a] [:a :o :x :b]}}
   [xs ours? x item]
   (let [[before after] (split-at (if (nil? item) 0 (inc (count (take-while #(not= item %) xs)))) xs)
@@ -36,8 +38,8 @@
     (vec (concat before first-ones [x] rest-ones))))
 
 (defn moved-apart
-  "What both sides of list `b` moved, to stand after different items: runs of items, one
-  that both have right after another being in its run."
+  "What both sides of list `b` moved, to stand after different items: runs of
+  items, one that both have right after another being in its run."
   {:examples {[[1 2 3 4] [4 1 2 3] [1 4 2 3]] [[4]]
               [[1 2 3 4] [4 1 2 3] [4 1 2 3]] []
               [[1 2 3 4] [4 1 2 3] [1 3 2 4]] []
@@ -56,10 +58,10 @@
             [] o*)))
 
 (defn merged
-  "What two sides made of list `b`: [list clash?]. What either added is there, after what
-  it stands after, `o`'s before `t`'s; what either took out is not; what one moved is
-  where it moved it. One both moved, to stand after different items, is a clash, `o`'s
-  place standing."
+  "What two sides made of list `b`: [list clash?]. What either added is there,
+  after what it stands after, `o`'s before `t`'s; what either took out is not;
+  what one moved is where it moved it. One both moved, to stand after
+  different items, is a clash, `o`'s place standing."
   {:examples {[[1 2 3] [1 4 2 3] [1 2 3 5]] [[1 4 2 3 5] false]
               [[1 2] [1 3 2] [1 4 2]] [[1 3 4 2] false]
               [[1 2 3] [1 3] [3 1 2]] [[3 1] false]

@@ -21,8 +21,8 @@
   (apply shell/sh (concat command [:dir (str (if dir (io/file root dir) root))])))
 
 (defn classpath
-  "The project's classpath entries (`libraries/classpath-command`); nil without a
-  deps.edn."
+  "The project's classpath entries (`libraries/classpath-command`); nil
+  without a deps.edn."
   [root]
   (when-let [deps (deps-edn root)]
     (let [ask {:command (libraries/classpath-command deps) :own? true}]

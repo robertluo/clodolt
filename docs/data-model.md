@@ -689,7 +689,7 @@ a commit, in every change as it was then.
   side takes the attributes in conflict, and leaves the others:
   - `:union`, which `:many?` values are merged by anyway: what either side added is
     there, what either took out is not;
-  - `:ordered?` ones too, and their order (`robertluo.clodolt.lists`): what one side added
+  - `:ordered?` ones too, and their order (`robertluo.clodolt.clojure.lists`): what one side added
     is after what it stood after there, ours first where both added at one place, and
     what one side moved is where it moved it. One that both moved, to different places, is
     a conflict, ours standing with all else merged;

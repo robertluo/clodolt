@@ -111,36 +111,21 @@
 
 (defn- write-edn [x] (data/printed (data/ordered x)))
 
-(defn- unit-edges
-  "The edges in a unit's tree: {:defines :uses :uses-ns}, sets of ids."
-  [{:keys [items]}]
-  (reduce (fn [acc {:keys [role target-var targets target-ns derived]}]
-            (cond-> acc
-              target-var (update (if (= :definition role) :defines :uses) conj target-var)
-              targets (update :uses into (vals targets))
-              target-ns (update :uses-ns conj target-ns)
-              derived (update :defines into derived)))
-          {:defines #{} :uses #{} :uses-ns #{}}
-          (mapcat #(tree-seq :children :children %) items)))
 
 ;; ---------------------------------------------------------------------------
 ;; Consistency
 
 (defn check
   "Throws unless every edge of graph `g` leads to something in it and every
-  name is one thing's. Datahike checks neither. `base` is a graph known to
-  be consistent: units it has too are read only when something is gone."
+  name is one thing's: of its code (`robertluo.clodolt.clojure/check`), and of
+  what is beside it. Datahike checks neither. `base` is a graph known to be
+  consistent: units it has too are read only when something is gone."
   [g base]
-  (let [{:keys [namespaces vars files units requires conflicts decisions platforms]} g
+  (let [{:keys [namespaces vars files decisions platforms]} g
         fail (fn [msg data] (throw (ex-info msg (assoc data :type :invalid-mutation))))
-        need (fn [m id what from]
-               (when (and id (not (contains? m id)))
-                 (fail (str "Dangling reference: " from " refers to " what " " id ", which is not in the graph")
-                       {:dangling id :what what})))
         distinct! (fn [what ks]
                     (when-let [[k] (first (filter #(> (val %) 1) (frequencies ks)))]
-                      (fail (str "Two " what " are named " (pr-str k)) {:name k})))
-        gone? (some (fn [k] (some #(not (contains? (k g) %)) (keys (k base)))) [:namespaces :vars])]
+                      (fail (str "Two " what " are named " (pr-str k)) {:name k})))]
     (doseq [path (concat (map :path (vals files)) (keys (:assets g)))]
       (when (layout/outside? path) (fail (str "Not a path in a project: " (pr-str path)) {:path path})))
     (doseq [{:keys [name in]} (vals platforms), dir (:in (platforms/made name in))]
@@ -154,43 +139,12 @@
       (doseq [path paths]
         (when (or (layout/outside? path) (layout/graph-file? path)) (fail (str "Not a path of one of " name ": " (pr-str path)) {:path path}))
         (when (get-in g [:assets path]) (fail (str path " is one of " name ", and a file beside them") {:path path}))))
-    ;; several of one name are told apart by their files
-    (let [homes (clj/homes g)]
-      (distinct! "namespaces" (for [[nm ns] (group-by :name (vals namespaces)) :when (some (comp nil? homes :id) ns), _ ns] nm)))
-    (distinct! "vars of a namespace" (map (juxt :ns :name) (vals vars)))
-    (distinct! "files" (map :path (vals files)))
-    (doseq [v (vals vars), :let [from (str "var " (:name v))]]
-      (when-not (:ns v) (fail (str from " has no namespace") {:var (:id v)}))
-      (need namespaces (:ns v) "namespace" from)
-      (need units (:unit v) "unit" from))
-    (doseq [f (vals files)]
-      (need namespaces (:ns f) "namespace" (str "file " (:path f)))
-      (distinct! "units of a file" (:units f))
-      (doseq [u (:units f)] (need units u "unit" (str "file " (:path f)))))
-    (doseq [[id u] units, :let [from (str "unit " id)]]
-      (when-not (:file u) (fail (str from " has no file") {:unit id}))
-      (need files (:file u) "file" from)
-      (need vars (:var u) "var" from)
-      (need namespaces (:ns u) "namespace" from)
-      (when (or gone? (not (identical? u (get-in base [:units id]))))
-        (let [{:keys [defines uses uses-ns]} (unit-edges u)]
-          (doseq [v (concat defines uses (:macros u))] (need vars v "var" from))
-          (doseq [n uses-ns] (need namespaces n "namespace" from)))))
-    (doseq [[ns-id items] requires, :let [from (str "the :require of " (get-in namespaces [ns-id :name] ns-id))]]
-      (need namespaces ns-id "namespace" from)
-      (distinct! (str "entries of " from) (map clj/edge-key (keep :edge items)))
-      (doseq [{:keys [target refers]} (keep :edge items)]
-        (need namespaces target "namespace" from)
-        (doseq [r refers :when (uuid? r)] (need vars r "var" from))))
+    (clj/check g base)
     (distinct! "decisions" (map :name (vals decisions)))
-    (doseq [d (vals decisions), [kind id] (:about d)]
-      (case kind
-        :var (need vars id "var" (str "decision " (:name d)))
-        :ns (need namespaces id "namespace" (str "decision " (:name d)))))
-    (doseq [c (vals conflicts), :let [from (str "conflict " (:id c))]]
-      (need units (:unit c) "unit" from)
-      (need vars (:var c) "var" from)
-      (doseq [u (vals (:sides c))] (need units u "unit" from)))
+    (doseq [d (vals decisions), [kind id] (:about d)
+            :let [[there what] (case kind :var [vars "var"] :ns [namespaces "namespace"])]
+            :when (not (contains? there id))]
+      (fail (str "Dangling reference: decision " (:name d) " refers to " what " " id ", which is not in the graph") {:dangling id :what what}))
     (kinds/check g base)))
 
 ;; ---------------------------------------------------------------------------
@@ -211,8 +165,8 @@
                  [[] {}] items)))
 
 (defn- marked
-  "Entity `e` with what it has in attribute `a`, which is data, told from what else a map,
-  a vector or a string is: {:edn value}."
+  "Entity `e` with what it has in attribute `a`, which is data, told from what
+  else a map, a vector or a string is: {:edn value}."
   [e a]
   (cond-> e (contains? e a) (update a #(hash-map :edn %))))
 
@@ -300,7 +254,7 @@
   [[attr :as k] thing]
   (merge (stated k thing)
          (said (case attr
-                 :unit/id (let [{:keys [defines uses uses-ns]} (unit-edges (first thing))]
+                 :unit/id (let [{:keys [defines uses uses-ns]} (clj/edges (first thing))]
                             {:unit/defines (refs-to :var/id defines) :unit/uses (refs-to :var/id uses)
                              :unit/uses-ns (refs-to :ns/id uses-ns)})
                  :require/id {:require/refers (refs-to :var/id (filter uuid? (:refers (:edge (second thing)))))
@@ -379,9 +333,10 @@
 (defn- kinds-in [things] (into {} (keep (fn [[[a id] x]] (when (= :kind/name a) [id x]))) things))
 
 (defn transactions
-  "The transactions, one after the other, that take what `old` holds to what `new`
-  holds. An attribute of a kind is declared before it is used, and nothing has it when
-  it is declared anew, as something else: Datahike would refuse that."
+  "The transactions, one after the other, that take what `old` holds to what
+  `new` holds. An attribute of a kind is declared before it is used, and
+  nothing has it when it is declared anew, as something else: Datahike would
+  refuse that."
   [old new]
   (let [[was is] (map #(into {} (map (juxt :db/ident identity)) (schema-of (kinds-in %))) [old new])
         declared (for [[a x] is :when (not= x (was a))] x)
@@ -398,8 +353,9 @@
   (BigInteger. ^String (or s "0") 16))
 
 (defn read-back
-  "What a database says whose datoms are `datoms`: {:graph :sum :units {id pos}
-  :requires {id pos}}. `content` answers the bytes of an asset by their id."
+  "What a database says whose datoms are `datoms`: {:graph :sum :units {id
+  pos} :requires {id pos}}. `content` answers the bytes of an asset by their
+  id."
   [content datoms]
   (let [kinds (into {} (comp (filter #(= :kind/item (:a %))) (map #(edn/read-string (:v %))) (map (juxt :name identity))) datoms)
         own (kinds/stored kinds)
@@ -539,9 +495,9 @@
                 :requires (into {} (keep (fn [[[a id] x]] (when (= :require/id a) [id (peek x)]))) new)}})))
 
 (defn made
-  "What takes a database that says `existing` (`read-back`) to graph `g`: {:txs
-  :blobs :loaded}, transactions, contents to be there, and what it says then;
-  nil when it does already. Throws when `g` is not consistent (`check`)."
+  "What takes a database that says `existing` (`read-back`) to graph `g`:
+  {:txs :blobs :loaded}, transactions, contents to be there, and what it says
+  then; nil when it does already. Throws when `g` is not consistent (`check`)."
   [{old :graph :as existing} g]
   (made-of existing (things old existing) (things g existing) g nil))
 
@@ -628,8 +584,8 @@
   #{:unit/var :unit/defines :unit/file :unit/ns :file/ns :var/ns :var/unit :require/ns})
 
 (defn- far-reaching?
-  "Whether datom `d`, of `{:added :removed}`, may change what the API tells of things that
-  have no datom there themselves."
+  "Whether datom `d`, of `{:added :removed}`, may change what the API tells of
+  things that have no datom there themselves."
   [there? d]
   (let [a (:a d)]
     (or (= "conflict" (namespace a))
@@ -637,8 +593,8 @@
         (and (or (id-of? a) (contains? #{:file/path :file/dialect :file/ns} a)) (there? (:e d))))))
 
 (defn- reached
-  "The ids of the things numbered `es` and of those they are about, as `facts`, `(fn
-  [number])`, has what each holds: [[attribute value]]."
+  "The ids of the things numbered `es` and of those they are about, as
+  `facts`, `(fn [number])`, has what each holds: [[attribute value]]."
   [facts es]
   (loop [[e & more] es, seen #{}, ids #{}]
     (cond (nil? e) ids
@@ -648,11 +604,12 @@
                          (into ids (keep (fn [[a v]] (when (id-of? a) v))) held))))))
 
 (defn touched
-  "What two snapshots that differ by datoms `{:added :removed}` may differ in: the ids of
-  its namespaces, vars, files, units, assets (a path) and things of the project's own
-  kinds, and `:told` when that may be how any thing of these kinds is told; or `:all`, where
-  the datoms do not say it. `was` and `is` answer what a number holds in the one before and
-  the one after, [[attribute value]]."
+  "What two snapshots that differ by datoms `{:added :removed}` may differ in:
+  the ids of its namespaces, vars, files, units, assets (a path) and things of
+  the project's own kinds, and `:told` when that may be how any thing of these
+  kinds is told; or `:all`, where the datoms do not say it. `was` and `is`
+  answer what a number holds in the one before and the one after, [[attribute
+  value]]."
   [{:keys [added removed]} was is]
   (let [all (concat added removed), es (distinct (map :e all))
         there? (fn [e] (some (fn [[a _]] (id-of? a)) (is e)))]
@@ -664,9 +621,10 @@
         (some #(or (= :ns/name (:a %)) (= "kind" (namespace (:a %)))) all) (conj :told)))))
 
 (defn may-touch?
-  "Whether what is `touched` may be, or say something of, the thing with `id`. For one of
-  the project's own, whose texts have names of others in them, `says` is what it holds in
-  either snapshot, [[attribute value]], a reference as the id it is to."
+  "Whether what is `touched` may be, or say something of, the thing with `id`.
+  For one of the project's own, whose texts have names of others in them,
+  `says` is what it holds in either snapshot, [[attribute value]], a reference
+  as the id it is to."
   {:examples {[:all 1 nil] true, [#{1} 1 nil] true, [#{2} 1 nil] false
               [#{2 :told} 1 nil] false, [#{:told} 1 [[:t/id 1]]] true
               [#{2} 1 [[:t/id 1] [:t/about 2]]] true, [#{2} 1 [[:t/id 1] [:t/text "[{:var/id 2}]"]]] true

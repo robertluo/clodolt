@@ -32,8 +32,8 @@
   (remove (set clj/platforms) (map :name (listed g))))
 
 (defn made
-  "Platform `name` for the code in directories `in`, checked. That they are in a
-  project is for `robertluo.clodolt.things/check` to say."
+  "Platform `name` for the code in directories `in`, checked. That they are in
+  a project is for `robertluo.clodolt.things/check` to say."
   {:examples '{[:clj nil] {:name :clj}
                [:clj []] {:name :clj}
                [:cljr nil] {:name :cljr}
@@ -48,8 +48,9 @@
 ;; Writing one
 
 (defn put
-  "Graph `g` with platform `name` declared, or changed, as `v` says, attributes of
-  the API. Without `:platform/in`, or with none in it, it is for all code."
+  "Graph `g` with platform `name` declared, or changed, as `v` says,
+  attributes of the API. Without `:platform/in`, or with none in it, it is for
+  all code."
   [g name {:platform/keys [in] :as v}]
   (assoc-in g [:platforms name] (made name (if (contains? v :platform/in) in (get-in g [:platforms name :in])))))
 

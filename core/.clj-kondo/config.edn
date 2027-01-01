@@ -11,6 +11,7 @@
    robertluo.clodolt.clojure.analysis {:message "A detail of the clojure component: use robertluo.clodolt.clojure"}
    robertluo.clodolt.clojure.assemble {:message "A detail of the clojure component: use robertluo.clodolt.clojure"}
    robertluo.clodolt.clojure.branches {:message "A detail of the clojure component: use robertluo.clodolt.clojure"}
+   robertluo.clodolt.clojure.check {:message "A detail of the clojure component: use robertluo.clodolt.clojure"}
    robertluo.clodolt.clojure.definition {:message "A detail of the clojure component: use robertluo.clodolt.clojure"}
    robertluo.clodolt.clojure.edit {:message "A detail of the clojure component: use robertluo.clodolt.clojure"}
    robertluo.clodolt.clojure.excerpt {:message "A detail of the clojure component: use robertluo.clodolt.clojure"}
@@ -21,6 +22,8 @@
    robertluo.clodolt.clojure.known {:message "A detail of the clojure component: use robertluo.clodolt.clojure"}
    robertluo.clodolt.clojure.layout {:message "A detail of the clojure component: use robertluo.clodolt.clojure"}
    robertluo.clodolt.clojure.libraries {:message "A detail of the clojure component: use robertluo.clodolt.clojure"}
+   robertluo.clodolt.clojure.lists {:message "A detail of the clojure component: use robertluo.clodolt.clojure"}
+   robertluo.clodolt.clojure.merge {:message "A detail of the clojure component: use robertluo.clodolt.clojure"}
    robertluo.clodolt.clojure.move {:message "A detail of the clojure component: use robertluo.clodolt.clojure"}
    robertluo.clodolt.clojure.platforms {:message "A detail of the clojure component: use robertluo.clodolt.clojure"}
    robertluo.clodolt.clojure.reach {:message "A detail of the clojure component: use robertluo.clodolt.clojure"}

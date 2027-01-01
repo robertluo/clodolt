@@ -10,19 +10,20 @@
   (:require [robertluo.clodolt.clojure.affected :as affected]
             [robertluo.clodolt.clojure.assemble :as assemble]
             [robertluo.clodolt.clojure.branches :as branches]
+            [robertluo.clodolt.clojure.check :as check]
             [robertluo.clodolt.clojure.definition :as definition]
             [robertluo.clodolt.clojure.edit :as edit]
             [robertluo.clodolt.clojure.excerpt :as excerpt]
             [robertluo.clodolt.clojure.graph :as graph]
             [robertluo.clodolt.clojure.known :as known]
             [robertluo.clodolt.clojure.layout :as layout]
+            [robertluo.clodolt.clojure.lists :as lists]
+            [robertluo.clodolt.clojure.merge :as merge]
             [robertluo.clodolt.clojure.move :as move]
             [robertluo.clodolt.clojure.platforms :as platforms]
             [robertluo.clodolt.clojure.reach :as reach]
-            [robertluo.clodolt.clojure.requires :as requires]
             [robertluo.clodolt.clojure.sync :as sync]
             [robertluo.clodolt.clojure.text :as text]
-            [robertluo.clodolt.clojure.twins :as twins]
             [robertluo.clodolt.clojure.unused :as unused]
             [robertluo.clodolt.clojure.view :as view]))
 
@@ -30,25 +31,25 @@
 ;; Reading
 
 (defn graph
-  "The graph of `sources`, [{:path :text}]. What is `known` of code outside them:
-  :externals {\"ns/name\" {:macro? bool}}, by default the vars of Clojure's own,
-  and :expansion, both as `known` answers; :id-fn makes ids."
+  "The graph of `sources`, [{:path :text}]. What is `known` of code outside
+  them: :externals {\"ns/name\" {:macro? bool}}, by default the vars of
+  Clojure's own, and :expansion, both as `known` answers; :id-fn makes ids."
   ([sources] (graph/build sources))
   ([sources known] (graph/build sources known)))
 
 (defn reconcile
   "Graph `new`, of files edited from a view of graph `old`, with old's ids for
   what is the same: {:graph :report}. Refused when a var that is deleted is
-  still used. `opts`: :open, ids of the conflicts still marked; :re-resolve, ids
-  of units to take anew though unchanged; :again?, whether all are."
+  still used. `opts`: :open, ids of the conflicts still marked; :re-resolve,
+  ids of units to take anew though unchanged; :again?, whether all are."
   [old new opts]
   (sync/reconcile old new opts))
 
 (defn known
   "What is known of code outside the project at `root`, for the code of its
-  `sources`: {:externals :expansion}, as `graph` takes them, and :unread, [text],
-  the libraries that could not be told. Runs `clojure`, and with `expand?` the
-  project's own code, for its macros."
+  `sources`: {:externals :expansion}, as `graph` takes them, and :unread,
+  [text], the libraries that could not be told. Runs `clojure`, and with
+  `expand?` the project's own code, for its macros."
   [root sources expand?]
   (known/known root sources expand?))
 
@@ -62,8 +63,8 @@
 ;; Printing
 
 (defn text
-  "The text of file `file-id` of graph `g`, laid out with zprint `options`, or as
-  CloDolt does."
+  "The text of file `file-id` of graph `g`, laid out with zprint `options`, or
+  as CloDolt does."
   ([g file-id] (view/render g file-id))
   ([g file-id options] (if options (view/render g file-id options) (view/render g file-id))))
 
@@ -83,16 +84,11 @@
 (defn same-code? "Whether texts `a` and `b` differ in layout only." [a b] (layout/same-code? a b))
 
 (defn keep-layout
-  "Text `theirs`, with the top-level forms it shares with text `ours` as `ours`
-  lays them out; `said`, which may be nil, is `ours` as it would be printed."
+  "Text `theirs`, with the top-level forms it shares with text `ours` as
+  `ours` lays them out; `said`, which may be nil, is `ours` as it would be
+  printed."
   [ours said theirs]
   (layout/keep-layout ours said theirs))
-
-(defn same-unit?
-  "Whether unit `b` of graph `g` says what `a` of graph `base` does, by the
-  names that `base` has."
-  [base g a b]
-  (view/same-unit? base g a b))
 
 ;; ---------------------------------------------------------------------------
 ;; Looking at a graph
@@ -104,25 +100,37 @@
 (defn definitions "Which unit defines each var of graph `g`: {var-id unit-id}." [g] (definition/definitions-by-var g))
 
 (defn ns-form
-  "What the `ns` form of namespace `ns-id` of graph `g` says, in nodes: {:before
-  :meta :more-meta :doc :clauses :requires-at :after}; nil for one with none."
+  "What the `ns` form of namespace `ns-id` of graph `g` says, in nodes:
+  {:before :meta :more-meta :doc :clauses :requires-at :after}; nil for one
+  with none."
   [g ns-id]
   (definition/ns-form g ns-id))
 
-(defn homes "Where each namespace of graph `g` that has a file is: {ns-id path}." [g] (twins/homes g))
+(defn edges "What unit `u` is tied to: {:defines :uses :uses-ns}, sets of ids." [u] (check/edges u))
 
-(defn matching
-  "The namespaces that graphs `a` and `b` both have: {id-in-b id-in-a}."
-  [a b]
-  (twins/matching a b))
+(defn check
+  "Throws unless all that the code of graph `g` refers to is in it, and each
+  name is one thing's; what it has of `base`, a graph that is so, is not read
+  again."
+  [g base]
+  (check/check g base))
 
-(defn edge-key "What there is one require edge of in a namespace." [edge] (requires/edge-key edge))
+;; ---------------------------------------------------------------------------
+;; Merging
 
-(defn tidied
-  "Graph `g` with what follows from its code worked out again: where its requires
-  come from, and no order told of units that are gone."
-  [g]
-  (graph/tidied g))
+(defn merged
+  "The code of graph `theirs` merged into that of `ours`, from their merge
+  base `base`: {:graph :theirs :report}
+  (`robertluo.clodolt.clojure.merge/merged`). `opts`: :labels {:ours :theirs},
+  and :id-fn, which makes ids."
+  [base ours theirs opts]
+  (merge/merged base ours theirs opts))
+
+(defn merged-list
+  "What two sides made of list `base`, each item in it once: [list clash?], a
+  clash being one that both moved apart, where `ours` has it."
+  [base ours theirs]
+  (lists/merged base ours theirs))
 
 ;; ---------------------------------------------------------------------------
 ;; Writing. Each answers the new graph, and refuses with an ex-info whose :type is
@@ -135,25 +143,28 @@
   (assemble/assemble open))
 
 (defn put-unit
-  "Graph `g` with unit `id` of `kind`, :def, :method or :extend, as `v` says, or a
-  new one for a nil `id`: {:before :form :after}, open nodes, or :text, all three
-  as source; of a new one :file, its path, :follows, what it stands after, and :id."
+  "Graph `g` with unit `id` of `kind`, :def, :method or :extend, as `v` says,
+  or a new one for a nil `id`: {:before :form :after}, open nodes, or :text,
+  all three as source; of a new one :file, its path, :follows, what it stands
+  after, and :id."
   [g kind id v]
   (edit/put-unit g kind id v))
 
 (defn delete-unit "Graph `g` without unit `id` of `kind`; refused while it is used." [g kind id] (edit/delete-unit g kind id))
 
 (defn put-ns
-  "Graph `g` with namespace `id` as `v` says, or a new one for a nil `id`: :name,
-  :requires, open, and the parts of its `ns-form`; of a new one :path and :id."
+  "Graph `g` with namespace `id` as `v` says, or a new one for a nil `id`:
+  :name, :requires, open, and the parts of its `ns-form`; of a new one :path
+  and :id."
   [g id v]
   (edit/put-namespace g id v))
 
 (defn delete-ns "Graph `g` without namespace `id`; refused while it is used." [g id] (edit/delete-namespace g id))
 
 (defn put-file
-  "Graph `g` with the file at `path` as `v` says, or a new one, of no namespace,
-  for a nil `path`: :path, :dialect, :order, [id], and :head, open nodes."
+  "Graph `g` with the file at `path` as `v` says, or a new one, of no
+  namespace, for a nil `path`: :path, :dialect, :order, [id], and :head, open
+  nodes."
   [g path v]
   (edit/put-file g path v))
 
@@ -162,20 +173,20 @@
 (defn rename-var "Graph `g` with var `id` named `nm`, which every use follows." [g id nm] (edit/rename-var g id nm))
 
 (defn move
-  "Graph `g` with definition `id` in the file at `path`, after `follows`, or where
-  it can stand; every use follows."
+  "Graph `g` with definition `id` in the file at `path`, after `follows`, or
+  where it can stand; every use follows."
   [g id path follows]
   (move/definition g id path follows))
 
 (defn settled
-  "Graph `after`, made of `before`, made consistent: no require is left that only
-  what is gone needed, and every ns form prints those it has."
+  "Graph `after`, made of `before`, made consistent: no require is left that
+  only what is gone needed, and every ns form prints those it has."
   [before after]
   (edit/finish before after))
 
 (defn left-out
-  "The comments and forms around unit `id` of graph `before` that it is without in
-  `after`, as text; nil for none."
+  "The comments and forms around unit `id` of graph `before` that it is
+  without in `after`, as text; nil for none."
   [before after id]
   (text/left-out before after id))
 
@@ -183,54 +194,55 @@
 ;; Asking. What is found is named {:in :name :file}, `:in` the API's id of it.
 
 (defn affected
-  "What graph `after` has different from graph `before`, and what in it depends on
-  that (`robertluo.clodolt.clojure.affected/affected`)."
+  "What graph `after` has different from graph `before`, and what in it
+  depends on that (`robertluo.clodolt.clojure.affected/affected`)."
   [before after]
   (affected/affected before after))
 
 (defn stale-uses
-  "Uses that one of graphs `ours` and `theirs` added of what the other changed since
-  `base`, still there in `merged`, which may be nil: [{:in :name :file :side :uses
-  [{:in :name :how}]}]."
+  "Uses that one of graphs `ours` and `theirs` added of what the other changed
+  since `base`, still there in `merged`, which may be nil: [{:in :name :file
+  :side :uses [{:in :name :how}]}]."
   [base ours theirs merged]
   (affected/stale-uses base ours theirs merged))
 
 (defn stale-since
   "The `stale-uses` that rebases of a change made, `g` its graph on `under`:
-  `versions`, oldest first, are {:had :on}, functions from ids of units to those it
-  had, and those that what it sat on had, {id unit}."
+  `versions`, oldest first, are {:had :on}, functions from ids of units to
+  those it had, and those that what it sat on had, {id unit}."
   [under g versions]
   (affected/stale-since under g versions))
 
 (defn entry "What names unit `u` of graph `g`: {:in :name :file}." [g u] (affected/entry g u))
 
 (defn tests
-  "The tests of graph `g`, and what each may reach: [{:in :name :file :platform :key
-  :reaches :impure}] (`robertluo.clodolt.clojure.reach/tests`)."
+  "The tests of graph `g`, and what each may reach: [{:in :name :file
+  :platform :key :reaches :impure}] (`robertluo.clodolt.clojure.reach/tests`)."
   [g]
   (reach/tests g))
 
 (defn untested
-  "The definitions of graph `g` that no pure test reaches, or those of them that are
-  so since graph `base` (`robertluo.clodolt.clojure.reach/untested`)."
+  "The definitions of graph `g` that no pure test reaches, or those of them
+  that are so since graph `base` (`robertluo.clodolt.clojure.reach/untested`)."
   ([g] (reach/untested g))
   ([base g] (reach/untested base g)))
 
 (defn unused
-  "The definitions of graph `g` that nothing uses, or those of them that are so since
-  graph `base`; `called` answers the vars that a graph's own data calls
-  (`robertluo.clodolt.clojure.unused/unused`)."
+  "The definitions of graph `g` that nothing uses, or those of them that are
+  so since graph `base`; `called` answers the vars that a graph's own data
+  calls (`robertluo.clodolt.clojure.unused/unused`)."
   ([called g] (unused/unused called g))
   ([called base g] (unused/unused called base g)))
 
 (defn libraries
-  "The libraries that code of graph `g` calls with no mark on it: [{:name :by}]."
+  "The libraries that code of graph `g` calls with no mark on it: [{:name
+  :by}]."
   [g]
   (reach/libraries g))
 
 (defn excerpt
-  "What `vars` of graph `g` take to run on `platform`: {:namespaces [{:ns :path
-  :units [{:id :name :text}]}] :outside [{:name :by}]}."
+  "What `vars` of graph `g` take to run on `platform`: {:namespaces [{:ns
+  :path :units [{:id :name :text}]}] :outside [{:name :by}]}."
   [g platform vars]
   (excerpt/excerpt g platform vars))
 

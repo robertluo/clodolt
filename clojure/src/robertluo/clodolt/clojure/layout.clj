@@ -13,8 +13,9 @@
   (= (syntax/parse a) (syntax/parse b)))
 
 (defn- pieces
-  "The top-level forms of `text`, each {:gap :form}, `:gap` being the space and the
-  comments before it; the last is what follows them all, with no `:form`."
+  "The top-level forms of `text`, each {:gap :form}, `:gap` being the space
+  and the comments before it; the last is what follows them all, with no
+  `:form`."
   [text]
   (let [form? #(not (#{:whitespace :newline :comma :comment} (rn/tag %)))]
     (loop [nodes (rn/children (rp/parse-string-all text)), out []]
@@ -30,10 +31,11 @@
   (remove #(or (= :comment (:tag %)) (ns-form? %)) nodes))
 
 (defn- laid-as
-  "Text `theirs` with what is in text `ours` too as `ours` writes it: each top-level
-  form, and the space before it where the comments there are the same. `said` is what
-  `ours` says as `theirs` would write it, where that is known: an ns form may be
-  written in other ways that say the same. Nil when `ours` does not read."
+  "Text `theirs` with what is in text `ours` too as `ours` writes it: each
+  top-level form, and the space before it where the comments there are the
+  same. `said` is what `ours` says as `theirs` would write it, where that is
+  known: an ns form may be written in other ways that say the same. Nil when
+  `ours` does not read."
   [ours said theirs]
   (try
     (let [own (pieces ours)
@@ -57,9 +59,9 @@
     (catch Exception _ nil)))
 
 (defn keep-layout
-  "Text `theirs`, with the top-level forms it shares with text `ours` as `ours`
-  lays them out, and the space between them; `said` as in `laid-as`. As it is
-  where that would say something else, or `ours` does not read."
+  "Text `theirs`, with the top-level forms it shares with text `ours` as
+  `ours` lays them out, and the space between them; `said` as in `laid-as`. As
+  it is where that would say something else, or `ours` does not read."
   {:examples '{["(f  x)\n\n\n(g)" nil "(f x)\n\n(h)"] "(f  x)\n\n\n(h)"
                ["(f" nil "(f x)"] "(f x)"}}
   [ours said theirs]

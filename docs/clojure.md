@@ -86,7 +86,7 @@ functions. What they became is section 7.
 
 ## 7. One public namespace
 
-`robertluo.clodolt.clojure` is what the component offers, 44 names in place of 65, and
+`robertluo.clodolt.clojure` is what the component offers, 43 names in place of 65, and
 core calls nothing under it. `g` is a graph, `id` what the name before it says. All are
 pure but for two, marked !, which run `clojure` and read jars.
 
@@ -109,7 +109,6 @@ called       [g unit-id]                 -> "f"
 conflict-tag [conflict-id]               -> "conflict 1a2b3c4d"
 same-code?   [text text]                 -> whether they differ in layout only
 keep-layout  [ours said theirs]          -> theirs, with the forms of ours as ours lays them out
-same-unit?   [base g unit unit]          -> whether they say the same, names as base has them
 ```
 
 **Looking at a graph**
@@ -119,10 +118,15 @@ named        [node]                      -> #{var-id} it refers to or defines
 defines      [unit]                      -> [var-id]
 definitions  [g]                         -> {var-id unit-id}
 ns-form      [g ns-id]                   -> {:before :meta :more-meta :doc :clauses :requires-at :after}
-homes        [g]                         -> {ns-id path}
-matching     [g g]                       -> {ns-id ns-id}, one namespace in both
-edge-key     [edge]                      -> what there is one require of
-tidied       [g]                         -> g, origins of requires and orders worked out again
+edges        [unit]                      -> {:defines :uses :uses-ns}
+check        [g base]                    -> nil, or refuses what is no graph
+```
+
+**Merging**
+
+```
+merged       [base ours theirs opts]     -> {:graph :theirs :report}, of code alone
+merged-list  [base ours theirs]          -> [list clash?], of any items
 ```
 
 **Writing**, each to a new graph, from open nodes or text
@@ -164,7 +168,7 @@ holds?       [edge platform]
 | 5 of `robertluo.clodolt.findings`, in a loop that reads old versions | `stale-since`: the loop moves; what reads a version is a function it is given |
 | `parse`, `code-children` and 50 lines of `robertluo.clodolt.layout` on forms | `same-code?`, `keep-layout` |
 | the ns form, and its parts | `ns-form` |
-| two ways to work out requires and orders | `tidied` |
+| two ways to work out requires and orders | `tidied`, which step 3 took inside |
 | `refuse`, `not-found`, `file-at` | core's own, a line each |
 
 ### Steps
@@ -173,8 +177,9 @@ holds?       [edge platform]
    namespaces of the component now.
 2. ✔ The namespace; core calls it alone; the decision `clojure-internals` says so for core too.
 
-### Not in it
+3. ✔ Merging, and whether a graph is one: `merged` and `check`. Core's `merge3` and
+   `things/check` ask them of the code, and see to what is beside it. Five names went, which
+   only these had used or are in them now.
 
-**Merging.** Most of `robertluo.clodolt.merge` is about code, and so is half of
-`things/check`. It could come as `merge` and `check`. It would take four functions off the
-list and add two, so it is no reason to wait; it would make core thinner. To decide after.
+`merged-list` is not about Clojure: units in a file and a kind's ordered attributes are
+merged by the same rule, and core is built on this component, so it is here.

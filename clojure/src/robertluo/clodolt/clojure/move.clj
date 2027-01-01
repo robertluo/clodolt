@@ -35,9 +35,9 @@
 
 (defn- walk
   "`items` with `f` applied to each node, parents first: `(f node where)`,
-  `where` holding :text? inside a docstring or a comment, :var? right
-  under a #', :on, those of platforms `on` that read it, and :idle? in code that
-  never runs, as graph `g` has it."
+  `where` holding :text? inside a docstring or a comment, :var? right under a
+  #', :on, those of platforms `on` that read it, and :idle? in code that never
+  runs, as graph `g` has it."
   ([items f] (walk nil nil items f))
   ([g on items f]
    (let [go (fn go [where n]
@@ -242,7 +242,8 @@
       (vswap! g* assoc-in [:requires to i :edge :alias-kind] :as))))
 
 (defn- referable?
-  "Whether namespace `ns-id` can refer `var` by its bare name on platforms `on`."
+  "Whether namespace `ns-id` can refer `var` by its bare name on platforms
+  `on`."
   [g ns-id on var]
   (let [nm (get-in g [:vars var :name])
         clashes? (fn [r] (and (not= var r) (= nm (if (string? r) r (get-in g [:vars r :name])))))]
@@ -251,7 +252,8 @@
                    (get-in g [:requires ns-id])))))
 
 (defn- refer!
-  "How `var` is spelled in `ns-id` when it is to be referred there on platforms `on`."
+  "How `var` is spelled in `ns-id` when it is to be referred there on
+  platforms `on`."
   [g* ns-id on var]
   (let [g @g*]
     (cond
@@ -260,8 +262,8 @@
       :else (edit/spell! g* ns-id {:var-id var :spelling :alias :on on}))))
 
 (defn- respelled!
-  "Reference `n`, read in `ns-id` on platforms `on`, spelled as it was or as what it
-  names now needs."
+  "Reference `n`, read in `ns-id` on platforms `on`, spelled as it was or as
+  what it names now needs."
   [g* ns-id on {:keys [target-var targets spelling] :as n}]
   (cond
     ;; the ones elsewhere are referred by requires of their own
@@ -288,8 +290,8 @@
     (as-> items $ (walk @g* on $ (spell false)) (walk @g* on $ (spell true)))))
 
 (defn- respell-moved
-  "The items of the unit moved from namespace `from` to `to`, saying there what
-  they said in `before`, the graph it was in."
+  "The items of the unit moved from namespace `from` to `to`, saying there
+  what they said in `before`, the graph it was in."
   [g* before from to items]
   (let [from-name (ns-name-of before from)
         on (edit/platforms @g* to)
@@ -326,8 +328,9 @@
     (as-> items $ (walk @g* on $ (spell false)) (walk @g* on $ (spell true)))))
 
 (defn- written-apart
-  "Graph `g` with the references of unit `uid` that are written otherwise on another
-  platform, two namespaces of one alias having two there, as the conditionals they are read as."
+  "Graph `g` with the references of unit `uid` that are written otherwise on
+  another platform, two namespaces of one alias having two there, as the
+  conditionals they are read as."
   [g uid]
   (let [ns-id (ns-of g (get-in g [:units uid]))]
     (update-in g [:units uid :items] walk
@@ -343,7 +346,8 @@
                   n))))
 
 (defn- move-refers
-  "Requires that refer `vars` refer them from where they are, in namespace `to`."
+  "Requires that refer `vars` refer them from where they are, in namespace
+  `to`."
   [g vars to]
   (let [g* (volatile! g)]
     (doseq [[ns-id items] (:requires g), i (range (count items))
@@ -426,8 +430,8 @@
 
 (defn definition
   "Graph `g` with definition `id` moved to the file at `path`, after `follows`
-  (as in the API) or where what it uses is defined and what uses it is not yet.
-  Its var, what is about it and its history stay what they are."
+  (as in the API) or where what it uses is defined and what uses it is not
+  yet. Its var, what is about it and its history stay what they are."
   [g id path follows]
   (let [u (edit/the-unit g id :def)
         file (edit/the-file g path)

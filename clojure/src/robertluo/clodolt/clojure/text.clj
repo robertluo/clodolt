@@ -102,8 +102,8 @@
     name))
 
 (defn- same-var?
-  "Whether targets `a` and `b` are one var: a name alone tells no two apart that are
-  of namespaces of one name."
+  "Whether targets `a` and `b` are one var: a name alone tells no two apart
+  that are of namespaces of one name."
   [cx a b]
   (if (and (:var a) (:var b)) (= (:var a) (:var b)) (= (full-name cx a) (full-name cx b))))
 
@@ -160,8 +160,8 @@
 
 (defn made-aliases
   "The aliases that code among `nodes` makes as it runs, in a comment say:
-  `(require '[a.b :as x])`, `(alias 'x 'a.b)`. `(name-of node)`: the bare name of
-  the symbol at a call's head."
+  `(require '[a.b :as x])`, `(alias 'x 'a.b)`. `(name-of node)`: the bare name
+  of the symbol at a call's head."
   [name-of nodes]
   (let [symbol-name #(when (= :symbol (:tag %)) (:name %))
         made (fn [n]
@@ -174,9 +174,9 @@
     (into #{} (comp (mapcat #(tree-seq :children :children %)) (mapcat made) (remove nil?)) nodes)))
 
 (defn- made?
-  "Whether qualifier `q` is an alias that code makes, and none of the namespace:
-  code in the text read (:made cx), or beside it (:made-beside cx), a delay, where
-  no namespace required has that name."
+  "Whether qualifier `q` is an alias that code makes, and none of the
+  namespace: code in the text read (:made cx), or beside it (:made-beside cx),
+  a delay, where no namespace required has that name."
   [cx q]
   (and (not (contains? (:aliases cx) q))
        (or (contains? (:made cx) q)
@@ -300,13 +300,13 @@
     (filter #(and (= :symbol (:tag %)) (:ns %)) (:children v))))
 
 (defn- binds
-  "Names a call binds over itself, as far as text tells: `head` is
-  what its head names ([name macro?]), `code` its code children, `impl?`
-  whether it is a method of a type. The bindings of let and its kin, the
-  parameters of fn and its kin, of an arity `([x] …)` and of a method, a
-  catch's name, as->'s name. Destructuring is followed (vectors, maps,
-  hints aside); the expressions bound are not bindings. `{:keys [a/b]}` binds b,
-  and a/b is there too: it is a key, and names no var."
+  "Names a call binds over itself, as far as text tells: `head` is what its
+  head names ([name macro?]), `code` its code children, `impl?` whether it is
+  a method of a type. The bindings of let and its kin, the parameters of fn
+  and its kin, of an arity `([x] …)` and of a method, a catch's name, as->'s
+  name. Destructuring is followed (vectors, maps, hints aside); the
+  expressions bound are not bindings. `{:keys [a/b]}` binds b, and a/b is
+  there too: it is a key, and names no var."
   [head code impl?]
   (let [acc (volatile! #{})
         walk (fn walk [x]
@@ -356,8 +356,9 @@
         {:kind :ref :target {:var (:id v)} :spelling :same-ns}))))
 
 (defn- defined-idly
-  "What name `nm` is where code that never runs defines it: a use of the var there is
-  without it, else text. A graph read long ago has a var of such a name."
+  "What name `nm` is where code that never runs defines it: a use of the var
+  there is without it, else text. A graph read long ago has a var of such a
+  name."
   [cx nm]
   (if-let [v (var-at cx (:ns cx) nm)]
     (if (contains? @(:idle cx) (:id v)) {:kind :name} {:kind :ref :target {:var (:id v)} :spelling :same-ns})
@@ -390,11 +391,12 @@
 
 (defn- decide-symbol
   "What symbol `n` is, by its text, in context `ctx`: {:kind :ref :target
-  :spelling}, {:kind :name}, {:kind :literal}, or {:kind :missing :name}.
-  A bare symbol is what Clojure resolves it to in the namespace, unless it
-  is bound around it (`(:bound ctx)`): a local. Where the platforms that read it,
-  (:on ctx), have it be another var, `:targets` has those of all but the first; in
-  a branch for another platform it is what Clojure has it be, as in the graph."
+  :spelling}, {:kind :name}, {:kind :literal}, or {:kind :missing :name}. A
+  bare symbol is what Clojure resolves it to in the namespace, unless it is
+  bound around it (`(:bound ctx)`): a local. Where the platforms that read it,
+  (:on ctx), have it be another var, `:targets` has those of all but the
+  first; in a branch for another platform it is what Clojure has it be, as in
+  the graph."
   [cx ctx n]
   (let [on (or (:on ctx) (:platforms cx))
         decided (for [p on :let [as (get-in cx [:by p])] :when as] [p (decide-one (merge cx as) ctx n)])
@@ -600,9 +602,9 @@
 
 (defn read-unit
   "Text `text` as the parts of a unit in namespace `ns-id` of graph `g`:
-  {:before :form :after}, open nodes (docs/clojure.md). The form is its first code
-  item, the comments above it come before. Throws as `read-items` does, and when
-  there is no form."
+  {:before :form :after}, open nodes (docs/clojure.md). The form is its first
+  code item, the comments above it come before. Throws as `read-items` does,
+  and when there is no form."
   [g ns-id text]
   (let [items (read-items g ns-id text)
         i (first (keep-indexed (fn [i n] (when (not= :comment (:tag n)) i)) items))]
@@ -637,7 +639,8 @@
   (apply str (map #(if (= :link (:tag %)) (str "[[" (link-text cx %) "]]") (:value %)) segs)))
 
 (defn- in-branches
-  "Var `v`, and those of `targets` elsewhere, each as `(text var)` in a branch."
+  "Var `v`, and those of `targets` elsewhere, each as `(text var)` in a
+  branch."
   [text v targets]
   (branches/node (for [[p v] (into [[:clj v]] (sort-by key targets))] [p [(assoc (sym (text v)) ::was :ref ::var v)]])))
 
@@ -731,8 +734,8 @@
     (mapv strip (printable cx (mapv #(plain-node cx %) (:items u))))))
 
 (defn unit-text
-  "Unit `u` of graph `g` as text, read back by `read-unit`, laid out (compact where
-  the layout fails)."
+  "Unit `u` of graph `g` as text, read back by `read-unit`, laid out (compact
+  where the layout fails)."
   [g u]
   (laid-out (unit-items g u)))
 

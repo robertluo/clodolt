@@ -1,9 +1,9 @@
-(ns robertluo.clodolt.excerpt-test
+(ns robertluo.clodolt.clojure.excerpt-test
   "What is taken of a project for some definitions to run by themselves."
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
-            [robertluo.clodolt.excerpt :as excerpt]
-            [robertluo.clodolt.graphs :as graphs]))
+            [robertluo.clodolt.clojure.excerpt :as excerpt]
+            [robertluo.clodolt.clojure.graphs :as graphs]))
 
 (defn- forms "The text of a file with these forms." [& forms] (str (str/join "\n\n" forms) "\n"))
 

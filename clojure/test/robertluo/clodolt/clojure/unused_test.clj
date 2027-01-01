@@ -1,16 +1,17 @@
-(ns robertluo.clodolt.unused-test
+(ns robertluo.clodolt.clojure.unused-test
   "What nothing uses."
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
-            [robertluo.clodolt.graphs :as graphs]
+            [robertluo.clodolt.clojure.graphs :as graphs]
             [robertluo.clodolt.clojure.sync :as sync]
-            [robertluo.clodolt.unused :as unused]))
+            [robertluo.clodolt.clojure.unused :as unused]))
 
+(def ^:private none "Nothing but code calls any." (constantly nil))
 (defn- told [xs] (into {} (map (juxt :name #(dissoc % :in :name :file))) xs))
 (defn- of
   "What is unused in namespace a.b of `forms`, with `files` beside it."
   [files & forms]
-  (told (unused/unused (graphs/graph (assoc files "src/a/b.clj" (str "(ns a.b)\n\n" (str/join "\n\n" forms) "\n"))))))
+  (told (unused/unused none (graphs/graph (assoc files "src/a/b.clj" (str "(ns a.b)\n\n" (str/join "\n\n" forms) "\n"))))))
 
 (deftest what-nothing-uses
   (is (= {"a.b/g" {}} (of {} "(defn f [] 1)" "(defn g [] (f))" "(defn -main [] (f))")))
@@ -19,8 +20,8 @@
   (is (= {"a.b/g" {}} (of {} "(defn f [] 1)" "(declare g)" "(defn -main [] (f))" "(defn g [] 1)")) "to declare it is no use, wherever that stands")
   (is (= {"a.b/f" {}} (of {} "(defn f [n] (f (dec n)))" "(comment (f 1))")) "itself, and what never runs, do not count")
   (let [g (graphs/graph {"src/a/b.clj" "(ns a.b)\n\n(defn f [] 1)\n"})]
-    (is (= [{:in {:definition/id (graphs/unit-id g "a.b" "f")} :name "a.b/f" :file "src/a/b.clj"}] (unused/unused g))))
-  (is (= [] (unused/unused (graphs/graph {})))))
+    (is (= [{:in {:definition/id (graphs/unit-id g "a.b" "f")} :name "a.b/f" :file "src/a/b.clj"}] (unused/unused none g))))
+  (is (= [] (unused/unused none (graphs/graph {})))))
 
 (deftest what-runs-by-itself
   (is (= {"a.b/g" {}} (of {} "(defn f [] 1)" "(defn g [] 2)" "(println (f))")) "a form beside a definition is no use of that")
@@ -46,18 +47,15 @@
     (is (= {"a.b/f" {:tested? true} "a.b/g" {} "a.help/not-used" {}} (of files "(defn f [] 1)" "(defn g [] 1)")) "and what is there for tests, when they do not")
     (is (= {"a.b/f" {:tested? true}} (dissoc (of {} "(defn f {:examples {[1] 1}} [x] x)") "none")) "its examples are a test")))
 
-(deftest what-a-view-uses
-  (let [g (graphs/graph {"src/a/b.clj" "(ns a.b)\n\n(defn draw [data ui] data)\n\n(def asks {})\n"})
-        view {:entity/id (random-uuid) :view/name "V" :view/draw {:var/id (graphs/var-id g "a.b" "draw")}}
-        with (assoc g :kinds {:views {:name :views :attributes {:view/name {:type :string} :view/draw {:type [:ref :var/id]}}}}
-                      :entities {:views {(:entity/id view) view}})]
-    (is (= ["a.b/asks" "a.b/draw"] (map :name (unused/unused g))))
-    (is (= ["a.b/asks"] (map :name (unused/unused with))))))
+(deftest what-else-calls
+  (let [g (graphs/graph {"src/a/b.clj" "(ns a.b)\n\n(defn helper [] 1)\n\n(defn draw [] (helper))\n\n(def asks {})\n"})]
+    (is (= ["a.b/asks" "a.b/draw" "a.b/helper"] (map :name (unused/unused none g))))
+    (is (= ["a.b/asks"] (map :name (unused/unused #(list (graphs/var-id % "a.b" "draw")) g))) "and what that uses")))
 
 (deftest what-was-used-before
   (let [files {"src/a/b.clj" "(ns a.b)\n\n(defn old [] 1)\n\n(defn f [] 1)\n\n(defn -main [] (f))\n"}
         g (graphs/graph files)
-        since (fn [from to] (map :name (unused/unused g (:graph (sync/reconcile g (graphs/graph (update files "src/a/b.clj" str/replace from to)))))))]
+        since (fn [from to] (map :name (unused/unused none g (:graph (sync/reconcile g (graphs/graph (update files "src/a/b.clj" str/replace from to)))))))]
     (is (= [] (since "[] 1)" "[] 2)")))
     (is (= ["a.b/f"] (since "(f)" "2")) "its last use is gone")
     (is (= ["a.b/new"] (since "(defn f" "(defn new [] 1)\n\n(defn f")))))

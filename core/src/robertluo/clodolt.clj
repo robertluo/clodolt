@@ -22,7 +22,7 @@
             [robertluo.clodolt.db :as db]
             [robertluo.clodolt.directory :as directory]
             [robertluo.clodolt.effects :as effects]
-            [robertluo.clodolt.excerpt :as excerpt]
+            [robertluo.clodolt.clojure.excerpt :as excerpt]
             [robertluo.clodolt.formats :as formats]
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.layout :as layout]
@@ -31,8 +31,8 @@
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.platforms :as platforms]
             [robertluo.clodolt.project :as project]
-            [robertluo.clodolt.reach :as reach]
-            [robertluo.clodolt.unused :as unused]
+            [robertluo.clodolt.clojure.reach :as reach]
+            [robertluo.clodolt.clojure.unused :as unused]
             [robertluo.clodolt.registry :as registry]
             [robertluo.clodolt.remote :as remote]
             [robertluo.clodolt.store :as store]
@@ -494,7 +494,7 @@
      (untested-since db (some->> base (history/resolve-rev db d)) (history/resolve-rev db d rev)))))
 
 (defn- unused-since [db base c]
-  (if base (unused/unused (history/graph-at db base) (history/graph-at db c)) (unused/unused (history/graph-at db c))))
+  (if base (unused/unused mentions/called (history/graph-at db base) (history/graph-at db c)) (unused/unused mentions/called (history/graph-at db c))))
 
 (defn unused
   "The definitions that nothing in the project uses since the change at `rev`, new

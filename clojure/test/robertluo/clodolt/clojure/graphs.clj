@@ -4,8 +4,13 @@
   (:require [robertluo.clodolt.clojure.graph :as graph]
             [robertluo.clodolt.clojure.view :as view]))
 
-(defn graph "The graph of `files`, {path text}." [files]
-  (graph/build (for [[path text] files] {:path path :text text})))
+(defn graph
+  "The graph of `files`, {path text}, those that are no code among its assets."
+  [files]
+  (let [code? (comp (partial re-find #"\.(clj|cljs|cljc|cljd|bb|edn)$") key)]
+    (assoc (graph/build (for [[path text] (filter code? files)] {:path path :text text}))
+           :assets (into {} (for [[path ^String text] (remove code? files)]
+                              [path {:path path :content (.getBytes text "UTF-8") :executable? false}])))))
 
 (defn var-id [g ns nm]
   (some (fn [[id v]] (when (and (= nm (:name v)) (= ns (get-in g [:namespaces (:ns v) :name]))) id)) (:vars g)))

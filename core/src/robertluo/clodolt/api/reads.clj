@@ -26,8 +26,8 @@
             [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.mentions :as mentions]
             [robertluo.clodolt.layout :as layout]
-            [robertluo.clodolt.reach :as reach]
-            [robertluo.clodolt.unused :as unused]
+            [robertluo.clodolt.clojure.reach :as reach]
+            [robertluo.clodolt.clojure.unused :as unused]
             [robertluo.clodolt.clojure.view :as view]
             [robertluo.clodolt.writes :as writes]))
 
@@ -479,7 +479,7 @@
                 (let [base (when-not (and (contains? q :diff/base) (nil? b)) base)]
                   (remembered :unused [c base]
                               (fn []
-                                (for [{:keys [in name file private? tested? by]} (if base (unused/unused (graph-at base) (graph-at c)) (unused/unused (graph-at c)))]
+                                (for [{:keys [in name file private? tested? by]} (if base (unused/unused mentions/called (graph-at base) (graph-at c)) (unused/unused mentions/called (graph-at c)))]
                                   (cond-> {:unused/in in :unused/name name :unused/file file}
                                     private? (assoc :unused/private? true)
                                     tested? (assoc :unused/tested? true)

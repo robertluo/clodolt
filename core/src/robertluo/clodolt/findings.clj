@@ -7,7 +7,7 @@
     :found    (fn [state commit where]) what a rule finds in a commit's code, a
               set, as `robertluo.clodolt.rules/found` answers
     :found-in (fn [where example]) the names of what it finds in an example of it"
-  (:require [robertluo.clodolt.affected :as affected]
+  (:require [robertluo.clodolt.clojure.affected :as affected]
             [robertluo.clodolt.changes :as changes]
             [robertluo.clodolt.decisions :as decisions]))
 

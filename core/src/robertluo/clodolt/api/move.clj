@@ -13,9 +13,9 @@
             [robertluo.clodolt.api.edit :as edit]
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.clojure.branches :as branches]
+            [robertluo.clodolt.clojure.definition :as definition]
             [robertluo.clodolt.clojure.graph :as graph]
             [robertluo.clodolt.clojure.requires :as requires]
-            [robertluo.clodolt.rules :as rules]
             [robertluo.clodolt.clojure.syntax :as syntax]
             [robertluo.clodolt.clojure.view :as view]))
 
@@ -393,7 +393,7 @@
   "Refuses a private var used from another namespace, by the unit moved or of
   it, naming them as they are in `before`. #'a.b/c may."
   [before g uid vars]
-  (let [private? (rules/privates g)
+  (let [private? (definition/privates g)
         bad (for [x (vals (:units g))
                   {:keys [var text? var?]} (references (:items x))
                   :when (and (not text?) (not var?) (private? var)

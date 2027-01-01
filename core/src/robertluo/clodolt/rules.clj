@@ -9,8 +9,7 @@
   (:require [clojure.set :as set]
             [clojure.string :as str]
             [datalog.parser :as parser]
-            [robertluo.clodolt.clojure.definition :as definition]
-            [robertluo.clodolt.clojure.syntax :as syntax]))
+            [robertluo.clodolt.clojure.definition :as definition]))
 
 (def ^:private vocabulary
   "The relations a rule is written with, as Datalog rules. `?x` is a unit, a
@@ -41,7 +40,7 @@
 
 (def relations
   "How many arguments each relation takes. `private` is worked out from the
-  code (`privates`)."
+  code (`definition/privates`)."
   (into {'private 1} (map (fn [[[nm & args]]] [nm (count args)])) vocabulary))
 
 (def predicates
@@ -145,29 +144,6 @@
 ;; ---------------------------------------------------------------------------
 ;; Finding
 
-(defn- private?
-  "[head flagged?] of the form that defines what the unit is about."
-  [{:keys [items anchor]}]
-  (let [[head nm] (some-> anchor (->> (nth items)) syntax/code-children)
-        flagged? (fn flagged? [n]
-                   (when (#{:meta :meta*} (:tag n))
-                     (let [[m inner] (syntax/code-children n)]
-                       (or (= ":private" (:value m))
-                           (some (fn [[k v]] (and (= ":private" (:value k)) (= "true" (:value v))))
-                                 (partition 2 (syntax/code-children m)))
-                           (flagged? inner)))))]
-    [head (boolean (some-> nm flagged?))]))
-
-(defn privates
-  "The ids of the private vars of graph `g`."
-  [g]
-  (set (for [[id {:keys [unit]}] (:vars g)
-             :when unit
-             :let [u (get-in g [:units unit])
-                   [head flagged?] (when (= :def (:kind u)) (private? (or (first (filter #(= id (:var %)) (definition/beside g u))) u)))]
-             :when (or flagged? (= "defn-" (or (get-in g [:vars (:target-var head) :name]) (:value head))))]
-         id)))
-
 (defn found
   "What rule `where` finds in the code of graph `g`: a set of {:unit/id :var/id
   :ns/id}, each with what it bound. `ask` answers a Datalog query, taking rules,
@@ -176,5 +152,5 @@
   (let [[q attrs] (query where)
         rules (cond-> vocabulary
                 (some #{'private} (mapcat #(filter symbol? (tree-seq coll? seq %)) where))
-                (conj [(list 'private '?v) '[?v :var/id ?id] [(list 'contains? (privates g) '?id)]]))]
+                (conj [(list 'private '?v) '[?v :var/id ?id] [(list 'contains? (definition/privates g) '?id)]]))]
     (into #{} (map #(zipmap attrs %)) (ask q rules))))

@@ -9,10 +9,6 @@
             [robertluo.clodolt.clojure.sync :as sync]
             [robertluo.clodolt.clojure.view :as view]))
 
-(deftest the-examples-hold
-  (doseq [v (vals (ns-interns 'robertluo.clodolt.clojure.idle)), [args expected] (:examples (meta v))]
-    (is (= expected (apply @v args)) (str v " " args))))
-
 (def ^:private files
   {"a/b.clj" "(ns a.b)\n\n(defn f \"Not [[conn]], but [[f]].\" [x] x)\n\n(comment\n  (def conn 1)\n  (f conn))\n\n;; as [[conn]]\n(defn g [x] (f x))\n\n(comment\n  (def conn 2)\n  (g conn))\n"
    "a/c.clj" "(ns a.c\n  (:require [a.b :as b :refer [conn]]))\n\n(defn h [x] (b/f x))\n\n(comment (h b/conn) (h conn))\n"})

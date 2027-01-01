@@ -1,10 +1,10 @@
-(ns robertluo.clodolt.reach-test
+(ns robertluo.clodolt.clojure.reach-test
   "What tests reach, their keys, and whether they ask the world. That they run
   nothing else is checked on this project's own in `reach-traced-test`."
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
-            [robertluo.clodolt.graphs :as graphs]
-            [robertluo.clodolt.reach :as reach]
+            [robertluo.clodolt.clojure.graphs :as graphs]
+            [robertluo.clodolt.clojure.reach :as reach]
             [robertluo.clodolt.clojure.sync :as sync]))
 
 (def ^:private util "(ns a.util)\n\n(defn helper\n  \"Helps.\"\n  [x]\n  (inc x))\n\n(defn other [x] (dec x))\n")

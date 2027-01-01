@@ -10,17 +10,10 @@
   without it, it is for all. In a directory they are the file at `path`."
   (:require [clojure.edn :as edn]
             [clojure.set :as set]
-            [clojure.string :as str]))
+            [clojure.string :as str]
+            [robertluo.clodolt.clojure.platforms :as runs]))
 
 (def path "Where the platforms are in a directory." "clodolt/platforms.edn")
-
-(def names "The platforms code runs on here, in the order they are told." [:clj :cljs :bb])
-
-(defn- ordered
-  "Platforms `ns` in the order they are told: those not known here last."
-  {:examples {[[:jolt :bb :cljr :clj]] [:clj :bb :cljr :jolt]}}
-  [ns]
-  (concat (filter (set ns) names) (sort (remove (set names) ns))))
 
 (defn- refuse [type & s] (throw (ex-info (apply str s) {:type type})))
 
@@ -29,41 +22,12 @@
   [g platforms]
   (if (seq platforms) (assoc g :platforms platforms) (dissoc g :platforms)))
 
-(defn listed
-  "The platforms declared in graph `g`, in order."
-  [g]
-  (map (:platforms g) (ordered (keys (:platforms g)))))
-
-(defn of-both "The names of those declared in graph `a` or `b`, in order." [a b] (ordered (distinct (mapcat (comp keys :platforms) [a b]))))
+(defn of-both "The names of those declared in graph `a` or `b`, in order." [a b] (runs/ordered (distinct (mapcat (comp keys :platforms) [a b]))))
 
 (defn ignored
   "The platforms declared in graph `g` that code does not run on here."
   [g]
-  (remove (set names) (map :name (listed g))))
-
-(defn- place-in
-  "Which of its directories the file at `path` is in, the innermost, as {:directory},
-  or {} where the platform is for all code; nil when it is not for that."
-  {:examples '{[{:name :clj} "a.clj"] {}
-               [{:name :clj :in #{"web" "b"}} "web/a.clj"] {:directory "web"}
-               [{:name :clj :in #{"web" "web/in"}} "web/in/a.clj"] {:directory "web/in"}
-               [{:name :clj :in #{"web"}} "website/a.clj"] nil
-               [{:name :clj :in #{"web"}} "a/web/a.clj"] nil}}
-  [{:keys [in]} path]
-  (if (empty? in)
-    {}
-    (when-let [dirs (seq (filter #(str/starts-with? path (str % "/")) in))] {:directory (last (sort-by count dirs))})))
-
-(defn running
-  "Where what is in the file at `path` of graph `g` runs, `on` being the platforms
-  that read it: those of them that the project is for, [{:name :directory}], with the
-  directory it says so of. It is for the JVM when it says nothing;
-  one only for platforms not known here runs nowhere."
-  [g path on]
-  (for [{:keys [name] :as p} (or (seq (listed g)) [{:name :clj}])
-        :let [place (place-in p path)]
-        :when (and (some #{name} names) (some #{name} on) place)]
-    (assoc place :name name)))
+  (remove (set runs/names) (map :name (runs/listed g))))
 
 (defn made
   "Platform `name` for the code in directories `in`, checked. That they are in a
@@ -74,7 +38,7 @@
                [:cljs ["web/" "web" "a/b"]] {:name :cljs :in #{"web" "a/b"}}}}
   [name in]
   (when-not (and (simple-keyword? name) (re-matches #"[a-z][a-z0-9-]*" (clojure.core/name name)))
-    (refuse :invalid-mutation "No name of a platform: " (pr-str name) "; it is one like " (str/join ", " names)))
+    (refuse :invalid-mutation "No name of a platform: " (pr-str name) "; it is one like " (str/join ", " runs/names)))
   (cond-> {:name name}
     (seq in) (assoc :in (into #{} (map #(str/replace % #"/$" "")) in))))
 
@@ -140,7 +104,7 @@
 (defn text
   "The file of the platforms of graph `g`, nil when none is declared."
   [g]
-  (when-let [ps (seq (listed g))]
+  (when-let [ps (seq (runs/listed g))]
     (str ";; The platforms this project is for, kept by CloDolt with its code\n"
          ";; (docs/platform-tests.md).\n"
          "{" (str/join "\n " (for [{:keys [name in]} ps] (str name " {" (when in (str ":in " (pr-str (vec (sort in))))) "}"))) "}\n")))

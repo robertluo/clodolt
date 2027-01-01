@@ -31,6 +31,14 @@
       (let [path (@in (kinds/entity-link e))]
         (str (when path (str path ": ")) (own n e))))))
 
+(defn called
+  "The vars of graph `g` that the project's views call: of their attributes, those
+  that are no text."
+  [g]
+  (for [e (vals (get-in g [:entities :views])), [a v] e :when (not= :text (get-in g [:kinds :views :attributes a :type]))
+        l (kinds/links v) :when (map? l) :let [id (:var/id l)] :when id]
+    id))
+
 (defn- of-kinds "The entities of graph `g`, in order: [[kind entity]]." [g]
   (for [n (kinds/names g), [_ e] (sort-by key (get-in g [:entities n]))] [n e]))
 

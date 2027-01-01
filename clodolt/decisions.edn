@@ -32,7 +32,9 @@ databases and build graphs."
   :why "Making a graph of Clojure files, as Markdown files are made pages, is a component
 of its own (2027-01-01): core had come to do too much. It knows no database, no history and
 no API, so it can be used and tested without them. Core is built on it, and no other
-component uses what is under it."
+component uses what is under it. What uses what, what a test reaches and what a change
+affects are of that graph too, and there; what decisions, platforms and a project's own
+kinds make of it is core's."
   :about [robertluo.clodolt.clojure.graph robertluo.clodolt.clojure.view robertluo.clodolt.clojure.sync]
   :where [(uses-ns ?unit ?ns)
           (under ?unit "clojure/")
@@ -105,7 +107,7 @@ image that is only a view of a value cannot drift from the source."
   :why "Most code should be pure, so the exception carries the mark: ^:impure on the
 name, with the definition itself and in no table beside it. What reaches it is impure by
 the graph. A test's result is kept with the code it reaches, not with a commit."
-  :about [robertluo.clodolt.reach robertluo.clodolt/tests]}
+  :about [robertluo.clodolt.clojure.reach robertluo.clodolt/tests]}
 
  {:name "logic-is-tested-pure"
   :why "Logical soundness should be guarded by pure unit tests, not integration

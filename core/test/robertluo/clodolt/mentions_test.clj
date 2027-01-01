@@ -2,6 +2,7 @@
   "What docs say of code: what is to be read again, and what names nothing."
   (:require [clojure.test :refer [deftest is]]
             [robertluo.clodolt.affected :as affected]
+            [robertluo.clodolt.clojure.unused :as unused]
             [robertluo.clodolt.graphs :as graphs]
             [robertluo.clodolt.mentions :as mentions]))
 
@@ -48,3 +49,11 @@
     (let [[s x g] (start (issue "One" {:issue/text "`util/helper`"}))
           d (mentions/dead-names (graphs/at (first (graphs/does s [[:definitions {:change/id x :definition/id (graphs/unit-id g "a.util" "helper")} nil]])) x))]
       (is (= [[:issues "One" :issue/text ["util/helper"]]] (map (juxt :kind :name :attribute :names) d)) "one that was something"))))
+
+(deftest what-a-view-calls
+  (let [g (graphs/graph {"src/a/b.clj" "(ns a.b)\n\n(defn draw [data ui] data)\n\n(def asks {})\n"})
+        view {:entity/id (random-uuid) :view/name "V" :view/draw {:var/id (graphs/var-id g "a.b" "draw")}}
+        with (assoc g :kinds {:views {:name :views :attributes {:view/name {:type :string} :view/draw {:type [:ref :var/id]}}}}
+                      :entities {:views {(:entity/id view) view}})]
+    (is (= ["a.b/asks" "a.b/draw"] (map :name (unused/unused mentions/called g))))
+    (is (= ["a.b/asks"] (map :name (unused/unused mentions/called with))) "is used")))

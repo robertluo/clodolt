@@ -134,3 +134,26 @@
   conditional, or those that read its file."
   [g {:keys [on file]}]
   (or on (branches/readers (get-in g [:files file :dialect]))))
+
+(defn- private?
+  "[head flagged?] of the form that defines what the unit is about."
+  [{:keys [items anchor]}]
+  (let [[head nm] (some-> anchor (->> (nth items)) syntax/code-children)
+        flagged? (fn flagged? [n]
+                   (when (#{:meta :meta*} (:tag n))
+                     (let [[m inner] (syntax/code-children n)]
+                       (or (= ":private" (:value m))
+                           (some (fn [[k v]] (and (= ":private" (:value k)) (= "true" (:value v))))
+                                 (partition 2 (syntax/code-children m)))
+                           (flagged? inner)))))]
+    [head (boolean (some-> nm flagged?))]))
+
+(defn privates
+  "The ids of the private vars of graph `g`."
+  [g]
+  (set (for [[id {:keys [unit]}] (:vars g)
+             :when unit
+             :let [u (get-in g [:units unit])
+                   [head flagged?] (when (= :def (:kind u)) (private? (or (first (filter #(= id (:var %)) (beside g u))) u)))]
+             :when (or flagged? (= "defn-" (or (get-in g [:vars (:target-var head) :name]) (:value head))))]
+         id)))

@@ -1,4 +1,4 @@
-(ns robertluo.clodolt.reach
+(ns robertluo.clodolt.clojure.reach
   "What each test of a graph runs, and whether its result can be kept (see
   docs/data-model.md, Tests). Pure.
 
@@ -15,9 +15,9 @@
   does not count: it asks the world, but always answers the same."
   (:require [clojure.string :as str]
             [clojure.walk :as walk]
-            [robertluo.clodolt.affected :as affected]
+            [robertluo.clodolt.clojure.affected :as affected]
             [robertluo.clodolt.clojure.definition :as definition]
-            [robertluo.clodolt.platforms :as platforms]
+            [robertluo.clodolt.clojure.platforms :as platforms]
             [robertluo.clodolt.clojure.syntax :as syntax]
             [robertluo.clodolt.clojure.uses :as uses :refer [all-nodes called nodes open-name space var-name]])
   (:import (java.security MessageDigest)

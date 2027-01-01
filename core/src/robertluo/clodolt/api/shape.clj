@@ -3,7 +3,7 @@
   pure functions from the internal graph to entities and nodes."
   (:require [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.kinds :as kinds]
-            [robertluo.clodolt.platforms :as platforms]))
+            [robertluo.clodolt.clojure.platforms :as runs]))
 
 ;; ---------------------------------------------------------------------------
 ;; Nodes
@@ -308,7 +308,7 @@
       :files (map #(file-entity change g %) (vals (:files g)))
       :assets (map #(asset-entity change %) (vals (:assets g)))
       :decisions (map #(decision-entity change %) (vals (:decisions g)))
-      :platforms (map #(platform-entity change %) (platforms/listed g))
+      :platforms (map #(platform-entity change %) (runs/listed g))
       :kinds (map #(kind-entity change (get-in g [:kinds %])) (kinds/names g))
       :entities (mapcat #(collection % change g) (kinds/names g))
       :conflicts (map #(conflict-entity change g %) (vals (:conflicts g)))

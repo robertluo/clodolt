@@ -18,9 +18,6 @@
 (deftest what-is-asked
   (let [g (graphs/graph {"src/a/util.clj" "(ns a.util)\n(defn helper [x] (inc x))\n(defn- inner [x] x)\n(def ^:private secret 1)\n(def ^{:private true} hidden 2)\n(def ^{:private false} open 3)\n"})
         [asked answer] [(atom nil) #{[:u1 :v1] [:u2 :v2]}]]
-    (is (= #{"inner" "secret" "hidden"} (set (map #(get-in g [:vars % :name]) (rules/privates g)))))
-    (let [g (graphs/graph {"a/b.cljc" "(ns a.b)\n(defn- f [] 1)\n#?(:clj (defn g [] 1) :cljs (defn- h [] 2))\n#?(:clj (def ^:private i 1))\n"})]
-      (is (= #{"f" "h" "i"} (set (map #(get-in g [:vars % :name]) (rules/privates g)))) "in a conditional, each for itself"))
     (is (= [{:unit/id :u1 :var/id :v1} {:unit/id :u2 :var/id :v2}]
            (sort-by :unit/id (rules/found (fn [q rules] (reset! asked [q rules]) answer) g '[(uses ?unit ?var)]))))
     (is (= '[?unit--id ?var--id] (:find (first @asked))))

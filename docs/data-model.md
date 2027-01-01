@@ -414,7 +414,7 @@ later commit. Every commit stays a valid graph.
 
 ## What a change affects
 
-`affected` (`robertluo.clodolt.affected`; `:affected` in the API) compares two
+`affected` (`robertluo.clodolt.affected`, of code `robertluo.clodolt.clojure.affected`; `:affected` in the API) compares two
 graphs and follows the edges of the later one back from what differs: what
 changed, what uses that, what uses those, and which test namespaces are among
 them.
@@ -451,7 +451,7 @@ them.
 ## Tests
 
 A test is a `deftest`, a definition like others, or the examples a definition
-gives of itself. `tests` (`robertluo.clodolt.reach`) says of each what its result
+gives of itself. `tests` (`robertluo.clodolt.clojure.reach`) says of each what its result
 follows from, so that a result can be kept with the code it is of, not with a
 commit.
 

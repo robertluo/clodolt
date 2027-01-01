@@ -34,7 +34,7 @@ A monorepo: each component has its own directory, `deps.edn`, sources and tests,
 |---|---|---|
 | `clojure/` | Clojure files as data: read into a graph of names and what uses them, printed from it, an edited file matched with what it was; what a change affects, a test reaches and nothing uses; a definition written, renamed or moved. Its one public namespace is `robertluo.clodolt.clojure`. It knows no database, no history and no API | |
 | `core/` | the database, history, clone/fetch/push and the API, asked in process: a program embeds it, and nothing in it is over HTTP | clojure |
-| `git-interop/` | working beside git: a clone's files as git has them, views in clones. `connect` to a folder takes it (`:folder`); core needs no git | core |
+| `git-interop/` | working beside git: a clone's files as git has them, views in clones. `connect` to a folder takes it (`:folder`); core needs no git. A remote that is Git is designed, not built (docs/git.md) | core |
 | `markdown/` | Markdown files as pages of sections: a format, for `connect` (docs/formats.md); the `clodolt` program has it | |
 | `runtime/` | running a project's code: `eval` in a change, and its tests. A server offers them when it is given `robertluo.clodolt.runtime/collections`; `clodolt serve` is | core |
 | `backup/` | backups of projects: points in time to make one anew from (docs/backup.md) | core |

@@ -233,6 +233,20 @@
 
 (defn- edges? [node] (boolean (or (:role node) (some :role (:children node)))))
 
+(defn- unspelled?
+  "Whether `o`, a reference of old by an alias or a referred name, cannot be
+  what `n` says, which reads the same and is none: namespace `ns-id` of `new`
+  has neither."
+  [new ns-id o n]
+  (let [edges (keep :edge (get-in new [:requires ns-id]))]
+    (and (not (edges? n))
+         (case (:spelling o)
+           :alias (boolean (and (:ns n) (not-any? #(= (:ns n) (:alias %)) edges)))
+           :refer (not-any? (fn [{:keys [refers refer-all?]}]
+                              (or refer-all? (some #(= (:name n) (if (string? %) % (get-in new [:vars % :name]))) refers)))
+                            edges)
+           false))))
+
 (defn- restore-edges
   "The tree of an edited unit with the base's edges kept wherever its text
   still reads as in the base view: a symbol, a docstring, a comment. So a
@@ -245,7 +259,7 @@
            (= (count (:children o)) (count (:children n))))
       (assoc n :children (mapv (partial restore-edges old new old-ns new-ns) (:children o) (:children n)))
 
-      (and (edges? o) (not (edges? n)) (= (:tag o) tag)
+      (and (edges? o) (not (edges? n)) (= (:tag o) tag) (not (unspelled? new new-ns o n))
            (= (view/node-text old old-ns o) (view/node-text new new-ns n)))
       o
 
@@ -287,14 +301,17 @@
             (for [u units, n (nodes-of u) :when (and (= :symbol (:tag n)) (nil? (:role n)) (names (:name n)) (not (graph/local? n)))] [u n])))
 
 (defn- another?
-  "Whether unit `n`, which reads as unit `o` did, means something else somewhere:
-  another var, or another namespace, for what is required or defined around it now.
-  `ids` has what of old each of new is. What `n` means nothing by is as it was."
-  [ids o n]
+  "Whether unit `n`, which reads as unit `o` did, means something else
+  somewhere: another var, or another namespace, for what is required or
+  defined around it now. `ids` has what of old each of new is. What `n`, of
+  `new`, means nothing by is as it was, if its namespace still has what it was
+  spelled by."
+  [ids new o n]
   (boolean
    (some (fn [[a b]]
            (let [was (graph/named a), now (graph/named b)]
-             (or (and (seq was) (seq now) (not-any? (set was) (map (partial ids :var) now)))
+             (or (unspelled? new (get-in new [:files (:file n) :ns]) a b)
+                 (and (seq was) (seq now) (not-any? (set was) (map (partial ids :var) now)))
                  (and (:target-ns a) (:target-ns b) (not= (:target-ns a) (ids :ns (:target-ns b)))))))
          (aligned {:children (:items o)} {:children (:items n)}))))
 
@@ -353,7 +370,7 @@
         unchanged? (fn [nu ou] (= (view/unit-text old (get-in old [:units ou]))
                                   (view/unit-text new (get-in new [:units nu]))))
         kept0 (set (keep (fn [[nu ou]]
-                           (when (and (unchanged? nu ou) (not (another? ids (get-in old [:units ou]) (get-in new [:units nu])))) nu))
+                           (when (and (unchanged? nu ou) (not (another? ids new (get-in old [:units ou]) (get-in new [:units nu])))) nu))
                          unit-map))
         ;; stale macros: kept units expanded through a macro whose unit changed
         changed-vars (set (for [nu (keys (:units new))

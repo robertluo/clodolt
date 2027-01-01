@@ -46,6 +46,13 @@
     (is (= #{"a.util/trim"} (uses (synced of-lib {"a/util.clj" util "a/core.clj" (core "a.util")}) "a.core" "f")))
     (is (= (core "lib.text") ((texts (synced of-util {"a/util.clj" util "a/core.clj" (core "lib.text")})) "a/core.clj")))))
 
+(deftest what-gave-a-name-is-no-longer-required
+  (let [code (fn [reqs & [more]] (str "(ns a.core\n  (:require [lib.a :as a]" reqs "))\n\n(comment (m/check 1) (trim 2)" more ")\n"))
+        g (graphs/graph {"a/core.clj" (code "\n            [lib.m :as m]\n            [lib.t :refer [trim]]")})]
+    (doseq [more [nil " 3"], :let [files {"a/core.clj" (code "" more)}, after (synced g files)]]
+      (is (= (graph/canonical (graphs/graph files)) (graph/canonical after)) "it is the text it reads as")
+      (is (= (texts (graphs/graph files)) (texts after))))))
+
 (deftest what-was-renamed-is-followed-still
   (let [util "(ns a.util)\n\n(defn helper [x] (inc x))\n\n(defn other [x] (helper x))\n"
         core "(ns a.core\n  (:require [a.util :as u]))\n\n(defn f [x] (u/helper x))\n\n(defn k [] ::u/k)\n"

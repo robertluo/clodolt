@@ -48,6 +48,7 @@ web/src/robertluo/clodolt/
     marked.cljc    ; Markdown as hiccup
     diff.cljc      ; tree diff of two forms
     graph.cljc     ; the change graph's lanes
+    operations.cljc ; what an operation was done to, and what it moved
     brought.cljc   ; pages a project brings: what one asks for, how what it draws is a page's
     libraries.cljs ; the libraries those pages may require: the place to add one
     interpreter.cljs; runs their code; a module of its own, loaded when one is opened
@@ -194,8 +195,10 @@ and when the change of a page is not found, which one of several versions is not
   it), rebase onto… and merge with… (then pick the other change in the
   graph), abandon (asks twice), set, move or delete a branch. Each is
   one write; a refusal shows the API's message.
-- **Operations:** who did what, where it left the branches; undo the last
-  operation, restore any (admin, asks twice).
+- **Operations:** who did what, to which change, and which branches it moved,
+  from where to where; a change that is there no more is struck out. The newest
+  is marked **now**: the project is as it left it. Undo the last operation,
+  restore any (admin, asks twice).
 - **Change page:** what it changed, by entity: namespaces, renames, data
   and other files, and every definition, method and extension added,
   removed or changed,

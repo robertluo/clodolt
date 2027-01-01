@@ -26,6 +26,7 @@
             [robertluo.clodolt.web.content :as content]
             [robertluo.clodolt.web.files :as files]
             [robertluo.clodolt.web.marked :as marked]
+            [robertluo.clodolt.web.operations :as operations]
             [robertluo.clodolt.web.own :as own]
             [robertluo.clodolt.web.route :as route]))
 
@@ -121,6 +122,7 @@
     :branches [:sub (in-project p '{:branches ?branches})]
     :ops [:sub (in-project p {:operations (first-of c '?ops)})]
     :change [:sub (in-project p {:changes {{:branch/name c} '?b {:change/id c} '?c}})]
+    :there [:sub (in-project p {:changes (into {} (map-indexed (fn [i id] [{:change/id id} (symbol (str "?c" i))])) c)})]
     :code [:sub (in-project p {:namespaces {{:change/id c} '?ns} :vars {{:change/id c} '?vs} :files {{:change/id c} '?fs}})]
     :units [:sub (units-pattern p c (nth k 4))]
     :definition [:sub (in-project p {:definitions {{:change/id c :definition/id x} '?d}})]
@@ -167,15 +169,15 @@
 (defn list-key "The key of what is asked for of the list with key `k`." [{:keys [ui]} k] (window (:more ui) k))
 
 (defn listed
-  "What is shown of the list with key `k`, {:items :more? :key}, `:key` that of
-  its window; while a wider one is asked for, what was, `:coming?`; nil when
-  none of it is here."
+  "What is shown of the list with key `k`, {:items :more? :next :key}, `:key`
+  that of its window, `:next` the one after those shown; while a wider one is
+  asked for, what was, `:coming?`; nil when none of it is here."
   [{:keys [data ui]} k]
   (let [want (window (:more ui) k)
         have (if (contains? data want) want (first (filter #(same-list? want %) (keys data))))]
     (when have
       (let [xs (get data have), n (min (:first (peek have)) (:first (peek want)))]
-        (cond-> {:items (vec (take n xs)) :more? (< n (count xs)) :key want}
+        (cond-> {:items (vec (take n xs)) :more? (< n (count xs)) :next (nth xs n nil) :key want}
           (not= have want) (assoc :coming? true))))))
 
 (defn part
@@ -183,6 +185,24 @@
   [{:keys [ui]} k xs]
   (let [want (window (:more ui) k), n (:first (peek want))]
     {:items (take n xs) :more? (boolean (seq (drop n xs))) :key want}))
+
+(defn operations
+  "What is shown of the project's operations, as `listed`, each with what it
+  moved (`operations/told`)."
+  [{:keys [route] :as s}]
+  (when-let [{:keys [items next] :as l} (listed s [:ops (:project route)])]
+    (assoc l :items (operations/told items next))))
+
+(defn- there-key
+  "The key of which of the changes that the operations shown name are there."
+  [{:keys [route] :as s}]
+  (when-let [ids (seq (operations/named (:items (operations s))))] [:there (:project route) (vec ids)]))
+
+(defn gone?
+  "Whether change `c` is known to be there no more: abandoned, or folded into
+  another."
+  [{:keys [data] :as s} c]
+  (let [there (get data (there-key s))] (and (some? there) (not (there c)))))
 
 (defn changes
   "The project's changes: all, where the page needs all, else those shown."
@@ -433,7 +453,7 @@
       ;; all of them: to go down the line to one, and to find the versions of one
       (and seen? (or (= :squash (get-in s [:ui :pick :kind])) (no-change? s))) (conj [:log p])
       (and seen? (= :log page)) (conj [:projects [p]])
-      (and seen? (= :ops page)) (conj (shown [:ops p]))
+      (and seen? (= :ops page)) (conj (shown [:ops p]) (there-key s))
       (and seen? (route/change-route? route)) (conj [:change p (:rev route)])
       (and seen? c (route/change-route? route)) (conj [:code p c] [:assets p c] [:kinds p c] (pages-key s))
       ;; what others are called is known with all of them here
@@ -503,6 +523,7 @@
     :branches (or (get body 'branches) [])
     :ops (or (get body 'ops) [])
     :change (or (get body 'b) (get body 'c) ::none)
+    :there (into #{} (keep :change/id) (vals body))
     :code (code/index {:namespaces (get body 'ns) :vars (get body 'vs) :files (get body 'fs)})
     :units (unit-entities k body)
     :definition (get body 'd)

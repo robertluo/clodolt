@@ -308,6 +308,23 @@
     (is (nil? (req "/no/such/thing" "application/json")) "nothing else is the client's")
     (is (nil? (web/handler {:request-method :post :uri "/" :headers {"accept" "text/html"}})))))
 
+(deftest what-operations-did
+  (let [other "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
+        op (fn [id change at] {:op/id id :op/kind :amend :op/user "ann" :op/description id :op/time created :op/change change :op/branches {"main" at}})
+        s (run (state/navigate state/initial (route/parse "/p/alpha/ops"))
+               (fn [[kind _ ids :as k]]
+                 (case kind
+                   :ops [true {'ops [(op "third" main main) (op "second" main main) (op "first" other other)]}]
+                   :there [true (into {} (map-indexed (fn [i id] [(symbol (str "c" i)) (when (= main id) {:change/id main})])) ids)]
+                   (answer k))))
+        said (texts (views/page s))]
+    (is (= {:changes {{:change/id "a"} '?c0 {:change/id "b"} '?c1}} (get-in (second (state/request [:there "p" ["a" "b"]])) [:projects :p])))
+    (is (= [[] [["main" other main]] [["main" nil other]]] (map :moves (:items (state/operations s)))))
+    (is (= [false true] (map #(state/gone? s %) [main other])))
+    (is (= 1 (count (re-seq #"now" said))) "the newest is how the project is")
+    (is (= 2 (count (re-seq #"Restore" said))) "which is not to be restored")
+    (is (str/includes? said "made at"))))
+
 (deftest a-part-of-a-list
   (let [ops (fn [n] (for [i (range n)] {:op/id (str "op-number-" i) :op/kind :edit :op/user "ann" :op/description (str "Did <" i ">") :op/time created :op/branches {}}))
         served (fn [n] (fn [[kind _ w :as k]] (if (= :ops kind) [true {'ops (take (inc (:first w)) (ops n))}] (answer k))))

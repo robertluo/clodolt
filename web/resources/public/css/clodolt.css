@@ -185,7 +185,9 @@ svg.graph circle { stroke: var(--accent); stroke-width: 2; fill: var(--bg); }
 svg.graph circle.immutable { fill: var(--accent); }
 svg.graph circle.conflicted { stroke: var(--error); }
 .actions { padding: 0.25rem 0 0.5rem; }
-.ops .branch-at { margin-right: 0.5rem; white-space: nowrap; }
+.ops .branch-at { white-space: nowrap; }
+.ops .gone { color: var(--muted); text-decoration: line-through; }
+.ops .badge.now { color: var(--accent); border-color: var(--accent); }
 
 /* ---------------------------------------------------------------- code */
 

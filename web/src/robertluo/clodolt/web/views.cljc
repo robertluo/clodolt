@@ -362,11 +362,27 @@
 ;; ---------------------------------------------------------------------------
 ;; Operations
 
+(defn- named-change
+  "Change `c` of an operation: a link to it, while it is there."
+  [s c]
+  (if (state/gone? s c)
+    [:code.gone {:title (str c "\nIs there no more: abandoned, or folded into another")} (short-id c)]
+    (change-link s c)))
+
+(defn- moved
+  "How an operation moved a branch."
+  [s [branch from to]]
+  [:div.branch-at {:replicant/key branch} [:span.badge.branch branch] " "
+   (cond (nil? from) (list "made at " (named-change s to))
+         (nil? to) (list "deleted, was at " (named-change s from))
+         :else (list (named-change s from) " → " (named-change s to)))])
+
 (defn- ops-page [{:keys [route] :as s}]
   (let [p (:project route)
         ps (state/projects s)
         k [:ops p]
-        {:keys [items] :as listed} (state/listed s k)]
+        {:keys [items] :as listed} (state/operations s)
+        now (:op/id (first items))]
     (cond
       (nil? ps) (waiting s [:schema])
       (not (contains? ps p)) (unknown-project p)
@@ -378,16 +394,17 @@
        (if listed
          (list
          [:table.list.ops
-          [:thead [:tr [:th "When"] [:th "Who"] [:th "What"] [:th "Branches after"] [:th]]]
+          [:thead [:tr [:th "When"] [:th "Who"] [:th "What"] [:th "Change"] [:th "Branches moved"] [:th]]]
           [:tbody
-           (for [{:op/keys [id kind description user time branches] :as op} items]
+           (for [{:op/keys [id kind description user time change] :as op} items]
              [:tr {:replicant/key id}
-              [:td.muted (date time)]
+              [:td.muted (date time) (when (= now id) (list " " [:span.badge.now {:title "The project is as this left it"} "now"]))]
               [:td user]
               [:td [:span.badge (name kind)] " " description
                (when (:op/undoes op) [:span.muted " (undoes " (subs (:op/undoes op) 0 8) ")"])]
-              [:td (for [[b c] (sort branches)] [:span.branch-at [:span.badge.branch b] (change-link s c)])]
-              [:td (when (state/admin? s) (confirm-button s "Restore" [:ops/restore id]))]])]]
+              [:td (when change (named-change s change))]
+              [:td (map (partial moved s) (:moves op))]
+              [:td (when (and (state/admin? s) (not= now id)) (confirm-button s "Restore" [:ops/restore id]))]])]]
          (show-more s listed))
          (waiting s (state/list-key s k)))])))
 

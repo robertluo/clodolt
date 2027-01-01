@@ -11,7 +11,7 @@
   (:require [clojure.edn :as edn]
             [clojure.set :as set]
             [clojure.string :as str]
-            [robertluo.clodolt.clojure.platforms :as runs]))
+            [robertluo.clodolt.clojure :as clj]))
 
 (def path "Where the platforms are in a directory." "clodolt/platforms.edn")
 
@@ -22,14 +22,14 @@
   [g platforms]
   (if (seq platforms) (assoc g :platforms platforms) (dissoc g :platforms)))
 
-(defn listed "The platforms declared in graph `g`, in order." [g] (map (:platforms g) (runs/ordered (keys (:platforms g)))))
+(defn listed "The platforms declared in graph `g`, in order." [g] (map (:platforms g) (clj/in-order (keys (:platforms g)))))
 
-(defn of-both "The names of those declared in graph `a` or `b`, in order." [a b] (runs/ordered (distinct (mapcat (comp keys :platforms) [a b]))))
+(defn of-both "The names of those declared in graph `a` or `b`, in order." [a b] (clj/in-order (distinct (mapcat (comp keys :platforms) [a b]))))
 
 (defn ignored
   "The platforms declared in graph `g` that code does not run on here."
   [g]
-  (remove (set runs/names) (map :name (listed g))))
+  (remove (set clj/platforms) (map :name (listed g))))
 
 (defn made
   "Platform `name` for the code in directories `in`, checked. That they are in a
@@ -40,7 +40,7 @@
                [:cljs ["web/" "web" "a/b"]] {:name :cljs :in #{"web" "a/b"}}}}
   [name in]
   (when-not (and (simple-keyword? name) (re-matches #"[a-z][a-z0-9-]*" (clojure.core/name name)))
-    (refuse :invalid-mutation "No name of a platform: " (pr-str name) "; it is one like " (str/join ", " runs/names)))
+    (refuse :invalid-mutation "No name of a platform: " (pr-str name) "; it is one like " (str/join ", " clj/platforms)))
   (cond-> {:name name}
     (seq in) (assoc :in (into #{} (map #(str/replace % #"/$" "")) in))))
 

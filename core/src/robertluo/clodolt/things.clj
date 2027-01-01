@@ -14,8 +14,7 @@
             [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.order :as order]
             [robertluo.clodolt.platforms :as platforms]
-            [robertluo.clodolt.clojure.requires :as requires]
-            [robertluo.clodolt.clojure.twins :as twins])
+            [robertluo.clodolt.clojure :as clj])
   (:import (java.math BigInteger)
            (java.security MessageDigest)
            (java.util HexFormat)))
@@ -156,7 +155,7 @@
         (when (or (layout/outside? path) (layout/graph-file? path)) (fail (str "Not a path of one of " name ": " (pr-str path)) {:path path}))
         (when (get-in g [:assets path]) (fail (str path " is one of " name ", and a file beside them") {:path path}))))
     ;; several of one name are told apart by their files
-    (let [homes (twins/homes g)]
+    (let [homes (clj/homes g)]
       (distinct! "namespaces" (for [[nm ns] (group-by :name (vals namespaces)) :when (some (comp nil? homes :id) ns), _ ns] nm)))
     (distinct! "vars of a namespace" (map (juxt :ns :name) (vals vars)))
     (distinct! "files" (map :path (vals files)))
@@ -179,7 +178,7 @@
           (doseq [n uses-ns] (need namespaces n "namespace" from)))))
     (doseq [[ns-id items] requires, :let [from (str "the :require of " (get-in namespaces [ns-id :name] ns-id))]]
       (need namespaces ns-id "namespace" from)
-      (distinct! (str "entries of " from) (map requires/edge-key (keep :edge items)))
+      (distinct! (str "entries of " from) (map clj/edge-key (keep :edge items)))
       (doseq [{:keys [target refers]} (keep :edge items)]
         (need namespaces target "namespace" from)
         (doseq [r refers :when (uuid? r)] (need vars r "var" from))))

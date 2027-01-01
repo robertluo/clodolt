@@ -2,9 +2,7 @@
   "What a write on a collection of a change's code does to its graph."
   (:require [robertluo.clodolt.api.edit :as beside]
             [robertluo.clodolt.api.shape :as shape]
-            [robertluo.clodolt.clojure.edit :as edit]
-            [robertluo.clodolt.clojure.move :as move]
-            [robertluo.clodolt.clojure.text :as text]
+            [robertluo.clodolt.clojure :as clj]
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.platforms :as platforms]))
@@ -30,14 +28,14 @@
     (when (and (nil? id) (nil? (get v (k "file")))) (beside/refuse (str (k "file") " is needed")))
     (when (and (get v (k "code")) (some #(contains? v (k %)) ["form" "before" "after"]))
       (beside/refuse (str (k "code") " is the whole " prefix ": write it, or its form, before and after")))
-    (edit/put-unit g (unit-kinds prefix) id
+    (clj/put-unit g (unit-kinds prefix) id
                    (assoc (said v {(k "file") [:file identity] (k "follows") [:follows identity] (k "code") [:text identity]
                                    (k "before") [:before shape/open-nodes] (k "form") [:form opened] (k "after") [:after shape/open-nodes]})
                           :id new-id))))
 
 (defn- put-namespace [g id v new-id]
   (when (and (nil? id) (nil? (:ns/file v))) (beside/refuse ":ns/file is needed"))
-  (edit/put-namespace g id (assoc (said v {:ns/name [:name identity] :ns/file [:path identity] :ns/requires-at [:requires-at identity]
+  (clj/put-ns g id (assoc (said v {:ns/name [:name identity] :ns/file [:path identity] :ns/requires-at [:requires-at identity]
                                            :ns/requires [:requires (partial mapv shape/open-require)]
                                            :ns/meta [:meta opened] :ns/more-meta [:more-meta shape/open-nodes] :ns/doc [:doc opened]
                                            :ns/clauses [:clauses shape/open-nodes] :ns/before [:before shape/open-nodes] :ns/after [:after shape/open-nodes]})
@@ -49,14 +47,14 @@
 
 (defn- put-file [g path v]
   (when (not= path (:file/path v)) (not-beside! (:file/path v)))
-  (edit/put-file g path (said v {:file/path [:path identity] :file/dialect [:dialect identity] :file/order [:order identity]
+  (clj/put-file g path (said v {:file/path [:path identity] :file/dialect [:dialect identity] :file/order [:order identity]
                                  :file/head [:head shape/open-nodes]})))
 
 (defn- moved
   "Definition `id` in the file `v` names, and what else `v` says written there."
   [g id {:definition/keys [file follows] :as v}]
   (let [here? (= file (get-in g [:files (get-in g [:units id :file]) :path]))
-        g (if here? g (move/definition g id file follows))
+        g (if here? g (clj/move g id file follows))
         v (cond-> (dissoc v :definition/file) (not here?) (dissoc :definition/follows))]
     (if (seq v) (put-unit g "definition" id v nil) g)))
 
@@ -85,14 +83,14 @@
   (let [create? (nil? q), delete? (nil? v)
         was (when-not create? id)]
     (case k
-      :vars (edit/rename-var g id (:var/name v))
-      :namespaces (if (and delete? (not create?)) (edit/delete-namespace g id) (put-namespace g was v id))
+      :vars (clj/rename-var g id (:var/name v))
+      :namespaces (if (and delete? (not create?)) (clj/delete-ns g id) (put-namespace g was v id))
       (:definitions :methods :extensions) (let [p (unit-prefix k)]
                                             (cond create? (put-unit g p nil v id)
-                                                  delete? (edit/delete-unit g (unit-kinds p) id)
+                                                  delete? (clj/delete-unit g (unit-kinds p) id)
                                                   (:definition/file v) (moved g id v)
                                                   :else (put-unit g p id v nil)))
-      :files (if (and delete? (not create?)) (edit/delete-file g id) (put-file g was v))
+      :files (if (and delete? (not create?)) (clj/delete-file g id) (put-file g was v))
       :assets (cond create? (do (not-beside! id) (beside/create-asset g id v))
                     delete? (beside/delete-asset g id)
                     :else (beside/put-asset g id v))
@@ -121,4 +119,4 @@
   nothing. Code is the whole of a definition: what it does not hold goes."
   [g g2 [k q v id]]
   (when (and q (some-> (unit-prefix k) (keyword "code") v))
-    (text/left-out g g2 id)))
+    (clj/left-out g g2 id)))

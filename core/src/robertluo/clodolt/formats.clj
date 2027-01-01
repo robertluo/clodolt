@@ -11,7 +11,7 @@
             [clojure.string :as str]
             [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.prose :as prose]
-            [robertluo.clodolt.clojure.view :as view])
+            [robertluo.clodolt.clojure :as clj])
   (:import (java.nio ByteBuffer)
            (java.nio.charset CharacterCodingException StandardCharsets)))
 
@@ -115,14 +115,14 @@
                              (pr-str v)))
         block (fn [[part _]]
                 (let [{:keys [id labels] :as c} (conflicts (get part (kinds/id-in part)))]
-                  (str (line "<<<<<<< " (view/conflict-tag id) ": " (:ours labels)) (text part)
+                  (str (line "<<<<<<< " (clj/conflict-tag id) ": " (:ours labels)) (text part)
                        (line "||||||| base") (text (side-of c part :base))
                        (line "======= " (:theirs labels)) (text (side-of c part :theirs))
-                       (line ">>>>>>> " (view/conflict-tag id)))))
+                       (line ">>>>>>> " (clj/conflict-tag id)))))
         in? (fn [[part]] (contains? conflicts (get part (kinds/id-in part))))]
     (reduce (fn [out more] (str (lined out) (if (in? (first more)) (str/join (map block more)) (write (mapv second more)))))
             (if-let [{:keys [id labels detail attributes]} (conflicts (get e (kinds/id-key k)))]
-              (line (view/conflict-tag id) ": "
+              (line (clj/conflict-tag id) ": "
                     (str/join "; " (for [a attributes] (str a " written on both sides, this is as on " (:ours labels) "; on " (:theirs labels) ": " (in-words a (get-in detail [:theirs a])))))
                     "; delete this line once resolved")
               "")
@@ -180,7 +180,7 @@
                       :let [c (conflicts entity)] :when c]
                   {:id (:id c) :ours ours :open (first (:format/comment f)) :at? #(or (in? globs %) (= % (get e (kinds/path-key k))))}))]
     (reduce (fn [r {:keys [id ours open at?]}]
-              (if-let [[path text] (some (fn [[path file]] (when (at? path) (when-let [t (some-> (text-in file) (cut open (view/conflict-tag id) ours))] [path t]))) (:files r))]
+              (if-let [[path text] (some (fn [[path file]] (when (at? path) (when-let [t (some-> (text-in file) (cut open (clj/conflict-tag id) ours))] [path t]))) (:files r))]
                 (assoc-in r [:files path :content] (.getBytes ^String text "UTF-8"))
                 (update r :resolved conj id)))
             {:files files :resolved #{}} shown)))

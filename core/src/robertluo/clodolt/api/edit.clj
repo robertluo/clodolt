@@ -1,8 +1,8 @@
 (ns robertluo.clodolt.api.edit
   "Writes on what a change has that is no code of its own: other files, and the
   conflicts of a merge. Pure functions from a graph and a write to the new graph, as
-  `robertluo.clodolt.clojure.edit` has those on code."
-  (:require [robertluo.clodolt.clojure.edit :as edit]
+  `robertluo.clodolt.clojure` has those on code."
+  (:require [robertluo.clodolt.clojure :as clj]
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.kinds :as kinds]))
 
@@ -69,11 +69,11 @@
                     (assoc-in [:units unit] (assoc (select-keys chosen [:anchor :items :kind :var :ns :macros])
                                                    :id unit :file (:file main)))
                     (drop-conflict c)
-                    (->> (edit/finish g)))
+                    (->> (clj/settled g)))
                 ;; the side deleted it
                 (-> g
                     (drop-conflict c)
-                    (as-> g2 (edit/delete-unit g2 (:kind main) unit)))))
+                    (as-> g2 (clj/delete-unit g2 (:kind main) unit)))))
       :decision (-> g (decisions/take-side c side) (drop-conflict c))
       (:entity :kind) (-> g (kinds/take-side c side) (drop-conflict c))
       :order (-> g (put-order (:units c) (get detail side)) (drop-conflict c))

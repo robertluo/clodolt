@@ -7,7 +7,7 @@
             [robertluo.clodolt.exchange :as exchange]
             [robertluo.clodolt.findings :as findings]
             [robertluo.clodolt.formats :as formats]
-            [robertluo.clodolt.clojure.graph :as graph]
+            [robertluo.clodolt.clojure :as clj]
             [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.project :as project]
@@ -74,7 +74,7 @@
   (let [known (atom {})]
     (fn [where example]
       (or (@known [where example])
-          (let [g (graph/build (decisions/sources example))
+          (let [g (clj/graph (decisions/sources example))
                 names (mapv :name (findings/told-of g (rules/found (store/asking (store/memory-db g)) g where)))]
             (swap! known #(assoc (if (> (count %) 512) {} %) [where example] names))
             names)))))

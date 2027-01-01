@@ -18,17 +18,13 @@
   asks for the first of it has no more worked out."
   (:require [clojure.string :as str]
             [robertluo.clodolt.affected :as affected]
-            [robertluo.clodolt.clojure.text :as text]
+            [robertluo.clodolt.clojure :as clj]
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.changes :as changes]
             [robertluo.clodolt.exchange :as exchange]
-            [robertluo.clodolt.clojure.graph :as graph]
             [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.mentions :as mentions]
             [robertluo.clodolt.layout :as layout]
-            [robertluo.clodolt.clojure.reach :as reach]
-            [robertluo.clodolt.clojure.unused :as unused]
-            [robertluo.clodolt.clojure.view :as view]
             [robertluo.clodolt.writes :as writes]))
 
 ;; ---------------------------------------------------------------------------
@@ -134,7 +130,7 @@
     (for [u (vals (:units g))
           :when (placed (:id u))
           :let [n (count (for [i (:items u), x (tree-seq :children :children i)
-                               :when (and (= :reference (:role x)) (some #{var-id} (graph/named x)))]
+                               :when (and (= :reference (:role x)) (some #{var-id} (clj/named x)))]
                            x))]
           :when (pos? n)]
       {:reference/in (if (= :head (:kind u))
@@ -177,7 +173,7 @@
   [g u]
   (let [ns (get-in g [:files (:file u) :ns])
         names (for [i (:items u), n (tree-seq :children :children i)
-                    name (or (seq (for [v (graph/named n)] [(get-in g [:vars v :name]) (get-in g [:namespaces (get-in g [:vars v :ns]) :name])]))
+                    name (or (seq (for [v (clj/named n)] [(get-in g [:vars v :name]) (get-in g [:namespaces (get-in g [:vars v :ns]) :name])]))
                              (when-let [t (:target-ns n)] [(get-in g [:namespaces t :name])]))]
                 name)]
     [(:items u) (get-in g [:requires ns]) (get-in g [:namespaces ns :name]) (vec names)]))
@@ -190,7 +186,7 @@
   (if-let [id-key (unit-ids k)]
     (let [code-key (keyword (namespace id-key) "code")
           add (fn [e] (if-let [u (get-in g [:units (get e id-key)])]
-                        (assoc e code-key (remembered :texts (text-key g u) #(text/unit-text g u)))
+                        (assoc e code-key (remembered :texts (text-key g u) #(clj/unit-text g u)))
                         e))]
       (if (sequential? es) (map add es) (some-> es add)))
     es))
@@ -357,7 +353,7 @@
   "The vars and namespaces unit `u` prints by name."
   [u]
   (set (for [i (:items u), n (tree-seq :children :children i)
-             x (cons (:target-ns n) (graph/named n)) :when x]
+             x (cons (:target-ns n) (clj/named n)) :when x]
          x)))
 
 (defn text-diffs
@@ -387,8 +383,8 @@
         files (for [path (sort (distinct (concat (keys fa) (keys fb))))
                     :let [x (fa path) y (fb path)]
                     :when (or (nil? x) (nil? y) (maybe? x y))
-                    :let [old (some->> x :id (view/render a))
-                          new (some->> y :id (view/render b))]
+                    :let [old (some->> x :id (clj/text a))
+                          new (some->> y :id (clj/text b))]
                     :when (not= old new)]
                 (cond-> {:file/path path :diff/status (cond (nil? x) :added (nil? y) :removed :else :changed)}
                   old (assoc :text/old old)
@@ -465,7 +461,7 @@
                 (let [base (when-not (and (contains? q :diff/base) (nil? b)) base)]
                   (remembered :untested [c base]
                               (fn []
-                                (for [{:keys [in name file impure? connected?]} (if base (reach/untested (graph-at base) (graph-at c)) (reach/untested (graph-at c)))]
+                                (for [{:keys [in name file impure? connected?]} (if base (clj/untested (graph-at base) (graph-at c)) (clj/untested (graph-at c)))]
                                   (cond-> {:untested/in in :untested/name name :untested/file file}
                                     impure? (assoc :untested/impure? true)
                                     connected? (assoc :untested/connected? true)))))))))
@@ -479,7 +475,7 @@
                 (let [base (when-not (and (contains? q :diff/base) (nil? b)) base)]
                   (remembered :unused [c base]
                               (fn []
-                                (for [{:keys [in name file private? tested? by]} (if base (unused/unused mentions/called (graph-at base) (graph-at c)) (unused/unused mentions/called (graph-at c)))]
+                                (for [{:keys [in name file private? tested? by]} (if base (clj/unused mentions/called (graph-at base) (graph-at c)) (clj/unused mentions/called (graph-at c)))]
                                   (cond-> {:unused/in in :unused/name name :unused/file file}
                                     private? (assoc :unused/private? true)
                                     tested? (assoc :unused/tested? true)
@@ -533,7 +529,7 @@
           :references {:one (of-graph references)}
           :mentions {:one mentions}
           :entities {:one (fn [r q] (at-change r q #(entities-at r % :entities)))}
-          :files/text {:one (of-graph (fn [g {:file/keys [path]}] (some (fn [[id f]] (when (= path (:path f)) (view/render g id))) (:files g))))}
+          :files/text {:one (of-graph (fn [g {:file/keys [path]}] (some (fn [[id f]] (when (= path (:path f)) (clj/text g id))) (:files g))))}
           :files/diffs {:one find-file-diffs}
           :diffs {:one (fn [r q] (at-change r q #(update (:diff (diff-at r %)) :diff/entries (partial of-units (:diff/units? q)))))}
           :history {:one find-history}

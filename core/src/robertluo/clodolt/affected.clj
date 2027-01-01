@@ -1,8 +1,8 @@
 (ns robertluo.clodolt.affected
   "What a change affects, with what is no code: the decisions and platforms kept
   with it, and what the things of a project's own kinds tell of it. Of the code,
-  and how a thing differs, see `robertluo.clodolt.clojure.affected`."
-  (:require [robertluo.clodolt.clojure.affected :as code]
+  and how a thing differs, see `robertluo.clodolt.clojure/affected`."
+  (:require [robertluo.clodolt.clojure :as clj]
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.mentions :as mentions]
             [robertluo.clodolt.platforms :as platforms]))
@@ -50,7 +50,7 @@
     :entities [{:in :kind :name :about}], those of the project's own kinds,
               sections of its docs say, that refer to such a thing"
   [before after]
-  (let [{:keys [touched] :as of-code} (code/affected before after)]
+  (let [{:keys [touched] :as of-code} (clj/affected before after)]
     (-> (dissoc of-code :touched)
         (update :changed into (concat (decisions-changed before after) (platforms-changed before after)))
         (merge (to-reread before after touched)))))

@@ -15,14 +15,13 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [robertluo.clodolt.affected :as affected]
-            [robertluo.clodolt.clojure.branches :as branches]
+            [robertluo.clodolt.clojure :as clj]
             [robertluo.clodolt.changes :as changes]
             [robertluo.clodolt.api :as api]
             [robertluo.clodolt.api.schema :as schema]
             [robertluo.clodolt.db :as db]
             [robertluo.clodolt.directory :as directory]
             [robertluo.clodolt.effects :as effects]
-            [robertluo.clodolt.clojure.excerpt :as excerpt]
             [robertluo.clodolt.formats :as formats]
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.layout :as layout]
@@ -30,14 +29,10 @@
             [robertluo.clodolt.mentions :as mentions]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.platforms :as platforms]
-            [robertluo.clodolt.clojure.known :as known]
-            [robertluo.clodolt.clojure.reach :as reach]
-            [robertluo.clodolt.clojure.unused :as unused]
             [robertluo.clodolt.registry :as registry]
             [robertluo.clodolt.remote :as remote]
             [robertluo.clodolt.store :as store]
             [robertluo.clodolt.value :as value]
-            [robertluo.clodolt.clojure.view :as view]
             [robertluo.clodolt.writes :as writes]))
 
 (defn- dag [repo] (history/commits (:conn repo)))
@@ -383,7 +378,7 @@
   ([db rev] (sources db rev any?))
   ([db rev wanted?]
    (here! db "Code of a project elsewhere is not read")
-   (view/sources (graph db rev) wanted?)))
+   (clj/sources (graph db rev) wanted?)))
 
 (defn excerpt
   "What definitions of the change at `rev` take to run on `platform` (`:clj`,
@@ -396,7 +391,7 @@
   (here! db "Code of a project elsewhere is not read")
   (let [g (graph db rev)
         named (delay (into {} (for [[id v] (:vars g) :when (:unit v)] [(str (get-in g [:namespaces (:ns v) :name]) "/" (:name v)) id])))]
-    (excerpt/excerpt g platform
+    (clj/excerpt g platform
                      (for [n names]
                        (or (if (uuid? n) (when (get-in g [:vars n :unit]) n) (@named (str n)))
                            (throw (ex-info (str "No definition " n " in the change") {:type :not-found})))))))
@@ -414,7 +409,7 @@
   "The classpath of the project in directory `path`, as `clojure -Spath` has it
   with the aliases that add to it; nil when it has no deps.edn."
   [path]
-  (known/classpath path))
+  (clj/classpath path))
 
 (defn affected
   "What the change at `rev` has different from its first parent, or from the
@@ -466,7 +461,7 @@
   only: the one it is in, by whose deps.edn or bb.edn it runs. One that no platform
   of the project's takes is {:in :name :file :nowhere? true}."
   [db rev]
-  (reach/tests (graph db rev)))
+  (clj/tests (graph db rev)))
 
 (defn platforms-ignored
   "The platforms the change at `rev` says its project is for that code does not run on
@@ -475,7 +470,7 @@
   (vec (platforms/ignored (graph db rev))))
 
 (defn- untested-since [db base c]
-  (if base (reach/untested (history/graph-at db base) (history/graph-at db c)) (reach/untested (history/graph-at db c))))
+  (if base (clj/untested (history/graph-at db base) (history/graph-at db c)) (clj/untested (history/graph-at db c))))
 
 (defn untested
   "What the change at `rev` adds that no pure test reaches, so whose logic nothing
@@ -494,7 +489,7 @@
      (untested-since db (some->> base (history/resolve-rev db d)) (history/resolve-rev db d rev)))))
 
 (defn- unused-since [db base c]
-  (if base (unused/unused mentions/called (history/graph-at db base) (history/graph-at db c)) (unused/unused mentions/called (history/graph-at db c))))
+  (if base (clj/unused mentions/called (history/graph-at db base) (history/graph-at db c)) (clj/unused mentions/called (history/graph-at db c))))
 
 (defn unused
   "The definitions that nothing in the project uses since the change at `rev`, new
@@ -516,14 +511,14 @@
   "Whether a require edge of a graph is there on `platform`, `:clj`, `:cljs`, `:bb` or
   `:cljr`: one in a reader conditional is only where its branch is taken."
   [edge platform]
-  (branches/holds? edge platform))
+  (clj/holds? edge platform))
 
 (defn libraries
   "The libraries called in the change at `rev` by code that has no `:impure` mark,
   and what calls them: [{:name :by [{:in :name :file}]}]. Whether they ask the
   world is for a person to say, with a mark, or `tests` takes them to be pure."
   [db rev]
-  (reach/libraries (graph db rev)))
+  (clj/libraries (graph db rev)))
 
 (defn stale-uses
   "Uses written for what the used was before someone else changed it, which is
@@ -591,13 +586,13 @@
   [repo rev]
   (let [g (graph repo rev)]
     (vec (for [c (sort-by (comp str :id) (vals (:conflicts g)))]
-           {:id (:id c) :kind (:kind c) :tag (view/conflict-tag (:id c))
+           {:id (:id c) :kind (:kind c) :tag (clj/conflict-tag (:id c))
             :subject (case (:kind c)
                        :unit (let [u (get-in g [:units (:unit c)])]
                                (str (get-in g [:files (:file u) :path]) " "
                                     (or (get-in g [:vars (:var u) :name]) (name (:kind u)))))
                        (:rename :name-clash) (get-in g [:vars (:var c) :name])
-                       :order (view/called g (first (:units c)))
+                       :order (clj/called g (first (:units c)))
                        :decision (get-in g [:decisions (:decision c) :name])
                        :asset (:path c)
                        (:entity :kind) (kinds/subject c))}))))

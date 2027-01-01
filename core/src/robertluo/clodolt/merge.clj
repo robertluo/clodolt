@@ -27,10 +27,7 @@
             [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.lists :as lists]
             [robertluo.clodolt.platforms :as platforms]
-            [robertluo.clodolt.clojure.graph :as graph]
-            [robertluo.clodolt.clojure.requires :as requires]
-            [robertluo.clodolt.clojure.twins :as twins]
-            [robertluo.clodolt.clojure.view :as view])
+            [robertluo.clodolt.clojure :as clj])
   (:import (java.nio ByteBuffer)
            (java.nio.charset CharacterCodingException CodingErrorAction StandardCharsets)))
 
@@ -60,7 +57,7 @@
          id)))
 
 (defn- referenced-by [unit]
-  (set (concat (mapcat graph/named (nodes-of unit))
+  (set (concat (mapcat clj/named (nodes-of unit))
                (when (:var unit) [(:var unit)])
                (:macros unit))))
 
@@ -127,7 +124,7 @@
   read again. Names are those of `base`: another is no edit of a unit."
   [base g b u]
   (and b u
-       (view/same-unit? base g b u)))
+       (clj/same-unit? base g b u)))
 
 (defn- decide-units
   "Each unit decided: {:id :how :unit}, :how one of :same :ours :theirs
@@ -165,10 +162,10 @@
   [base ours theirs]
   (let [added (fn [g k] (remove #(get-in base [k (key %)]) (get g k)))
         added-in (fn [g] (assoc g :namespaces (into {} (added g :namespaces))))
-        [our-homes their-homes] (map twins/homes [ours theirs])
+        [our-homes their-homes] (map clj/homes [ours theirs])
         ;; those of one name in two files are two
         same? (fn [[id o]] (let [[a b] [(our-homes o) (their-homes id)]] (or (nil? a) (nil? b) (= a b))))
-        ns-remap (into {} (filter (fn [[id o :as pair]] (and (not= o id) (same? pair)))) (twins/matching (added-in ours) (added-in theirs)))
+        ns-remap (into {} (filter (fn [[id o :as pair]] (and (not= o id) (same? pair)))) (clj/matching (added-in ours) (added-in theirs)))
         ns-of #(get ns-remap % %)
         ours-ext (into {} (for [[id v] (added ours :vars) :when (:external? v)] [[(:ns v) (:name v)] id]))
         var-remap (into {} (for [[id v] (added theirs :vars) :when (:external? v)
@@ -283,9 +280,9 @@
                                   uid (:units f), u (cons (units uid) (keep #(when (= uid (side-of (key %))) (val %)) units))
                                   n (nodes-of u)
                                   :when (and (= :reference (:role n)) (#{:alias :refer} (:spelling n)))
-                                  target (or (seq (map (comp :ns vars) (graph/named n))) [(:target-ns n)])]
+                                  target (or (seq (map (comp :ns vars) (clj/named n))) [(:target-ns n)])]
                               target)))
-        req-key (fn [{:keys [edge literal]}] (if edge (requires/edge-key edge) (pr-str literal)))
+        req-key (fn [{:keys [edge literal]}] (if edge (clj/edge-key edge) (pr-str literal)))
         requires (into {}
                        (for [ns-id requiring
                              :let [plain (fn [item] (if (:edge item) (update item :edge dissoc :origin) item))
@@ -355,7 +352,7 @@
                          (into {} (for [m (vals made)] [(:id (:conflict m)) (:conflict m)]))
                          (into {} (map (juxt :id identity)) (concat renames clashes @asset-conflicts decision-conflicts kind-conflicts orders)))
         result (kinds/pruned
-                 (graph/tidied
+                 (clj/tidied
                  (decisions/pruned
                  (cond-> {:namespaces namespaces :vars vars :requires requires :files files :units units
                           :assets assets}
@@ -385,7 +382,7 @@
                                             :unit (let [u (units (:unit c))]
                                                     (str (get-in files [(:file u) :path]) " "
                                                          (or (some-> (:var u) vars :name) (name (:kind u)))))
-                                            :order (view/called result (first (:units c)))
+                                            :order (clj/called result (first (:units c)))
                                             (:rename :name-clash) (let [v (or (vars (:var c)) {})]
                                                                     (str (get-in namespaces [(:ns v) :name]) "/"
                                                                          (or (get-in c [:detail :name]) (get-in c [:detail :base]))))

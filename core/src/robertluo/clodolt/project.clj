@@ -10,9 +10,9 @@
 
   What is known about dependencies (which of their vars are macros) comes from
   analyzing what the project's code uses of its classpaths
-  (`robertluo.clodolt.clojure.known`)."
+  (`robertluo.clodolt.clojure/known`)."
   (:require [clojure.java.io :as io]
-            [robertluo.clodolt.clojure.known :as known]
+            [robertluo.clodolt.clojure :as clj]
             [robertluo.clodolt.layout :as layout])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
@@ -69,7 +69,7 @@
 (defn known
   "The `known` (`robertluo.clodolt.layout`) of the project at `root`."
   [root]
-  (partial known/known root))
+  (partial clj/known root))
 
 (defn known-of
   "The `known` of files on no disk, `disk`: they are written to a directory

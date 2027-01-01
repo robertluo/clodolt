@@ -46,9 +46,25 @@ kinds make of it is core's."
             "clojure/src/g.clj" [(ns robertluo.clodolt.clojure.graph) (defn x [])]}]}
 
  {:name "clojure-internals"
-  :why "What is under the clojure component is used by core only. Outside both, CloDolt is
-robertluo.clodolt. Tests look inside: they build graphs."
-  :about [robertluo.clodolt.clojure.graph robertluo.clodolt]
+  :why "The clojure component is robertluo.clodolt.clojure (2027-01-01): what is under it may
+change with nobody asked, core included, which had come to call 65 of its functions. Tests
+look inside: they build graphs."
+  :about [robertluo.clodolt.clojure robertluo.clodolt.clojure.graph]
+  :where [(uses-ns ?unit ?ns)
+          (under ?ns "clojure/src/robertluo/clodolt/clojure/")
+          (not (under ?unit "clojure/"))
+          (not (test ?unit))
+          (not (in-ns ?unit ?n) (test ?n))]
+  :enforced? true
+  :reports [{"core/src/w.clj" [(ns w (:require [robertluo.clodolt.clojure.graph :as t])) (defn f [] (t/x))]
+             "clojure/src/robertluo/clodolt/clojure/graph.clj" [(ns robertluo.clodolt.clojure.graph) (defn x [])]}]
+  :passes [{"core/src/w.clj" [(ns w (:require [robertluo.clodolt.clojure :as t])) (defn f [] (t/x))]
+            "clojure/src/robertluo/clodolt/clojure.clj" [(ns robertluo.clodolt.clojure) (defn x [])]}]}
+
+ {:name "clojure-for-core"
+  :why "Core is built on the clojure component, and nothing else is: outside both, CloDolt
+is robertluo.clodolt."
+  :about [robertluo.clodolt.clojure robertluo.clodolt]
   :where [(uses-ns ?unit ?ns)
           (under ?ns "clojure/src/")
           (not (under ?unit "core/"))
@@ -56,10 +72,10 @@ robertluo.clodolt. Tests look inside: they build graphs."
           (not (test ?unit))
           (not (in-ns ?unit ?n) (test ?n))]
   :enforced? true
-  :reports [{"web/src/w.clj" [(ns w (:require [robertluo.clodolt.clojure.graph :as t])) (defn f [] (t/x))]
-             "clojure/src/g.clj" [(ns robertluo.clodolt.clojure.graph) (defn x [])]}]
-  :passes [{"core/src/w.clj" [(ns w (:require [robertluo.clodolt.clojure.graph :as t])) (defn f [] (t/x))]
-            "clojure/src/g.clj" [(ns robertluo.clodolt.clojure.graph) (defn x [])]}]}
+  :reports [{"web/src/w.clj" [(ns w (:require [robertluo.clodolt.clojure :as t])) (defn f [] (t/x))]
+             "clojure/src/c.clj" [(ns robertluo.clodolt.clojure) (defn x [])]}]
+  :passes [{"core/src/w.clj" [(ns w (:require [robertluo.clodolt.clojure :as t])) (defn f [] (t/x))]
+            "clojure/src/c.clj" [(ns robertluo.clodolt.clojure) (defn x [])]}]}
 
  {:name "datahike"
   :why "Datahike is the database (2026-12-26; it was Dolt): Datalog asks the

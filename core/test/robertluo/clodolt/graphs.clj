@@ -11,7 +11,7 @@
             [robertluo.clodolt.findings :as findings]
             [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.toy :as toy]
-            [robertluo.clodolt.clojure.view :as view]
+            [robertluo.clodolt.clojure :as clj]
             [robertluo.clodolt.writes :as writes]))
 
 (defn known [_ _] {})
@@ -80,7 +80,7 @@
   (some (fn [[id v]] (when (and (= nm (:name v)) (= ns (get-in g [:namespaces (:ns v) :name]))) id)) (:vars g)))
 (defn unit-id [g ns nm] (get-in g [:vars (var-id g ns nm) :unit]))
 (defn ns-id [g nm] (some (fn [[id n]] (when (= nm (:name n)) id)) (:namespaces g)))
-(defn text [g path] (some (fn [[id f]] (when (= path (:path f)) (view/render g id))) (:files g)))
+(defn text [g path] (some (fn [[id f]] (when (= path (:path f)) (clj/text g id))) (:files g)))
 
 (defn code "Effect: the definition `id` of change `c` is `text`." [c id text]
   [:definitions {:change/id c :definition/id id} {:definition/code text}])

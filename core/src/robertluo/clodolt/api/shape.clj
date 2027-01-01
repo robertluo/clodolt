@@ -2,7 +2,7 @@
   "The graph of a change in the shapes of the API's schema (docs/api.md):
   pure functions from the internal graph to entities and nodes, and from
   nodes back to those of a graph, still open (docs/clojure.md)."
-  (:require [robertluo.clodolt.clojure.definition :as definition]
+  (:require [robertluo.clodolt.clojure :as clj]
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.platforms :as platforms]))
@@ -213,7 +213,7 @@
             :definition/id (:id u)
             :definition/file (file-path g u)
             :definition/form (some-> anchor node)
-            :definition/vars (vec (remove nil? (definition/defined-vars u)))}
+            :definition/vars (vec (remove nil? (clj/defines u)))}
            (attached "definition" u))))
 
 (defn method [change g u]
@@ -255,7 +255,7 @@
     {:require/form (node literal)}))
 
 (defn namespace-entity [change g {:keys [id name external?]}]
-  (let [{:keys [before meta more-meta doc clauses requires-at after] :as form} (definition/ns-form g id)
+  (let [{:keys [before meta more-meta doc clauses requires-at after] :as form} (clj/ns-form g id)
         file (some #(when (= id (:ns %)) (:path %)) (vals (:files g)))]
     (merge (cond-> {:change/id change :ns/id id :ns/name name :ns/external? (boolean external?)}
              file (assoc :ns/file file)
@@ -268,7 +268,7 @@
            (when form {:ns/before (items before) :ns/after (items after)}))))
 
 (defn var-entity
-  ([change g v] (var-entity change g v (definition/definitions-by-var g)))
+  ([change g v] (var-entity change g v (clj/definitions g)))
   ([change _g {:keys [id ns name macro? external?]} by-var]
    (let [definition (when-not external? (by-var id))]
      (cond-> {:change/id change :var/id id :var/ns ns :var/name name
@@ -360,7 +360,7 @@
         of (fn [kind] (filter #(and (placed (:id %)) (= kind (:kind %))) (vals (:units g))))]
     (case k
       :namespaces (map #(namespace-entity change g %) (vals (:namespaces g)))
-      :vars (let [by-var (definition/definitions-by-var g)] (map #(var-entity change g % by-var) (vals (:vars g))))
+      :vars (let [by-var (clj/definitions g)] (map #(var-entity change g % by-var) (vals (:vars g))))
       :definitions (map #(definition change g %) (of :def))
       :methods (map #(method change g %) (of :method))
       :extensions (map #(extension change g %) (of :extend))

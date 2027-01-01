@@ -9,7 +9,7 @@
   (:require [malli.core :as m]
             [malli.util :as mu]
             [robertluo.clodolt.kinds :as kinds]
-            [robertluo.clodolt.clojure.platforms :as runs]
+            [robertluo.clodolt.clojure :as clj]
             [sg.flybot.lasagna.pattern.malli :as pm]))
 
 (def version "35")
@@ -58,7 +58,7 @@
 
 (def ^:private change-id :string)
 
-(def ^:private platform "A platform code runs on here." (into [:enum] runs/names))
+(def ^:private platform "A platform code runs on here." (into [:enum] clj/platforms))
 (def ^:private function
   "A function as data: text, or in process a form too. What it may be is for
   `functions/made` to say."

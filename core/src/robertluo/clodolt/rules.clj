@@ -9,7 +9,7 @@
   (:require [clojure.set :as set]
             [clojure.string :as str]
             [datalog.parser :as parser]
-            [robertluo.clodolt.clojure.definition :as definition]))
+            [robertluo.clodolt.clojure :as clj]))
 
 (def ^:private vocabulary
   "The relations a rule is written with, as Datalog rules. `?x` is a unit, a
@@ -40,7 +40,7 @@
 
 (def relations
   "How many arguments each relation takes. `private` is worked out from the
-  code (`definition/privates`)."
+  code (`clj/privates`)."
   (into {'private 1} (map (fn [[[nm & args]]] [nm (count args)])) vocabulary))
 
 (def predicates
@@ -152,5 +152,5 @@
   (let [[q attrs] (query where)
         rules (cond-> vocabulary
                 (some #{'private} (mapcat #(filter symbol? (tree-seq coll? seq %)) where))
-                (conj [(list 'private '?v) '[?v :var/id ?id] [(list 'contains? (definition/privates g) '?id)]]))]
+                (conj [(list 'private '?v) '[?v :var/id ?id] [(list 'contains? (clj/privates g) '?id)]]))]
     (into #{} (map #(zipmap attrs %)) (ask q rules))))

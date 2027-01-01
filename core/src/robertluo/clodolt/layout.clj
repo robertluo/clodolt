@@ -3,19 +3,16 @@
   files are values, {path {:text} or {:content :executable?}} (a `disk` here),
   and what only a machine can tell of code comes from a function, `known`:
 
-    (fn [sources expand?]) {:externals :expansion}, as `robertluo.clodolt.clojure.graph/build` takes them,
+    (fn [sources expand?]) {:externals :expansion}, as `robertluo.clodolt.clojure/graph` takes them,
     and :unread, [text], where libraries could not be told
 
   `robertluo.clodolt.project` reads and writes them, and has such functions."
   (:require [clojure.string :as str]
             [robertluo.clodolt.decisions :as decisions]
-            [robertluo.clodolt.clojure.graph :as graph]
-            [robertluo.clodolt.clojure.layout :as code]
+            [robertluo.clodolt.clojure :as clj]
             [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.merge :as merge]
-            [robertluo.clodolt.platforms :as platforms]
-            [robertluo.clodolt.clojure.sync :as sync]
-            [robertluo.clodolt.clojure.view :as view])
+            [robertluo.clodolt.platforms :as platforms])
   (:import (java.security MessageDigest)
            (java.util HexFormat)))
 
@@ -82,7 +79,7 @@
   "What a graph has of a project that is no code of its, each a file of its own:
   its key, the file, its text, whether two texts say the same, and what a text
   says, given the graph the view was of and the one its code makes."
-  [{:key :decisions :path decisions/path :text #(decisions/text % view/conflict-tag)
+  [{:key :decisions :path decisions/path :text #(decisions/text % clj/conflict-tag)
     :same? decisions/same-text? :read decisions/read-back}
    {:key :platforms :path platforms/path :text platforms/text
     :same? platforms/same-text? :read (fn [text _ _] (platforms/read-back text))}])
@@ -90,7 +87,7 @@
 (defn texts-beside
   "The files of what graph `g` has beside its code: {path text}."
   [g]
-  (into (kinds/texts g view/conflict-tag) (for [{:keys [path text]} beside :let [t (text g)] :when t] [path t])))
+  (into (kinds/texts g clj/conflict-tag) (for [{:keys [path text]} beside :let [t (text g)] :when t] [path t])))
 
 (defn- apart
   "`sources` ({:path :text}) of a view of graph `old` without those files, and their
@@ -113,11 +110,11 @@
 (defn files-of
   "The files graph `g` says there are, of those whose path is `wanted?`: {path
   {:text} or {:content :executable?}}, code laid out with zprint `options`."
-  ([g wanted?] (files-of g wanted? view/default-options))
+  ([g wanted?] (files-of g wanted? nil))
   ([g wanted? options]
    (into {}
         (concat
-         (for [[id {:keys [path]}] (:files g) :when (wanted? path)] [path {:text (view/render g id options)}])
+         (for [[id {:keys [path]}] (:files g) :when (wanted? path)] [path {:text (clj/text g id options)}])
          (for [[path text] (texts-beside g) :when (wanted? path)] [path {:text text}])
          (for [[path a] (:assets g) :when (wanted? path)] [path (select-keys a [:content :executable?])])))))
 
@@ -138,18 +135,18 @@
   files of `disk` say, `previous` unless they were edited since. With
   `keep-layout?`, for a directory CloDolt did not write, its top-level forms that
   the file held already keep their text."
-  [disk previous g {:keys [keep-layout? options says] :or {options view/default-options says (constantly previous)}}]
+  [disk previous g {:keys [keep-layout? options says] :or {says (constantly previous)}}]
   (let [other (for [[id {:keys [path]}] (:files g)
                     :let [here (:text (disk path))
-                          text (view/render g id options)]
-                    :when (not (and here (code/same-code? here text)))]
+                          text (clj/text g id options)]
+                    :when (not (and here (clj/same-code? here text)))]
                 {:path path :here here :text text})
         read (when-let [paths (seq (map :path (filter :here other)))] (says (select-keys disk paths)))
         said (into {} (for [[id {:keys [path]}] (:files read)] [path id]))
         files (for [{:keys [path here text]} other
-                    :let [as-said (when here (some->> (said path) (#(view/render read % options))))]
+                    :let [as-said (when here (some->> (said path) (#(clj/text read % options))))]
                     :when (not= as-said text)]
-                [path {:text (if (and here keep-layout?) (code/keep-layout here as-said text) text)}])
+                [path {:text (if (and here keep-layout?) (clj/keep-layout here as-said text) text)}])
         assets (for [[path {:keys [content executable?]}] (:assets g)
                      :let [here (disk path)]
                      :when (not (and (:content here)
@@ -188,7 +185,7 @@
     (update
      (reduce
       (fn [{:keys [lines open] :as acc} c]
-        (let [tag (view/conflict-tag (:id c))]
+        (let [tag (clj/conflict-tag (:id c))]
           (case (:kind c)
             :unit (if-let [i (first (keep-indexed #(when (starts? %2 (str ";; <<<<<<< " tag)) %1) lines))]
                     (let [j (first (keep-indexed #(when (and (> %1 i) (starts? %2 (str ";; >>>>>>> " tag))) %1) lines))]
@@ -213,12 +210,12 @@
                 (if (and (= :entity kind) (some #(get-in old [:kinds of %]) [:format :part-of]))
                   (not (contains? resolved id))
                 (when-let [text (texts (if (= :decision kind) decisions/path (kinds/path of)))]
-                  (str/includes? text (str (view/conflict-tag id) ":")))))
+                  (str/includes? text (str (clj/conflict-tag id) ":")))))
         stripped (mapv #(strip-conflicts (:text %) (:conflicts old)) sources)
         open-assets (for [c (vals (:conflicts old)) :when (= :asset (:kind c))
                           :let [a (get assets (:path c))]
                           :when (and a (str/includes? (String. ^bytes (:content a) "UTF-8")
-                                                      (str "<<<<<<< " (view/conflict-tag (:id c)))))]
+                                                      (str "<<<<<<< " (clj/conflict-tag (:id c)))))]
                       (:id c))]
     {:sources (mapv (fn [src {:keys [lines]}] (assoc src :text lines)) sources stripped)
      :assets assets
@@ -238,20 +235,20 @@
   (let [{:keys [sources assets]} (sources-and-assets disk)
         [code texts] (apart sources {})
         {:keys [expansion unread] :as k} (known code expand?)
-        g (assoc (graph/build code k) :assets assets)]
+        g (assoc (clj/graph code k) :assets assets)]
     {:graph (with-beside g {} texts) :sources sources :assets assets :expansion expansion :unread unread}))
 
 (defn rebuilt
   "Reconciles graph `old` with `disk`, the files of a view of it, edited:
-  `sync/reconcile`'s answer, with :expansion-errors and :unread. `resolved` are
+  `clj/reconcile`'s answer, with :expansion-errors and :unread. `resolved` are
   the conflicts of files that are entities (`robertluo.clodolt.formats`)
   marked no more."
   [known disk old {:keys [expand? re-resolve again? resolved]}]
   (let [{:keys [sources assets open]} (marked (sources-and-assets disk) old (set resolved))
         [sources texts] (apart sources old)
         {:keys [expansion unread] :as k} (known sources (boolean (or expand? (expanded? old))))
-        new (assoc (graph/build sources k) :assets assets)
-        r (sync/reconcile old new {:open open :re-resolve (or re-resolve #{}) :again? again?})]
+        new (assoc (clj/graph sources k) :assets assets)
+        r (clj/reconcile old new {:open open :re-resolve (or re-resolve #{}) :again? again?})]
     (assoc (update r :graph #(-> % (with-beside old texts)))
            :expansion-errors (expansion-errors expansion) :unread unread)))
 

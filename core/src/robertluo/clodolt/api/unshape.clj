@@ -7,7 +7,7 @@
   are not entity ids (a file, its head, a namespace's form), and how macros
   were expanded. Printing does not need them."
   (:require [robertluo.clodolt.api.shape :as shape]
-            [robertluo.clodolt.clojure.assemble :as assemble]
+            [robertluo.clodolt.clojure :as clj]
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.platforms :as platforms]
@@ -67,7 +67,7 @@
   `api.shape/entities` gives them (with or without :change/id)."
   [{:keys [namespaces vars definitions methods extensions files assets decisions platforms kinds entities conflicts]}]
   (let [spec-of (into {} (map :kind/attributes) kinds)]
-    (-> (assemble/assemble
+    (-> (clj/assemble
          {:namespaces (into {} (for [{:ns/keys [id name external?]} namespaces]
                                  [id {:id id :name name :external? (boolean external?)}]))
           :vars (into {} (for [{:var/keys [id ns name macro? external? definition]} vars]

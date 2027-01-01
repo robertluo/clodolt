@@ -7,7 +7,7 @@
     :found    (fn [state commit where]) what a rule finds in a commit's code, a
               set, as `robertluo.clodolt.rules/found` answers
     :found-in (fn [where example]) the names of what it finds in an example of it"
-  (:require [robertluo.clodolt.clojure.affected :as affected]
+  (:require [robertluo.clodolt.clojure :as clj]
             [robertluo.clodolt.changes :as changes]
             [robertluo.clodolt.decisions :as decisions]))
 
@@ -15,14 +15,14 @@
 ;; Stale uses
 
 (defn stale-uses
-  "`affected/stale-uses` of merging commits `a` and `b`, `:side` being the change
+  "`clj/stale-uses` of merging commits `a` and `b`, `:side` being the change
   at the one that added the uses; with `merged`, a commit made of their
   merge, those still in it."
   [{:keys [graph-at]} s a b merged]
   (let [base (changes/merge-base #(changes/commit s %) a b)
         side {:ours (:change (changes/commit s a)) :theirs (:change (changes/commit s b))}]
     (mapv #(update % :side side)
-          (affected/stale-uses (if base (graph-at s base) {}) (graph-at s a) (graph-at s b) (some->> merged (graph-at s))))))
+          (clj/stale-uses (if base (graph-at s base) {}) (graph-at s a) (graph-at s b) (some->> merged (graph-at s))))))
 
 (defn- grounds
   "The versions change `x` (a commit) had here up to it, the last of each
@@ -34,13 +34,13 @@
        (mapv last)))
 
 (defn- rebased-stale-uses
-  "`affected/stale-since` of the change at commit `c`: its versions are kept,
+  "`clj/stale-since` of the change at commit `c`: its versions are kept,
   and of them only the units that matter are read."
   [{:keys [graph-at units-at] :as env} s c]
   (let [x (changes/commit s c)
         vs (grounds s x)]
     (when (next vs)
-      (affected/stale-since
+      (clj/stale-since
        (:graph (changes/merged env s (:parents x))) (graph-at s c)
        (for [{:keys [commit parents]} vs]
          {:had #(units-at s commit %)
@@ -72,7 +72,7 @@
   [g found]
   (let [named (fn [[kind id]]
                 (case kind
-                  :unit (affected/entry g (get-in g [:units id]))
+                  :unit (clj/entry g (get-in g [:units id]))
                   :var (let [v (get-in g [:vars id])]
                          {:in {:var/id id} :name (str (get-in g [:namespaces (:ns v) :name]) "/" (:name v))
                           :file (get-in g [:files (get-in g [:units (:unit v) :file]) :path])})

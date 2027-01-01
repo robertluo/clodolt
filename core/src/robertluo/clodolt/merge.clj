@@ -127,8 +127,7 @@
   read again. Names are those of `base`: another is no edit of a unit."
   [base g b u]
   (and b u
-       (= (view/unit-text base b)
-          (view/unit-text (-> g (update :vars merge (:vars base)) (update :namespaces merge (:namespaces base))) u))))
+       (view/same-unit? base g b u)))
 
 (defn- decide-units
   "Each unit decided: {:id :how :unit}, :how one of :same :ours :theirs
@@ -355,9 +354,8 @@
         conflicts (merge carried
                          (into {} (for [m (vals made)] [(:id (:conflict m)) (:conflict m)]))
                          (into {} (map (juxt :id identity)) (concat renames clashes @asset-conflicts decision-conflicts kind-conflicts orders)))
-        result (graph/with-origins
-                 (kinds/pruned
-                 (graph/orders-pruned
+        result (kinds/pruned
+                 (graph/tidied
                  (decisions/pruned
                  (cond-> {:namespaces namespaces :vars vars :requires requires :files files :units units
                           :assets assets}
@@ -365,7 +363,7 @@
                    (seq declared) (assoc :platforms declared)
                    true (kinds/with-kinds kinds entities)
                    (seq conflicts) (assoc :conflicts conflicts))))
-                 ours theirs base))
+                 ours theirs base)
         ;; units resolved against what the other side changed
         from (into {} (for [d decided :when (#{:same :ours :theirs} (:how d)) :when (:unit d)]
                         [(:id d) (if (= :theirs (:how d)) theirs ours)]))

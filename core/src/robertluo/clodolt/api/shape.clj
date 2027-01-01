@@ -5,7 +5,7 @@
   (:require [robertluo.clodolt.clojure.definition :as definition]
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.kinds :as kinds]
-            [robertluo.clodolt.clojure.platforms :as runs]))
+            [robertluo.clodolt.platforms :as platforms]))
 
 ;; ---------------------------------------------------------------------------
 ;; Nodes
@@ -203,7 +203,7 @@
   (let [[before _ after] (split-items u)]
     (cond-> {(keyword prefix "before") (items before)
              (keyword prefix "after") (items after)}
-      (and (not= "ns" prefix) (seq (:macros u))) (assoc (keyword prefix "macros") (vec (sort-by str (:macros u)))))))
+      (seq (:macros u)) (assoc (keyword prefix "macros") (vec (sort-by str (:macros u)))))))
 
 (defn- file-path [g u] (get-in g [:files (:file u) :path]))
 
@@ -255,9 +255,7 @@
     {:require/form (node literal)}))
 
 (defn namespace-entity [change g {:keys [id name external?]}]
-  (let [u (definition/ns-unit g id)
-        [_ anchor] (when u (split-items u))
-        {:keys [meta more-meta doc clauses requires-at]} (when anchor (definition/ns-form-parts anchor))
+  (let [{:keys [before meta more-meta doc clauses requires-at after] :as form} (definition/ns-form g id)
         file (some #(when (= id (:ns %)) (:path %)) (vals (:files g)))]
     (merge (cond-> {:change/id change :ns/id id :ns/name name :ns/external? (boolean external?)}
              file (assoc :ns/file file)
@@ -267,7 +265,7 @@
              (not external?) (assoc :ns/requires (mapv require-entry (get-in g [:requires id]))
                                     :ns/clauses (items clauses))
              (and requires-at (pos? requires-at)) (assoc :ns/requires-at requires-at))
-           (when u (attached "ns" u)))))
+           (when form {:ns/before (items before) :ns/after (items after)}))))
 
 (defn var-entity
   ([change g v] (var-entity change g v (definition/definitions-by-var g)))
@@ -369,7 +367,7 @@
       :files (map #(file-entity change g %) (vals (:files g)))
       :assets (map #(asset-entity change %) (vals (:assets g)))
       :decisions (map #(decision-entity change %) (vals (:decisions g)))
-      :platforms (map #(platform-entity change %) (runs/listed g))
+      :platforms (map #(platform-entity change %) (platforms/listed g))
       :kinds (map #(kind-entity change (get-in g [:kinds %])) (kinds/names g))
       :entities (mapcat #(collection % change g) (kinds/names g))
       :conflicts (map #(conflict-entity change g %) (vals (:conflicts g)))

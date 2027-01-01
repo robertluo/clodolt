@@ -877,6 +877,12 @@
                                                                        :explicit))}))
                                       (requires/ordered items))]))))))
 
+(defn tidied
+  "Graph `g` with what follows from its code worked out again: the origins of its
+  requires, and no order told of units that are gone."
+  [g]
+  (with-origins (orders-pruned g)))
+
 (defn build
   "Builds the graph of `sources`, a seq of {:path :text}.
   Options:

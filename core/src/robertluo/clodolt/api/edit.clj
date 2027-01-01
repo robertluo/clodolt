@@ -6,31 +6,35 @@
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.kinds :as kinds]))
 
+(defn refuse "Refuses a write, saying `msg`." [msg] (throw (ex-info msg {:type :invalid-mutation})))
+
+(defn- not-found [msg] (throw (ex-info msg {:type :not-found})))
+
 ;; ---------------------------------------------------------------------------
 ;; Assets
 
 (declare put-asset)
 
 (defn create-asset [g path v]
-  (when (get-in g [:assets path]) (edit/refuse (str "Asset " path " exists")))
-  (when (edit/file-at g path) (edit/refuse (str path " is a Clojure file")))
+  (when (get-in g [:assets path]) (refuse (str "Asset " path " exists")))
+  (when (some #(= path (:path %)) (vals (:files g))) (refuse (str path " is a Clojure file")))
   (put-asset g path v))
 
 (defn put-asset [g path v]
   (let [old (get-in g [:assets path])]
-    (when (and (nil? old) (nil? (:asset/content v))) (edit/refuse ":asset/content is needed"))
+    (when (and (nil? old) (nil? (:asset/content v))) (refuse ":asset/content is needed"))
     (assoc-in g [:assets path] {:path path
                                 :content (or (:asset/content v) (:content old))
                                 :executable? (boolean (get v :asset/executable? (:executable? old)))})))
 
 (defn delete-asset [g path]
-  (when-not (get-in g [:assets path]) (edit/not-found (str "No asset " path)))
+  (when-not (get-in g [:assets path]) (not-found (str "No asset " path)))
   (update g :assets dissoc path))
 
 ;; ---------------------------------------------------------------------------
 ;; Conflicts
 
-(defn- the-conflict [g id] (or (get-in g [:conflicts id]) (edit/not-found (str "No conflict " id))))
+(defn- the-conflict [g id] (or (get-in g [:conflicts id]) (not-found (str "No conflict " id))))
 
 (defn- drop-conflict [g {:keys [id sides]}]
   (-> g
@@ -47,7 +51,7 @@
         head (count (take-while #(#{:ns :head} (get-in g [:units % :kind])) order))
         i (cond (nil? after) head
                 (some #{after} order) (inc (count (take-while #(not= after %) order)))
-                :else (edit/refuse "What it stood after is not in its file any more: place it, and delete the conflict"))
+                :else (refuse "What it stood after is not in its file any more: place it, and delete the conflict"))
         [before after] (split-at i order)
         run (filter #(= file (get-in g [:units % :file])) run)]
     (assoc-in g [:files file :units] (vec (concat before run after)))))
@@ -73,14 +77,14 @@
       :decision (-> g (decisions/take-side c side) (drop-conflict c))
       (:entity :kind) (-> g (kinds/take-side c side) (drop-conflict c))
       :order (-> g (put-order (:units c) (get detail side)) (drop-conflict c))
-      :rename (-> g (assoc-in [:vars var :name] (or (get detail side) (edit/refuse (str "No " (name side) " side"))))
+      :rename (-> g (assoc-in [:vars var :name] (or (get detail side) (refuse (str "No " (name side) " side"))))
                   (drop-conflict c))
-      (edit/refuse (str "A " (name kind) " conflict is resolved by deleting it, once its subject is as wanted")))))
+      (refuse (str "A " (name kind) " conflict is resolved by deleting it, once its subject is as wanted")))))
 
 (defn resolve-as-is
   "Resolves conflict `id` with its subject as it is now."
   [g id]
   (let [{:keys [kind unit] :as c} (the-conflict g id)]
     (when (and (= :unit kind) (nil? (get-in g [:units unit :anchor])))
-      (edit/refuse "Take a side, or write the definition first"))
+      (refuse "Take a side, or write the definition first"))
     (drop-conflict g c)))

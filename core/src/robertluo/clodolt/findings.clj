@@ -34,31 +34,19 @@
        (mapv last)))
 
 (defn- rebased-stale-uses
-  "The stale uses the rebases of the change at commit `c` made, `:side` :theirs
-  for its own. What it did was written for what it sat on when it first did
-  that: its versions, which are kept, tell. Of those only the units that
-  matter are read."
+  "`affected/stale-since` of the change at commit `c`: its versions are kept,
+  and of them only the units that matter are read."
   [{:keys [graph-at units-at] :as env} s c]
   (let [x (changes/commit s c)
         vs (grounds s x)]
     (when (next vs)
-      (let [g (graph-at s c)
-            under (:graph (changes/merged env s (:parents x)))
-            ;; {version units}, what it did by the version that has it first
-            written (loop [[v & more] vs, left (affected/done-in under g), written []]
-                      (if (or (nil? v) (empty? left))
-                        written
-                        (let [there (units-at s (:commit v) left)
-                              ids (set (filter #(affected/same? g (there %) (get-in g [:units %])) left))]
-                          (recur more (reduce disj left ids) (cond-> written (seq ids) (conj [v ids]))))))]
-        (for [[v ids] written
-              :when (not= v (peek vs))
-              :let [around (affected/around under g ids)
-                    then (if-let [[p] (when-not (next (:parents v)) (:parents v))]
-                           (units-at s p around)
-                           (select-keys (:units (:graph (changes/merged env s (:parents v)))) around))]
-              stale (affected/stale-since under g ids around then)]
-          stale)))))
+      (affected/stale-since
+       (:graph (changes/merged env s (:parents x))) (graph-at s c)
+       (for [{:keys [commit parents]} vs]
+         {:had #(units-at s commit %)
+          :on #(if (next parents)
+                 (select-keys (:units (:graph (changes/merged env s parents))) %)
+                 (units-at s (first parents) %))})))))
 
 (defn stale-uses-in
   "The stale uses in the change at commit `c`: what is left of those its merge

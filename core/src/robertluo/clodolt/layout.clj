@@ -8,15 +8,13 @@
 
   `robertluo.clodolt.project` reads and writes them, and has such functions."
   (:require [clojure.string :as str]
-            [rewrite-clj.node :as rn]
-            [rewrite-clj.parser :as rp]
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.clojure.graph :as graph]
+            [robertluo.clodolt.clojure.layout :as code]
             [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.merge :as merge]
             [robertluo.clodolt.platforms :as platforms]
             [robertluo.clodolt.clojure.sync :as sync]
-            [robertluo.clodolt.clojure.syntax :as syntax]
             [robertluo.clodolt.clojure.view :as view])
   (:import (java.security MessageDigest)
            (java.util HexFormat)))
@@ -115,12 +113,13 @@
 (defn files-of
   "The files graph `g` says there are, of those whose path is `wanted?`: {path
   {:text} or {:content :executable?}}, code laid out with zprint `options`."
-  [g wanted? options]
-  (into {}
+  ([g wanted?] (files-of g wanted? view/default-options))
+  ([g wanted? options]
+   (into {}
         (concat
          (for [[id {:keys [path]}] (:files g) :when (wanted? path)] [path {:text (view/render g id options)}])
          (for [[path text] (texts-beside g) :when (wanted? path)] [path {:text text}])
-         (for [[path a] (:assets g) :when (wanted? path)] [path (select-keys a [:content :executable?])]))))
+         (for [[path a] (:assets g) :when (wanted? path)] [path (select-keys a [:content :executable?])])))))
 
 (defn paths-of
   "The paths of the files and assets of graph `g`."
@@ -128,50 +127,6 @@
   (-> (into (set (keys (:assets g))) (map :path (vals (:files g))))
       (into (for [{:keys [key path]} beside :when (seq (key g))] path))
       (into (map kinds/path) (kinds/in-files g))))
-
-(defn- pieces
-  "The top-level forms of `text`, each {:gap :form}, `:gap` being the space and the
-  comments before it; the last is what follows them all, with no `:form`."
-  [text]
-  (let [form? #(not (#{:whitespace :newline :comma :comment} (rn/tag %)))]
-    (loop [nodes (rn/children (rp/parse-string-all text)), out []]
-      (let [[gap [form & more]] (split-with (complement form?) nodes)
-            piece {:gap (apply str (map rn/string gap)) :said (mapv rn/string (filter #(= :comment (rn/tag %)) gap))}]
-        (if form
-          (recur more (conj out (assoc piece :form (rn/string form))))
-          (conj out piece))))))
-
-(defn- ns-form? [node] (and (= :list (:tag node)) (= "ns" (:value (first (syntax/code-children node))))))
-
-(defn- code-in "The top-level forms of parsed `nodes`, comments and the ns form aside." [nodes]
-  (remove #(or (= :comment (:tag %)) (ns-form? %)) nodes))
-
-(defn- keep-layout
-  "Text `theirs` with what is in text `ours` too as `ours` writes it: each top-level
-  form, and the space before it where the comments there are the same. `said` is what
-  `ours` says as `theirs` would write it, where that is known: an ns form may be
-  written in other ways that say the same. Nil when `ours` does not read."
-  [ours said theirs]
-  (try
-    (let [own (pieces ours)
-          as-said (when said (pieces said))
-          code #(some-> (:form %) syntax/parse)
-          same (if (= (count own) (count as-said))
-                 (for [[a b] (map vector own as-said) :when (and (code b) (ns-form? (first (code a))) (ns-form? (first (code b))))] [(code b) a])
-                 [])
-          pool (reduce (fn [m [k piece]] (update m k (fnil conj []) piece))
-                       {} (concat (map (juxt code identity) own) (remove (fn [[k a]] (= k (code a))) same)))]
-      (->> (let [new (pieces theirs)]
-             ;; a form that changed is where it was, as long as there are as many
-             (map vector new (if (= (count own) (count new)) own (repeat nil))))
-           (reduce (fn [[out pool] [{:keys [gap said form] :as piece} there]]
-                     (let [k (code piece), [hit & more] (get pool k), near (or hit there)
-                           gap (if (and near (= said (:said near)) (= (empty? gap) (empty? (:gap near)))) (:gap near) gap)]
-                       [(conj out gap (or (:form hit) form)) (assoc pool k more)]))
-                   [[] pool])
-           first
-           (apply str)))
-    (catch Exception _ nil)))
 
 (defn view-writes
   "What is to be written for a directory holding `disk`, {path {:text} or
@@ -186,17 +141,15 @@
   [disk previous g {:keys [keep-layout? options says] :or {options view/default-options says (constantly previous)}}]
   (let [other (for [[id {:keys [path]}] (:files g)
                     :let [here (:text (disk path))
-                          text (view/render g id options)
-                          parsed (when here (syntax/parse text))]
-                    :when (or (nil? here) (not= (syntax/parse here) parsed))]
-                {:path path :here here :text text :parsed parsed})
+                          text (view/render g id options)]
+                    :when (not (and here (code/same-code? here text)))]
+                {:path path :here here :text text})
         read (when-let [paths (seq (map :path (filter :here other)))] (says (select-keys disk paths)))
         said (into {} (for [[id {:keys [path]}] (:files read)] [path id]))
-        files (for [{:keys [path here text parsed]} other
+        files (for [{:keys [path here text]} other
                     :let [as-said (when here (some->> (said path) (#(view/render read % options))))]
                     :when (not= as-said text)]
-                (let [merged (when (and here keep-layout?) (keep-layout here as-said text))]
-                  [path {:text (if (and merged (= (code-in parsed) (code-in (syntax/parse merged)))) merged text)}]))
+                [path {:text (if (and here keep-layout?) (code/keep-layout here as-said text) text)}])
         assets (for [[path {:keys [content executable?]}] (:assets g)
                      :let [here (disk path)]
                      :when (not (and (:content here)
@@ -307,12 +260,12 @@
   all, with what was not understood when it was written. `known-of` as `merged`
   has it."
   [known-of g]
-  (let [disk (files-of g any? view/default-options)
+  (let [disk (files-of g any?)
         ;; what is not read from code stays as it is
         stays (concat [:assets :kinds :entities] (map :key beside))]
     (-> (merge (apply dissoc (:graph (rebuilt (known-of disk) disk g {:again? true})) stays)
                (select-keys g stays))
-        (kinds/pruned (graph/orders-pruned g))
+        (kinds/pruned g)
         kinds/relinked)))
 
 (defn merged
@@ -324,5 +277,5 @@
         ids (:re-resolve report)]
     (if (empty? ids)
       r
-      (let [disk (files-of graph any? view/default-options)]
+      (let [disk (files-of graph any?)]
         (assoc r :graph (kinds/carried (:graph (rebuilt (known-of disk) disk graph {:re-resolve ids})) graph))))))

@@ -294,12 +294,12 @@
 ;; ---------------------------------------------------------------------------
 ;; A change, and what is under it
 
-(defn same?
+(defn- same?
   "Whether units `a` and `b` do the same, `g` naming what they refer to."
   [g a b]
   (boolean (and a b (not (does-other g g a b)))))
 
-(defn done-in
+(defn- done-in
   "The ids of the units of graph `g`, a change's, that are not as in `under`,
   what it sits on."
   [under g]
@@ -308,7 +308,7 @@
                :when (not (and (was id) (= items (get-in under [:units id :items]))))]
            id))))
 
-(defn around
+(defn- around
   "The ids of the units that matter to whether what a change did in units `ids`
   of its graph `g` was written for what is `under` it: those, what they
   use, and what uses them there."
@@ -318,7 +318,7 @@
           (concat (for [id ids, v (references (get-in g [:units id])) :let [uid (get-in g [:vars v :unit])] :when uid] uid)
                   (for [u (placed under) :when (some defined (references u))] (:id u))))))
 
-(defn stale-since
+(defn- stale-of
   "`stale-uses` of a rebase: what a change did in units `ids` of its graph `g`,
   written when what is `under` it had `then` ({unit-id unit}) for those
   `around` them. `:theirs` is the change."
@@ -328,3 +328,23 @@
         ;; what it did, on what there was
         did (assoc g :units (merge (:units base) (select-keys (:units g) ids)))]
     (stale-uses base under did g)))
+
+(defn stale-since
+  "The `stale-uses` that rebases of a change made, `:side` :theirs for its own,
+  `g` being its graph and `under` what it sits on. What it did was written for
+  what it sat on when it first did that: its `versions` tell, oldest first,
+  the last being `g`'s, each {:had :on}, functions from ids of units to those
+  of them, {id unit}, that it had, and that what it sat on had. Only what
+  matters is asked of them, and nothing of the last."
+  [under g versions]
+  (let [;; [[version ids]], what it did by the version that has it first
+        written (loop [[v & more] (butlast versions), left (done-in under g), written []]
+                  (if (or (nil? v) (empty? left))
+                    written
+                    (let [there ((:had v) left)
+                          ids (set (filter #(same? g (there %) (get-in g [:units %])) left))]
+                      (recur more (reduce disj left ids) (cond-> written (seq ids) (conj [v ids]))))))]
+    (for [[v ids] written
+          :let [around (around under g ids)]
+          stale (stale-of under g ids around ((:on v) around))]
+      stale)))

@@ -22,12 +22,14 @@
   [g platforms]
   (if (seq platforms) (assoc g :platforms platforms) (dissoc g :platforms)))
 
+(defn listed "The platforms declared in graph `g`, in order." [g] (map (:platforms g) (runs/ordered (keys (:platforms g)))))
+
 (defn of-both "The names of those declared in graph `a` or `b`, in order." [a b] (runs/ordered (distinct (mapcat (comp keys :platforms) [a b]))))
 
 (defn ignored
   "The platforms declared in graph `g` that code does not run on here."
   [g]
-  (remove (set runs/names) (map :name (runs/listed g))))
+  (remove (set runs/names) (map :name (listed g))))
 
 (defn made
   "Platform `name` for the code in directories `in`, checked. That they are in a
@@ -104,7 +106,7 @@
 (defn text
   "The file of the platforms of graph `g`, nil when none is declared."
   [g]
-  (when-let [ps (seq (runs/listed g))]
+  (when-let [ps (seq (listed g))]
     (str ";; The platforms this project is for, kept by CloDolt with its code\n"
          ";; (docs/platform-tests.md).\n"
          "{" (str/join "\n " (for [{:keys [name in]} ps] (str name " {" (when in (str ":in " (pr-str (vec (sort in))))) "}"))) "}\n")))

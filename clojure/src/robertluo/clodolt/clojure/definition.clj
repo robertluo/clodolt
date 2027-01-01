@@ -187,6 +187,17 @@
      :clauses (remove #(= :requires (:tag %)) clauses)
      :requires-at (or (first (keep-indexed #(when (= :requires (:tag %2)) %1) clauses)) 0)}))
 
+(defn ns-form
+  "What the `ns` form of namespace `ns-id` of graph `g` says, and has around
+  it: {:before :after}, and where it is a form `ns-form-parts`. Nil for one
+  with none."
+  [g ns-id]
+  (when-let [{:keys [items] at :anchor} (ns-unit g ns-id)]
+    (let [items (vec items)]
+      (if at
+        (assoc (ns-form-parts (items at)) :before (subvec items 0 at) :after (subvec items (inc at)))
+        {:before [] :after items}))))
+
 (defn definitions-by-var
   "Which definition defines each project var of `g`: {var-id unit-id}."
   [g]

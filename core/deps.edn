@@ -3,10 +3,9 @@
 {:paths ["src"]
  :deps {org.clojure/clojure {:mvn/version "1.12.6"}
         robertluo/clodolt-clojure {:local/root "../clojure"}
-        rewrite-clj/rewrite-clj {:mvn/version "1.3.59"}
-        ;; the database: code as immutable snapshots, queried with Datalog
         ;; runs a function that is data; clj-kondo has it too
         org.babashka/sci {:mvn/version "0.15.60"}
+        ;; the database: code as immutable snapshots, queried with Datalog
         org.replikativ/datahike {:mvn/version "0.8.2073"}
         ;; datahike's storage, which `store` keeps files' bytes in: the version
         ;; and the exclusion are datahike's, to change with it

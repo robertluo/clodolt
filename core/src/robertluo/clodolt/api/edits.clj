@@ -27,16 +27,16 @@
   written: unit `id`, or with none a new one, `new-id`."
   [g prefix id v new-id]
   (let [k #(keyword prefix %)]
-    (when (and (nil? id) (nil? (get v (k "file")))) (edit/refuse (str (k "file") " is needed")))
+    (when (and (nil? id) (nil? (get v (k "file")))) (beside/refuse (str (k "file") " is needed")))
     (when (and (get v (k "code")) (some #(contains? v (k %)) ["form" "before" "after"]))
-      (edit/refuse (str (k "code") " is the whole " prefix ": write it, or its form, before and after")))
+      (beside/refuse (str (k "code") " is the whole " prefix ": write it, or its form, before and after")))
     (edit/put-unit g (unit-kinds prefix) id
                    (assoc (said v {(k "file") [:file identity] (k "follows") [:follows identity] (k "code") [:text identity]
                                    (k "before") [:before shape/open-nodes] (k "form") [:form opened] (k "after") [:after shape/open-nodes]})
                           :id new-id))))
 
 (defn- put-namespace [g id v new-id]
-  (when (and (nil? id) (nil? (:ns/file v))) (edit/refuse ":ns/file is needed"))
+  (when (and (nil? id) (nil? (:ns/file v))) (beside/refuse ":ns/file is needed"))
   (edit/put-namespace g id (assoc (said v {:ns/name [:name identity] :ns/file [:path identity] :ns/requires-at [:requires-at identity]
                                            :ns/requires [:requires (partial mapv shape/open-require)]
                                            :ns/meta [:meta opened] :ns/more-meta [:more-meta shape/open-nodes] :ns/doc [:doc opened]
@@ -45,7 +45,7 @@
 
 (defn- not-beside! [path]
   (when-let [k ({decisions/path :decisions platforms/path :platforms} path)]
-    (edit/refuse (str path " is where a directory has the " (name k) ": write " k))))
+    (beside/refuse (str path " is where a directory has the " (name k) ": write " k))))
 
 (defn- put-file [g path v]
   (when (not= path (:file/path v)) (not-beside! (:file/path v)))

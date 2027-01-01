@@ -237,3 +237,10 @@
   ([g file-id options]
    (let [{:keys [ns units]} (get-in g [:files file-id])]
      (render-units (units-to-print g units) (graph-hook g ns) options))))
+
+(defn same-unit?
+  "Whether unit `b` of graph `g` says what `a` of graph `base` does, by the
+  names that `base` has: what it uses being renamed is no edit of it."
+  [base g a b]
+  (= (unit-text base a)
+     (unit-text (-> g (update :vars merge (:vars base)) (update :namespaces merge (:namespaces base))) b)))

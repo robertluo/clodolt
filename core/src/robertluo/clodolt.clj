@@ -30,7 +30,7 @@
             [robertluo.clodolt.mentions :as mentions]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.platforms :as platforms]
-            [robertluo.clodolt.project :as project]
+            [robertluo.clodolt.clojure.known :as known]
             [robertluo.clodolt.clojure.reach :as reach]
             [robertluo.clodolt.clojure.unused :as unused]
             [robertluo.clodolt.registry :as registry]
@@ -408,13 +408,13 @@
   ([db rev] (files db rev any?))
   ([db rev wanted?]
    (here! db "The files of a project elsewhere are not read")
-   (layout/files-of (formats/as-shown (:formats db) (graph db rev) wanted?) wanted? view/default-options)))
+   (layout/files-of (formats/as-shown (:formats db) (graph db rev) wanted?) wanted?)))
 
 (defn classpath
   "The classpath of the project in directory `path`, as `clojure -Spath` has it
   with the aliases that add to it; nil when it has no deps.edn."
   [path]
-  (project/classpath path))
+  (known/classpath path))
 
 (defn affected
   "What the change at `rev` has different from its first parent, or from the

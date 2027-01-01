@@ -84,7 +84,7 @@ Each is a commit that works, and no step moves and changes at once.
 Core is 11,212 lines now, and was 17,400; the component is 6,307. Core calls 65 of its
 functions. What they become is section 7.
 
-## 7. One public namespace (proposed)
+## 7. One public namespace
 
 `robertluo.clodolt.clojure` is what the component offers, 44 functions in place of 65, and
 core calls nothing under it. `g` is a graph, `id` what the name before it says. All are
@@ -169,7 +169,8 @@ holds?       [edge platform]
 
 ### Steps
 
-1. The logic that moves, in place, under the names above, with its tests.
+1. ✔ The logic that moves, in place, with its tests: `known`, `layout`, `assemble` are
+   namespaces of the component now.
 2. The namespace; core calls it alone; the decision `clojure-internals` says so for core too.
 
 ### Not in it

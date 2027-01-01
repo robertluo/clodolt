@@ -58,7 +58,7 @@
         (spit (io/file root path) text))
       (let [{:keys [sources]} (layout/sources-and-assets (project/read-files root (project/project-files root)))]
         (binding [*root* root
-                  *expansion* (project/expansion root (project/classpath root) sources)]
+                  *expansion* (:expansion ((project/known root) sources true))]
           (run))))))
 
 (defn- build [expansion]

@@ -97,6 +97,9 @@ requires; a file that is only in one, by `in-ns`, is of the nearest of that name
   another platform, the file beside it that differs only in how it ends: that is
   renamed along, and so is its var of the same name.
 - **On a merge** two that were added are one when they are in one file.
+  A file both sides added at one path is one too, and so is what reads and means
+  the same in it; of a file of data, what is in one place is, and a conflict where
+  it differs.
 
 ## Resolution
 

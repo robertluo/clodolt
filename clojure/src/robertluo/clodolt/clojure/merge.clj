@@ -137,10 +137,42 @@
 ;; ---------------------------------------------------------------------------
 ;; The merge
 
+(defn- with-ids "Graph `g` with its ids replaced as `remap`, {id id}, says." [g remap]
+  (if (empty? remap) g (walk/postwalk #(if (uuid? %) (get remap % %) %) g)))
+
+(defn- unit-pairs
+  "Which units of file `t` of `theirs` may be those of file `o` of `ours`,
+  both added at one path: [[their-id our-id]]. Of a file of data, those in one
+  place; of code, the ns form, and what reads the same."
+  [ours theirs o t]
+  (if (:ns t)
+    (let [says (fn [g] (fn [id] (let [{:keys [kind]} (get-in g [:units id])] (if (= :ns kind) kind [kind (view/unit-text g id)]))))
+          left (group-by (says ours) (:units o))]
+      (mapcat (fn [[text ids]] (map vector ids (left text))) (group-by (says theirs) (:units t))))
+    (map vector (:units t) (:units o))))
+
+(defn- unify-files
+  "Theirs with the ids of the files that both sides added at one path replaced
+  by ours', and those of what is the same in them, vars too: what reads the
+  same and means another thing is not."
+  [base ours theirs]
+  (let [at (into {} (for [[id f] (:files ours) :when (not (get-in base [:files id]))] [(:path f) f]))
+        both (for [[id f] (:files theirs) :let [o (at (:path f))] :when (and o (not= id (:id o)) (not (get-in base [:files id])))] [f o])
+        files (into {} (map (fn [[t o]] [(:id t) (:id o)])) both)
+        defs (fn [g id] (distinct (mapcat (fn [n] (when (= :definition (:role n)) (keep identity (cons (:target-var n) (:derived n)))))
+                                          (nodes-of (get-in g [:units id])))))
+        stays? (fn [[t _]] (let [{:keys [kind file]} (get-in theirs [:units t])] (or (= :ns kind) (nil? (get-in theirs [:files file :ns])))))]
+    (loop [pairs (mapcat (fn [[t o]] (unit-pairs ours theirs o t)) both)]
+      (let [vars (into {} (mapcat (fn [[t o]] (map vector (defs theirs t) (defs ours o)))) pairs)
+            g (with-ids theirs (merge files (into {} (map vec) pairs) vars))
+            same (filter (fn [[_ o :as pair]] (or (stays? pair) (= (get-in ours [:units o]) (get-in g [:units o])))) pairs)]
+        (if (= (count same) (count pairs)) g (recur same))))))
+
 (defn- unify
-  "Theirs with the ids of what both sides added under one name, namespaces and
-  library vars, replaced by ours': they are the same thing. (Project vars
-  added on both sides under one name are a clash, not unified.)"
+  "Theirs with the ids of what both sides added under one name, namespaces,
+  library vars and files, replaced by ours': they are the same thing. (Project
+  vars added on both sides under one name are a clash, unless they are defined
+  the same in such a file.)"
   [base ours theirs]
   (let [added (fn [g k] (remove #(get-in base [k (key %)]) (get g k)))
         added-in (fn [g] (assoc g :namespaces (into {} (added g :namespaces))))
@@ -155,9 +187,7 @@
                                  :when (and o (not= o id))]
                              [id o]))
         remap (merge ns-remap var-remap)]
-    (if (empty? remap)
-      theirs
-      (walk/postwalk #(if (uuid? %) (get remap % %) %) theirs))))
+    (unify-files base ours (with-ids theirs remap))))
 
 (defn merged
   "Merges the code of graph `theirs` into that of `ours`, from their merge

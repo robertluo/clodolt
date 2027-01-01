@@ -124,3 +124,29 @@
         {:keys [graph report]} (merge/merged base (edit base (change x #"\s+:cljs \[c.s :as s\]" "")) (edit base (change x "[x] x" "[x] (s/go x)")) {:labels labels})]
     (is (= 1 (count (:repairs report))))
     (is (str/includes? (some (fn [[id f]] (when (= x (:path f)) (view/render graph id))) (:files graph)) "[c.s :as s]"))))
+
+(deftest a-file-both-sides-added
+  (let [adds (fn [& files] (fn [all] (apply assoc all files)))
+        code (fn [& more] (apply str "(ns a.new)\n\n;; Of both\n(defn step [x] (inc x))\n\n(defn walk [x] (step x))\n" more))
+        paths (fn [{:keys [graph]}] (sort (map :path (vals (:files graph)))))
+        three ["src/a/core.clj" "src/a/new.clj" "src/a/util.clj"]]
+    (testing "alike: it is one, and all in it"
+      (let [{:keys [report text] :as m} (merged (adds "src/a/new.clj" (code)) (adds "src/a/new.clj" (code)))]
+        (is (= three (paths m)))
+        (is (empty? (:conflicts report)))
+        (is (= (code) (text "src/a/new.clj")))))
+    (testing "each with more of its own"
+      (let [{:keys [report text] :as m} (merged (adds "src/a/new.clj" (code "\n(defn mine [] 1)\n")) (adds "src/a/new.clj" (code "\n(defn yours [] 2)\n")))]
+        (is (= three (paths m)))
+        (is (empty? (:conflicts report)))
+        (is (= (code "\n(defn mine [] 1)\n\n(defn yours [] 2)\n") (text "src/a/new.clj")))))
+    (testing "what reads the same and uses what differs is two"
+      (let [other (str/replace (code) "inc" "dec")
+            {:keys [report text]} (merged (adds "src/a/new.clj" (code)) (adds "src/a/new.clj" other))]
+        (is (= [:name-clash :name-clash] (kinds report)))
+        (is (str/includes? (text "src/a/new.clj") "(defn walk__feature [x] (step__feature x))"))))
+    (testing "data: one file, in conflict where it differs"
+      (let [data (fn [o t] (merged (adds "conf.edn" o) (adds "conf.edn" t)))]
+        (is (= ["conf.edn" "src/a/core.clj" "src/a/util.clj"] (paths (data "{:a 1}\n" "{:a 1}\n")) (paths (data "{:a 1}\n" "{:a 2}\n"))))
+        (is (= [] (kinds (:report (data "{:a 1}\n" "{:a 1}\n")))))
+        (is (= [:unit] (kinds (:report (data "{:a 1}\n" "{:a 2}\n")))))))))

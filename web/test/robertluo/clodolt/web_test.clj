@@ -325,6 +325,12 @@
     (is (= 2 (count (re-seq #"Restore" said))) "which is not to be restored")
     (is (str/includes? said "made at"))))
 
+(deftest a-row-is-as-wide-as-its-lanes
+  (let [change (fn [id & parents] {:change/id id :change/parents (vec parents) :change/description id})
+        s (run (state/navigate state/initial (route/parse "/p/alpha"))
+               (fn [[kind :as k]] (if (= :log kind) [true {'changes [(change "c1" "a") (change "c2" "a") (change "c3" "a") (change "a")]}] (answer k))))]
+    (is (= [16 32 32 16] (keep #(when (and (vector? %) (= :svg.graph (first %))) (:width (second %))) (tree-seq sequential? seq (views/page s)))))))
+
 (deftest a-line-of-changes-and-one-found
   (let [x "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
         served (fn [[kind :as k]] (if (= :found kind) [true {'changes [{:change/id x :change/parents [main] :change/description "Cut the *tail*"}]}] (answer k)))

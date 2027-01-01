@@ -193,7 +193,7 @@ and when the change of a page is not found, which one of several versions is not
 ## 7. History workbench and review
 
 - **Changes:** the change graph newest first, a lane per line of
-  descent; immutable changes filled, conflicted ones marked. A change's
+  descent, each row's text right after the lanes it has; immutable changes filled, conflicted ones marked. A change's
   page has what can be done to it: new change on top, describe, squash
   into parent, squash down to… (it and all between into a change under
   it), rebase onto… and merge with… (then pick the other change in the

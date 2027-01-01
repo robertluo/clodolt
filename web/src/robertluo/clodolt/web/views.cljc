@@ -254,9 +254,9 @@
 (def ^:private lane-w 16)
 
 (defn- graph-cell
-  "Row `row` of the change graph, `lanes` wide (the widest row's, so the
-  text after it lines up)."
-  [{:keys [lane lines]} change lanes]
+  "Row `row` of the change graph, as wide as its own lanes: the text after it
+  starts there, as jj has it, however wide other rows are."
+  [{:keys [lane lanes lines]} change]
   (let [x #(+ (/ lane-w 2) (* % lane-w))
         y #(* % row-h)
         w (* lanes lane-w)]
@@ -312,7 +312,6 @@
         {:keys [items more?] :as listed} (state/listed s k)
         changes (graph/versions items)
         rows (graph/rows changes more?)
-        lanes (apply max 1 (map :lanes rows))
         by-node (into {} (map (juxt :node identity)) changes)
         current (when (route/change-route? route) (:change/id (state/change-of s)))]
     (list
@@ -331,7 +330,7 @@
                  :title (str change "\n" (get-in c [:change/author :author/name]) " · " (date (:change/date c))
                              (when-not (str/blank? d) (str "\n\n" d)))
                  :on {:click [[:log/select change]]}}
-           (graph-cell row c lanes)
+           (graph-cell row c)
            [:code.change (subs change 0 (min 8 (count change)))]
            (when one-of? [:span.badge {:title "This change is here in several versions, this being one"} "version " (subs node 0 (min 7 (count node)))])
            [:span.desc (subject d)]

@@ -140,6 +140,13 @@
        (contains? to :registry) (connect-server (reg) who founder?)
        :else (connect-database database user immutable collections formats from)))))
 
+(defn project-names
+  "The names of the projects of `server`, a connection to one here, that its
+  user holds a role in, each to be connected to. None of them is read: one
+  that cannot be is no hindrance to the others."
+  [{:keys [reg author]}]
+  (vec (sort (keys (registry/visible reg (:user/name author))))))
+
 (defn- directory? [x] (contains? x :directory))
 
 (defn- here!

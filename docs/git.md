@@ -1,7 +1,7 @@
 # A remote that is Git
 
-Status: design agreed 2027-01-01; step 1 is built (section 7): a fetch by hand. What is
-about going out, the background and the web client is design still.
+Status: design agreed 2027-01-01; steps 1 and 2 are built (section 7): a fetch, by hand and in the
+background. What is about going out and the web client is design still.
 
 A project here and a repository on GitHub, say, are kept in step by the running server, in
 the background. CloDolt stays the version control and needs no Git: this is for a project
@@ -137,7 +137,18 @@ Of each that went out the Git commit is noted, so that it is known when it comes
 As a backup is (`backup/keep-up`): the server is given a function that keeps up, and one
 that ends it. One remote at a time, so a large one does not slow what people do; what fails
 is told once and tried again each minute. A server that was off catches up when it starts.
-A fetch can be asked for at once too.
+A fetch can be asked for at once too. `serve` does it for every project that has such a
+remote (`robertluo.clodolt.git.remote/keep-up`), and prints what it did.
+
+- **Where nothing is new, nothing is read again and nothing is written.** A tip that does
+  not read is read once, not each minute. What stopped for another reason, a library
+  that could not be looked up, is tried again after an hour, or with the next commit.
+- **What was undone stays so** until there is something new there, or the server starts anew.
+- **A project that cannot be read**, or a repository that does not answer, is told of and is
+  no hindrance to the others.
+- **A remote changed while it was fetched from** is as it was set: the fetch notes nothing.
+- **Until step 3 the state is in the server's output**, the remote's `:failing` and
+  `clodolt remote` aside. That a repository does not answer is only in the output.
 
 It is the `git-interop` component's (`robertluo.clodolt.git.remote`), over the API in process.
 Core has a remote's kind and where it fails, and makes a commit of what a folder says
@@ -149,7 +160,7 @@ Core has a remote's kind and where it fails, and makes a commit of what a folder
    new, with each commit compared and the state kept. Tried on a copy of the project
    `clodolt`; and on one of lasagna-pattern, which has merges and other people's layout,
    to measure what a commit takes.
-2. **In the background**, for `clodolt`, in only.
+2. ✔ **In the background**, for `clodolt`, in only.
 3. **The state in the web client**, and where it failed.
 4. **Out**, tried against a bare repository on this machine before any on GitHub.
 

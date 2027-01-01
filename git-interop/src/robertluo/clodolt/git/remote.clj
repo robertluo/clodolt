@@ -13,7 +13,8 @@
             [robertluo.clodolt.git.commits :as commits])
   (:import (java.io BufferedInputStream ByteArrayInputStream File)
            (java.nio.file Files)
-           (java.nio.file.attribute FileAttribute)))
+           (java.nio.file.attribute FileAttribute)
+           (java.util.concurrent Executors ThreadFactory TimeUnit)))
 
 (defn- refuse [& s] (throw (ex-info (apply str s) {:type :invalid-mutation})))
 
@@ -22,7 +23,7 @@
 
 (def ^:private env
   "Git as it runs here: it never asks, and goes nowhere but by these."
-  {"GIT_TERMINAL_PROMPT" "0" "GIT_SSH_COMMAND" "ssh -oBatchMode=yes" "GIT_ALLOW_PROTOCOL" "https:ssh:file"})
+  {"GIT_TERMINAL_PROMPT" "0" "GIT_SSH_COMMAND" "ssh -oBatchMode=yes -oConnectTimeout=20 -oServerAliveInterval=15" "GIT_ALLOW_PROTOCOL" "https:ssh:file"})
 
 (defn- git-in
   "What git answers to `args` in repository `dir`, `opts` being those of
@@ -103,20 +104,21 @@
   `known` holds what is known of its libraries, from one commit to the next."
   [conn show known {:keys [sha] :as c}]
   (try
-    (let [{:keys [tx-data commit differing] :as made} (clodolt/commit-of (clodolt/db conn) (show sha) (assoc c :was @known))]
+    (let [{:keys [tx-data commit differing report] :as made} (clodolt/commit-of (clodolt/db conn) (show sha) (assoc c :was @known))]
       (reset! known (:known made))
       (if (seq differing)
         {:stop (str "What would be here does not say what Git's files do: " (str/join ", " (take 5 differing)))}
-        (do (clodolt/transact conn tx-data) {:commit commit})))
+        (do (clodolt/transact conn tx-data) {:commit commit :unread (:libraries-unread report)})))
     (catch clojure.lang.ExceptionInfo e
       (if (= :unreadable (:type (ex-data e))) {:unreadable (ex-message e)} {:stop (ex-message e)}))))
 
-(defn- noted
+(defn- ^:impure noted
   "Notes in the project at `conn` that remote `remote`, `told`, has its
   branches at `tips`. Answers `clodolt/incoming`'s report."
-  [conn remote told tips]
+  [conn remote was told tips]
   (let [db (clodolt/db conn)
         known (clodolt/remotes db)
+        _ (when (not= was (known remote)) (refuse "Remote " remote " was changed meanwhile"))
         {:keys [tx-data report]} (clodolt/incoming db {:tips tips} {:remote remote})]
     (clodolt/transact conn (cond->> tx-data
                              (not= told (known remote)) (into [[:project {:project/name (:name conn)} {:project/remotes (assoc known remote told)}]])))
@@ -148,7 +150,7 @@
       (refuse "Git's " (commits/short-sha sha) " does not say what change " (subs id 0 12) " says: " (pr-str (:units (:report made)))))
     (when bare? (clodolt/transact conn (:tx-data made)))
     (let [here (if bare? (:commit made) commit)]
-      (noted conn remote (assoc told :starts {sha here}) {branch here}))))
+      (noted conn remote nil (assoc told :starts {sha here}) {branch here}))))
 
 (defn fetch
   "Brings the project at `conn` what its remote `remote`, a Git repository,
@@ -156,22 +158,82 @@
   `main@github` say. A local branch moves along when nothing was added to it
   here. Answers `clodolt/incoming`'s report, `:commits` being how many were
   brought, with `:passed`, {sha why}, those that do not read and that a later
-  one stands for, and `:failing`, by branch, what could not be brought:
-  {:commit :why :since}."
-  [conn remote]
+  one stands for, `:failing`, by branch, what could not be brought:
+  {:commit :why :since}, `:stopped?` whether that was for no fault of the
+  commit's own, and `:unread`, the libraries that could not be told.
+
+  `due?` is asked first, of the remote and where its branches are there,
+  {branch sha}: when it says no, nothing is done, and the answer is nil."
+  [conn remote & {:keys [due?] :or {due? (constantly true)}}]
   (let [db (clodolt/db conn)
         {:keys [in starts] :as told} (get (clodolt/remotes db) remote)
         _ (when-not (= :git (:kind told)) (refuse "No remote " remote " that is a Git repository"))
         repo (mirror db remote told)
-        there (into {} (for [b in] [b (sha-of repo (str "refs/heads/" b))]))
-        listed (commits/lineage (apply git repo "rev-list" "--parents" (concat (vals there) ["--not"] (keys starts) ["--"])))
-        above (into {} listed)
-        made (clodolt/first-commits db)
-        at (into starts (for [[sha] listed, :let [c (made (commits/change-id sha))] :when c] [sha c]))
-        new (commits/told (git-in repo ["log" "-z" "--topo-order" "--reverse" commits/log-format "--stdin"]
-                                  [:in (str (str/join "\n" (concat (vals there) (map #(str "^" %) (keys at)))) "\n")]))
-        {:keys [passed] :as r} (with-folder db repo (fn [show] (commits/brought (partial bring conn show (atom nil)) at above new)))
-        failing (commits/failing r there (:failing told {}) (java.util.Date.))
-        seen (commits/tips r above there)
-        report (noted conn remote (cond-> (dissoc told :failing) (seq failing) (assoc :failing failing)) seen)]
-    (assoc report :commits (- (count (:at r)) (count at)) :passed passed :failing failing)))
+        there (into {} (for [b in] [b (sha-of repo (str "refs/heads/" b))]))]
+    (when (due? told there)
+      (let [listed (commits/lineage (apply git repo "rev-list" "--parents" (concat (vals there) ["--not"] (keys starts) ["--"])))
+            above (into {} listed)
+            made (clodolt/first-commits db)
+            at (into starts (for [[sha] listed, :let [c (made (commits/change-id sha))] :when c] [sha c]))
+            new (commits/told (git-in repo ["log" "-z" "--topo-order" "--reverse" commits/log-format "--stdin"]
+                                      [:in (str (str/join "\n" (concat (vals there) (map #(str "^" %) (keys at)))) "\n")]))
+            {:keys [passed stop unread] :as r} (with-folder db repo (fn [show] (commits/brought (partial bring conn show (atom nil)) at above new)))
+            failing (commits/failing r there (:failing told {}) (java.util.Date.))
+            report (noted conn remote told (cond-> (dissoc told :failing) (seq failing) (assoc :failing failing)) (commits/tips r above there))]
+        (assoc report :commits (- (count (:at r)) (count at)) :passed passed :failing failing :stopped? (some? stop) :unread unread)))))
+
+;; ---------------------------------------------------------------------------
+;; In the background
+
+(defn- ^:impure look!
+  "One look at remote `remote` of the project at `conn`. Answers what is so
+  after it, `was` being what was before: `commits/due?`'s, with the last
+  :answer."
+  [conn remote tell again-ms was]
+  (let [asked (atom nil), now (System/currentTimeMillis)
+        answer (fetch conn remote :due? (fn [told there]
+                                          (reset! asked {:told told :there there :at now})
+                                          (commits/due? was told there now again-ms)))]
+    (when (and answer (commits/news? (:answer was) answer)) (tell answer))
+    (if answer (assoc @asked :stopped? (:stopped? answer) :answer answer) was)))
+
+(defn- ^:impure attempt!
+  "Calls `f`. What it fails by is told, once, not each time it is tried:
+  `failed`, an atom, has it by `k`, what `f` is about."
+  [failed k tell f]
+  (try
+    (f)
+    (swap! failed dissoc k)
+    (catch Exception e
+      (let [message (or (ex-message e) (str (class e)))]
+        (when (not= message (@failed k)) (tell {:failed message}))
+        (swap! failed assoc k message)))))
+
+(defn- ^:impure look-at-all!
+  "One look at each remote that is a Git repository of the projects of
+  `server`. One that fails is no hindrance to the others."
+  [server tell again-ms looks failed]
+  (attempt! failed :server tell
+            (fn []
+              (doseq [project (clodolt/project-names server) :let [say #(tell (assoc % :project project))]]
+                (attempt! failed project say
+                          (fn []
+                            (let [conn (clodolt/connect {:registry server :project project :user (:author server)})]
+                              (doseq [[remote {:keys [kind]}] (clodolt/remotes (clodolt/db conn)) :when (= :git kind)
+                                      :let [k [project remote], say #(say (assoc % :remote remote))]]
+                                (attempt! failed k say #(swap! looks assoc k (look! conn remote say again-ms (@looks k))))))))))))
+
+(defn keep-up
+  "Fetches for the projects of `server`, a connection to one here, from their
+  remotes that are Git repositories, from now on, each `:every-ms` (a minute),
+  one after the other. What stopped for no fault of a commit's own is tried
+  again after `:again-ms` (an hour), or when there is something new. `:tell`
+  is called with what is new: `fetch`'s answer, or {:failed message}, with the
+  :project and :remote it is about. Answers a function that ends it."
+  [server {:keys [every-ms again-ms tell] :or {every-ms 60000 again-ms 3600000 tell (constantly nil)}}]
+  (let [looks (atom {}), failed (atom {})
+        timer (Executors/newSingleThreadScheduledExecutor
+               (reify ThreadFactory (newThread [_ r] (doto (Thread. r "clodolt-git") (.setDaemon true)))))
+        look #(look-at-all! server tell again-ms looks failed)]
+    (.scheduleWithFixedDelay timer look (long every-ms) (long every-ms) TimeUnit/MILLISECONDS)
+    (fn [] (.shutdown timer) (.awaitTermination timer 60 TimeUnit/SECONDS) nil)))

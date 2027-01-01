@@ -94,8 +94,9 @@
 
   A commit that does not read is passed over: who comes after stands for it.
   One that is on nothing here came before where it starts, and is left.
-  Answers {:at :passed :stop}, `:stop` [sha why] when one could not be brought
-  for no fault of its own: none is after it."
+  Answers {:at :passed :stop :unread}, `:stop` [sha why] when one could not be
+  brought for no fault of its own: none is after it; `:unread` are the
+  libraries that `read` said, as :unread, could not be told."
   [read at above commits]
   (reduce (fn [{:keys [at passed] :as r} {:keys [sha] :as c}]
             (let [theirs (above sha)
@@ -103,12 +104,12 @@
                   over (select-keys passed (mapcat #(stood-for at above passed %) theirs))]
               (if (empty? ps)
                 r
-                (let [{:keys [commit unreadable stop]}
+                (let [{:keys [commit unread unreadable stop]}
                       (read (assoc c :change (change-id sha) :parents ps :description (description c (count theirs) over)))]
-                  (cond commit (assoc-in r [:at sha] commit)
+                  (cond commit (-> r (assoc-in [:at sha] commit) (update :unread into unread))
                         unreadable (assoc-in r [:passed sha] unreadable)
                         :else (reduced (assoc r :stop [sha stop])))))))
-          {:at at :passed {} :stop nil}
+          {:at at :passed {} :stop nil :unread (sorted-set)}
           commits))
 
 (defn tips
@@ -128,6 +129,31 @@
                  :let [[commit why] (if (passed sha) [sha (passed sha)] (or stop [sha "It is on nothing that is here"]))
                        was (before b)]]
              [b (if (= [commit why] ((juxt :commit :why) was)) was {:commit commit :why why :since now})])))
+
+(defn due?
+  "Whether a remote, told as `told`, whose branches are `there`, {branch sha},
+  is to be fetched from, `was` being what was so when it last was: {:told
+  :there :stopped? :at}. What did not read then does not now; what stopped it
+  otherwise may be over, and is tried again after `again-ms`."
+  {:examples {[nil {:url "u"} {"main" "a"} 0 10] true
+              [{:told {:url "u"} :there {"main" "a"} :at 0} {:url "u" :failing {"main" {}}} {"main" "a"} 99 10] false
+              [{:told {:url "u"} :there {"main" "a"} :at 0} {:url "u"} {"main" "b"} 1 10] true
+              [{:told {:url "u"} :there {"main" "a"} :at 0} {:url "v"} {"main" "a"} 1 10] true
+              [{:told {:url "u"} :there {"main" "a"} :at 0 :stopped? true} {:url "u"} {"main" "a"} 9 10] false
+              [{:told {:url "u"} :there {"main" "a"} :at 0 :stopped? true} {:url "u"} {"main" "a"} 10 10] true}}
+  [was told there now again-ms]
+  (boolean (or (not= [(dissoc (:told was) :failing) (:there was)] [(dissoc told :failing) there])
+               (and (:stopped? was) (<= again-ms (- now (:at was)))))))
+
+(defn news?
+  "Whether fetch `now` is to be told, `before` being the one before it: it
+  brought something, or what could not be brought is another."
+  {:examples {[nil {:commits 0 :branches [{:local :same}] :failing {}}] false
+              [nil {:commits 0 :branches [{:local :moved}] :failing {}}] true
+              [{:failing {"main" 1}} {:commits 0 :branches [] :failing {"main" 1}}] false
+              [{:failing {"main" 1}} {:commits 0 :branches [] :failing {}}] true}}
+  [before {:keys [commits branches failing]}]
+  (boolean (or (pos? commits) (some (comp #{:moved} :local) branches) (not= failing (:failing before {})))))
 
 (defn project-of
   "What the repository at `url` is called: its owner and name."

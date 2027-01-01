@@ -74,6 +74,8 @@
   <dir> of a backup may be a server's address (http://host:port), one that takes
                        backups, to its admin
   serve [--port <p>] [--backup <dir>] [--takes-backups <dir>]
+                       (each minute it fetches from the Git repositories that
+                       are remotes of its projects)
                        serve the API (/api), live editing
                        (/live/<project>/<change>) and, in a CloDolt that has
                        it, the web client (/, built with web-build) on

@@ -216,6 +216,7 @@
                   (or (some #(when (= database (:project/database %)) %) ('ps (clodolt/pull conn '{:registry ?ps})))
                       (:registry (clodolt/transact conn [[:registry nil {:project/name database :project/admin (:user/name @who)}]]))))
         _ (when backup ((:keep-up (backups with)) conn (place-at connect backup) {:tell (comp println text/kept-up)}))
+        _ (when-let [keep-up (:keep-up (:git with))] (keep-up conn {:tell (comp println text/kept-in-step)}))
         running (server/start! conn {:port port :web web :user @who})]
     (println (text/serving (server/port running) @who (:project/name project)))
     (server/join running)
@@ -328,9 +329,10 @@
   be in (see `clodolt/connect`); :folder, what else keeps a directory (there
   too); :backups, what backs up, {:transact :points :point :source :keep-up
   :collections}, as `robertluo.clodolt.backup` has them; :git, what brings
-  from a Git repository, {:start :fetch}, as `robertluo.clodolt.git.remote`
-  has them; :served, what a server is to have: {:collections (see
-  `clodolt/connect`) :web, a Ring handler}}, each optional."
+  from a Git repository, {:start :fetch :keep-up}, as
+  `robertluo.clodolt.git.remote` has them; :served, what a server is to have:
+  {:collections (see `clodolt/connect`) :web, a Ring handler}}, each
+  optional."
   [args given]
   (let [[code msg] (try (run args given)
                         (catch clojure.lang.ExceptionInfo e

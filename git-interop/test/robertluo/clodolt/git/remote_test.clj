@@ -10,7 +10,8 @@
             [robertluo.clodolt.git.commits :as commits]
             [robertluo.clodolt.git.remote :as remote])
   (:import (java.nio.file Files)
-           (java.nio.file.attribute FileAttribute)))
+           (java.nio.file.attribute FileAttribute)
+           (java.util.concurrent LinkedBlockingQueue TimeUnit)))
 
 (def ^:private dbname "clodolt_git_remote")
 
@@ -65,3 +66,37 @@
           (commit! root "Mended" {"src/a/more.clj" "(ns a.more)\n"})
           (is (= {} (:failing (remote/fetch conn "github"))))
           (is (nil? (:failing (get (clodolt/remotes (clodolt/db conn)) "github")))))))))
+
+(deftest kept-in-step
+  (let [reg (str dbname "_reg"), _ (run! db/drop! [reg (str dbname "_p") (str dbname "_bad")])
+        root (.toFile (Files/createTempDirectory "clodolt-git" (make-array FileAttribute 0)))
+        away (io/file (str root "-away"))
+        server (clodolt/connect {:registry reg :user {:user/name "ann" :user/email "a@x"} :founder? true})
+        _ (clodolt/transact server [[:registry nil {:project/name "p" :project/database (str dbname "_p")}]])
+        conn (clodolt/connect {:registry reg :project "p" :user {:user/name "ann" :user/email "a@x"}})
+        ;; before it, by name, one that cannot be read
+        _ (clodolt/transact server [[:registry nil {:project/name "bad" :project/database (str dbname "_bad")}]])
+        _ (db/drop! (str dbname "_bad"))
+        ops (fn [] (count (clodolt/op-log (clodolt/db conn))))
+        told (LinkedBlockingQueue.)
+        next-told #(.poll told 60 TimeUnit/SECONDS)]
+    (git root "init" "-q" "-b" "main")
+    (commit! root "Start" {"a.clj" "(ns a)\n"})
+    (remote/start conn "github" {:url (str root) :git-commit "main"})
+    (let [end (remote/keep-up server {:every-ms 50 :tell #(.put told %)})]
+      (try
+        (is (= ["bad" nil] ((juxt :project :remote) (next-told))) "one that cannot be read is told, and no hindrance")
+        (commit! root "More" {"b.clj" "(ns b)\n"})
+        (is (= ["p" "github" 1 {}] ((juxt :project :remote :commits :failing) (next-told))))
+        (let [torn (commit! root "Torn" {"b.clj" "(ns b"}), before (next-told), n (ops)]
+          (is (= torn (get-in before [:failing "main" :commit])))
+          (is (nil? (.poll told 1 TimeUnit/SECONDS)) "told once")
+          (is (= n (ops)) "and nothing is written where nothing is new"))
+        (.renameTo root away)
+        (is (:failed (next-told)))
+        (.renameTo away root)
+        (commit! root "Mended" {"b.clj" "(ns b)\n\n(def x 1)\n"})
+        (is (= [1 {}] ((juxt :commits :failing) (next-told))) "it is tried again")
+        (is (= "Mended" (first (str/split-lines (:change/description (clodolt/change (clodolt/db conn) "main"))))))
+        (finally (end))))
+    (is (nil? (.poll told)))))

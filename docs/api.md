@@ -898,7 +898,8 @@ not:
   or not, and is checked there, by the role held there.
 - Two projects here exchange changes the same way, connections to both given.
 - **From a Git repository** the `git-interop` component brings them (git.md):
-  `robertluo.clodolt.git.remote/start` and `fetch`. It uses `commit-of`, the effect that
+  `robertluo.clodolt.git.remote/start`, `fetch`, and `keep-up` for the projects of a
+  server (`project-names`). It uses `commit-of`, the effect that
   stores what a folder says as a commit with an author, a date and parents given, and
   `incoming` of `{:tips {branch commit}}`, where branches are once their commits are here.
 

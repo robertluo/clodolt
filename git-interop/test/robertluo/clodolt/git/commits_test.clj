@@ -18,6 +18,10 @@
                      (cond (bad sha) {:unreadable "bad"} (= torn sha) {:stop "torn"} :else {:commit [sha parents description]}))
                    {start 0} (into {} history) (for [[sha] history] {:sha sha :description sha})))
 
+(deftest libraries-that-could-not-be-told
+  (is (= #{"deps.edn: no"} (:unread (commits/brought (fn [{:keys [sha]}] {:commit sha :unread ["deps.edn: no"]})
+                                                     {"0" 0} {"a" ["0"] "b" ["a"]} [{:sha "a"} {:sha "b"}])))))
+
 (deftest which-become-what
   (testing "one after the other"
     (is (= {"0" 0 "a" ["a" [0] "a"] "b" ["b" [["a" [0] "a"]] "b"]} (:at (bring [["a" ["0"]] ["b" ["a"]]] "0" #{})))))

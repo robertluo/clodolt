@@ -4,6 +4,19 @@
   its own. Pure: rows of lanes and the lines between them; the page draws
   them.")
 
+(defn line-of
+  "The line of changes that `text` names, as the API looks it up: what
+  `line-text` says of it. Nil, all changes, when it names none."
+  {:examples {["branch main"] {:branch/name "main"}, ["change kmoq"] {:change/id "kmoq"}, [""] nil}}
+  [text]
+  (when-let [[_ kind at] (re-matches #"(branch|change) (.+)" text)]
+    {(case kind "branch" :branch/name "change" :change/id) at}))
+
+(defn line-text
+  {:examples {[{:branch/name "main"}] "branch main", [{:change/id "kmoq"}] "change kmoq", [nil] ""}}
+  [{branch :branch/name change :change/id}]
+  (cond branch (str "branch " branch) change (str "change " change) :else ""))
+
 (defn line
   "The ids of the changes after `from` up to `to`, newest first, when they are
   one line, each with one parent; nil otherwise. `changes` as `rows` has them."

@@ -325,6 +325,35 @@
     (is (= 2 (count (re-seq #"Restore" said))) "which is not to be restored")
     (is (str/includes? said "made at"))))
 
+(deftest a-line-of-changes-and-one-found
+  (let [x "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
+        served (fn [[kind :as k]] (if (= :found kind) [true {'changes [{:change/id x :change/parents [main] :change/description "Cut the *tail*"}]}] (answer k)))
+        does (fn [s & actions] (run (reduce (fn [s a] (first (actions/act s a))) s actions) served))
+        side (fn [s] (texts (second (some #(when (= :div.panes (first %)) %) (filter vector? (views/page s))))))
+        at (fn [path] (run (state/navigate state/initial (route/parse path)) served))]
+    (is (= '{:changes/found {{:branch/name "b"} [(?changes* :take 51) ?_*]}} (get-in (second (state/request [:found "p" {:branch/name "b"} w50])) [:projects :p])))
+    (testing "a line chosen on the left"
+      (let [s (does (at "/p/alpha") [:log/line "branch main"])]
+        (is (= #{[:found "alpha" {:branch/name "main"} w50]} (set (filter (comp #{:log :found} first) (keys (:data s))))) "is all that is asked for")
+        (is (str/includes? (side s) "Cut the tail"))
+        (is (str/includes? (side (run (state/navigate s (route/parse "/p/alpha/c/main")) served)) "Cut the tail") "stays as another change is opened")
+        (is (str/includes? (side (does s [:log/line ""])) "Import"))
+        (is (nil? (:line (:ui (state/navigate s (route/parse "/p/beta"))))) "and is of this project")))
+    (testing "the change shown has one"
+      (let [s (at "/p/alpha/c/main")]
+        (is (str/includes? (texts (views/page s)) "Show its line"))
+        (is (not (str/includes? (texts (views/page (does s [:log/line (str "change " main)]))) "Show its line")))))
+    (testing "the search box beside the changes finds one"
+      (let [hits (fn [s] (texts (views/page (assoc-in s [:route :page] :ops)))), s (does (at "/p/alpha") [:ui/set :search "cut"])]
+        (is (contains? (:data s) [:found "alpha" {:change/matching "cut"} {:first 12}]))
+        (is (str/includes? (hits s) "Cut the tail kkkkkkkk"))
+        (is (= [[:navigate {:page :change :project "alpha" :rev x}]] (second (actions/act s [:log/select x]))))
+        (is (not-any? #(= :found (first %)) (state/needs (does (at "/p/alpha") [:ui/set :search "c"]))) "a letter is too little")
+        (is (not-any? #(= :found (first %)) (state/needs (does (at "/p/alpha/c/main/v/a.core/run") [:ui/set :search "cut"]))) "beside what is in a change, that")
+        (is (str/includes? (texts (views/page (run (first (actions/act (at "/p/alpha") [:ui/set :search "zz"])) (fn [[k :as q]] (if (= :found k) [true {'changes []}] (answer q)))))) "Nothing is found"))))
+    (testing "the examples"
+      (doseq [v (vals (ns-interns 'robertluo.clodolt.web.graph)), [args expected] (:examples (meta v))] (is (= expected (apply @v args)) (str v " " args))))))
+
 (deftest a-part-of-a-list
   (let [ops (fn [n] (for [i (range n)] {:op/id (str "op-number-" i) :op/kind :edit :op/user "ann" :op/description (str "Did <" i ">") :op/time created :op/branches {}}))
         served (fn [n] (fn [[kind _ w :as k]] (if (= :ops kind) [true {'ops (take (inc (:first w)) (ops n))}] (answer k))))

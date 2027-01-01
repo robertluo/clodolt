@@ -288,11 +288,27 @@
     (into [:span] (marked/inline subject {:links? false}))
     [:span.muted "(no description)"]))
 
+(defn- line-choice
+  "Which changes are on the left: all, or a line of them, that of a branch or of
+  the change shown."
+  [{:keys [route data ui] :as s}]
+  (let [line (:line ui)
+        shown (when (route/change-route? route) (:change/id (state/change-of s)))
+        names (sort (map :branch/name (get data [:branches (:project route)])))
+        changes (distinct (remove nil? [(:change/id line) shown]))
+        gone (when-not (some #{(:branch/name line)} names) (:branch/name line))
+        option (fn [l label] [:option {:replicant/key (graph/line-text l) :value (graph/line-text l) :selected (= l line)} label])]
+    [:label.line-choice {:title "A line is a change and all it sits on"} "Show "
+     [:select {:on {:change [[:log/line :event.target/value]]}}
+      (option nil "all changes")
+      (for [b (cond->> names gone (cons gone))] (option {:branch/name b} (str "the line of " b)))
+      (for [c changes] (option {:change/id c} (str "the line of " (subs c 0 (min 8 (count c))) (when (= c shown) ", shown here"))))]]))
+
 (defn- changes-pane
-  "The left pane's change graph, newest first. A change clicked opens on
-  the right (or, while picking, is the one picked)."
+  "The left pane's change graph, newest first, all of it or a line. A change
+  clicked opens on the right (or, while picking, is the one picked)."
   [{:keys [route] :as s}]
-  (let [k [:log (:project route)]
+  (let [k (state/log-key s)
         {:keys [items more?] :as listed} (state/listed s k)
         changes (graph/versions items)
         rows (graph/rows changes more?)
@@ -301,8 +317,11 @@
         current (when (route/change-route? route) (:change/id (state/change-of s)))]
     (list
      (pick-banner s)
-     (if-not listed
-       (waiting s (state/list-key s k))
+     (line-choice s)
+     (cond
+       (not listed) (waiting s (state/list-key s k))
+       (empty? items) [:p.note "No change is here."]
+       :else
        [:div.log
         (for [{node :change :as row} rows
               :let [c (by-node node), change (:change/id c), one-of? (not= node change)
@@ -466,7 +485,10 @@
       (when (and mutable? writer? (not describing))
         (list " " (button "Describe" [:ui/set :describe (or (:change/description c) "")] {:class ["small"]})))]
      (when (= :project (state/side-level s))
-       [:div.row (button "Browse files" [:ui/set :pane :change] {:title "What is in this change, on the left: its views, files and kinds"})])
+       [:div.row
+        (button "Browse files" [:ui/set :pane :change] {:title "What is in this change, on the left: its views, files and kinds"})
+        (when (not= {:change/id id} (get-in s [:ui :line]))
+          (button "Show its line" [:log/line (graph/line-text {:change/id id})] {:title "On the left, this change and what it sits on, no others"}))])
      (when writer? (change-actions s c (get-in s [:data [:branches (:project (:route s))]])))]))
 
 (defn- side-code
@@ -1282,15 +1304,38 @@
 ;; ---------------------------------------------------------------------------
 ;; The frame
 
-(defn- search-box [s]
-  (when-let [ix (and (route/change-route? (:route s)) (state/code-of s))]
-    (let [hits (search/found ix (files-of s) (get-in s [:ui :search]))]
-      [:div.search
-       [:input.text {:type "search" :placeholder "Find a var, namespace or file" :value (or (get-in s [:ui :search]) "")
-                     :on {:input [[:ui/set :search :event.target/value]]}}]
-       (when (seq hits)
-         [:ul.hits (for [{:keys [label hint route]} hits]
-                     [:li {:on {:click [[:ui/set :search ""]]}} (link (in-change s route) [:code label] " " [:span.muted hint])])])])))
+(defn- searched
+  "The search box: what it `finds`, and the `hits` of what is in it, [link-to
+  content hint] each; nil while they are not here."
+  [s finds hits]
+  (let [q (get-in s [:ui :search])]
+    [:div.search
+     [:input.text {:type "search" :placeholder finds :aria-label finds :value (or q "")
+                   :on {:input [[:ui/set :search :event.target/value]]}}]
+     (cond
+       (seq hits) [:ul.hits (for [[to content hint] hits]
+                              [:li {:on {:click [[:ui/set :search ""]]}} [:a to content " " [:span.muted hint]]])]
+       (and hits (search/asked q)) [:ul.hits [:li.muted.none "Nothing is found"]])]))
+
+(defn- search-box
+  "What it finds is as the left pane: among the project's changes one of them, in
+  a change what is in it."
+  [{:keys [route data ui] :as s}]
+  (let [p (:project route), q (:search ui)]
+    (cond
+      (not (contains? (state/projects s) p)) nil
+      (= :project (state/side-level s))
+      (let [to (fn [c] (if (:pick ui) {:role "button" :on {:click [[:log/select c]]}} {:href (route/path {:page :change :project p :rev c})}))
+            found (get data (state/search-key s))]
+        (searched s "Find a change or branch"
+                  (when found
+                    (for [{:keys [change label description hint]} (search/in-project (get data [:branches p]) found q)]
+                      [(to change) (if label [:span.badge.branch label] (subject description)) hint]))))
+      :else
+      (when-let [ix (state/code-of s)]
+        (searched s "Find a var, namespace or file"
+                  (for [{:keys [label hint route]} (search/found ix (files-of s) q)]
+                    [{:href (route/path (in-change s route))} [:code label] hint]))))))
 
 (defn- crumbs [{:keys [route] :as s}]
   (let [{:keys [project rev ns name page]} route]

@@ -157,6 +157,18 @@
                   :branches (branches c [])
                   :immutable? (contains? frozen c))))))
 
+(defn says?
+  "Whether change `c`, as `log` has it, is what `text` asks for: each word of it is in
+  the change's description or a branch's name, or starts its id, whatever the case."
+  {:examples {[{:change "kmoq" :description "Fix the Cut" :branches ["main"]} "cut fix"] true
+              [{:change "kmoq" :description "Fix" :branches ["main"]} "MAI fix"] true
+              [{:change "kmoq" :description "Fix" :branches []} "kmo"] true, [{:change "kmoq" :description "Fix" :branches []} "moq"] false
+              [{:change "kmoq" :description "Fix" :branches []} "fix cut"] false, [{:change "kmoq" :description nil :branches []} " "] true}}
+  [{:keys [change description branches]} text]
+  (let [said (map str/lower-case (cons (or description "") branches))]
+    (every? (fn [w] (or (str/starts-with? change w) (boolean (some #(str/includes? % w) said))))
+            (remove str/blank? (str/split (str/lower-case text) #"\s+")))))
+
 (defn moves
   "How branches go from `a` to `b`: [[branch from to]], nil for a branch
   missing on that side."

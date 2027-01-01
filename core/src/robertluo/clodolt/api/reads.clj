@@ -77,6 +77,19 @@
                 (and name (not (changes/hidden? name))) ((changes/heads state) name))]
     (when c (change-entity r st c))))
 
+(defn- find-changes
+  "The changes as `list-changes` has them: of one, by its id or a branch on it, that
+  and what it sits on; of `:change/matching`, those it asks for."
+  [{:keys [state immutable] :as r} {:change/keys [matching] :as q}]
+  (let [of (not-empty (dissoc q :change/matching))
+        from (when of (:change/commit (find-change r of)))]
+    (when (or from (nil? of))
+      (let [st (history-state r)
+            under (when from (changes/ancestors-of (:dag st) [from]))]
+        (for [c (changes/log state immutable)
+              :when (and (or (nil? under) (under (:commit c))) (or (nil? matching) (changes/says? c matching)))]
+          (change-entity r st (:commit c)))))))
+
 (defn- list-branches [{:keys [state immutable]}]
   (for [[b h] (changes/heads state)
         :when (not (changes/hidden? b))]
@@ -513,6 +526,7 @@
   "How each collection of a project is read: {collection {:all (fn [r]) :one (fn
   [r query])}}, without `:all` one that is only looked up."
   (merge {:changes {:all list-changes :one find-change}
+          :changes/found {:one find-changes}
           :branches {:all list-branches :one (by :branch/name list-branches)}
           :operations {:all list-operations :one (by :op/id list-operations)}
           :commits {:one find-commits}
@@ -563,7 +577,7 @@
 
 (def ^:private code-collections
   "Those whose answers follow a change's code."
-  (remove #{:changes :branches :operations :commits} (keys collections)))
+  (remove #{:changes :changes/found :branches :operations :commits} (keys collections)))
 
 (defn changed-paths
   "Where operation `op` (an entry of `ops/log`) of project `project`
@@ -587,5 +601,5 @@
                                            (some-> to change-of))]
                                  :when c]
                              c))]
-       (into [(conj at :changes) (conj at :branches) (conj at :operations)]
+       (into [(conj at :changes) (conj at :changes/found) (conj at :branches) (conj at :operations)]
              (for [c moved, k (concat code-collections more)] (conj at k {:change/id c})))))))

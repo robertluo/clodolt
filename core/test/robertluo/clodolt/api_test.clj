@@ -71,6 +71,7 @@
       (is (every? some? (for [k [:namespaces :vars :definitions :methods :extensions :files :assets :decisions :platforms :conflicts :assets/index
                                  :diffs :files/diffs :affected :dead-names :untested :unused :stale-uses :violations]]
                           (ask k {:change/id main}))))
+      (is (= [main] (map :change/id (ask :changes/found {:branch/name "main" :change/matching (subs main 0 8)}))))
       (is (= 4 (count (ask :files/diffs {:change/id main}))))
       (is (= [main] (map :history/change (ask :history {:change/id main :asset/path "README.md"}))))
       (is (= (:change/commit (ask :changes {:change/id main})) (:commit/id (ask :commits {:commit/id (:change/commit (ask :changes {:change/id main}))})))))
@@ -137,9 +138,9 @@
           (history/set-branch! repo "elsewhere" "main")
           (wait 3)
           (is (= :branch (get-in (nth @seen 2) [:op :kind])))
-          (is (= [[:projects :t :changes] [:projects :t :branches]
+          (is (= [[:projects :t :changes] [:projects :t :changes/found] [:projects :t :branches]
                   [:projects :t :operations]]
-                 (take 3 (:changes (nth @seen 2)))))
+                 (take 4 (:changes (nth @seen 2)))))
           (is (some #{[:projects :t :definitions {:change/id main}]}
                     (:changes (nth @seen 2)))
               "the code of the change a named branch moved to"))

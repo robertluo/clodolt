@@ -12,6 +12,9 @@
 
 ;; ---------------------------------------------------------------------------
 
+(deftest what-a-text-asks-for
+  (doseq [[args expected] (:examples (meta #'changes/says?))] (is (= expected (apply changes/says? args)) (str args))))
+
 (deftest a-change-is-kept-by-a-hidden-branch
   (let [s (two-changes (world))]
     (is (= #{(str "clodolt/change/" l)} (hidden s)) "K is reached through L: only L needs one")

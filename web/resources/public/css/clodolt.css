@@ -120,6 +120,8 @@ header.top { position: sticky; top: 0; z-index: 10; }
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
 }
 .search .hits li a { display: block; padding: 0.3rem 0.75rem; }
+.search .hits li a { cursor: pointer; }
+.search .hits li.none { padding: 0.3rem 0.75rem; }
 .search .hits li a:hover { background: var(--bg); text-decoration: none; }
 
 input.text, textarea.describe {
@@ -273,6 +275,8 @@ body:has(.panes) { overflow: hidden; }
 .side-body .banner { margin: 0 0.25rem 0.5rem; font-size: 0.85rem; flex-wrap: wrap; gap: 0.5rem; }
 
 /* the change graph, compact */
+.line-choice { display: block; margin: 0 0 0.5rem; color: var(--muted); font-size: 0.85rem; }
+.line-choice select { max-width: 16rem; font: inherit; color: var(--fg); background: var(--panel, var(--bg)); border: 1px solid var(--line); border-radius: 4px; padding: 0.15rem 0.3rem; }
 .side-body .log-line { height: 30px; gap: 0.45rem; padding-right: 0.4rem; border-radius: 4px; font-size: 0.88rem; }
 .side-body .log-line:hover { background: var(--bg); }
 .side-body .log-line.on { background: var(--bg); box-shadow: inset 2px 0 0 var(--accent); }

@@ -206,6 +206,13 @@ version, by its `:change/commit`, and its id looks up none. Lookups:
 by giving its commit's id where a change's goes, as
 `[{:change/id commit} nil]`, `{:branch/change commit}`.
 
+Some of them are `(:changes/found q)`, since `:version` 35, in the same order:
+with `{:change/id c}` or `{:branch/name b}`, that change and all it sits on (nil
+when it is not there); with `{:change/matching text}`, those of which each word
+of the text is in the description or a branch's name, or starts the id,
+whatever the case; with both, those among these. Branches move and changes come
+while one watches: it is told again.
+
 | Write | Means |
 |---|---|
 | `[nil {:change/parents [p] :change/description d}]` | a new change on top of `p`; two parents merge them, conflicts recorded |

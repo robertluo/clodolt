@@ -28,7 +28,8 @@
             [robertluo.clodolt.web.marked :as marked]
             [robertluo.clodolt.web.operations :as operations]
             [robertluo.clodolt.web.own :as own]
-            [robertluo.clodolt.web.route :as route]))
+            [robertluo.clodolt.web.route :as route]
+            [robertluo.clodolt.web.search :as search]))
 
 (def initial {:route nil :data {} :pending #{} :errors {} :ui {} :toasts [] :next-toast 0 :colours {}})
 
@@ -119,6 +120,7 @@
     :schema [:schema]
     :projects [:sub (projects-pattern (nth k 1))]
     :log [:sub (in-project p {:changes (first-of c '?changes)})]
+    :found [:sub (in-project p {:changes/found {c (first-of x '?changes)}})]
     :branches [:sub (in-project p '{:branches ?branches})]
     :ops [:sub (in-project p {:operations (first-of c '?ops)})]
     :change [:sub (in-project p {:changes {{:branch/name c} '?b {:change/id c} '?c}})]
@@ -204,10 +206,18 @@
   [{:keys [data] :as s} c]
   (let [there (get data (there-key s))] (and (some? there) (not (there c)))))
 
+(defn log-key
+  "The key of the changes on the left: all, or those of the line chosen, a change
+  and what it sits on."
+  {:examples {[{:route {:project "p"}}] [:log "p"]
+              [{:route {:project "p"} :ui {:line {:branch/name "b"}}}] [:found "p" {:branch/name "b"}]}}
+  [{:keys [route ui]}]
+  (if-let [l (:line ui)] [:found (:project route) l] [:log (:project route)]))
+
 (defn changes
   "The project's changes: all, where the page needs all, else those shown."
   [{:keys [route data] :as s}]
-  (let [k [:log (:project route)]] (or (get data k) (:items (listed s k)))))
+  (or (get data [:log (:project route)]) (:items (listed s (log-key s)))))
 
 ;; ---------------------------------------------------------------------------
 ;; What a page needs
@@ -437,6 +447,28 @@
   [s found]
   (update s :colours #(merge (select-keys % (texts-shown s)) found)))
 
+(defn side-level
+  "What the left pane is of: `:project`, its changes, or `:change`, what the
+  change shown holds. The one chosen, on the pages of a change; else that of
+  the project beside what is said of the change, and of the change beside what
+  is in it. While a change is picked it is where that is done."
+  {:examples {[{:route {:page :log}}] :project, [{:route {:page :ops} :ui {:pane :change}}] :project
+              [{:route {:page :change}}] :project, [{:route {:page :change} :ui {:pane :change}}] :change
+              [{:route {:page :var}}] :change, [{:route {:page :var} :ui {:pane :project}}] :project
+              [{:route {:page :var} :ui {:pick {:kind :merge}}}] :project}}
+  [{:keys [route ui]}]
+  (cond (or (:pick ui) (not (route/change-route? route))) :project
+        (:pane ui) (:pane ui)
+        (= :change (:page route)) :project
+        :else :change))
+
+(defn search-key
+  "The key of the changes that what is in the search box asks for, where that
+  finds changes."
+  [{:keys [route ui] :as s}]
+  (when-let [q (and (= :project (side-level s)) (search/asked (:search ui)))]
+    [:found (:project route) {:change/matching q} {:first search/at-most}]))
+
 (defn needs
   "The data the page of state `s` shows: a set of keys. The schema first:
   it says which projects there are."
@@ -449,7 +481,7 @@
         shown (partial window (get-in s [:ui :more]))]
     (cond-> #{[:schema]}
       (and (seq ps) (= :projects page)) (conj [:projects (vec (keys ps))])
-      seen? (conj (shown [:log p]) [:branches p])
+      seen? (conj (shown (log-key s)) [:branches p] (search-key s))
       ;; all of them: to go down the line to one, and to find the versions of one
       (and seen? (or (= :squash (get-in s [:ui :pick :kind])) (no-change? s))) (conj [:log p])
       (and seen? (= :log page)) (conj [:projects [p]])
@@ -519,7 +551,7 @@
   (case (first k)
     :schema (:schema body)
     :projects (into (sorted-map) (for [[v p] body] [(name v) p]))
-    :log (or (get body 'changes) [])
+    (:log :found) (or (get body 'changes) [])
     :branches (or (get body 'branches) [])
     :ops (or (get body 'ops) [])
     :change (or (get body 'b) (get body 'c) ::none)
@@ -570,21 +602,6 @@
   [s]
   (assoc s :errors {}))
 
-(defn side-level
-  "What the left pane is of: `:project`, its changes, or `:change`, what the
-  change shown holds. The one chosen, on the pages of a change; else that of
-  the project beside what is said of the change, and of the change beside what
-  is in it. While a change is picked it is where that is done."
-  {:examples {[{:route {:page :log}}] :project, [{:route {:page :ops} :ui {:pane :change}}] :project
-              [{:route {:page :change}}] :project, [{:route {:page :change} :ui {:pane :change}}] :change
-              [{:route {:page :var}}] :change, [{:route {:page :var} :ui {:pane :project}}] :project
-              [{:route {:page :var} :ui {:pick {:kind :merge}}}] :project}}
-  [{:keys [route ui]}]
-  (cond (or (:pick ui) (not (route/change-route? route))) :project
-        (:pane ui) (:pane ui)
-        (= :change (:page route)) :project
-        :else :change))
-
 (defn- side-chosen
   "The level chosen of the left pane once `route` is shown, `pane` being that
   before: what is in a change is shown beside the rest of that, and a page of
@@ -600,9 +617,9 @@
   "Shows `route`; of the changes on the left as many as before."
   [s route]
   (assoc s :route route
-         :ui (-> (select-keys (:ui s) [:search :pane :open :pick :testing :more])
+         :ui (-> (select-keys (:ui s) (cond-> [:search :pane :open :pick :testing :more] (= (:project route) (:project (:route s))) (conj :line)))
                  (update :pane side-chosen route)
-                 (update :more #(into {} (filter (fn [[k _]] (= :log (first k)))) %)))))
+                 (update :more #(into {} (filter (fn [[k _]] (#{:log :found} (first k)))) %)))))
 
 ;; ---------------------------------------------------------------------------
 ;; Messages

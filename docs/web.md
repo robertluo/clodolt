@@ -77,7 +77,9 @@ In a project the window is two panes. The left is of one level at a time
 
 - **the project**: the change graph, under **Changes** and **Operations**, a
   link to the log. A change clicked opens on the right, the graph staying;
-  while rebasing or merging, it is the one picked.
+  while rebasing or merging, it is the one picked. It is of all changes, or of
+  one line, a branch's or that of the change shown: the change and all it sits
+  on, which is then leftmost (`:changes/found`, api.md).
 - **a change**: which one it is, with the way back to the changes, over what is in it:
   the views the project brings, the tree of its files, and the kinds it declares. The
   tree has code, data, pages and others alike, directories first (`web.files`). A
@@ -106,9 +108,11 @@ changes, and scrolls to what the right shows. It is resized by its corner.
 
 A change in a route is its id, a prefix of it, or a branch name
 (`/p/clodolt/c/main/…`), which follows the branch. Every reference in
-rendered code links to its var's page. The search box finds vars,
-namespaces and files of the change (`web.search`): what is called so before
-what only has it in its path.
+rendered code links to its var's page. The search box finds what the left pane
+is of (`web.search`). Beside a change's files it is its vars, namespaces and
+files: what is called so before what only has it in its path. Beside the
+project's changes it is a change, by words of its description, the start of its
+id or a branch's name; while picking one, that picks it.
 
 ## 4. Showing code
 

@@ -58,6 +58,23 @@
         (is (true? (:change/conflicted? (one s :changes {:change/id z}))))
         (is (every? #(fits? ::schema/conflict %) (one s :conflicts {:change/id z})))))))
 
+(deftest changes-found
+  (let [[s x] (graphs/change s0 ["main"] #(renames % "assist"))
+        [s y] (graphs/change s [x])
+        [s z] (graphs/change s ["main"])
+        s (does s [:changes {:change/id y} {:change/description "Cut the tail"}] [:changes {:change/id z} {:change/description "Cut the head"}]
+                [:branches nil {:branch/name "tail" :branch/change y}])
+        ids (fn [q] (some->> (one s :changes/found q) (map :change/id)))
+        listed (map :change/id (all s :changes))]
+    (is (= [y x main] (take 3 (ids {:change/id y})) (take 3 (ids {:branch/name "tail"}))) "a change, then what it sits on")
+    (is (= (remove #{z} listed) (ids {:change/id y})) "in the order all are in")
+    (is (= [z main] (take 2 (ids {:change/id (subs z 0 12)}))))
+    (is (= (all s :changes) (one s :changes/found {})))
+    (is (= [#{y z} #{y} #{y}] (map #(set (ids {:change/matching %})) ["cut" "CUT tail" (subs y 0 10)])))
+    (is (= [[y] []] [(ids {:change/id y :change/matching "cut"}) (ids {:change/id x :change/matching "cut"})]) "among those of one")
+    (is (= [nil nil] (map ids [{:change/id "kzkz"} {:branch/name "no" :change/matching "cut"}])))
+    (is (every? #(fits? ::schema/change %) (one s :changes/found {:change/id y})))))
+
 (deftest hidden-branches-are-not-told
   (let [[s x] (graphs/change s0 ["main"])
         hidden (str "clodolt/change/" x)]
@@ -209,7 +226,7 @@
   (let [paths (fn [changes & [change-of]] (reads/changed-paths "t" {:changes changes} (or change-of (constantly nil)) [:counts]))
         x (apply str (repeat 32 "x"))]
     (is (= [] (paths [])))
-    (is (= [[:projects :t :changes] [:projects :t :branches] [:projects :t :operations]] (paths [["b" nil "c"]])))
+    (is (= [[:projects :t :changes] [:projects :t :changes/found] [:projects :t :branches] [:projects :t :operations]] (paths [["b" nil "c"]])))
     (let [p (paths [[(str "clodolt/change/" x) nil "c"]])]
       (doseq [k [:definitions :files/text :affected :history :counts]] (is (some #{[:projects :t k {:change/id x}]} p) k))
       (is (= p (distinct p)))

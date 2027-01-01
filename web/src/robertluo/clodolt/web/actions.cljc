@@ -119,6 +119,10 @@
       :else [(assoc-in s [:ui :pane] :project)
              [[:navigate {:page :change :project (project s) :rev c}]]])))
 
+(defmethod act* :log/line
+  [s [_ text]]
+  [(assoc-in s [:ui :line] (graph/line-of text)) []])
+
 (defmethod act* :log/pick
   [s [_ kind c]]
   [(-> s (assoc-in [:ui :pick] {:kind kind :source c}) (assoc-in [:ui :pane] :project)) []])

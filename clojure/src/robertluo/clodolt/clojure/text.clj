@@ -289,6 +289,10 @@
   (into (in-cores ["fn" "fn*" "defn" "defn-" "defmacro" "definline" "bound-fn" "defrecord" "deftype"])
         ["clojure.test/are" "cljs.test/are"]))
 
+(def ^:private named-fns
+  "Those of `fn-likes` that may have a name of their own, for what is in them."
+  (in-cores ["fn" "fn*"]))
+
 (def ^:private impl-heads
   "Heads whose lists are methods, `(m [this x] …)`: their vector binds."
   (in-cores ["reify" "deftype" "defrecord" "extend-type" "extend-protocol" "proxy" "specify" "specify!"]))
@@ -299,52 +303,75 @@
   (when (and (= :keyword (:tag k)) (#{"keys" "syms"} (:name k)) (= :vector (:tag v)))
     (filter #(and (= :symbol (:tag %)) (:ns %)) (:children v))))
 
+(defn- pattern-names
+  "The names binding form `x` binds: a symbol, or destructuring (vectors, maps, hints
+  aside). `{:keys [a/b]}` binds b, and a/b is there too: it is a key, and names no var."
+  [x]
+  (cond
+    (bare? x) #{(:name x)}
+    ;; ^long x binds x, not long
+    (#{:meta :meta*} (:tag x)) (pattern-names (last (:children x)))
+    (= :vector (:tag x)) (into #{} (mapcat pattern-names) (:children x))
+    ;; {:keys [a] :as m :or {a 1} b :b}: names, not the defaults
+    (#{:map :namespaced-map} (:tag x))
+    (into #{} (mapcat (fn [[k v]]
+                        (cond
+                          (not= :keyword (:tag k)) (pattern-names k)
+                          (#{"keys" "strs" "syms" "as"} (:name k))
+                          (into (pattern-names v) (mapcat (juxt :name :value)) (key-names k v)))))
+          (partition 2 (code-of (if (= :map (:tag x)) x (last (:children x))))))
+    :else #{}))
+
+(defn- pair-names
+  "The names that vector `v` of a let or its kin binds, those of a `:let` in it too."
+  [v]
+  (into #{} (mapcat (fn [[b x]]
+                      (cond (not= :keyword (:tag b)) (pattern-names b)
+                            (and (= ":let" (:value b)) (= :vector (:tag x))) (pair-names x))))
+        (partition 2 (code-of v))))
+
 (defn- binds
   "Names a call binds over itself, as far as text tells: `head` is what its
   head names ([name macro?]), `code` its code children, `impl?` whether it is
   a method of a type. The bindings of let and its kin, the parameters of fn
-  and its kin, of an arity `([x] …)` and of a method, a catch's name, as->'s
-  name. Destructuring is followed (vectors, maps, hints aside); the
-  expressions bound are not bindings. `{:keys [a/b]}` binds b, and a/b is
-  there too: it is a key, and names no var."
+  and its kin, and a fn's own name, those of an arity `([x] …)` and of a method,
+  a catch's name, as->'s name. What of the call is outside them, `outside` and
+  `in-turn?` say."
   [head code impl?]
-  (let [acc (volatile! #{})
-        walk (fn walk [x]
-               (cond
-                 (bare? x) (vswap! acc conj (:name x))
-                 ;; ^long x binds x, not long
-                 (#{:meta :meta*} (:tag x)) (walk (last (:children x)))
-                 (= :vector (:tag x)) (run! walk (:children x))
-                 ;; {:keys [a] :as m :or {a 1} b :b}: names, not the defaults
-                 (#{:map :namespaced-map} (:tag x))
-                 (let [m (if (= :map (:tag x)) x (last (:children x)))]
-                   (doseq [[k v] (partition 2 (code-of m))]
-                     (cond
-                       (not= :keyword (:tag k)) (walk k)
-                       (#{"keys" "strs" "syms" "as"} (:name k))
-                       (do (walk v)
-                           (doseq [x (key-names k v)] (vswap! acc conj (:name x) (:value x)))))))))
-        pairs (fn pairs [v]
-                (doseq [[b x] (partition 2 (code-of v))]
-                  (if (= :keyword (:tag b))
-                    (when (and (= ":let" (:value b)) (= :vector (:tag x))) (pairs x))
-                    (walk b))))
-        ht (first head)
+  (let [ht (first head)
         v (first (filter #(= :vector (:tag %)) code))]
     (cond
-      (= :vector (:tag (first code))) (walk (first code))
-      (and impl? (= :vector (:tag (second code)))) (walk (second code))
-      (nil? ht) nil
-      (let-likes ht) (some-> v pairs)
+      (= :vector (:tag (first code))) (pattern-names (first code))
+      (and impl? (= :vector (:tag (second code)))) (pattern-names (second code))
+      (nil? ht) #{}
+      (let-likes ht) (if v (pair-names v) #{})
       ;; (defmethod m [dispatch value] [params] …)
       (#{"clojure.core/defmethod" "cljs.core/defmethod"} ht)
-      (let [p (get code 3)] (when (= :vector (:tag p)) (walk p)))
-      (fn-likes ht) (some-> v walk)
+      (let [p (get code 3)] (if (= :vector (:tag p)) (pattern-names p) #{}))
+      (fn-likes ht) (cond-> (pattern-names v)
+                      (and (named-fns ht) (bare? (get code 1))) (conj (:name (get code 1))))
       (#{"clojure.core/letfn" "cljs.core/letfn"} ht)
-      (doseq [spec (some-> v code-of)] (when (= :list (:tag spec)) (walk (first (code-of spec)))))
-      (#{"clojure.core/as->" "cljs.core/as->"} ht) (some-> (get code 2) walk)
-      (= "catch" ht) (some-> (get code 2) walk))
-    @acc))
+      (into #{} (comp (filter #(= :list (:tag %))) (mapcat #(pattern-names (first (code-of %))))) (some-> v code-of))
+      (#{"clojure.core/as->" "cljs.core/as->"} ht) (pattern-names (get code 2))
+      (= "catch" ht) (pattern-names (get code 2))
+      :else #{})))
+
+(defn- outside
+  "Those of `code`, a call's code children, that what it binds is not bound in: what
+  as-> starts with, and what if-let does else."
+  [[ht] code]
+  (cond (#{"clojure.core/as->" "cljs.core/as->"} ht) (take 1 (drop 1 code))
+        ((in-cores ["if-let" "if-some"]) ht) (drop 3 code)))
+
+(defn- in-turn?
+  "Whether `v` is the vector of a let or its kin, a call to `head` with `code`, each of
+  whose names is bound for what comes after it only. with-local-vars binds its all at
+  once; and where a conditional is among them, which are the pairs is not known."
+  [[ht] code v]
+  (and (let-likes ht)
+       (not ((in-cores ["with-local-vars"]) ht))
+       (identical? v (first (filter #(= :vector (:tag %)) code)))
+       (not-any? #(= :reader-macro (:tag %)) (:children v))))
 
 (defn- declared-elsewhere
   "`(declare x)` of a var another form defines refers to it."
@@ -415,6 +442,19 @@
   [cx items]
   (let [cx (assoc cx :made (made-aliases :name items))
         decide (fn [ctx n] (decide-symbol cx ctx n))
+        over (fn [ctx names] (update ctx :bound (fnil into #{}) names))
+        ;; the pairs of a let: [its vector, the context after it]
+        pairs (fn pairs [walk ctx v]
+                (let [code (code-of v)
+                      step (fn [[done ctx of] c]
+                             (cond
+                               (not-any? #(identical? c %) code) [(conj done (walk ctx c)) ctx of]
+                               (nil? of) (let [names (if (= :keyword (:tag c)) #{} (pattern-names c))]
+                                           [(conj done (walk (over ctx names) c)) ctx {:names names :let? (= ":let" (:value c))}])
+                               (and (:let? of) (= :vector (:tag c))) (let [[c ctx] (pairs walk ctx c)] [(conj done c) ctx nil])
+                               :else [(conj done (walk ctx c)) (over ctx (:names of)) nil]))
+                      [done ctx] (reduce step [[] ctx nil] (:children v))]
+                  [(assoc v :children done) ctx]))
         walk (fn walk [ctx n]
                (cond
                  (tag-of n) n
@@ -439,7 +479,8 @@
                        call? (and (#{:list :fn} (:tag n)) (not= :quote mode))
                        code (when call? (code-of n))
                        head (when call? (head-target cx #(decide base %) (first code)))
-                       base (cond-> base call? (update :bound (fnil into #{}) (binds head code (:impl? ctx)))
+                       around base
+                       base (cond-> base call? (over (binds head code (:impl? ctx)))
                                     (#{"clojure.core/comment" "cljs.core/comment"} (first head)) (assoc :idle? true))]
                    (if (and call? (nil? mode))
                      (let [ht (first head)
@@ -452,6 +493,7 @@
                            proto? (protocol-definers ht)
                            tests (syntax/case-tests ht (:threaded? ctx) kids)
                            threads? (syntax/threaders ht)
+                           apart (outside head code)
                            ;; a name inside metadata: ^:private x
                            in-meta (fn walk-meta [m]
                                      (if (#{:meta :meta*} (:tag m))
@@ -461,6 +503,8 @@
                        (assoc n :children
                               (mapv (fn [c]
                                       (cond
+                                        (in-turn? head code c) (first (pairs walk around c))
+                                        (some #(identical? c %) apart) (walk around c)
                                         (identical? c doc) (walk (assoc base :doc? true) c)
                                         (some #(identical? c %) tests) (walk (assoc base :mode :quote :constant? true) c)
                                         (and threads? (= :list (:tag c))) (walk (assoc base :threaded? true) c)

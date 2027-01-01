@@ -106,6 +106,14 @@
     (is (= [0 "(+ x 1)"] (of (does merged [:conflicts {} {:conflict/take :ours} c]))))
     (refused #"Take a side" (does merged [:conflicts {} nil c]))))
 
+(deftest a-local-named-as-what-gives-it
+  ;; a let's name is bound after what it is given: written as code, a use is one
+  (let [t (does g [:definitions nil {:definition/file "src/a/util.clj" :definition/code "(defn kept [x] (let [helper (helper x)] (* helper 2)))"} id])]
+    (is (str/includes? (text (does t [:vars {} {:var/name "assist"} (:id helper)]) "src/a/util.clj")
+                       "(let [helper (assist x)] (* helper 2))") "renamed")
+    (is (str/includes? (text (does t [:definitions {} {:definition/file "src/a/text.clj"} (:unit helper)]) "src/a/util.clj")
+                       "(let [helper (text/helper x)] (* helper 2))") "moved")))
+
 (deftest one-moved-to-two-places
   (let [path "src/a/m.clj"
         g (graph/build [{:path path :text (str "(ns a.m)\n" (str/join (for [n "abcde"] (str "\n(defn " n " [] 1)\n"))))}])

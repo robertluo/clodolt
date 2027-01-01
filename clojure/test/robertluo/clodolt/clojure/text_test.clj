@@ -172,3 +172,33 @@
         (is (= code (text/unit-text with-it (get-in with-it [:units id]))))
         (is (= (multi g) (multi with-it) (multi without))
             "the multimethod stays its own definition's")))))
+
+(deftest a-local-is-one-where-it-is-bound
+  (let [g (build {"src/a/core.clj" "(ns a.core)\n\n(defn f [x] x)\n\n(defn g [x] x)\n"})
+        ns-id (:ns (first (vals (:files g))))
+        f (some #(when (= "f" (:name %)) (:id %)) (vals (:vars g)))
+        ;; for each f that is no name of a var defined: whether it is the var
+        fs (fn [body]
+             (for [n (mapcat #(tree-seq :children :children %) (text/read-items g ns-id (str "(defn g [x] " body ")")))
+                   :when (or (= f (:target-var n)) (= "f" (:value n)))]
+               (if (= f (:target-var n)) 'var 'local)))]
+    (doseq [[body is-to-be]
+            '{"(let [f (f x)] (f 2))" [local var local]
+              "(let [y (f x) f y z (f 1)] f)" [var local local local]
+              "(let [{:keys [f] :or {f 1}} (f x)] f)" [local local var local]
+              "(let [f ; (f)\n (f x)] f)" [local var local]
+              "(loop [f (f x)] (recur f))" [local var local]
+              "(when-let [f (f x)] f)" [local var local]
+              "(if-let [f (f x)] f (f 1))" [local var local var]
+              "(if-some [f (f x)] f (f 1))" [local var local var]
+              "(for [y (f x) :when (f y) :let [f (f y) z f] :while f] f)" [var var local var local local local]
+              "(doseq [f (f x) y f] (f y))" [local var local local]
+              "(with-open [f (f x)] f)" [local var local]
+              "(with-local-vars [f (f x)] f)" [local local local]
+              "(as-> (f x) f (f 1))" [var local local]
+              "(let [h (fn [f] (f x))] (h f))" [local local var]
+              "(fn f [y] (f y))" [local local]
+              "(letfn [(f [y] (f y))] (f x))" [local local local]
+              "(let [x 1] (let [f (f x)] f) (f x))" [local var local var]
+              "`(let [y# (f 1)] y#)" [var]}]
+      (is (= is-to-be (fs body)) body))))

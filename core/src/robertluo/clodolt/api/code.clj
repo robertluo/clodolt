@@ -22,7 +22,6 @@
   classifier of the symbols of a form, and the printer qualifies a
   reference where its bare name would not read back as it."
   (:require [clojure.string :as str]
-            [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.clojure.branches :as branches]
             [robertluo.clodolt.clojure.graph :as graph]
             [robertluo.clodolt.clojure.idle :as idle]
@@ -483,7 +482,7 @@
 ;; Links in docstrings and comments
 
 (defn- target-node
-  "An internal reference node to `target`, as `shape/node` takes it."
+  "An open reference node to `target`."
   [tag target spelling]
   (cond-> {:tag tag :role :reference :spelling spelling}
     (:var target) (assoc :target-var (:var target))
@@ -600,17 +599,15 @@
     items))
 
 (defn read-unit
-  "Text `text` as the API's parts of a unit in namespace `ns-id` of graph
-  `g`: {:before :form :after}, API nodes. The form is its first code item,
-  the comments above it come before. Throws as `read-items` does, and when
+  "Text `text` as the parts of a unit in namespace `ns-id` of graph `g`:
+  {:before :form :after}, open nodes (docs/clojure.md). The form is its first code
+  item, the comments above it come before. Throws as `read-items` does, and when
   there is no form."
   [g ns-id text]
   (let [items (read-items g ns-id text)
         i (first (keep-indexed (fn [i n] (when (not= :comment (:tag n)) i)) items))]
     (when-not i (refuse "The code holds no form"))
-    {:before (vec (keep shape/node (subvec items 0 i)))
-     :form (shape/node (nth items i))
-     :after (vec (keep shape/node (subvec items (inc i))))}))
+    {:before (subvec items 0 i) :form (nth items i) :after (subvec items (inc i))}))
 
 ;; ---------------------------------------------------------------------------
 ;; Printing

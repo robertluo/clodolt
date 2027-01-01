@@ -1,6 +1,7 @@
 (ns robertluo.clodolt.api.shape
   "The graph of a change in the shapes of the API's schema (docs/api.md):
-  pure functions from the internal graph to entities and nodes."
+  pure functions from the internal graph to entities and nodes, and from
+  nodes back to those of a graph, still open (docs/clojure.md)."
   (:require [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.clojure.platforms :as runs]))
@@ -93,6 +94,99 @@
     :else (throw (ex-info "No API shape for this syntax node" {:node n}))))
 
 ;; ---------------------------------------------------------------------------
+;; Nodes, back
+
+(defn- refuse [msg] (throw (ex-info msg {:type :invalid-mutation})))
+
+(def ^:private tags "The tag of each kind of node that holds one form." (into {} (map (juxt val key)) form-kinds))
+
+(defn- leaf [ns nm] (cond-> {:tag :symbol :value (if ns (str ns "/" nm) nm) :name nm} ns (assoc :ns ns)))
+
+(declare open-node)
+
+(defn open-nodes [ns] (mapv open-node ns))
+
+(defn- open-segments [segs]
+  (vec (for [seg segs]
+         (if (contains? seg :doc/text)
+           {:tag :text :value (:doc/text seg)}
+           (assoc (open-node (:doc/link seg)) :tag :link)))))
+
+(defn open-node
+  "The graph node that API node `n` says, open: what it names is as it says it,
+  a var by `:target-var` or `:ref-name`, a namespace by `:target-ns` or `:ns-name`, a name
+  that is new by `:new`, and `:spelling` is asked for. A refusal of what is no node."
+  [{:node/keys [kind items form] :as n}]
+  (case kind
+    (:list :vector :set :map :fn) {:tag kind :children (open-nodes items)}
+    (:quote :syntax-quote :unquote :unquote-splicing :var :deref :eval :discard) {:tag (tags kind) :children [(open-node form)]}
+    :meta {:tag (if (:meta/old-style? n) :meta* :meta) :children [(open-node (:meta/value n)) (open-node form)]}
+    :namespaced-map (let [{:map/keys [ns ns-ref auto?] :as q} (:map/qualifier n)]
+                      {:tag :namespaced-map
+                       :children [(if ns-ref
+                                    {:tag :map-qualifier :role :reference :target-ns ns-ref :spelling (or (:ref/spelling q) :alias)}
+                                    (cond-> {:tag :map-qualifier :value (str ":" (when auto? ":") ns)}
+                                      ns (assoc :ns ns)
+                                      auto? (assoc :auto-resolved? true)))
+                                  {:tag :map :children (open-nodes items)}]})
+    :reader-conditional {:tag :reader-macro :children [(leaf nil (if (:conditional/splicing? n) "?@" "?")) {:tag :list :children (open-nodes items)}]}
+    :tagged {:tag :reader-macro :children [(leaf nil (:tagged/tag n)) (open-node form)]}
+    :symbol (leaf (:symbol/ns n) (:symbol/name n))
+    :keyword (let [{:keyword/keys [ns name auto? ns-ref]} n]
+               (if ns-ref
+                 {:tag :keyword :role :reference :target-ns ns-ref :name name :spelling :alias}
+                 (cond-> {:tag :keyword :value (str ":" (when auto? ":") (when ns (str ns "/")) name) :name name}
+                   ns (assoc :ns ns)
+                   auto? (assoc :auto-resolved? true))))
+    (:string :number :char :regex) {:tag kind :value (:literal/text n)}
+    :boolean {:tag :boolean :value (str (boolean (:boolean/value n)))}
+    :nil {:tag :nil :value "nil"}
+    :ref (let [{:ref/keys [var name targets spelling]} n]
+           (when-not (or var name) (refuse "A :ref names its var: :ref/var or :ref/name"))
+           (cond-> {:tag :symbol :role :reference :spelling spelling}
+             var (assoc :target-var var)
+             (not var) (assoc :ref-name name)
+             (seq targets) (assoc :targets targets)))
+    :ns-ref (let [{:ref/keys [ns ns-name spelling]} n]
+              (when-not (or ns ns-name) (refuse "An :ns-ref names its namespace: :ref/ns or :ref/ns-name"))
+              (cond-> {:tag :symbol :role :reference :spelling spelling}
+                ns (assoc :target-ns ns)
+                (not ns) (assoc :ns-name ns-name)))
+    :name (let [{:name/keys [var new]} n]
+            (when-not (or var new) (refuse "A :name names its var: :name/var or :name/new"))
+            (cond-> {:tag :symbol :role :definition} var (assoc :target-var var) (not var) (assoc :new new)))
+    :doc {:tag :doc :children (open-segments (:doc/segments n))}
+    :comment (cond-> (cond (:comment/segments n) {:tag :comment :children (open-segments (:comment/segments n))}
+                           (:comment/text n) {:tag :comment :value (:comment/text n)}
+                           :else (refuse "A comment has its :comment/text, or its :comment/segments"))
+               (:comment/trailing? n) (assoc :trailing? true))
+    (refuse (str "Unknown node kind " kind))))
+
+(defn open-require
+  "What is required by entry `r` of a namespace's :ns/requires, open: {:literal
+  node}, or {:edge edge} whose `:target`, when it is not known by id, is
+  `:target-name`."
+  [{:require/keys [form ns name as as-alias refer refer-names refer-all? macros? on unless options]}]
+  (if form
+    {:literal (open-node form)}
+    (do
+      (when-not (or ns name) (refuse "A require names its namespace: :require/ns or :require/name"))
+      (when (or (and unless (not on)) (some #{on} unless)) (refuse ":require/unless names the branches before the one of :require/on"))
+      (when (odd? (count options)) (refuse ":require/options has a value for each option"))
+      {:edge (cond-> {:origin :explicit}
+               ns (assoc :target ns)
+               (not ns) (assoc :target-name name)
+               as (assoc :alias as :alias-kind :as)
+               as-alias (assoc :alias as-alias :alias-kind :as-alias)
+               (seq refer) (assoc :refers (vec refer))
+               (seq refer-names) (update :refers (fnil into []) refer-names)
+               refer-all? (assoc :refer-all? true)
+               macros? (assoc :macros? true)
+               on (assoc :on on)
+               (seq unless) (assoc :unless (vec unless))
+               (seq options) (assoc :extra (open-nodes options)))})))
+
+;; ---------------------------------------------------------------------------
 ;; Units
 
 (defn- split-items
@@ -169,10 +263,10 @@
         (seq extra) (assoc :require/options (items extra))))
     {:require/form (node literal)}))
 
-(defn- ns-unit [g ns-id]
+(defn ns-unit [g ns-id]
   (some #(when (and (= :ns (:kind %)) (= ns-id (:ns %))) %) (vals (:units g))))
 
-(defn- ns-form-parts
+(defn ns-form-parts
   "An ns form's parts after its head: the metadata on its name, its doc, and
   the clauses that follow, the requires (printed from require edges) aside."
   [form]

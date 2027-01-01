@@ -246,7 +246,7 @@
         (is (str/includes? (:text/old (first d)) "(u/helper x)"))))
     (testing "an edit, its own file"
       (let [run (some #(when (= "run" (:name %)) (:unit %)) (vals (:vars g)))]
-        (is (= ["src/a/core.clj"] (paths (edit/put-unit g "definition" run {:definition/code "(defn run [x] (u/helper (inc x)))"}))))))
+        (is (= ["src/a/core.clj"] (paths (edit/put-unit g :def run {:text "(defn run [x] (u/helper (inc x)))"}))))))
     (testing "files added and removed; other files by their bytes"
       (let [b (-> g
                   (edit/delete-file "src/a/other.clj")

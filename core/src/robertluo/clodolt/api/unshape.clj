@@ -7,6 +7,7 @@
   are not entity ids (a file, its head, a namespace's form), and how macros
   were expanded. Printing does not need them."
   (:require [robertluo.clodolt.api.edit :as edit]
+            [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.clojure.idle :as idle]
             [robertluo.clodolt.kinds :as kinds]
@@ -17,11 +18,13 @@
 
 (defn- env [g* ns] {:g g* :ns ns :defined (volatile! {}) :as-is? true})
 
+(defn- settled [e nodes] (edit/settle-all e (shape/open-nodes nodes)))
+
 (defn- items
   "Before, form and after as internal items, and the form's index."
   [g* ns before form after]
   (let [e (env g* ns)]
-    [(vec (concat (edit/internal-items e before) (when form [(edit/internal e form)]) (edit/internal-items e after)))
+    [(vec (concat (settled e before) (when form (settled e [form])) (settled e after)))
      (when form (count before))]))
 
 (defn- with-derived
@@ -60,14 +63,15 @@
 
 (defn- ns-unit [g* requires fid {:ns/keys [id meta more-meta doc clauses requires-at before after]}]
   (let [e (env g* id)
-        form (edit/ns-form g* id {:meta meta :more-meta more-meta :doc doc :clauses clauses :requires-at requires-at})
-        before (edit/internal-items e (or before []))
+        form (edit/ns-form g* id {:meta (some-> meta shape/open-node) :more-meta (shape/open-nodes more-meta) :doc (some-> doc shape/open-node)
+                                :clauses (shape/open-nodes clauses) :requires-at requires-at})
+        before (settled e before)
         u {:id (random-uuid) :file fid :kind :ns :ns id :anchor (count before)
-           :items (vec (concat before [form] (edit/internal-items e (or after []))))}]
+           :items (vec (concat before [form] (settled e after)))}]
     (edit/requires-placeholder u (seq (get requires id)))))
 
 (defn- require-of [g* ns r]
-  (cond-> (edit/internal-require g* ns r)
+  (cond-> (edit/settle-require g* ns (shape/open-require r))
     (and (:require/origin r) (not (:require/form r))) (assoc-in [:edge :origin] (:require/origin r))))
 
 (defn- decision [{:decision/keys [id name why about where enforced? reports passes]}]

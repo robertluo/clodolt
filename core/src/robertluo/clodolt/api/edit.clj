@@ -1,12 +1,12 @@
 (ns robertluo.clodolt.api.edit
-  "Writes on code (docs/api.md, Code): pure functions from a graph and a
-  write in the API's shapes to the new graph. A write that would leave the
+  "Writes on code: pure functions from a graph and a write to the new graph. What
+  is written is open nodes (docs/clojure.md), as code is read or `api.shape` makes
+  them of the API's; here they are settled. A write that would leave the
   graph inconsistent throws ex-info with :type :invalid-mutation (or
   :not-found), and :uses where a var still in use would go.
 
-  References are exact (docs/api.md, Nodes): a `:ref` names its var by id, or
-  by qualified name for a var the change does not hold yet; a `:symbol` is
-  never resolved. Requires follow the references: one a reference needs is
+  References are exact: one names its var by id, or by qualified name for a var
+  the graph does not hold yet; a symbol that is none is never resolved. Requires follow the references: one a reference needs is
   added, a derived one no reference needs any more is dropped."
   (:require [clojure.string :as str]
             [robertluo.clodolt.api.code :as code]
@@ -58,7 +58,7 @@
       (refuse (str "Not a Clojure file: " path))))
 
 ;; ---------------------------------------------------------------------------
-;; Nodes, from the API's shapes
+;; Nodes, settled
 
 (defn- leaf-text [ns nm] (if ns (str ns "/" nm) nm))
 
@@ -216,113 +216,77 @@
           :else :qualified)))
 
 (defn- ref-target
-  "The var a :ref names: by id, or by qualified name."
-  [g* ns-id {:ref/keys [var name]}]
-  (cond
-    var (if (get-in @g* [:vars var]) var (refuse (str "No var " var)))
-    name (let [[a b] (str/split name #"/" 2)]
-           (if b
-             (ensure-external-var g* ns-id a b)
-             (or (:id (var-named @g* ns-id a)) (refuse (str "No var " name)))))
-    :else (refuse "A :ref names its var: :ref/var or :ref/name")))
+  "The var an open reference names: by id, or by qualified name."
+  [g* ns-id {:keys [target-var ref-name]}]
+  (if target-var
+    (if (get-in @g* [:vars target-var]) target-var (refuse (str "No var " target-var)))
+    (let [[a b] (str/split ref-name #"/" 2)]
+      (if b
+        (ensure-external-var g* ns-id a b)
+        (or (:id (var-named @g* ns-id a)) (refuse (str "No var " ref-name)))))))
 
-(defn- ns-target [g* ns-id {:ref/keys [ns ns-name]}]
-  (cond
-    ns (if (get-in @g* [:namespaces ns]) ns (refuse (str "No namespace " ns)))
-    ns-name (ensure-ns g* ns-id ns-name)
-    :else (refuse "An :ns-ref names its namespace: :ref/ns or :ref/ns-name")))
+(defn- ns-target [g* ns-id {:keys [target-ns ns-name]}]
+  (if target-ns
+    (if (get-in @g* [:namespaces target-ns]) target-ns (refuse (str "No namespace " target-ns)))
+    (ensure-ns g* ns-id ns-name)))
 
-(declare internal)
+(declare settle)
 
-(defn internal-items [env items] (mapv #(internal env %) items))
+(defn settle-all [env items] (mapv #(settle env %) items))
 
-(def ^:private form-tags
-  {:quote :quote :syntax-quote :syntax-quote :unquote :unquote :unquote-splicing :unquote-splicing
-   :var :var :deref :deref :eval :eval :discard :uneval})
-
-(defn internal
-  "The internal syntax node of API node `n`, written in namespace (:ns env)
-  of graph (:g env), a volatile that gains what references need. A :name with
-  :name/new defines a var, noted in (:defined env). (:on env): the platforms that
-  read it. (:idle? env): it is in code that never runs; (:link? env): it is a link in
-  text. With (:as-is? env) each reference has its spelling, and nothing is added."
-  [{:keys [g ns defined on as-is? idle? link?] :as env} {:node/keys [kind items form] :as n}]
-  (letfn [(spell [what spelling] (if as-is? spelling (spell! g ns (assoc what :spelling spelling :on on))))
-          (segments [segs]
-            (vec (for [seg segs]
-                   (if (contains? seg :doc/text)
-                     {:tag :text :value (:doc/text seg)}
-                     (assoc (internal (assoc env :link? true) (:doc/link seg)) :tag :link)))))
-          (asked [target-of] (cond->> (or (seq on) (platforms @g ns)) idle? (held-on @g ns target-of)))
-          (unasked [target-of] (and idle? (unasked? @g ns target-of (or (seq on) (platforms @g ns)) (:ref/spelling n))))
-          (comment? [{:node/keys [kind] :ref/keys [var name]}]
-            (and (= :ref kind) (or (contains? #{"clojure.core/comment" "cljs.core/comment"} name) (never-runs? @g var))))]
-    (case kind
-      :list {:tag :list :children (internal-items (cond-> env (comment? (first (remove #(= :comment (:node/kind %)) items))) (assoc :idle? true)) items)}
-      (:vector :set :map :fn) {:tag kind :children (internal-items env items)}
-      (:quote :syntax-quote :unquote :unquote-splicing :var :deref :eval :discard)
-      {:tag (form-tags kind) :children [(internal (cond-> env (= :discard kind) (assoc :idle? true)) form)]}
-      :meta {:tag (if (:meta/old-style? n) :meta* :meta)
-             :children [(internal env (:meta/value n)) (internal env form)]}
-      :namespaced-map (let [{:map/keys [ns ns-ref auto?] :as q} (:map/qualifier n)
-                            qualifier (if ns-ref
-                                        {:tag :map-qualifier :role :reference :target-ns ns-ref
-                                         :spelling (spell {:target-ns ns-ref} (or (:ref/spelling q) :alias))}
-                                        (cond-> {:tag :map-qualifier :value (str ":" (when auto? ":") ns)}
-                                          ns (assoc :ns ns)
-                                          auto? (assoc :auto-resolved? true)))]
-                        {:tag :namespaced-map :children [qualifier {:tag :map :children (internal-items env items)}]})
-      :reader-conditional (let [t (if (:conditional/splicing? n) "?@" "?")
-                                branch (fn [{:node/keys [kind] :keyword/keys [ns name auto?]}]
-                                         (cond (#{:comment :discard} kind) :aside
-                                               (and (= :keyword kind) (not auto?)) (keyword ns name)))
-                                standing (branches/standing (or (:on env) (platforms @g ns)) items branch)]
-                            {:tag :reader-macro :children [(symbol-leaf nil t) {:tag :list :children (mapv #(internal (assoc env :on %1) %2) standing items)}]})
-      :tagged {:tag :reader-macro :children [(symbol-leaf nil (:tagged/tag n)) (internal env form)]}
-      :symbol (symbol-leaf (:symbol/ns n) (:symbol/name n))
-      :keyword (if-let [target (:keyword/ns-ref n)]
-                 {:tag :keyword :role :reference :target-ns target :name (:keyword/name n)
-                  :spelling (spell {:target-ns target} :alias)}
-                 (let [{:keyword/keys [ns name auto?]} n]
-                   (cond-> {:tag :keyword :value (str ":" (when auto? ":") (leaf-text ns name)) :name name}
-                     ns (assoc :ns ns)
-                     auto? (assoc :auto-resolved? true))))
-      (:string :number :char :regex) {:tag kind :value (:literal/text n)}
-      :boolean {:tag :boolean :value (str (boolean (:boolean/value n)))}
-      :nil {:tag :nil :value "nil"}
-      :ref (let [v (ref-target g ns n)
-                 targets (update-vals (:ref/targets n) #(ref-target g ns (if (uuid? %) {:ref/var %} {:ref/name %})))
-                 node (cond-> {:tag :symbol :role :reference :target-var v} (seq targets) (assoc :targets targets))
-                 target-of #(get-in @g [:vars (graph/named-on node %) :ns])]
-             (cond (or as-is? (unasked target-of)) (assoc node :spelling (:ref/spelling n))
-                   link? (assoc node :spelling (link-spelling @g ns v (:ref/spelling n)))
-                   :else (spell-node! g ns (asked target-of) node (:ref/spelling n))))
-      :ns-ref (let [t (ns-target g ns n)]
-                {:tag :symbol :role :reference :target-ns t
-                 :spelling (cond (or as-is? (unasked (constantly t))) (:ref/spelling n)
-                                 link? :qualified
-                                 :else (spell! g ns {:target-ns t :spelling (:ref/spelling n) :on (asked (constantly t))}))})
-      :name (cond
-              (:name/var n) (if (get-in @g [:vars (:name/var n)])
-                              {:tag :symbol :role :definition :target-var (:name/var n)}
-                              (refuse (str "No var " (:name/var n))))
-              ;; code that never runs makes no name
-              (and idle? (:name/new n)) (if-let [v (var-named @g ns (:name/new n))]
-                                          {:tag :symbol :role :reference :target-var (:id v) :spelling :same-ns}
-                                          (symbol-leaf nil (:name/new n)))
-              (:name/new n) (let [nm (:name/new n)]
-                              (when (or (var-named @g ns nm) (some #(= nm (:name %)) (vals @defined)))
-                                (refuse (str "A var named " nm " exists")))
-                              (let [id (random-uuid)]
-                                (vswap! defined assoc id {:id id :ns ns :name nm})
-                                {:tag :symbol :role :definition :target-var id}))
-              :else (refuse "A :name names its var: :name/var or :name/new"))
-      :doc {:tag :doc :children (segments (:doc/segments n))}
-      :comment (cond-> (cond (:comment/segments n) {:tag :comment :children (segments (:comment/segments n))}
-                             (:comment/text n) {:tag :comment :value (:comment/text n)}
-                             :else (refuse "A comment has its :comment/text, or its :comment/segments"))
-                 (:comment/trailing? n) (assoc :trailing? true))
-    (refuse (str "Unknown node kind " kind)))))
+(defn settle
+  "Open node `n`, written in namespace (:ns env) of graph (:g env), a volatile
+  that gains what references need, as a node of that graph. A name that is `:new`
+  defines a var, noted in (:defined env). (:on env): the platforms that read it.
+  (:idle? env): it is in code that never runs; (:link? env): it is a link in text.
+  With (:as-is? env) each reference has its spelling, and nothing is added."
+  [{:keys [g ns defined on as-is? idle? link?] :as env} {:keys [tag role children spelling] :as n}]
+  (letfn [(asked [target-of] (cond->> (or (seq on) (platforms @g ns)) idle? (held-on @g ns target-of)))
+          (unasked [target-of] (and idle? (unasked? @g ns target-of (or (seq on) (platforms @g ns)) spelling)))
+          (comment? [{:keys [role target-var ref-name]}]
+            (and (= :reference role) (or (contains? #{"clojure.core/comment" "cljs.core/comment"} ref-name) (never-runs? @g target-var))))
+          (var-reference []
+            (let [v (ref-target g ns n)
+                  targets (update-vals (:targets n) #(ref-target g ns (if (uuid? %) {:target-var %} {:ref-name %})))
+                  node (cond-> {:tag tag :role :reference :target-var v} (seq targets) (assoc :targets targets))
+                  target-of #(get-in @g [:vars (graph/named-on node %) :ns])]
+              (cond (or as-is? (unasked target-of)) (assoc node :spelling spelling)
+                    link? (assoc node :spelling (link-spelling @g ns v spelling))
+                    :else (spell-node! g ns (asked target-of) node spelling))))
+          (ns-reference []
+            (let [t (ns-target g ns n)]
+              {:tag tag :role :reference :target-ns t
+               :spelling (cond (or as-is? (unasked (constantly t))) spelling
+                               link? :qualified
+                               :else (spell! g ns {:target-ns t :spelling spelling :on (asked (constantly t))}))}))
+          (defined-name []
+            (let [{v :target-var nm :new} n]
+              (cond
+                v (if (get-in @g [:vars v]) n (refuse (str "No var " v)))
+                ;; code that never runs makes no name
+                idle? (if-let [v (var-named @g ns nm)]
+                        {:tag :symbol :role :reference :target-var (:id v) :spelling :same-ns}
+                        (symbol-leaf nil nm))
+                (or (var-named @g ns nm) (some #(= nm (:name %)) (vals @defined))) (refuse (str "A var named " nm " exists"))
+                :else (let [id (random-uuid)]
+                        (vswap! defined assoc id {:id id :ns ns :name nm})
+                        {:tag :symbol :role :definition :target-var id}))))
+          (within [env] (assoc n :children (settle-all env children)))]
+    (cond
+      (= :definition role) (defined-name)
+      ;; `::alias/k`, `#::alias{}`: the reader resolves them
+      (and (= :reference role) (#{:keyword :map-qualifier} tag))
+      (cond-> n (not as-is?) (assoc :spelling (spell! g ns {:target-ns (:target-ns n) :spelling spelling :on on})))
+      (= :reference role) (if (or (:target-var n) (:ref-name n)) (var-reference) (ns-reference))
+      (#{:doc :comment} tag) (if children (within (assoc env :link? true)) n)
+      (and (= :reader-macro tag) (#{"?" "?@"} (:value (first children))))
+      (let [[t {kids :children :as branches}] children]
+        (assoc n :children [t (assoc branches :children (mapv #(settle (assoc env :on %1) %2)
+                                                              (branches/standing (or (:on env) (platforms @g ns)) kids) kids))]))
+      (= :list tag) (within (cond-> env (comment? (first (remove #(= :comment (:tag %)) children))) (assoc :idle? true)))
+      (= :uneval tag) (within (assoc env :idle? true))
+      children (within env)
+      :else n)))
 
 ;; ---------------------------------------------------------------------------
 ;; Keeping the graph consistent
@@ -439,20 +403,15 @@
 ;; ---------------------------------------------------------------------------
 ;; Units: definitions, methods, extensions
 
-(def ^:private unit-kinds {"definition" :def "method" :method "extension" :extend})
 (def ^:private kind-prefix {:def "definition" :method "method" :extend "extension"})
 
-(defn- api-parts
-  "Unit `u`'s items in the API's shapes, around its anchor."
-  [{:keys [items anchor]}]
+(defn- parts-of "The items of unit `u` around its anchor." [{:keys [items anchor]}]
   (let [items (vec items)]
-    {:before (vec (keep shape/node (subvec items 0 anchor)))
-     :form (shape/node (nth items anchor))
-     :after (vec (keep shape/node (subvec items (inc anchor))))}))
+    {:before (subvec items 0 anchor) :form (nth items anchor) :after (subvec items (inc anchor))}))
 
 (defn- keep-derived
   "Items with the vars that definitions derive (a defrecord's constructors),
-  which the API does not show, carried over from `old` items."
+  which what is written does not say, carried over from `old` items."
   [items old]
   (let [derived (into {} (for [n (mapcat #(tree-seq :children :children %) old)
                                :when (and (= :definition (:role n)) (:derived n))]
@@ -464,7 +423,7 @@
     (mapv walk items)))
 
 (defn- convert-unit
-  "Unit `id` of `kind` in file `file`, from the API's before, form and after:
+  "Unit `id` of `kind` in file `file`, from its open before, form and after:
   [graph unit new-vars]."
   [g kind id file old {:keys [before form after]}]
   (when-not (and (:ns file) form) (refuse "Code goes in a file with a namespace, as a form"))
@@ -472,7 +431,7 @@
         g* (volatile! g)
         defined (volatile! {})
         env {:g g* :ns ns :defined defined}
-        items (cond-> (vec (concat (internal-items env before) [(internal env form)] (internal-items env after)))
+        items (cond-> (vec (concat (settle-all env before) [(settle env form)] (settle-all env after)))
                 old (keep-derived (:items old)))
         anchor (count before)
         anchor-node (nth items anchor)
@@ -505,38 +464,30 @@
 (defn- named-as-before
   "Parts read from code, refused when they no longer name the var definition
   `old` defines: a var is renamed by a :vars write, which every use follows."
-  [g old prefix parts]
+  [g old parts]
   (let [v (when (and old (= :def (:kind old))) (:var old))
-        named (set (keep #(when (= :name (:node/kind %)) (:name/var %))
-                         (tree-seq #(or (map? %) (sequential? %)) #(if (map? %) (vals %) %) (:form parts))))]
+        named (set (keep #(when (= :definition (:role %)) (:target-var %)) (tree-seq :children :children (:form parts))))]
     (when (and v (not (named v)))
-      (refuse (str "The " prefix " of " (get-in g [:vars v :name]) " no longer names it: rename a var with "
+      (refuse (str "The " (kind-prefix (:kind old)) " of " (get-in g [:vars v :name]) " no longer names it: rename a var with "
                    "{:vars {[{:change/id c :var/id id} {:var/name new-name}] ?v}}, which every use follows")))
     parts))
 
 (defn put-unit
-  "Creates (id nil) or updates unit `id` of the collection named `prefix`
-  (\"definition\", \"method\", \"extension\") from the API's value `v`:
-  its form, before and after as nodes, or all three as Clojure source
-  (`api.code`)."
-  [g prefix id v]
-  (let [kind (unit-kinds prefix)
-        k #(keyword prefix %)
-        old (when id (the-unit g id kind))
-        id (or id (::id v) (random-uuid))
-        file (if old
-               (get-in g [:files (:file old)])
-               (the-file g (or (get v (k "file")) (refuse (str (k "file") " is needed")))))
-        text (get v (k "code"))
-        _ (when (and text (some #(contains? v (k %)) ["form" "before" "after"]))
-            (refuse (str (k "code") " is the whole " prefix ": write it, or its form, before and after")))
+  "Creates (id nil) or updates unit `id` of `kind`, :def, :method or :extend, from
+  `v`: {:before :form :after}, open nodes, those not given being as they were, or
+  all three as Clojure source, :text (`api.code`); `:file`, the path of a new one's,
+  `:follows`, what it stands after, and `:id`, a new one's."
+  [g kind id {:keys [file follows text] :as v}]
+  (let [old (when id (the-unit g id kind))
+        id (or id (:id v) (random-uuid))
+        file (if old (get-in g [:files (:file old)]) (the-file g file))
         _ (when (and text (nil? (:ns file))) (refuse "Code goes in a file with a namespace, as a form"))
-        parts (merge (when (:anchor old) (api-parts old))
+        parts (merge {:before [] :after []}
+                     (when (:anchor old) (parts-of old))
                      (if text
-                       (named-as-before g old prefix (code/read-unit g (:ns file) text))
-                       (into {} (for [p [:before :form :after] :when (contains? v (k (name p)))]
-                                  [p (get v (k (name p)))]))))
-        [g2 u new-vars] (convert-unit g kind id file old (merge {:before [] :after []} parts))
+                       (named-as-before g old (code/read-unit g (:ns file) text))
+                       (select-keys v [:before :form :after])))
+        [g2 u new-vars] (convert-unit g kind id file old parts)
         new-ids (set (map :id new-vars))
         was (set (when old (shape/defined-vars old)))
         now (set (remove nil? (shape/defined-vars u)))
@@ -549,12 +500,12 @@
         (as-> g (reduce #(assoc-in %1 [:vars (:id %2)] %2) g new-vars))
         (as-> g (reduce #(assoc-in %1 [:vars %2 :unit] id) g (remove new-ids now)))
         (remove-vars g (remove now was) #{id})
-        (cond-> (or (nil? old) (contains? v (k "follows")))
-          (place (:id file) id (get v (k "follows"))))
+        (cond-> (or (nil? old) (contains? v :follows))
+          (place (:id file) id follows))
         (->> (finish g)))))
 
-(defn delete-unit [g prefix id]
-  (let [u (the-unit g id (unit-kinds prefix))]
+(defn delete-unit [g kind id]
+  (let [u (the-unit g id kind)]
     (-> g
         (remove-vars g (shape/defined-vars u) #{id})
         (update :units dissoc id)
@@ -564,43 +515,28 @@
 ;; ---------------------------------------------------------------------------
 ;; Namespaces
 
-(defn- ns-unit [g ns-id] (some #(when (and (= :ns (:kind %)) (= ns-id (:ns %))) %) (vals (:units g))))
-
-(defn internal-require [g* ns-id r]
-  (if-let [form (:require/form r)]
-    {:literal (internal {:g g* :ns ns-id :defined (volatile! {})} form)}
-    (let [target (cond (:require/ns r) (:require/ns r)
-                       (:require/name r) (ensure-ns g* ns-id (:require/name r))
-                       :else (refuse "A require names its namespace: :require/ns or :require/name"))
-          _ (when (or (and (:require/unless r) (not (:require/on r))) (some #{(:require/on r)} (:require/unless r)))
-              (refuse ":require/unless names the branches before the one of :require/on"))
-          _ (when (odd? (count (:require/options r)))
-              (refuse ":require/options has a value for each option"))
-          refers (:require/refer r)]
-      {:edge (cond-> {:target target :origin :explicit}
-               (:require/as r) (assoc :alias (:require/as r) :alias-kind :as)
-               (:require/as-alias r) (assoc :alias (:require/as-alias r) :alias-kind :as-alias)
-               (seq refers) (assoc :refers (vec refers))
-               (seq (:require/refer-names r)) (update :refers (fnil into []) (:require/refer-names r))
-               (:require/refer-all? r) (assoc :refer-all? true)
-               (:require/macros? r) (assoc :macros? true)
-               (:require/on r) (assoc :on (:require/on r))
-               (seq (:require/unless r)) (assoc :unless (vec (:require/unless r)))
-               (seq (:require/options r))
-               (assoc :extra (vec (internal-items {:g g* :ns ns-id :defined (volatile! {})} (:require/options r)))))})))
+(defn settle-require
+  "Open require `r` of namespace `ns-id`, {:literal node} or {:edge edge}, as one of
+  the graph: its `:target-name` a namespace there."
+  [g* ns-id {:keys [literal edge]}]
+  (let [env {:g g* :ns ns-id :defined (volatile! {})}]
+    (if literal
+      {:literal (settle env literal)}
+      {:edge (cond-> (-> edge (dissoc :target-name) (assoc :target (or (:target edge) (ensure-ns g* ns-id (:target-name edge)))))
+               (:extra edge) (update :extra #(settle-all env %)))})))
 
 (defn ns-form
-  "The internal `ns` form of namespace `ns-id`, its requires printing
+  "The `ns` form of namespace `ns-id`, of open nodes, its requires printing
   before clause `requires-at` (0 by default)."
   [g* ns-id {:keys [meta more-meta doc clauses requires-at]}]
   (let [env {:g g* :ns ns-id :defined (volatile! {})}
         name-node {:tag :symbol :role :definition :target-ns ns-id}
-        clauses (internal-items env clauses)
+        clauses (settle-all env clauses)
         at (min (or requires-at 0) (count clauses))]
     {:tag :list
      :children (vec (concat [(symbol-leaf nil "ns")
-                             (reduce (fn [named m] {:tag :meta :children [(internal env m) named]}) name-node (reverse (cond->> more-meta meta (cons meta))))]
-                            (when doc [(internal env doc)])
+                             (reduce (fn [named m] {:tag :meta :children [(settle env m) named]}) name-node (reverse (cond->> more-meta meta (cons meta))))]
+                            (when doc [(settle env doc)])
                             (subvec clauses 0 at)
                             [{:tag :requires}]
                             (subvec clauses at)))}))
@@ -616,33 +552,28 @@
     (if ext (str root (file new) ext) path)))
 
 (defn- put-one
-  "Creates (id nil; `v` names its :ns/file) or updates namespace `id`."
-  [g id v]
+  "Creates (id nil; `v` names its :path) or updates namespace `id`."
+  [g id {:keys [requires path] :as v}]
   (let [old (when id (or (get-in g [:namespaces id]) (not-found (str "No namespace " id))))
         _ (when (:external? old) (refuse "A library's namespace cannot be written here"))
-        id (or id (::id v) (random-uuid))
-        nm (or (:ns/name v) (:name old))
-        current (when old (shape/namespace-entity nil g old))
-        part #(get v % (get current %))
-        u (when old (ns-unit g id))
-        path (:ns/file v)
+        id (or id (:id v) (random-uuid))
+        nm (or (:name v) (:name old))
+        u (when old (shape/ns-unit g id))
+        {:keys [before after] :as parts} (merge (when (:anchor u) (let [p (parts-of u)] (merge (shape/ns-form-parts (:form p)) (dissoc p :form)))) v)
         file (if old
                (let [{at :path :as f} (get-in g [:files (:file u)]), to (path-for at (:name old) nm)]
                  (when (and (not= at to) (or (file-at g to) (get-in g [:assets to])))
                    (refuse (str "File " to " exists, where the file of " (:name old) " would go along")))
                  (assoc f :path to))
-               (do (when-not path (refuse ":ns/file is needed"))
-                   (when (file-at g path) (refuse (str "File " path " exists")))
+               (do (when (file-at g path) (refuse (str "File " path " exists")))
                    {:id (random-uuid) :path path :dialect (dialect-of path) :ns id :units []}))
         uid (or (:id u) (random-uuid))
         g* (volatile! (assoc-in g [:namespaces id] {:id id :name nm :external? false}))
         env {:g g* :ns id :defined (volatile! {})}
-        form (ns-form g* id {:meta (part :ns/meta) :more-meta (part :ns/more-meta) :doc (part :ns/doc) :clauses (part :ns/clauses)
-                             :requires-at (part :ns/requires-at)})
-        before (internal-items env (or (part :ns/before) []))
-        after (internal-items env (or (part :ns/after) []))
-        written (when (contains? v :ns/requires)
-                  (mapv #(internal-require g* id %) (:ns/requires v)))]
+        form (ns-form g* id parts)
+        before (settle-all env before)
+        after (settle-all env after)
+        written (when (contains? v :requires) (mapv #(settle-require g* id %) requires))]
     (when-let [twice (some (fn [[k n]] (when (< 1 n) k)) (frequencies (map requires/edge-key (keep :edge written))))]
           (refuse (str "Required twice: " (get-in @g* [:namespaces (if (vector? twice) (first twice) twice) :name]))))
     (when written (vswap! g* assoc-in [:requires id] written))
@@ -654,13 +585,16 @@
             (if written {id (set (keep #(get-in % [:edge :target]) written))} {}))))
 
 (defn put-namespace
-  "`put-one`; one renamed takes along what it is on another platform."
+  "Creates (id nil) or updates namespace `id` from `v`: its :name, a new one's :path and
+  :id, its :requires, open, and what its `ns` form says and has around it, as
+  `shape/ns-form-parts` has it, in open nodes; what is not given is as it was. One
+  renamed takes along what it is on another platform."
   [g id v]
-  (let [nm (:ns/name v)
+  (let [nm (:name v)
         named? (or (nil? id) (and nm (not= nm (get-in g [:namespaces id :name]))))
         others (when (and id named?) (twins/paired g id))]
     (when (and named? (ns-named g nm)) (refuse (str "Namespace " nm " exists")))
-    (reduce (fn [g other] (put-one g other {:ns/name nm})) (put-one g id v) others)))
+    (reduce (fn [g other] (put-one g other {:name nm})) (put-one g id v) others)))
 
 (defn delete-namespace [g id]
   (let [n (or (get-in g [:namespaces id]) (not-found (str "No namespace " id)))
@@ -690,33 +624,32 @@
 
 (defn put-file
   "Creates (path nil) a file without a namespace, or updates file `path`:
-  its path, its order, its head."
-  [g path v]
+  its :path, :dialect, :order, and :head, open nodes."
+  [g path {to :path :keys [dialect head order] :as v}]
   (let [g* (volatile! g)
         f (if path
             (the-file g path)
-            (let [p (:file/path v)]
-              (when (file-at g p) (refuse (str "File " p " exists")))
-              (not-beside! p)
-              {:id (random-uuid) :path p :dialect (or (:file/dialect v) (dialect-of p)) :units []}))
-        head (some #(when (= :head (get-in g [:units % :kind])) %) (:units f))
-        hid (or head (random-uuid))
-        head-items (when (or (nil? path) (contains? v :file/head))
-                     (internal-items {:g g* :ns (:ns f) :defined (volatile! {})} (:file/head v [])))
-        moved (when (and path (:file/path v) (not= path (:file/path v)))
-                (not-beside! (:file/path v))
-                (when (file-at g (:file/path v)) (refuse (str "File " (:file/path v) " exists")))
-                (:file/path v))
-        order (when-let [ids (:file/order v)]
-                (let [by-id (into {} (for [u (:units f) :when (not= u head)
+            (do (when (file-at g to) (refuse (str "File " to " exists")))
+                (not-beside! to)
+                {:id (random-uuid) :path to :dialect (or dialect (dialect-of to)) :units []}))
+        had (some #(when (= :head (get-in g [:units % :kind])) %) (:units f))
+        hid (or had (random-uuid))
+        head-items (when (or (nil? path) (contains? v :head))
+                     (settle-all {:g g* :ns (:ns f) :defined (volatile! {})} head))
+        moved (when (and path to (not= path to))
+                (not-beside! to)
+                (when (file-at g to) (refuse (str "File " to " exists")))
+                to)
+        order (when-let [ids order]
+                (let [by-id (into {} (for [u (:units f) :when (not= u had)
                                            :let [x (get-in g [:units u])]]
                                        [(if (= :ns (:kind x)) (:ns x) u) u]))]
                   (when (not= (set ids) (set (keys by-id)))
                     (refuse "The order names each of the file's units once"))
                   (map by-id ids)))
-        f2 (cond-> (assoc f :units (vec (if order (concat (when head [head]) order) (:units f))))
+        f2 (cond-> (assoc f :units (vec (if order (concat (when had [had]) order) (:units f))))
              moved (assoc :path moved :dialect (dialect-of moved)))
-        f2 (cond-> f2 (and head-items (not head)) (update :units #(vec (cons hid (remove #{hid} %)))))]
+        f2 (cond-> f2 (and head-items (not had)) (update :units #(vec (cons hid (remove #{hid} %)))))]
     (finish g
             (cond-> (assoc-in @g* [:files (:id f)] f2)
               head-items (assoc-in [:units hid] {:id hid :file (:id f) :kind :head :anchor nil :items head-items})))))
@@ -793,7 +726,7 @@
                 ;; the side deleted it
                 (-> g
                     (drop-conflict c)
-                    (as-> g2 (delete-unit g2 (kind-prefix (:kind main)) unit)))))
+                    (as-> g2 (delete-unit g2 (:kind main) unit)))))
       :decision (-> g (decisions/take-side c side) (drop-conflict c))
       (:entity :kind) (-> g (kinds/take-side c side) (drop-conflict c))
       :order (-> g (put-order (:units c) (get detail side)) (drop-conflict c))

@@ -337,3 +337,7 @@
       (let [m (some #(when (= :method (:kind %)) (:id %)) (vals (:units g)))
             w [:methods {} {:method/code "(defmethod m 1 [_] 2)"} m]]
         (is (= [";; one"] (edits/left-out g (does g w) w)))))))
+
+(deftest the-examples-hold
+  (doseq [v (vals (ns-interns 'robertluo.clodolt.api.edits)), [args expected] (:examples (meta v))]
+    (is (= expected (apply @v args)) (str v " " args))))

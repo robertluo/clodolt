@@ -12,16 +12,16 @@ comes to it too, and what core then calls.
 - Editing is in core: `api.code` (a definition as text, and read from it), `api.edit`
   (a write on a graph) and `api.move`, 2,100 lines.
 
-## 2. What is in the way
+## 2. What was in the way
 
-Editing is pure and about Clojure, but speaks the API: it takes and gives the nodes of
-api.md, section 6, as the graph has its own. So a definition written as text goes
+Editing is pure and about Clojure, but spoke the API: it took and gave the nodes of
+api.md, section 6, as the graph has its own. So a definition written as text went
 
     text -> graph nodes -> API nodes -> graph nodes, in the graph
 
-`code/read-unit` makes the API's nodes of what it read, for `edit/put-unit` to make
-graph nodes of them again. One function, `edit/internal`, does two things on that last
-way: it translates a node's shape, and it settles what the node names: the var of a
+`api.code/read-unit` made the API's nodes of what it read, for `api.edit/put-unit` to
+make graph nodes of them again. One function there, `internal`, did two things on that last
+way: it translated a node's shape, and it settled what the node names: the var of a
 name, how a reference is spelled, the require that asks for, the var a definition makes.
 The first is the API's, the second is Clojure's.
 
@@ -41,8 +41,8 @@ A node that is read and not yet in a graph is a graph node that may leave open
 
 Reading text gives these already. So there is one way in, for both:
 
-    text      -> open nodes   the component's, `text/read-unit`
-    API nodes -> open nodes   core's, `api.unshape/node`: no graph, the inverse of `shape/node`
+    text      -> open nodes   the component's, `read-unit`
+    API nodes -> open nodes   core's, `api.shape/open-node`: no graph, the inverse of `api.shape/node`
     open nodes -> the graph   the component's, `edit`: settles them, adds requires and vars
 
 ## 4. What goes where
@@ -52,9 +52,9 @@ Reading text gives these already. So there is one way in, for both:
 | `api.code` | `clojure.text` | all of it; `read-unit` gives open nodes |
 | `api.move` | `clojure.move` | all of it |
 | `api.edit`: units, namespaces, files, vars, requires | `clojure.edit` | takes open nodes, under plain keys: `{:file :follows :before :form :after}`, or `:text` |
-| `api.edit`: `internal`'s shapes, `internal-require`'s | `api.unshape` | |
+| `api.edit`: `internal`'s shapes, `internal-require`'s | `api.shape` | |
 | `api.edit`: assets, conflicts | `api.edit` | no Clojure in them |
-| `shape/defined-vars`, `definitions-by-var`, `ns-form-parts` | `clojure.definition` | `shape` calls them |
+| `api.shape/defined-vars`, `definitions-by-var`, `ns-form-parts` | `clojure.definition` | `shape` calls them |
 
 Three things of core's are in the middle of it now:
 
@@ -74,7 +74,7 @@ stored. `api.edits/edited` is still where a write begins.
 
 Each is a commit that works, and no step moves and changes at once.
 
-1. **Open nodes, in place.** `unshape/node`; `edit` takes open nodes; text goes straight in.
+1. ✔ **Open nodes, in place.** `api.shape/open-node`; `edit` takes open nodes; text goes straight in.
    Checked beyond the tests: every definition of this repo written back as text and as
    nodes, by the old code and the new, gives the same graph.
 2. **Core's three things out** of the middle (section 4).

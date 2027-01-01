@@ -74,9 +74,9 @@
   [g id n]
   (let [v (var-of g id)]
     (edit/put-unit g
-                   "definition"
+                   :def
                    (:unit v)
-                   {:definition/code
+                   {:text
                       (str "(defn " (:name v) " [x] (- x " n "))")})))
 
 (def ^:private one
@@ -111,11 +111,10 @@
   "Whether the code of each definition of `g`, as it is told, is what it is."
   [g]
   (every? (fn [{:keys [items anchor file] :as u}]
-            (let [nodes (fn [xs] (vec (keep shape/node xs)))
-                  items (vec items)]
-              (= {:before (nodes (subvec items 0 anchor))
-                  :form (shape/node (nth items anchor))
-                  :after (nodes (subvec items (inc anchor)))}
+            (let [items (vec items)]
+              (= {:before (subvec items 0 anchor)
+                  :form (nth items anchor)
+                  :after (subvec items (inc anchor))}
                  (code/read-unit g
                                  (get-in g [:files file :ns])
                                  (code/unit-text g u)))))
@@ -161,10 +160,10 @@
     :rename (rename g (:id f) (str "renamed-" n))
     :rewrite (rewrite g (:id f) n)
     :add (edit/put-unit g
-                        "definition"
+                        :def
                         nil
-                        {:definition/file (gen/path (:ns f))
-                         :definition/code
+                        {:file (gen/path (:ns f))
+                         :text
                            (str "(defn added [x] (- x " n "))")})))
 
 (deftest merging

@@ -71,3 +71,26 @@
         (is (< 1 (count (:definition/vars d)))
             "a defrecord defines its constructors too"))))
   (testing "what others write" (is (empty? (invalid @corpus/graph)))))
+
+(deftest nodes-go-both-ways
+  (let [said (fn said [n] (cond-> (dissoc n :derived) (:children n) (update :children (partial mapv said))))
+        back (comp shape/open-node shape/node)]
+    (doseq [g [@corpus/graph (graph/build [{:path "a/util.cljc" :text sample}])]]
+      (is (= [] (for [u (vals (:units g)) :when (not= :ns (:kind u)), i (:items u) :when (not= (said i) (back i))] [(said i) (back i)]))
+          "a record's constructors are all the API does not say")
+      (is (= [] (for [n (vals (:namespaces g)) :when (not (:external? n))
+                      [item r] (map vector (get-in g [:requires (:id n)]) (:ns/requires (shape/namespace-entity "c" g n)))
+                      :let [item (if (:edge item) (assoc-in item [:edge :origin] :explicit) item)]
+                      :when (not= item (shape/open-require r))]
+                  [item (shape/open-require r)]))))))
+
+(deftest what-is-open
+  (is (= {:tag :symbol :role :reference :ref-name "a.b/f" :spelling :alias} (shape/open-node {:node/kind :ref :ref/name "a.b/f" :ref/spelling :alias})))
+  (is (= {:tag :symbol :role :reference :ns-name "a.b" :spelling nil} (shape/open-node {:node/kind :ns-ref :ref/ns-name "a.b"})))
+  (is (= {:tag :symbol :role :definition :new "f"} (shape/open-node {:node/kind :name :name/new "f"})))
+  (is (= {:edge {:origin :explicit :target-name "a.b" :alias "b" :alias-kind :as}} (shape/open-require {:require/name "a.b" :require/as "b"})))
+  (let [refused (fn [f x] (try (f x) nil (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))]
+    (doseq [bad [{:node/kind :what} {:node/kind :ref} {:node/kind :ns-ref} {:node/kind :name} {:node/kind :comment} {:node/kind :list :node/items [{:node/kind :ref}]}]]
+      (is (= :invalid-mutation (refused shape/open-node bad)) (pr-str bad)))
+    (doseq [bad [{} {:require/name "a" :require/unless [:clj]} {:require/name "a" :require/on :clj :require/unless [:clj]} {:require/name "a" :require/options [{:node/kind :nil}]}]]
+      (is (= :invalid-mutation (refused shape/open-require bad)) (pr-str bad)))))

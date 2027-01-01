@@ -56,7 +56,7 @@
             :let [ns-id (get-in g [:files (:file u) :ns]), text (code/unit-text g u)]]
       (is (= (used u)
              (let [entity (code/read-unit g ns-id text), all (tree-seq coll? seq entity)]
-               (set (mapcat #(cons (:ref/var %) (vals (:ref/targets %))) (filter #(and (map? %) (:ref/var %)) all)))))
+               (set (mapcat #(cons (:target-var %) (vals (:targets %))) (filter #(and (map? %) (= :reference (:role %)) (:target-var %)) all)))))
           text))))
 
 (deftest edited-files
@@ -73,14 +73,14 @@
       (is (str/includes? (after "y/dev/user.clj") "(defn again [] (start))"))))
   (testing "one's own form is written; no name is taken"
     (let [g (graphs/graph programs), id (space g "y/dev/user.clj")
-          after (texts (edit/put-namespace g id {:ns/doc nil}))]
+          after (texts (edit/put-namespace g id {:doc nil}))]
       (is (= (update programs "y/dev/user.clj" str/replace "\n  \"Y.\"" "") after))
-      (is (thrown-with-msg? Exception #"Namespace user exists" (edit/put-namespace g (space g "y/src/y/run.clj") {:ns/name "user"})))))
+      (is (thrown-with-msg? Exception #"Namespace user exists" (edit/put-namespace g (space g "y/src/y/run.clj") {:name "user"})))))
   (testing "what is one on two platforms is renamed on both"
     (let [g (graphs/graph platforms), in-all (fn [from to] (update-vals platforms #(str/replace % from to)))]
       (is (= (in-all "both" "each") (texts (edit/rename-var g (var-id g "src/a/m.cljs" "both") "each"))))
       (is (= (-> (in-all "a.m" "a.n") (update-keys #(str/replace % "/m." "/n.")))
-             (texts (edit/put-namespace g (space g "src/a/m.clj") {:ns/name "a.n"})))))))
+             (texts (edit/put-namespace g (space g "src/a/m.clj") {:name "a.n"})))))))
 
 (deftest what-is-required-will-do
   (let [g (graphs/graph platforms), g* (volatile! g)]

@@ -5,7 +5,7 @@
             [clojure.test :refer [deftest is testing]]
             [robertluo.clodolt.api.code :as code]
             [robertluo.clodolt.api.edit :as edit]
-            [robertluo.clodolt.api.shape :as shape]
+            [robertluo.clodolt.api.edits :as edits]
             [robertluo.clodolt.clojure.corpus :as corpus]
             [robertluo.clodolt.clojure.graph :as graph]
             [robertluo.clodolt.clojure.view :as view]))
@@ -13,11 +13,12 @@
 (defn- code-units [g]
   (for [u (vals (:units g)) :when (and (#{:def :method :extend} (:kind u)) (:anchor u))] u))
 
-(defn- parts [u]
-  (let [its (vec (:items u))]
-    {:before (vec (keep shape/node (subvec its 0 (:anchor u))))
-     :form (shape/node (nth its (:anchor u)))
-     :after (vec (keep shape/node (subvec its (inc (:anchor u)))))}))
+(defn- parts
+  "What unit `u` holds, around its form; not a record's constructors, which no text says."
+  [u]
+  (let [said (fn said [n] (cond-> (dissoc n :derived) (:children n) (update :children (partial mapv said))))
+        its (mapv said (:items u))]
+    {:before (subvec its 0 (:anchor u)) :form (nth its (:anchor u)) :after (subvec its (inc (:anchor u)))}))
 
 (defn- round-trip [g u]
   (code/read-unit g (get-in g [:files (:file u) :ns]) (code/unit-text g u)))
@@ -27,9 +28,9 @@
   pairs of spellings; nil where they differ otherwise."
   [a b]
   (cond
-    (and (map? a) (map? b) (= :ref (:node/kind a) (:node/kind b)))
-    (when (= (dissoc a :ref/spelling) (dissoc b :ref/spelling))
-      (if (= a b) [] [[(:ref/spelling a) (:ref/spelling b)]]))
+    (and (map? a) (map? b) (= :reference (:role a) (:role b)))
+    (when (= (dissoc a :spelling) (dissoc b :spelling))
+      (if (= a b) [] [[(:spelling a) (:spelling b)]]))
     (and (map? a) (map? b))
     (when (= (set (keys a)) (set (keys b)))
       (reduce (fn [acc k] (if-let [d (spellings-apart (get a k) (get b k))] (into acc d) (reduced nil))) [] (keys a)))
@@ -78,8 +79,8 @@
 (deftest reading-and-writing-code
   (let [g (build sample)
         run (unit-of g "a.core" "run")
-        put (fn [g text] (edit/put-unit g "definition" (:id run) {:definition/code text}))
-        create (fn [g text] (edit/put-unit g "definition" nil {:definition/file "src/a/core.clj" :definition/code text}))]
+        put (fn [g text] (edit/put-unit g :def (:id run) {:text text}))
+        create (fn [g text] (edit/put-unit g :def nil {:file "src/a/core.clj" :text text}))]
     (testing "printed as the namespace writes it"
       (is (= ";; runs\n(defn run [x] (u/helper x)) ; it does" (code/unit-text g run)))
       (is (= "(defn helper \"Helps.\" [x] (inc x))" (code/unit-text g (unit-of g "a.util" "helper")))))
@@ -129,11 +130,7 @@
       (is (re-find #"Not readable as Clojure"
                    (refusal #(put g "(defn run [x]"))))
       (is (re-find #"code is the whole definition"
-                   (refusal #(edit/put-unit g
-                                            "definition"
-                                            (:id run)
-                                            {:definition/code "(defn run [x] x)"
-                                             :definition/after []})))))))
+                   (refusal #(edits/edited :definitions g {} {:definition/code "(defn run [x] x)" :definition/after []} (:id run))))))))
 
 (deftest an-alias-that-code-makes-is-not-a-library
   (let [comment-text "(comment\n  (require '[a.lww :as lww])\n  (lww/replica 1))"
@@ -141,7 +138,7 @@
                   "src/a/s.clj" (str "(ns a.s)\n\n(defn start [x] x)\n\n^:rct/test\n" comment-text "\n\n(defn stop [x] x)\n")})
         start (unit-of g "a.s" "start")
         ns-id (get-in g [:files (:file start) :ns])
-        put (fn [text] (edit/put-unit g "definition" (:id start) {:definition/code text}))
+        put (fn [text] (edit/put-unit g :def (:id start) {:text text}))
         required (fn [g] (mapv #(get-in g [:namespaces (:target (:edge %)) :name]) (get-in g [:requires ns-id])))]
     (testing "a comment's own require, in the text written"
       (doseq [made ["(require '[a.lww :as lww])" "(require '[a [lww :as lww]])" "(require '[a.lww :as-alias lww])" "(alias 'lww 'a.lww)"]
@@ -149,8 +146,8 @@
         (is (= [] (required g2)) made)
         (is (str/includes? (get (texts g2) "src/a/s.clj") "(lww/replica 1)"))))
     (testing "in the code beside it"
-      (is (= [] (required (edit/put-unit g "definition" (:id (unit-of g "a.s" "stop"))
-                                         {:definition/code "(defn stop [x] x)\n(comment (lww/replica 2))"})))))
+      (is (= [] (required (edit/put-unit g :def (:id (unit-of g "a.s" "stop"))
+                                         {:text "(defn stop [x] x)\n(comment (lww/replica 2))"})))))
     (testing "without one it is a library, and by its full name a var"
       (is (= ["set"] (required (put "(defn start [x] (set/union x))"))))
       (is (= ["a.lww"] (required (put "(defn start [x] (a.lww/replica x))")))))
@@ -170,10 +167,10 @@
                          ["src/a/c.clj" "(defmethod u/f :z [_] 2)"]]
             :let [with-it (edit/put-unit
                             g
-                            "method"
+                            :method
                             nil
-                            {::edit/id id :method/file path :method/code code})
-                  without (edit/delete-unit with-it "method" id)]]
+                            {:id id :file path :text code})
+                  without (edit/delete-unit with-it :method id)]]
       (testing path
         (is (= code (code/unit-text with-it (get-in with-it [:units id]))))
         (is (= (multi g) (multi with-it) (multi without))

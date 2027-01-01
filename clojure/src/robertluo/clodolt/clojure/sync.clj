@@ -287,11 +287,16 @@
             (for [u units, n (nodes-of u) :when (and (= :symbol (:tag n)) (nil? (:role n)) (names (:name n)) (not (graph/local? n)))] [u n])))
 
 (defn- another?
-  "Whether unit `n`, which reads as unit `o` did, means another var where that meant one
-  of `lost`."
-  [lost o n]
-  (some (fn [[a b]] (and (some lost (graph/named a)) (seq (graph/named b))))
-        (when (some lost (mapcat graph/named (nodes-of o))) (aligned {:children (:items o)} {:children (:items n)}))))
+  "Whether unit `n`, which reads as unit `o` did, means something else somewhere:
+  another var, or another namespace, for what is required or defined around it now.
+  `ids` has what of old each of new is. What `n` means nothing by is as it was."
+  [ids o n]
+  (boolean
+   (some (fn [[a b]]
+           (let [was (graph/named a), now (graph/named b)]
+             (or (and (seq was) (seq now) (not-any? (set was) (map (partial ids :var) now)))
+                 (and (:target-ns a) (:target-ns b) (not= (:target-ns a) (ids :ns (:target-ns b)))))))
+         (aligned {:children (:items o)} {:children (:items n)}))))
 
 (defn- place-after
   "`order` with each of `extra` placed after its nearest predecessor in
@@ -344,13 +349,11 @@
         var-map (merge direct renames)
         unit-map (match-units old new ns-map file-map var-map)
         ids (fn [kind id] (get (case kind :var var-map :ns ns-map :file file-map :unit unit-map) id id))
-        ;; a unit is kept when its text says what it said in the base view
+        ;; a unit is kept when its text says what it said in the base view, and means it
         unchanged? (fn [nu ou] (= (view/unit-text old (get-in old [:units ou]))
                                   (view/unit-text new (get-in new [:units nu]))))
-        ;; vars that are no more: code that says what it said may mean another's now
-        lost (into #{} (remove (into idle (vals var-map))) old-free)
         kept0 (set (keep (fn [[nu ou]]
-                           (when (and (unchanged? nu ou) (not (another? lost (get-in old [:units ou]) (get-in new [:units nu])))) nu))
+                           (when (and (unchanged? nu ou) (not (another? ids (get-in old [:units ou]) (get-in new [:units nu])))) nu))
                          unit-map))
         ;; stale macros: kept units expanded through a macro whose unit changed
         changed-vars (set (for [nu (keys (:units new))

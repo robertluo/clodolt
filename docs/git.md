@@ -62,8 +62,9 @@ says so, and which branches it is for:
 - **What cannot be followed is told**: a branch that parted before the commit this starts at,
   one with an `@` in its name, one the set names and that is not there.
 
-- **Whether what goes out goes by the same set is open** until step 4. It was agreed that a
-  branch goes out only when an admin has named it, as pushing makes public.
+- **Out is by name.** The set is about what comes in. Pushing makes public, so a branch goes
+  out only when an admin has named it for that, and `main` is no exception (decided
+  2027-01-01).
 - **Logins are Git's own** on the machine, its credential helper or ssh. CloDolt stores none,
   and a URL with a password in it is refused. Git is run so that it never asks: a login that
   is missing fails, and is told.

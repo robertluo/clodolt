@@ -51,7 +51,9 @@
         data (fn [request]
                (when-let [who (identity-of request)]
                  (let [{:keys [data]} (clodolt/api projects who)]
-                   (doseq [p (keys (:projects data))] (watch! (name p)))
+                   (doseq [p (keys (:projects data))]
+                     ;; one that cannot be read is tried again by who connects next
+                     (try (watch! (name p)) (catch Exception _ nil)))
                    data)))
         h (remote-sync/start {:registry (sync/registry) :data data :handlers wire/handlers})
         _ (deliver hub h)

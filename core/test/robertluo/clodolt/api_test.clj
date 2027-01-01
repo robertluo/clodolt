@@ -3,7 +3,8 @@
   changed paths, on databases made anew, clodolt_api_test and
   clodolt_api_test_registry: one project, t, where ann is admin, max a member and
   rita a reader. What it answers is tested in `api.reads-test`."
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [clojure.java.io :as io]
+            [clojure.test :refer [deftest is testing]]
             [malli.core :as m]
             [robertluo.clodolt :as clodolt]
             [robertluo.clodolt.api :as api]
@@ -251,3 +252,30 @@
     (changed-paths-come-from-the-log repo)
     (writes-are-connected repo)
     (roles-are-schemas repo)))
+
+(deftest a-project-that-cannot-be-read
+  (let [{:keys [reg]} (setup)
+        gone (str dbname "_gone"), torn (str dbname "_torn")
+        as (fn [user pattern] (api/pull reg (who user) pattern))
+        projects (fn [names] {:projects (into {} (for [n names] [(keyword n) {:project {{:project/name n} (symbol (str "?" n))}}]))})]
+    (registry/add-server-admin! reg "ann" "root")
+    (run! #(registry/create! reg {:name % :database (str dbname "_" %) :admin "ann"} "root") ["gone" "torn"])
+    (run! db/drop! [gone torn])
+    ;; said to be there, and nothing of it is
+    (let [f (io/file (db/data-dir) torn "clodolt.edn")] (io/make-parents f) (spit f (pr-str {:id (random-uuid)})))
+    (try
+      (testing "the others are as they were"
+        (is (= "main" (:branch/name ('b (as "ann" '{:projects {:t {:branches {{:branch/name "main"} ?b}}}}))))))
+      (testing "it is listed, and says why"
+        (let [found (as "ann" (projects ["t" "gone" "torn"]))]
+          (is (= [nil true true] (map (comp #(some-> % string?) :project/unreadable found) '[t gone torn])))
+          (is (= [true false false] (map (comp :project/trusted? found) '[t gone torn])))
+          (is (every? #(fits? :robertluo.clodolt.api.schema/project %) (vals found))))
+        (is (= #{"gone" "torn"} (set (map :project/name (filter :project/unreadable ('ps (as "ann" '{:registry ?ps}))))))))
+      (testing "what is asked of it is an error, and so is a write"
+        (is (= :unreadable (code-of (as "ann" '{:projects {:gone {:changes {{:change/id "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"} ?c}}}}))))
+        (is (:errors (as "ann" '{:projects {:gone {:changes ?cs}}})))
+        (is (= :unreadable (code-of (as "ann" '{:projects {:gone {:changes {[nil {:change/parents ["main"]}] ?c}}}})))))
+      (testing "it can be deleted"
+        (is (true? ('x (as "ann" '{:projects {:gone {:project {[{:project/name "gone"} nil] ?x}}}})))))
+      (finally (run! #(io/delete-file % true) (reverse (file-seq (io/file (db/data-dir) torn))))))))

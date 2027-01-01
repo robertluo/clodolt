@@ -140,7 +140,8 @@
     (let [s (page-at "/")
           page (texts (views/page s))]
       (is (empty? (:pending s)))
-      (is (every? #(str/includes? page %) ["alpha" "First" "beta" "admin" "reader"]))))
+      (is (every? #(str/includes? page %) ["alpha" "First" "beta" "admin" "reader"]))
+      (is (str/includes? (texts (views/page (assoc-in s [:data [:projects ["alpha" "beta"]] "beta" :project/unreadable] "Torn"))) "It cannot be read: Torn"))))
   (testing "the log"
     (let [page (texts (views/page (page-at "/p/alpha")))]
       (is (every? #(str/includes? page %) ["Import" "kmoqtzuvwlxs" "main" "Operations"]))))

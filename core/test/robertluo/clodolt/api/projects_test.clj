@@ -3,6 +3,10 @@
             [robertluo.clodolt.api.projects :as projects]
             [robertluo.clodolt.toy :refer [refused]]))
 
+(deftest the-examples-hold
+  (doseq [v (vals (ns-interns 'robertluo.clodolt.api.projects)), [args expected] (:examples (meta v))]
+    (is (= expected (apply @v args)) (str v args))))
+
 (deftest entities
   (let [p {:name "t" :db "d" :description "T" :created 1 :deleted? false}]
     (is (= {:project/name "t" :project/description "T" :project/created 1 :project/trusted? true} (projects/entity p {})))

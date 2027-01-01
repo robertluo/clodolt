@@ -7,18 +7,27 @@
 (defn- refuse [type msg] (throw (ex-info msg {:type type})))
 
 (defn entity
-  "A project of the registry with its settings, as its roles see it."
-  [{:keys [name description created]} {:keys [directory test-command remotes trusted?]}]
-  (cond-> {:project/name name :project/description description :project/created created :project/trusted? (not (false? trusted?))}
+  "A project of the registry with its settings, as its roles see it. Settings
+  that could not be read are {:unreadable why}: whether its code may run is
+  not known then, so it may not."
+  {:examples {[{:name "p" :description "" :created 1} {}]
+              {:project/name "p" :project/description "" :project/created 1 :project/trusted? true}
+              [{:name "p" :description "" :created 1} {:unreadable "Torn"}]
+              {:project/name "p" :project/description "" :project/created 1 :project/trusted? false :project/unreadable "Torn"}}}
+  [{:keys [name description created]} {:keys [directory test-command remotes trusted? unreadable]}]
+  (cond-> {:project/name name :project/description description :project/created created
+           :project/trusted? (not (or unreadable (false? trusted?)))}
+    unreadable (assoc :project/unreadable unreadable)
     directory (assoc :project/directory directory)
     test-command (assoc :project/test-command test-command)
     remotes (assoc :project/remotes remotes)))
 
 (defn registered
   "The same, as a server admin sees it."
-  [{:keys [name db description created deleted?]} {:keys [directory]}]
+  [{:keys [name db description created deleted?]} {:keys [directory unreadable]}]
   (cond-> {:project/name name :project/description description :project/created created
            :project/database db :project/deleted? deleted?}
+    unreadable (assoc :project/unreadable unreadable)
     directory (assoc :project/directory directory)))
 
 (defn grant [{:keys [user role]}] {:grant/user user :grant/role role})

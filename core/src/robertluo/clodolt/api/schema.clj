@@ -12,7 +12,7 @@
             [robertluo.clodolt.clojure :as clj]
             [sg.flybot.lasagna.pattern.malli :as pm]))
 
-(def version "36")
+(def version "37")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -126,13 +126,15 @@
    ::project (closed [:project/name :string] [:project/description :string] [:project/created inst?] [:project/trusted? :boolean]
                      (opt :project/directory :string)
                      (opt :project/test-command [:vector :string])
-                     (opt :project/remotes remotes))
+                     (opt :project/remotes remotes)
+                     (opt :project/unreadable :string))
    ::registered (closed [:project/name :string]
                         [:project/description :string]
                         [:project/created inst?]
                         [:project/database :string]
                         [:project/deleted? :boolean]
-                        (opt :project/directory :string))
+                        (opt :project/directory :string)
+                        (opt :project/unreadable :string))
    ::grant (closed [:grant/user :string] [:grant/role role])
    ::admin (closed [:admin/user :string])
    ::change (closed [:change/id change-id]

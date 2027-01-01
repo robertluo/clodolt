@@ -237,10 +237,11 @@
         [:thead [:tr [:th "Project"] [:th "Description"] [:th "Role"] [:th "Created"]]]
         [:tbody
          (for [[p role] ps
-               :let [{:project/keys [description created]} (get found p)]]
+               :let [{:project/keys [description created unreadable]} (get found p)]]
            [:tr {:replicant/key p}
             [:td (link {:page :log :project p} [:strong p])]
-            [:td (if (str/blank? description) [:span.muted "—"] description)]
+            [:td (if (str/blank? description) [:span.muted "—"] description)
+             (when unreadable [:div.banner "It cannot be read: " unreadable])]
             [:td (role-badge role)]
             [:td.muted (date created)]])]])]))
 

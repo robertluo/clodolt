@@ -106,7 +106,10 @@ all, until a server admin restores or purges it. `:project/directory`
 how its tests run (`:test-runs`). `:project/remotes`, `{name {:url :project}}`,
 are the projects elsewhere it exchanges changes with; the server itself never
 goes there. Since `:version` 36 one may have `:kind :git`: a Git repository, with `:branches`
-(a set; every branch without), `:starts` and `:failing` (git.md, The remote). `:project/trusted?` is true unless the project was cloned from another
+(a set; every branch without), `:starts` and `:failing` (git.md, The remote). **A project that cannot be read**, its
+database damaged or gone, has `:project/unreadable`, why, since `:version` 37: what is
+asked of it is an error, `:unreadable`, and the others are as they were. It is not
+trusted meanwhile, and can be deleted. `:project/trusted?` is true unless the project was cloned from another
 server and no one has said yet that its code may run by itself, as a view's does (views.md).
 A server admin sets these, nil removes one of the first three. They are settings, outside history: undo does not touch them.
 

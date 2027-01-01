@@ -160,11 +160,21 @@
 ;; ---------------------------------------------------------------------------
 ;; Projects
 
+(defn- opened
+  "The project that `(conn)` connects to: {:kinds :settings}, those it
+  declares and has; or, where it cannot be read, `:unreadable`, why, and no
+  kinds."
+  [conn]
+  (try
+    (let [conn (conn)] {:kinds (own-kinds {:conn conn}) :settings (ops/settings conn)})
+    (catch Exception e
+      (let [why (or (ex-message e) (str (class e)))] {:unreadable why :settings {:unreadable why}}))))
+
 (defn- project-entity [reg name]
-  (projects/entity (registry/project reg name) (ops/settings (:conn (registry/repo reg name)))))
+  (projects/entity (registry/project reg name) (:settings (opened #(:conn (registry/repo reg name))))))
 
 (defn- registered-entity [{:keys [db] :as project}]
-  (projects/registered project (ops/settings (db/connect db))))
+  (projects/registered project (:settings (opened #(db/connect db)))))
 
 (defn- project-collection
   "The project itself, a collection like any other: listed, it is its one
@@ -219,6 +229,31 @@
                  (lookup (fn [q]
                            (guarded #(read (assoc repo :conn (ops/value (:conn repo)) :role-of (constantly role)) q)))))))
 
+(defn- own-tree
+  "What project `name` has in the registry, beside what is in it: itself and,
+  for its admin, who holds a role."
+  [reg name role]
+  (cond-> {:project (project-collection reg name)} (= :admin role) (assoc :grants (project-grants reg name))))
+
+(defn- own-writes "The writes on that, on behalf of `user`." [reg name user]
+  {:project (stepper reg user
+                     (fn [q v] (projects/project-steps name (registry/server-admin? reg user) q v))
+                     (fn [_] (project-entity reg name)))
+   :grants (stepper reg user
+                    (fn [q v] (projects/grant-steps name (into {} (map (juxt :user :role)) (registry/grants reg name)) q v))
+                    (partial find-grant reg name))})
+
+(defn- unreadable-tree
+  "The tree of project `name`, which cannot be read, for `why`: each
+  collection of it says so, asked or written. What the registry has of it is
+  there, and may be written: it can be deleted."
+  [reg name role who why]
+  (let [error (coll/error :unreadable (str "Project " name " cannot be read: " why))
+        no (coll/wrap-mutable (listed #(throw (ex-info (str "Project " name " cannot be read: " why) error)) (constantly error))
+                              (constantly error))]
+    (merge (into {} (map (fn [k] [k no])) (concat (keys (reads/collections-with nil)) (keys (:collections reg))))
+           (repo-tree {} role (own-tree reg name role) (own-writes reg name (:user/name who))))))
+
 (defn- project-tree
   "Project `name`'s tree as `role` holds it, for `who` (an identity): its
   collections, each taking the writes the role's schema says, done on its
@@ -227,14 +262,8 @@
   (let [user (:user/name who)
         repo (assoc (registry/repo reg name) :author who :collections (:collections reg) :formats (:formats reg))]
     (repo-tree repo role
-               (cond-> (assoc (merge (tree repo) (extra-tree repo role (:collections reg))) :project (project-collection reg name))
-                 (= :admin role) (assoc :grants (project-grants reg name)))
-               {:project (stepper reg user
-                                  (fn [q v] (projects/project-steps name (registry/server-admin? reg user) q v))
-                                  (fn [_] (project-entity reg name)))
-                :grants (stepper reg user
-                                 (fn [q v] (projects/grant-steps name (into {} (map (juxt :user :role)) (registry/grants reg name)) q v))
-                                 (partial find-grant reg name))})))
+               (merge (tree repo) (extra-tree repo role (:collections reg)) (own-tree reg name role))
+               (own-writes reg name user))))
 
 (defn- the-registry [reg user]
   (let [one (fn [{:project/keys [name]}] (some-> (registry/project reg name) registered-entity))]
@@ -288,12 +317,16 @@
     (let [who (checked-identity user)
           user (:user/name who)
           visible (registry/visible reg user)
-          admin? (registry/server-admin? reg user)]
+          admin? (registry/server-admin? reg user)
+          ;; one that cannot be read is no hindrance to the others
+          found (into {} (for [[name] visible] [name (opened #(:conn (registry/repo reg name)))]))]
       {:data (cond-> {:projects (into {} (for [[name role] visible]
-                                            [(keyword name) (project-tree reg name role who)]))}
+                                            [(keyword name) (if-let [why (:unreadable (found name))]
+                                                              (unreadable-tree reg name role who why)
+                                                              (project-tree reg name role who))]))}
                admin? (-> (assoc :registry (the-registry reg user) :admins (the-admins reg user)) (merge (servers-own (:server-collections reg)))))
        :schema (schema/root visible admin? (update-vals (:collections reg) :schema)
-                            (into {} (for [[name] visible] [name (own-kinds (registry/repo reg name))]))
+                            (update-vals found :kinds)
                             (update-vals (:server-collections reg) :schema))})))
 
 (defn- executed

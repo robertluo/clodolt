@@ -127,6 +127,10 @@ A map of data and pure functions, given to `connect` as the `:collections` of a 
 - **Core gets** two types for attributes, text with links and a list whose order counts,
   which any kind may use: a ticket's text can then name a function. And it gets the matching
   and `:kind/format`. It gets no Markdown: that is a component, `markdown`, beside `web`.
+- Reading Clojure is a component too, `clojure` (2027-01-01), and like a format: it reads
+  files, prints them and matches an edited one with what it was. It is not given to core
+  but what core is built on. A name is known only with all files read, and core looks
+  inside what they become: it merges definitions, moves them and says what uses them.
 - **Where a format is not there**, the change is still read, merged and pulled, its
   entities being like others. Writing it to a directory is refused, saying which format is
   missing: a view without those files would look like one where they were deleted. Text

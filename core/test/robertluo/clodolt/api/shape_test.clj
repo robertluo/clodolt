@@ -5,8 +5,8 @@
             [malli.error :as me]
             [robertluo.clodolt.api.schema :as schema]
             [robertluo.clodolt.api.shape :as shape]
-            [robertluo.clodolt.corpus :as corpus]
-            [robertluo.clodolt.graph :as graph]))
+            [robertluo.clodolt.clojure.corpus :as corpus]
+            [robertluo.clodolt.clojure.graph :as graph]))
 
 (def ^:private shapes
   {:namespaces ::schema/namespace :vars ::schema/var :definitions ::schema/definition

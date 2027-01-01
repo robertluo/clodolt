@@ -16,10 +16,10 @@
   (:require [clojure.string :as str]
             [clojure.walk :as walk]
             [robertluo.clodolt.affected :as affected]
-            [robertluo.clodolt.definition :as definition]
+            [robertluo.clodolt.clojure.definition :as definition]
             [robertluo.clodolt.platforms :as platforms]
-            [robertluo.clodolt.syntax :as syntax]
-            [robertluo.clodolt.uses :as uses :refer [all-nodes called nodes open-name space var-name]])
+            [robertluo.clodolt.clojure.syntax :as syntax]
+            [robertluo.clodolt.clojure.uses :as uses :refer [all-nodes called nodes open-name space var-name]])
   (:import (java.security MessageDigest)
            (java.util HexFormat)))
 

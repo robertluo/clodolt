@@ -11,7 +11,7 @@
             [clojure.string :as str]
             [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.prose :as prose]
-            [robertluo.clodolt.view :as view])
+            [robertluo.clodolt.clojure.view :as view])
   (:import (java.nio ByteBuffer)
            (java.nio.charset CharacterCodingException StandardCharsets)))
 

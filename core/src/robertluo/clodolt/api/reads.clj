@@ -22,13 +22,13 @@
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.changes :as changes]
             [robertluo.clodolt.exchange :as exchange]
-            [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.clojure.graph :as graph]
             [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.mentions :as mentions]
             [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.reach :as reach]
             [robertluo.clodolt.unused :as unused]
-            [robertluo.clodolt.view :as view]
+            [robertluo.clodolt.clojure.view :as view]
             [robertluo.clodolt.writes :as writes]))
 
 ;; ---------------------------------------------------------------------------

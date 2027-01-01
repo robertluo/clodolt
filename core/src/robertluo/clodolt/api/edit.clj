@@ -11,14 +11,14 @@
   (:require [clojure.string :as str]
             [robertluo.clodolt.api.code :as code]
             [robertluo.clodolt.api.shape :as shape]
-            [robertluo.clodolt.branches :as branches]
+            [robertluo.clodolt.clojure.branches :as branches]
             [robertluo.clodolt.decisions :as decisions]
-            [robertluo.clodolt.idle :as idle]
+            [robertluo.clodolt.clojure.idle :as idle]
             [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.platforms :as platforms]
-            [robertluo.clodolt.graph :as graph]
-            [robertluo.clodolt.requires :as requires]
-            [robertluo.clodolt.twins :as twins]))
+            [robertluo.clodolt.clojure.graph :as graph]
+            [robertluo.clodolt.clojure.requires :as requires]
+            [robertluo.clodolt.clojure.twins :as twins]))
 
 (defn refuse
   ([msg] (refuse msg {}))

@@ -14,8 +14,8 @@
             [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.order :as order]
             [robertluo.clodolt.platforms :as platforms]
-            [robertluo.clodolt.requires :as requires]
-            [robertluo.clodolt.twins :as twins])
+            [robertluo.clodolt.clojure.requires :as requires]
+            [robertluo.clodolt.clojure.twins :as twins])
   (:import (java.math BigInteger)
            (java.security MessageDigest)
            (java.util HexFormat)))

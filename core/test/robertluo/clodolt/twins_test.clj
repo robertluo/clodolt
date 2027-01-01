@@ -7,13 +7,13 @@
             [robertluo.clodolt.api.edit :as edit]
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.api.unshape :as unshape]
-            [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.clojure.graph :as graph]
             [robertluo.clodolt.graphs :as graphs]
             [robertluo.clodolt.merge :as merge]
-            [robertluo.clodolt.sync :as sync]
+            [robertluo.clodolt.clojure.sync :as sync]
             [robertluo.clodolt.things :as things]
-            [robertluo.clodolt.twins :as twins]
-            [robertluo.clodolt.view :as view]))
+            [robertluo.clodolt.clojure.twins :as twins]
+            [robertluo.clodolt.clojure.view :as view]))
 
 (def ^:private programs
   "Two programs, each with its own `user`, and what uses the one near it."
@@ -49,25 +49,6 @@
       (is (= (space g "y/dev/user.clj") (space g "y/dev/more.clj")))
       (is (uses? g ["y/dev/more.clj" "more"] ["y/dev/user.clj" "go"])))))
 
-(deftest what-a-name-means
-  (testing "the nearest"
-    (let [g (graphs/graph programs)]
-      (is (uses? g ["x/src/x/run.clj" "run"] ["x/dev/user.clj" "go"]))
-      (is (uses? g ["y/src/y/run.clj" "run"] ["y/dev/user.clj" "go"]))
-      (is (uses? g ["y/dev/user.clj" "again"] ["y/dev/user.clj" "go"]))
-      (is (not (uses? g ["y/src/y/run.clj" "run"] ["x/dev/user.clj" "go"])))))
-  (testing "that of the platform, macros being Clojure's"
-    (let [g (graphs/graph platforms)]
-      (is (uses? g ["src/a/m.cljs" "page"] ["src/a/m.cljs" "both"]))
-      (is (uses? g ["src/a/use.cljs" "i"] ["src/a/m.clj" "twice"]))
-      (is (uses? g ["src/a/use.cljs" "h"] ["src/a/m.cljs" "page"]))
-      (is (and (uses? g ["src/a/all.cljc" "f"] ["src/a/m.clj" "both"]) (uses? g ["src/a/all.cljc" "f"] ["src/a/m.cljs" "both"]))
-          "each platform's, in a file for both")
-      (is (= [["clojure.set" nil] ["a.m" (space g "src/a/m.clj")]]
-             (for [{{:keys [target macros?]} :edge} (get-in g [:requires (space g "src/a/m.cljs")])]
-               [(get-in g [:namespaces target :name]) (when macros? target)]))
-          "a namespace may require the macros of its name"))))
-
 (deftest code-as-text
   (testing "a unit printed for the API reads back as it was"
     (doseq [files [programs platforms], :let [g (graphs/graph files)]
@@ -79,30 +60,9 @@
           text))))
 
 (deftest edited-files
-  (let [g (graphs/graph programs)
-        ids (juxt #(space % "x/dev/user.clj") #(space % "y/dev/user.clj") #(var-id % "x/dev/user.clj" "go") #(var-id % "y/dev/user.clj" "go"))]
-    (testing "one edited: each keeps its ids, and the other its text"
-      (let [files (update programs "y/dev/user.clj" str/replace "trim" "blank?"), g2 (synced g files)]
-        (is (= files (texts g2)))
-        (is (= (ids g) (ids g2)))))
-    (testing "one renamed"
-      (let [files (-> programs (update "y/dev/user.clj" str/replace "ns user" "ns user2") (update "y/src/y/run.clj" str/replace "[user" "[user2"))
-            g2 (synced g files)]
-        (is (= files (texts g2)))
-        (is (= (ids g) (ids g2)))))
-    (testing "one gone: what used it uses the one left"
-      (let [files (dissoc programs "x/dev/user.clj"), g2 (synced g files)]
-        (is (= files (texts g2)))
-        (is (nil? (things/check g2 g)))
-        (is (uses? g2 ["x/src/x/run.clj" "run"] ["y/dev/user.clj" "go"]))))
-    (testing "one added to a project with the other"
-      (let [g2 (synced (graphs/graph (dissoc programs "x/dev/user.clj")) programs)]
-        (is (= programs (texts g2)))
-        (is (nil? (things/check g2 {})))
-        (is (uses? g2 ["y/src/y/run.clj" "run"] ["y/dev/user.clj" "go"]))))
-    (testing "one moved to another directory"
-      (let [files (-> programs (dissoc "y/dev/user.clj") (assoc "y/test/user.clj" (programs "y/dev/user.clj"))), g2 (synced g files)]
-        (is (= (space g "y/dev/user.clj") (space g2 "y/test/user.clj")))))))
+  (let [g (graphs/graph programs), without (dissoc programs "x/dev/user.clj")]
+    (is (nil? (things/check (synced g without) g)) "one gone is no name less")
+    (is (nil? (things/check (synced (graphs/graph without) programs) {})) "nor one added")))
 
 (deftest edited-through-the-api
   (testing "a rename in one program is none in the other"
@@ -141,6 +101,4 @@
 (deftest one-name-one-library
   (let [g (graphs/graph programs), id (random-uuid)]
     (is (thrown-with-msg? Exception #"Two namespaces are named \"user\""
-                          (things/check (assoc-in g [:namespaces id] {:id id :name "user" :external? true}) {})))
-    (is (= {} (twins/matching {} g)))
-    (is (= (set (keys (:namespaces g))) (set (keys (twins/matching g g)))))))
+                          (things/check (assoc-in g [:namespaces id] {:id id :name "user" :external? true}) {})))))

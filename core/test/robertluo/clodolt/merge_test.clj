@@ -1,11 +1,11 @@
 (ns robertluo.clodolt.merge-test
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
-            [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.clojure.graph :as graph]
             [robertluo.clodolt.merge :as merge]
-            [robertluo.clodolt.syntax :as syntax]
-            [robertluo.clodolt.sync :as sync]
-            [robertluo.clodolt.view :as view]))
+            [robertluo.clodolt.clojure.syntax :as syntax]
+            [robertluo.clodolt.clojure.sync :as sync]
+            [robertluo.clodolt.clojure.view :as view]))
 
 (def ^:private base-files
   {"src/a/util.clj" "(ns a.util)\n\n(defn helper [x] (inc x))\n\n(defn other [x] (helper x))\n"

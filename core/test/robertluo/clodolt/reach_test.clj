@@ -5,7 +5,7 @@
             [clojure.test :refer [deftest is testing]]
             [robertluo.clodolt.graphs :as graphs]
             [robertluo.clodolt.reach :as reach]
-            [robertluo.clodolt.sync :as sync]))
+            [robertluo.clodolt.clojure.sync :as sync]))
 
 (def ^:private util "(ns a.util)\n\n(defn helper\n  \"Helps.\"\n  [x]\n  (inc x))\n\n(defn other [x] (dec x))\n")
 (def ^:private util-test "(ns a.util-test\n  (:require [a.util :as u]\n            [clojure.test :refer [deftest is]]))\n\n(deftest helps (is (= 2 (u/helper 1))))\n\n(deftest others (is (= 0 (u/other 1))))\n")

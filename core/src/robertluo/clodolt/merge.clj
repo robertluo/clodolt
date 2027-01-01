@@ -27,10 +27,10 @@
             [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.lists :as lists]
             [robertluo.clodolt.platforms :as platforms]
-            [robertluo.clodolt.graph :as graph]
-            [robertluo.clodolt.requires :as requires]
-            [robertluo.clodolt.twins :as twins]
-            [robertluo.clodolt.view :as view])
+            [robertluo.clodolt.clojure.graph :as graph]
+            [robertluo.clodolt.clojure.requires :as requires]
+            [robertluo.clodolt.clojure.twins :as twins]
+            [robertluo.clodolt.clojure.view :as view])
   (:import (java.nio ByteBuffer)
            (java.nio.charset CharacterCodingException CodingErrorAction StandardCharsets)))
 

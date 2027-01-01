@@ -3,7 +3,7 @@
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [robertluo.clodolt.graphs :as graphs]
-            [robertluo.clodolt.sync :as sync]
+            [robertluo.clodolt.clojure.sync :as sync]
             [robertluo.clodolt.unused :as unused]))
 
 (defn- told [xs] (into {} (map (juxt :name #(dissoc % :in :name :file))) xs))

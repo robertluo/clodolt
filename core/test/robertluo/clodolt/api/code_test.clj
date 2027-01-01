@@ -6,9 +6,9 @@
             [robertluo.clodolt.api.code :as code]
             [robertluo.clodolt.api.edit :as edit]
             [robertluo.clodolt.api.shape :as shape]
-            [robertluo.clodolt.corpus :as corpus]
-            [robertluo.clodolt.graph :as graph]
-            [robertluo.clodolt.view :as view]))
+            [robertluo.clodolt.clojure.corpus :as corpus]
+            [robertluo.clodolt.clojure.graph :as graph]
+            [robertluo.clodolt.clojure.view :as view]))
 
 (defn- code-units [g]
   (for [u (vals (:units g)) :when (and (#{:def :method :extend} (:kind u)) (:anchor u))] u))

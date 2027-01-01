@@ -2,13 +2,13 @@
   "What some definitions take to run, out of all there is: they, what they reach,
   and no more, as one platform reads it. For whoever runs code of a project
   somewhere that has none of it, a page in a browser say (docs/views.md). Pure."
-  (:require [robertluo.clodolt.branches :as branches]
-            [robertluo.clodolt.definition :as definition]
-            [robertluo.clodolt.graph :as graph]
+  (:require [robertluo.clodolt.clojure.branches :as branches]
+            [robertluo.clodolt.clojure.definition :as definition]
+            [robertluo.clodolt.clojure.graph :as graph]
             [robertluo.clodolt.reach :as reach]
-            [robertluo.clodolt.requires :as requires]
-            [robertluo.clodolt.uses :as uses]
-            [robertluo.clodolt.view :as view]))
+            [robertluo.clodolt.clojure.requires :as requires]
+            [robertluo.clodolt.clojure.uses :as uses]
+            [robertluo.clodolt.clojure.view :as view]))
 
 (defn- space [g id] (get-in g [:namespaces id :name]))
 (defn- full-name [g id] (let [{:keys [ns name]} (get-in g [:vars id])] (str (space g ns) "/" name)))

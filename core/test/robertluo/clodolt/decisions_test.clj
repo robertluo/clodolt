@@ -9,7 +9,7 @@
             [robertluo.clodolt.graphs :as graphs]
             [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.toy :refer [refused]]
-            [robertluo.clodolt.view :as view]))
+            [robertluo.clodolt.clojure.view :as view]))
 
 (def ^:private sources
   {"conf.edn" "{:paths [\"src\"]}\n"

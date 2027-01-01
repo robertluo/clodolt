@@ -19,14 +19,45 @@ databases and build graphs."
           (not (test ?unit))
           (not (in-ns ?unit ?n) (test ?n))]
   :enforced? true
-  :reports [{"web/src/w.clj" [(ns w (:require [robertluo.clodolt.graph :as t])) (defn f [] (t/x))]
-             "core/src/g.clj" [(ns robertluo.clodolt.graph) (defn x [])]}]
+  :reports [{"web/src/w.clj" [(ns w (:require [robertluo.clodolt.store :as t])) (defn f [] (t/x))]
+             "core/src/s.clj" [(ns robertluo.clodolt.store) (defn x [])]}]
   :passes [{"web/src/w.clj" [(ns w (:require [robertluo.clodolt :as t])) (defn f [] (t/x))]
             "core/src/c.clj" [(ns robertluo.clodolt) (defn x [])]}
-           {"core/src/w.clj" [(ns w (:require [robertluo.clodolt.graph :as t])) (defn f [] (t/x))]
-            "core/src/g.clj" [(ns robertluo.clodolt.graph) (defn x [])]}
-           {"web/test/w_test.clj" [(ns w-test (:require [robertluo.clodolt.graph :as t] [clojure.test :refer [deftest]])) (deftest f (t/x))]
-            "core/src/g.clj" [(ns robertluo.clodolt.graph) (defn x [])]}]}
+           {"core/src/w.clj" [(ns w (:require [robertluo.clodolt.store :as t])) (defn f [] (t/x))]
+            "core/src/s.clj" [(ns robertluo.clodolt.store) (defn x [])]}
+           {"web/test/w_test.clj" [(ns w-test (:require [robertluo.clodolt.store :as t] [clojure.test :refer [deftest]])) (deftest f (t/x))]
+            "core/src/s.clj" [(ns robertluo.clodolt.store) (defn x [])]}]}
+
+ {:name "clojure-knows-no-core"
+  :why "Making a graph of Clojure files, as Markdown files are made pages, is a component
+of its own (2027-01-01): core had come to do too much. It knows no database, no history and
+no API, so it can be used and tested without them. Core is built on it, and no other
+component uses what is under it."
+  :about [robertluo.clodolt.clojure.graph robertluo.clodolt.clojure.view robertluo.clodolt.clojure.sync]
+  :where [(uses-ns ?unit ?ns)
+          (under ?unit "clojure/")
+          (under ?ns "core/")]
+  :enforced? true
+  :reports [{"clojure/src/w.clj" [(ns w (:require [robertluo.clodolt.store :as t])) (defn f [] (t/x))]
+             "core/src/s.clj" [(ns robertluo.clodolt.store) (defn x [])]}]
+  :passes [{"core/src/w.clj" [(ns w (:require [robertluo.clodolt.clojure.graph :as t])) (defn f [] (t/x))]
+            "clojure/src/g.clj" [(ns robertluo.clodolt.clojure.graph) (defn x [])]}]}
+
+ {:name "clojure-internals"
+  :why "What is under the clojure component is used by core only. Outside both, CloDolt is
+robertluo.clodolt. Tests look inside: they build graphs."
+  :about [robertluo.clodolt.clojure.graph robertluo.clodolt]
+  :where [(uses-ns ?unit ?ns)
+          (under ?ns "clojure/src/")
+          (not (under ?unit "core/"))
+          (not (under ?unit "clojure/"))
+          (not (test ?unit))
+          (not (in-ns ?unit ?n) (test ?n))]
+  :enforced? true
+  :reports [{"web/src/w.clj" [(ns w (:require [robertluo.clodolt.clojure.graph :as t])) (defn f [] (t/x))]
+             "clojure/src/g.clj" [(ns robertluo.clodolt.clojure.graph) (defn x [])]}]
+  :passes [{"core/src/w.clj" [(ns w (:require [robertluo.clodolt.clojure.graph :as t])) (defn f [] (t/x))]
+            "clojure/src/g.clj" [(ns robertluo.clodolt.clojure.graph) (defn x [])]}]}
 
  {:name "datahike"
   :why "Datahike is the database (2026-12-26; it was Dolt): Datalog asks the
@@ -84,8 +115,8 @@ minutes, most of it starting `clojure` for a classpath no test looked at."
   :about [robertluo.clodolt.files robertluo.clodolt.gen robertluo.clodolt.laws-test]}
 
  {:name "minimum-stands-alone"
-  :why "core, server and cli are a CloDolt that starts alone. They use none of the
-other components; app gives those to them. All of it is one project, so that what a change
+  :why "core, with the clojure component it is built on, server and cli are a CloDolt that
+starts alone. They use none of the other components; app gives those to them. All of it is one project, so that what a change
 to core affects elsewhere is seen."
   :about [robertluo.clodolt.app robertluo.clodolt.cli]
   :where [(uses-ns ?unit ?ns)

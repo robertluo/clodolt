@@ -23,13 +23,13 @@
   reference where its bare name would not read back as it."
   (:require [clojure.string :as str]
             [robertluo.clodolt.api.shape :as shape]
-            [robertluo.clodolt.branches :as branches]
-            [robertluo.clodolt.graph :as graph]
-            [robertluo.clodolt.idle :as idle]
-            [robertluo.clodolt.requires :as requires]
-            [robertluo.clodolt.twins :as twins]
-            [robertluo.clodolt.syntax :as syntax]
-            [robertluo.clodolt.view :as view]))
+            [robertluo.clodolt.clojure.branches :as branches]
+            [robertluo.clodolt.clojure.graph :as graph]
+            [robertluo.clodolt.clojure.idle :as idle]
+            [robertluo.clodolt.clojure.requires :as requires]
+            [robertluo.clodolt.clojure.twins :as twins]
+            [robertluo.clodolt.clojure.syntax :as syntax]
+            [robertluo.clodolt.clojure.view :as view]))
 
 (defn- refuse [msg] (throw (ex-info msg {:type :invalid-mutation})))
 

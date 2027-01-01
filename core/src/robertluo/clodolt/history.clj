@@ -7,7 +7,7 @@
             [robertluo.clodolt.exchange :as exchange]
             [robertluo.clodolt.findings :as findings]
             [robertluo.clodolt.formats :as formats]
-            [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.clojure.graph :as graph]
             [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.project :as project]

@@ -8,7 +8,7 @@
   were expanded. Printing does not need them."
   (:require [robertluo.clodolt.api.edit :as edit]
             [robertluo.clodolt.decisions :as decisions]
-            [robertluo.clodolt.idle :as idle]
+            [robertluo.clodolt.clojure.idle :as idle]
             [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.platforms :as platforms]
             [robertluo.clodolt.prose :as prose]))

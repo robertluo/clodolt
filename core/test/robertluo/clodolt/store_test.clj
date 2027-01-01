@@ -2,14 +2,14 @@
   "Snapshots of graphs. Each run makes database clodolt_test anew."
   (:require [clojure.test :refer [deftest is testing use-fixtures]]
             [datahike.api :as d]
-            [robertluo.clodolt.corpus :as corpus]
+            [robertluo.clodolt.clojure.corpus :as corpus]
             [robertluo.clodolt.db :as db]
-            [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.clojure.graph :as graph]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.rules :as rules]
             [robertluo.clodolt.store :as store]
             [robertluo.clodolt.things :as things]
-            [robertluo.clodolt.view :as view]))
+            [robertluo.clodolt.clojure.view :as view]))
 
 (def ^:private test-db "clodolt_test")
 (def ^:dynamic *conn* nil)

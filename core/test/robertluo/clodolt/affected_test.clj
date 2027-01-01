@@ -4,7 +4,7 @@
             [clojure.test :refer [deftest is testing]]
             [robertluo.clodolt.affected :as affected]
             [robertluo.clodolt.graphs :as graphs]
-            [robertluo.clodolt.sync :as sync]))
+            [robertluo.clodolt.clojure.sync :as sync]))
 
 (def ^:private sources
   {"deps.edn" "{:paths [\"src\" \"test\"]}\n"
@@ -131,3 +131,10 @@
         tests (fn [from to] (:tests (affected/affected g (:graph (sync/reconcile g (graphs/graph (update files "a/b.clj" str/replace from to)))))))]
     (is (= ["a.laws"] (tests "(+ x 2)" "(+ 2 x)")) "in a macro not known; not where it never runs")
     (is (= ["a.made"] (tests "(+ x 1)" "(+ 1 x)")) "by the examples of a namespace")))
+
+(deftest what-is-another-elsewhere-counts
+  (let [files {"j/s.clj" "(ns j.s)\n\n(defn go [x] x)\n"
+               "c/s.cljs" "(ns c.s)\n\n(defn go [x] x)\n"
+               "x.cljc" "(ns x\n  (:require #?(:clj [j.s :as s] :cljs [c.s :as s])))\n\n(defn f [x] (s/go x))\n"}
+        g (graphs/graph files)]
+    (is (= ["x/f"] (map :name (:direct (affected/affected g (:graph (sync/reconcile g (graphs/graph (assoc files "c/s.cljs" "(ns c.s)\n\n(defn go [x] [x])\n")))))))))))

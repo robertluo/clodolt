@@ -8,7 +8,7 @@
             [robertluo.clodolt.api.schema :as schema]
             [robertluo.clodolt.changes :as changes]
             [robertluo.clodolt.findings :as findings]
-            [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.clojure.graph :as graph]
             [robertluo.clodolt.graphs :as graphs]))
 
 (def ^:private s0

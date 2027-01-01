@@ -6,7 +6,7 @@
             [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.runtime.code :as code]
             [robertluo.clodolt.runtime.redo :as redo]
-            [robertluo.clodolt.view :as view]))
+            [robertluo.clodolt.clojure.view :as view]))
 
 (defn graph
   "The graph of `files`, {path text}: what is no Clojure or EDN file is an asset."

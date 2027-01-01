@@ -9,8 +9,8 @@
   (:require [clojure.set :as set]
             [clojure.string :as str]
             [datalog.parser :as parser]
-            [robertluo.clodolt.definition :as definition]
-            [robertluo.clodolt.syntax :as syntax]))
+            [robertluo.clodolt.clojure.definition :as definition]
+            [robertluo.clodolt.clojure.syntax :as syntax]))
 
 (def ^:private vocabulary
   "The relations a rule is written with, as Datalog rules. `?x` is a unit, a

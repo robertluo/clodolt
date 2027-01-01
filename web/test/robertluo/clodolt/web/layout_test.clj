@@ -5,7 +5,7 @@
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [robertluo.clodolt.api.shape :as shape]
-            [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.clojure.graph :as graph]
             [robertluo.clodolt.web.code :as code]
             [robertluo.clodolt.web.layout :as layout]))
 
@@ -14,7 +14,7 @@
   (nth (iterate #(.getParentFile ^java.io.File %) (io/file (io/resource "robertluo/clodolt/web/layout_test.clj"))) 6))
 
 (defn- repo-entities []
-  (let [files (for [component ["core" "git-interop" "web" "cli"], dir ["src" "test"]
+  (let [files (for [component ["clojure" "core" "git-interop" "web" "cli"], dir ["src" "test"]
                     f (file-seq (io/file root component dir))
                     :when (re-matches #".*\.clj[cs]?$" (.getName f))]
                 {:path (str f) :text (slurp f)})]

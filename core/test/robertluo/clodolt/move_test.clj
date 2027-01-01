@@ -4,8 +4,8 @@
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [robertluo.clodolt.api.move :as move]
-            [robertluo.clodolt.graph :as graph]
-            [robertluo.clodolt.view :as view]))
+            [robertluo.clodolt.clojure.graph :as graph]
+            [robertluo.clodolt.clojure.view :as view]))
 
 (defn- file-id [g path] (some #(when (= path (:path %)) (:id %)) (vals (:files g))))
 (defn- text [g path] (view/render g (file-id g path)))

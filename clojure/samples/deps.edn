@@ -1,0 +1,3 @@
+;; Code to try the reading on, for the tests here and core's.
+{:paths ["."]
+ :deps {robertluo/clodolt-clojure {:local/root ".."}}}

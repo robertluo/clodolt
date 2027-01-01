@@ -1,2 +1,2 @@
-;; core is where the details are: see ../.clj-kondo/config.edn
+;; core, with the clojure component, is where the details are: see ../.clj-kondo/config.edn
 {}

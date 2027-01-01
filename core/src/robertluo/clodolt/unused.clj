@@ -10,12 +10,12 @@
   what is told is surely named by nothing."
   (:require [clojure.string :as str]
             [robertluo.clodolt.affected :as affected]
-            [robertluo.clodolt.definition :as definition]
+            [robertluo.clodolt.clojure.definition :as definition]
             [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.reach :as reach]
             [robertluo.clodolt.rules :as rules]
-            [robertluo.clodolt.syntax :as syntax]
-            [robertluo.clodolt.uses :as uses]))
+            [robertluo.clodolt.clojure.syntax :as syntax]
+            [robertluo.clodolt.clojure.uses :as uses]))
 
 (defn- loose
   "Unit `u` with only the forms beside what it is about, which run as it is

@@ -32,7 +32,8 @@ A monorepo: each component has its own directory, `deps.edn`, sources and tests,
 
 | Directory | What it is | Needs |
 |---|---|---|
-| `core/` | the graph, the database, history, clone/fetch/push and the API, asked in process: a program embeds it, and nothing in it is over HTTP | |
+| `clojure/` | Clojure files as data: read into a graph of names and what uses them, printed from it, an edited file matched with what it was. It knows no database, no history and no API | |
+| `core/` | the database, history, clone/fetch/push and the API, asked in process: a program embeds it, and nothing in it is over HTTP | clojure |
 | `git-interop/` | working beside git: a clone's files as git has them, views in clones. `connect` to a folder takes it (`:folder`); core needs no git | core |
 | `markdown/` | Markdown files as pages of sections: a format, for `connect` (docs/formats.md); the `clodolt` program has it | |
 | `runtime/` | running a project's code: `eval` in a change, and its tests. A server offers them when it is given `robertluo.clodolt.runtime/collections`; `clodolt serve` is | core |
@@ -48,7 +49,7 @@ classpath, for the command and a REPL over all of them.
 `bin/clodolt` is that command. Its first start compiles the libraries into `target/libs` (`bin/libs`, half a minute),
 as it does again when their versions change; the next ones take some 4 s in place of 19.
 
-`core/`, `server/` and `cli/` need none of the others, not even beside them:
+`core/`, with the `clojure/` it is built on, `server/` and `cli/` need none of the others, not even beside them:
 
 ```sh
 cd cli && clojure -M -m robertluo.clodolt.cli serve --port 8180

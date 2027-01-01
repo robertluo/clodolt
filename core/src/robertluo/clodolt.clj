@@ -15,7 +15,7 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [robertluo.clodolt.affected :as affected]
-            [robertluo.clodolt.branches :as branches]
+            [robertluo.clodolt.clojure.branches :as branches]
             [robertluo.clodolt.changes :as changes]
             [robertluo.clodolt.api :as api]
             [robertluo.clodolt.api.schema :as schema]
@@ -37,7 +37,7 @@
             [robertluo.clodolt.remote :as remote]
             [robertluo.clodolt.store :as store]
             [robertluo.clodolt.value :as value]
-            [robertluo.clodolt.view :as view]
+            [robertluo.clodolt.clojure.view :as view]
             [robertluo.clodolt.writes :as writes]))
 
 (defn- dag [repo] (history/commits (:conn repo)))

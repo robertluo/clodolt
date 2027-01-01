@@ -12,12 +12,12 @@
             [robertluo.clodolt.api.code :as code]
             [robertluo.clodolt.api.edit :as edit]
             [robertluo.clodolt.api.shape :as shape]
-            [robertluo.clodolt.branches :as branches]
-            [robertluo.clodolt.graph :as graph]
-            [robertluo.clodolt.requires :as requires]
+            [robertluo.clodolt.clojure.branches :as branches]
+            [robertluo.clodolt.clojure.graph :as graph]
+            [robertluo.clodolt.clojure.requires :as requires]
             [robertluo.clodolt.rules :as rules]
-            [robertluo.clodolt.syntax :as syntax]
-            [robertluo.clodolt.view :as view]))
+            [robertluo.clodolt.clojure.syntax :as syntax]
+            [robertluo.clodolt.clojure.view :as view]))
 
 (def ^:private cores #{"clojure.core" "cljs.core"})
 

@@ -6,11 +6,11 @@
             [robertluo.clodolt.api.schema :as schema]
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.api.unshape :as unshape]
-            [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.clojure.graph :as graph]
             [robertluo.clodolt.merge :as merge]
-            [robertluo.clodolt.sync :as sync]
-            [robertluo.clodolt.corpus :as corpus]
-            [robertluo.clodolt.view :as view]))
+            [robertluo.clodolt.clojure.sync :as sync]
+            [robertluo.clodolt.clojure.corpus :as corpus]
+            [robertluo.clodolt.clojure.view :as view]))
 
 (defn- texts [g] (into {} (for [[id f] (:files g)] [(:path f) (view/render g id)])))
 

@@ -10,16 +10,16 @@
 
   What is known about dependencies (which of their vars are macros) comes from
   analyzing what the project's code uses of its classpaths, `clojure -Spath`: that of
-  each deps.edn it has (`robertluo.clodolt.libraries`)."
+  each deps.edn it has (`robertluo.clodolt.clojure.libraries`)."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
             [clojure.string :as str]
-            [robertluo.clodolt.analysis :as analysis]
-            [robertluo.clodolt.expansion :as expansion]
-            [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.clojure.analysis :as analysis]
+            [robertluo.clodolt.clojure.expansion :as expansion]
+            [robertluo.clodolt.clojure.graph :as graph]
             [robertluo.clodolt.layout :as layout]
-            [robertluo.clodolt.libraries :as libraries])
+            [robertluo.clodolt.clojure.libraries :as libraries])
   (:import (java.io File)
            (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)

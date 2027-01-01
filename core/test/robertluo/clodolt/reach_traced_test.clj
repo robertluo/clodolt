@@ -1,12 +1,13 @@
 (ns robertluo.clodolt.reach-traced-test
   "That tests run nothing `robertluo.clodolt.reach` does not say they reach: this
-  project's own are run with every function of core telling when it is called.
+  project's own are run with every function of core, and of the clojure component
+  it is built on, telling when it is called.
   A result kept for code that is not all of what ran would be wrong unseen."
   (:require [clojure.java.io :as io]
             [clojure.set :as set]
             [clojure.string :as str]
             [clojure.test :as test :refer [deftest is]]
-            [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.clojure.graph :as graph]
             [robertluo.clodolt.reach :as reach]))
 
 (def ^:private traced
@@ -16,7 +17,7 @@
     robertluo.clodolt.rules-test robertluo.clodolt.things-test robertluo.clodolt.writes-test])
 
 (defn- project []
-  (graph/build (for [dir ["src" "test"], f (file-seq (io/file dir)) :when (re-find #"\.cljc?$" (str f))] {:path (str f) :text (slurp f)})))
+  (graph/build (for [dir ["src" "test" "../clojure/src" "../clojure/samples"], f (file-seq (io/file dir)) :when (re-find #"\.cljc?$" (str f))] {:path (str f) :text (slurp f)})))
 
 (defn- functions
   "The vars holding functions of the project's namespaces, by name; not tests."

@@ -147,10 +147,10 @@ above are the baseline; expansion, when a project opts in
 (`clodolt import --expand`), only makes them more precise.
 
 - **Where.** In an ephemeral JVM on the project's classpath, started for the
-  import and thrown away after (`robertluo.clodolt.expansion`). Loading a
+  import and thrown away after (`robertluo.clodolt.clojure.expansion`). Loading a
   namespace runs its top-level forms, so expansion is opt-in; without it the
   baseline holds.
-- **No dependencies in the child.** The expander (`robertluo.clodolt.expander`)
+- **No dependencies in the child.** The expander (`robertluo.clodolt.clojure.expander`)
   needs Clojure only, so it cannot clash with the project's dependencies. It
   walks fully expanded code itself: expanded code is made of special forms
   only, and macros get the locals as `&env`.

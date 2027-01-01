@@ -14,12 +14,12 @@
             [robertluo.clodolt.api.unshape :as unshape]
             [robertluo.clodolt.changes :as changes]
             [robertluo.clodolt.gen :as gen]
-            [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.clojure.graph :as graph]
             [robertluo.clodolt.graphs :as graphs]
             [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.merge :as merge]
-            [robertluo.clodolt.sync :as sync]
-            [robertluo.clodolt.view :as view]))
+            [robertluo.clodolt.clojure.sync :as sync]
+            [robertluo.clodolt.clojure.view :as view]))
 
 (defn- holds
   "Whether `f` holds of `trials` things that `gens` make up; the smallest it does

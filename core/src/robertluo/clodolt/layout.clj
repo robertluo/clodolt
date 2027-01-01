@@ -3,7 +3,7 @@
   files are values, {path {:text} or {:content :executable?}} (a `disk` here),
   and what only a machine can tell of code comes from a function, `known`:
 
-    (fn [sources expand?]) {:externals :expansion}, as `robertluo.clodolt.graph/build` takes them,
+    (fn [sources expand?]) {:externals :expansion}, as `robertluo.clodolt.clojure.graph/build` takes them,
     and :unread, [text], where libraries could not be told
 
   `robertluo.clodolt.project` reads and writes them, and has such functions."
@@ -11,13 +11,13 @@
             [rewrite-clj.node :as rn]
             [rewrite-clj.parser :as rp]
             [robertluo.clodolt.decisions :as decisions]
-            [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.clojure.graph :as graph]
             [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.merge :as merge]
             [robertluo.clodolt.platforms :as platforms]
-            [robertluo.clodolt.sync :as sync]
-            [robertluo.clodolt.syntax :as syntax]
-            [robertluo.clodolt.view :as view])
+            [robertluo.clodolt.clojure.sync :as sync]
+            [robertluo.clodolt.clojure.syntax :as syntax]
+            [robertluo.clodolt.clojure.view :as view])
   (:import (java.security MessageDigest)
            (java.util HexFormat)))
 

@@ -14,15 +14,15 @@
     :text       only how it reads: docs, comments, spelling
   A rename, examples and a text reach no further: every use follows the first,
   none sees the others. The rest reach what uses the unit's vars, or may, by a
-  name that is resolved to nothing (`robertluo.clodolt.uses`), and what uses
+  name that is resolved to nothing (`robertluo.clodolt.clojure.uses`), and what uses
   that, and so on."
   (:require [clojure.set :as set]
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.platforms :as platforms]
-            [robertluo.clodolt.definition :as definition]
+            [robertluo.clodolt.clojure.definition :as definition]
             [robertluo.clodolt.mentions :as mentions]
-            [robertluo.clodolt.syntax :as syntax]
-            [robertluo.clodolt.uses :as uses :refer [references]]))
+            [robertluo.clodolt.clojure.syntax :as syntax]
+            [robertluo.clodolt.clojure.uses :as uses :refer [references]]))
 
 ;; ---------------------------------------------------------------------------
 ;; A unit

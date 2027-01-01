@@ -3,8 +3,8 @@
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [robertluo.clodolt.layout :as layout]
-            [robertluo.clodolt.syntax :as syntax]
-            [robertluo.clodolt.view :as view]))
+            [robertluo.clodolt.clojure.syntax :as syntax]
+            [robertluo.clodolt.clojure.view :as view]))
 
 (def ^:private util "(ns a.util)
 

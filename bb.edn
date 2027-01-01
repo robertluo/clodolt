@@ -34,13 +34,13 @@
   lint
   {:doc "clj-kondo over every component"
    :depends [-components]
-   ;; core apart: outside it, its details are not to be used (.clj-kondo/config.edn)
+   ;; core and what it is built on apart: outside them, their details are not to be used (.clj-kondo/config.edn)
    :task (let [exits (mapv (fn [[config & dirs]]
                              (:exit (apply shell {:continue true} "clj-kondo" "--config-dir" config
                                            ;; one cache: what is outside is checked against core as it is
                                            "--cache-dir" ".clj-kondo/.cache" "--lint" dirs)))
-                           [["core/.clj-kondo" "core"]
-                            (into [".clj-kondo" "dev"] (remove #{"core"}) -components)])]
+                           [["core/.clj-kondo" "core" "clojure"]
+                            (into [".clj-kondo" "dev"] (remove #{"core" "clojure"}) -components)])]
            (when-not (every? zero? exits) (System/exit 1)))}
 
   check

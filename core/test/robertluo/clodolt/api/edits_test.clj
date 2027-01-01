@@ -9,9 +9,9 @@
             [robertluo.clodolt.api.schema :as schema]
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.api.unshape :as unshape]
-            [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.clojure.graph :as graph]
             [robertluo.clodolt.merge :as merge]
-            [robertluo.clodolt.view :as view])
+            [robertluo.clodolt.clojure.view :as view])
   (:import (clojure.lang ExceptionInfo)))
 
 (def ^:private g

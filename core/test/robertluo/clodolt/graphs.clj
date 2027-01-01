@@ -11,7 +11,7 @@
             [robertluo.clodolt.findings :as findings]
             [robertluo.clodolt.layout :as layout]
             [robertluo.clodolt.toy :as toy]
-            [robertluo.clodolt.view :as view]
+            [robertluo.clodolt.clojure.view :as view]
             [robertluo.clodolt.writes :as writes]))
 
 (defn known [_ _] {})

@@ -3,7 +3,7 @@
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [robertluo.clodolt.api.shape :as shape]
-            [robertluo.clodolt.graph :as graph]
+            [robertluo.clodolt.clojure.graph :as graph]
             [robertluo.clodolt.web.code :as code]
             [robertluo.clodolt.web.colours :as colours]
             [robertluo.clodolt.web.diff :as diff]

@@ -3,7 +3,8 @@
   is written is open nodes (docs/clojure.md), as code is read or `api.shape` makes
   them of the API's; here they are settled. A write that would leave the
   graph inconsistent throws ex-info with :type :invalid-mutation (or
-  :not-found), and :uses where a var still in use would go.
+  :not-found), and :uses where a var still in use would go; `:because` says what was
+  wrong where who asks may know better what to do instead.
 
   References are exact: one names its var by id, or by qualified name for a var
   the graph does not hold yet; a symbol that is none is never resolved. Requires follow the references: one a reference needs is
@@ -15,7 +16,6 @@
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.clojure.idle :as idle]
             [robertluo.clodolt.kinds :as kinds]
-            [robertluo.clodolt.platforms :as platforms]
             [robertluo.clodolt.clojure.graph :as graph]
             [robertluo.clodolt.clojure.requires :as requires]
             [robertluo.clodolt.clojure.twins :as twins]))
@@ -348,7 +348,7 @@
    (let [derived (set (for [[ns items] (:requires before), {:keys [edge]} items
                             :when (= :derived (:origin edge))]
                         [ns (requires/edge-key edge)]))
-         g (update (graph/with-origins (kinds/pruned (graph/orders-pruned (decisions/pruned after)) before)) :requires
+         g (update (graph/with-origins (graph/orders-pruned after)) :requires
                    (fn [requires]
                      (into {} (for [[ns items] requires
                                     :let [items (filterv (fn [{:keys [edge]}]
@@ -403,7 +403,6 @@
 ;; ---------------------------------------------------------------------------
 ;; Units: definitions, methods, extensions
 
-(def ^:private kind-prefix {:def "definition" :method "method" :extend "extension"})
 
 (defn- parts-of "The items of unit `u` around its anchor." [{:keys [items anchor]}]
   (let [items (vec items)]
@@ -441,7 +440,7 @@
         u (case kind
             :def (if first-name
                    (assoc u :var first-name)
-                   (refuse "A definition names what it defines: a :name node"))
+                   (refuse "A definition names what it defines" {:because :unnamed}))
             :method (cond-> u (:target-var (second refs)) (assoc :var (:target-var (second refs))))
             :extend (let [[_ p] (remove #(= :comment (:tag %)) (:children anchor-node))]
                       (cond-> u (:target-var p) (assoc :var (:target-var p)))))
@@ -463,13 +462,12 @@
 
 (defn- named-as-before
   "Parts read from code, refused when they no longer name the var definition
-  `old` defines: a var is renamed by a :vars write, which every use follows."
+  `old` defines: a var is renamed by `rename-var`, which every use follows."
   [g old parts]
   (let [v (when (and old (= :def (:kind old))) (:var old))
         named (set (keep #(when (= :definition (:role %)) (:target-var %)) (tree-seq :children :children (:form parts))))]
     (when (and v (not (named v)))
-      (refuse (str "The " (kind-prefix (:kind old)) " of " (get-in g [:vars v :name]) " no longer names it: rename a var with "
-                   "{:vars {[{:change/id c :var/id id} {:var/name new-name}] ?v}}, which every use follows")))
+      (refuse (str "The definition of " (get-in g [:vars v :name]) " no longer names it") {:because :renamed}))
     parts))
 
 (defn put-unit
@@ -618,10 +616,6 @@
 ;; ---------------------------------------------------------------------------
 ;; Files
 
-(defn- not-beside! [path]
-  (when-let [k ({decisions/path :decisions platforms/path :platforms} path)]
-    (refuse (str path " is where a directory has the " (name k) ": write " k))))
-
 (defn put-file
   "Creates (path nil) a file without a namespace, or updates file `path`:
   its :path, :dialect, :order, and :head, open nodes."
@@ -630,14 +624,12 @@
         f (if path
             (the-file g path)
             (do (when (file-at g to) (refuse (str "File " to " exists")))
-                (not-beside! to)
                 {:id (random-uuid) :path to :dialect (or dialect (dialect-of to)) :units []}))
         had (some #(when (= :head (get-in g [:units % :kind])) %) (:units f))
         hid (or had (random-uuid))
         head-items (when (or (nil? path) (contains? v :head))
                      (settle-all {:g g* :ns (:ns f) :defined (volatile! {})} head))
         moved (when (and path to (not= path to))
-                (not-beside! to)
                 (when (file-at g to) (refuse (str "File " to " exists")))
                 to)
         order (when-let [ids order]
@@ -671,7 +663,6 @@
 (defn create-asset [g path v]
   (when (get-in g [:assets path]) (refuse (str "Asset " path " exists")))
   (when (file-at g path) (refuse (str path " is a Clojure file")))
-  (not-beside! path)
   (put-asset g path v))
 
 (defn put-asset [g path v]
@@ -711,7 +702,8 @@
     (assoc-in g [:files file :units] (vec (concat before run after)))))
 
 (defn take-side
-  "Resolves conflict `id` with `side` (:base, :ours or :theirs)."
+  "Resolves conflict `id` with `side` (:base, :ours or :theirs). What names what is
+  gone by it stays: that is for `api.edits`."
   [g id side]
   (let [{:keys [kind unit var detail sides] :as c} (the-conflict g id)]
     (case kind

@@ -56,14 +56,13 @@ Reading text gives these already. So there is one way in, for both:
 | `api.edit`: assets, conflicts | `api.edit` | no Clojure in them |
 | `api.shape/defined-vars`, `definitions-by-var`, `ns-form-parts` | `clojure.definition` | `shape` calls them |
 
-Three things of core's are in the middle of it now:
+Three things of core's were in the middle of it:
 
-- **Pruning.** `finish` also takes out of decisions, and of the project's own kinds, what
+- **Pruning.** `finish` also took out of decisions, and of the project's own kinds, what
   names what is gone. Core does that after the write, in one place: `api.edits/edited`.
 - **Where a file may not be**, beside `clodolt/decisions.edn`: core asks before.
-- **Refusals** in the API's words. The component refuses with the same `:type`, in
-  Clojure's words: "`greet` is no longer named by its definition". Where the API has
-  advice, a write to use in its place, core adds it, by a key of what was thrown.
+- **Refusals** in the API's words. Only two had any: what is refused says why, `:because`,
+  and core adds the API's advice, a write to use in its place. They read as they did.
 
 ## 5. What stays
 
@@ -77,7 +76,7 @@ Each is a commit that works, and no step moves and changes at once.
 1. ✔ **Open nodes, in place.** `api.shape/open-node`; `edit` takes open nodes; text goes straight in.
    Checked beyond the tests: every definition of this repo written back as text and as
    nodes, by the old code and the new, gives the same graph.
-2. **Core's three things out** of the middle (section 4).
+2. ✔ **Core's three things out** of the middle (section 4).
 3. **The move** of the three namespaces, with their tests: those of `move` go whole, of
    `code` what is asked in graph nodes; those that write through the API stay.
 

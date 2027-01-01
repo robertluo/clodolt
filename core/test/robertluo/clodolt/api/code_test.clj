@@ -125,7 +125,7 @@
     (testing "refusals name what to fix"
       (is (= "No var a.util/nope"
              (refusal #(put g "(defn run [x] (u/nope x))"))))
-      (is (re-find #"no longer names it: rename a var with"
+      (is (re-find #"definition of run no longer names it$"
                    (refusal #(put g "(defn runner [x] x)"))))
       (is (re-find #"Not readable as Clojure"
                    (refusal #(put g "(defn run [x]"))))

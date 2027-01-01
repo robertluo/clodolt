@@ -42,7 +42,12 @@
                                            :ns/clauses [:clauses shape/open-nodes] :ns/before [:before shape/open-nodes] :ns/after [:after shape/open-nodes]})
                                   :id new-id)))
 
+(defn- not-beside! [path]
+  (when-let [k ({decisions/path :decisions platforms/path :platforms} path)]
+    (edit/refuse (str path " is where a directory has the " (name k) ": write " k))))
+
 (defn- put-file [g path v]
+  (when (not= path (:file/path v)) (not-beside! (:file/path v)))
   (edit/put-file g path (said v {:file/path [:path identity] :file/dialect [:dialect identity] :file/order [:order identity]
                                  :file/head [:head shape/open-nodes]})))
 
@@ -54,9 +59,27 @@
         v (cond-> (dissoc v :definition/file) (not here?) (dissoc :definition/follows))]
     (if (seq v) (put-unit g "definition" id v nil) g)))
 
-(defn edited
-  "Graph `g` with the write `q` `v` to collection `k` done; `id` names the
-  entity (made up for a new one)."
+(def ^:private advice
+  "What a write is to say instead, in the API's words, by why one of code is refused."
+  {:unnamed "a :name node"
+   :renamed "rename a var with {:vars {[{:change/id c :var/id id} {:var/name new-name}] ?v}}, which every use follows"})
+
+(defn- advised
+  "Refusal `e` of a write of code, with the advice there is for it."
+  [e]
+  (let [{:keys [because] :as data} (ex-data e)]
+    (if-let [more (advice because)]
+      (ex-info (str (ex-message e) ": " more) (dissoc data :because) e)
+      e)))
+
+(defn- pruned
+  "Graph `after` of a write of code on `before`, with nothing kept beside the code, a
+  decision or an entity of the project's own kinds, referring to what is gone."
+  [after before]
+  (kinds/pruned (decisions/pruned after) before))
+
+(defn- written
+  "Graph `g` with the write `q` `v` to collection `k` done, `id` being the entity's."
   [k g q v id]
   (let [create? (nil? q), delete? (nil? v)
         was (when-not create? id)]
@@ -69,7 +92,7 @@
                                                   (:definition/file v) (moved g id v)
                                                   :else (put-unit g p id v nil)))
       :files (if (and delete? (not create?)) (edit/delete-file g id) (put-file g was v))
-      :assets (cond create? (edit/create-asset g id v)
+      :assets (cond create? (do (not-beside! id) (edit/create-asset g id v))
                     delete? (edit/delete-asset g id)
                     :else (edit/put-asset g id v))
       :decisions (if delete? (decisions/delete g id) (decisions/put g id v))
@@ -80,6 +103,16 @@
       :conflicts (if delete? (edit/resolve-as-is g id) (edit/take-side g id (:conflict/take v)))
       ;; of a kind the project declares
       (kinds/edited g k q v id))))
+
+(def ^:private of-code #{:namespaces :definitions :methods :extensions :files :conflicts})
+
+(defn edited
+  "Graph `g` with the write `q` `v` to collection `k` done; `id` names the
+  entity (made up for a new one)."
+  [k g q v id]
+  (let [after (try (written k g q v id)
+                   (catch clojure.lang.ExceptionInfo e (throw (advised e))))]
+    (cond-> after (of-code k) (pruned g))))
 
 (defn left-out
   "What write `[k q v id]`, which made graph `g` be `g2`, left out of what

@@ -338,6 +338,20 @@
             w [:methods {} {:method/code "(defmethod m 1 [_] 2)"} m]]
         (is (= [";; one"] (edits/left-out g (does g w) w)))))))
 
+(deftest what-to-write-instead
+  (let [g (graph/build [{:path "src/a/b.clj" :text "(ns a.b)\n\n(defn f [x] x)\n"}])
+        f (some (fn [[id u]] (when (= :def (:kind u)) id)) (:units g))
+        refused (fn [k q v id] (try (edits/edited k g q v id) nil (catch clojure.lang.ExceptionInfo e [(ex-data e) (ex-message e)])))]
+    (is (= [{:type :invalid-mutation}
+            "The definition of f no longer names it: rename a var with {:vars {[{:change/id c :var/id id} {:var/name new-name}] ?v}}, which every use follows"]
+           (refused :definitions {} {:definition/code "(defn g [x] x)"} f)))
+    (is (= [{:type :invalid-mutation} "A definition names what it defines: a :name node"]
+           (refused :definitions nil {:definition/file "src/a/b.clj" :definition/form {:node/kind :nil}} (random-uuid))))
+    (doseq [[k q v id] [[:files nil {:file/path "clodolt/decisions.edn"} nil]
+                        [:files {} {:file/path "clodolt/decisions.edn"} "src/a/b.clj"]
+                        [:assets nil {:asset/content (byte-array 0)} "clodolt/decisions.edn"]]]
+      (is (= "clodolt/decisions.edn is where a directory has the decisions: write :decisions" (second (refused k q v id))) (str k q)))))
+
 (deftest the-examples-hold
   (doseq [v (vals (ns-interns 'robertluo.clodolt.api.edits)), [args expected] (:examples (meta v))]
     (is (= expected (apply @v args)) (str v " " args))))

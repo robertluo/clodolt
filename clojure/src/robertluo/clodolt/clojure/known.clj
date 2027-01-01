@@ -39,21 +39,23 @@
 (defn- files-in "The paths of the files in jar `f`." [^File f]
   (with-open [jar (ZipFile. f)] (mapv #(.getName ^ZipEntry %) (enumeration-seq (.entries jar)))))
 
-(defn- externals
-  "What is known about code outside the project at `root`: clojure.core and
-  clojure.test, and the vars that `sources` may name of those on the
-  classpath, `entries` [[dir entry]], outside its own files: directories
-  under `root` are its own, those of the components of a monorepo too."
+(defn- outside
+  "What is on the classpath, `entries` [[dir entry]], of the project at
+  `root`, that `sources` may name something of and that is not its own:
+  directories under `root` are, those of the components of a monorepo too."
   [root entries sources]
   (let [resolve (fn [[dir p]] (let [f (io/file p)] (.getCanonicalFile (if (.isAbsolute f) f (io/file root (or dir "") p)))))
         top (.toPath (.getCanonicalFile (io/file root)))
         own? (fn [^File f] (.startsWith (.toPath f) top))
         words (libraries/words (map :text sources))
-        used? (fn [^File f] (or (.isDirectory f) (not (str/ends-with? (.getName f) ".jar")) (libraries/used? words (files-in f))))
-        outside (->> entries (map resolve) distinct (remove #(and (.isDirectory ^File %) (own? %))) (filter #(and (.exists ^File %) (used? %))))]
-    (merge @graph/default-externals
-           (when (seq outside)
-             (analysis/external-vars (map str outside))))))
+        used? (fn [^File f] (or (.isDirectory f) (not (str/ends-with? (.getName f) ".jar")) (libraries/used? words (files-in f))))]
+    (->> entries (map resolve) distinct (remove #(and (.isDirectory ^File %) (own? %))) (filter #(and (.exists ^File %) (used? %))) (mapv str))))
+
+(defn- externals
+  "What is known about code outside a project: clojure.core and clojure.test,
+  and the vars defined in `paths`."
+  [paths]
+  (merge @graph/default-externals (when (seq paths) (analysis/external-vars paths))))
 
 (defn- expansion
   "What macro expansion finds in the project's `sources`, run in an ephemeral
@@ -69,8 +71,15 @@
   "What is known for the code of `sources` [{:path :text}] of the project at
   `root`: {:externals :expansion}, as `graph/build` takes them, and :unread,
   [text], where libraries could not be told. With `expand?` macros are
-  expanded, which runs the project's code."
-  [root sources expand?]
-  (let [{:keys [entries unread]} (classpaths root sources)]
-    {:externals (externals root entries sources) :unread unread
+  expanded, which runs the project's code.
+
+  `was` is an earlier answer for the same folder, its files being others by
+  now: what it took of the libraries is not read again where the same are
+  asked for."
+  [root sources expand? was]
+  (let [deps (into {} (for [{:keys [path text]} sources :when (str/ends-with? path "deps.edn")] [path text]))
+        {:keys [entries unread] :as answered} (if (= deps (:deps was)) (:answered was) (classpaths root sources))
+        paths (outside root entries sources)]
+    {:externals (if (= paths (:paths was)) (:externals was) (externals paths)) :unread unread
+     :deps deps :answered answered :paths paths
      :expansion (when expand? (expansion root (classpath root) sources))}))

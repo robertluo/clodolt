@@ -49,9 +49,10 @@
   "What is known of code outside the project at `root`, for the code of its
   `sources`: {:externals :expansion}, as `graph` takes them, and :unread,
   [text], the libraries that could not be told. Runs `clojure`, and with
-  `expand?` the project's own code, for its macros."
-  [root sources expand?]
-  (known/known root sources expand?))
+  `expand?` the project's own code, for its macros. `was`, an earlier answer
+  for that folder, spares it reading the same libraries again."
+  ([root sources expand?] (known root sources expand? nil))
+  ([root sources expand? was] (known/known root sources expand? was)))
 
 (defn classpath
   "The classpath of the project at `root`, [entry]; nil without a deps.edn.
@@ -82,6 +83,12 @@
 (defn conflict-tag "How the markers of conflict `id` name it." [id] (view/conflict-tag id))
 
 (defn same-code? "Whether texts `a` and `b` differ in layout only." [a b] (layout/same-code? a b))
+
+(defn differing-files
+  "The paths of the files that graphs `a` and `b` do not hold alike, their ids
+  aside."
+  [a b]
+  (graph/differing-files a b))
 
 (defn keep-layout
   "Text `theirs`, with the top-level forms it shares with text `ours` as

@@ -1,7 +1,7 @@
 # A remote that is Git
 
-Status: design agreed 2027-01-01, nothing built yet. Names of new attributes and functions
-are proposals until their step is done.
+Status: design agreed 2027-01-01; step 1 is built (section 7): a fetch by hand. What is
+about going out, the background and the web client is design still.
 
 A project here and a repository on GitHub, say, are kept in step by the running server, in
 the background. CloDolt stays the version control and needs no Git: this is for a project
@@ -51,9 +51,12 @@ says so, and which branches it is for:
 {"github" {:kind :git
            :url "https://github.com/owner/repo.git"
            :project "owner/repo"
-           :in  ["main"]                  ; brought here, by itself
-           :out []}}                      ; sent there, by itself: none unless named
+           :in  ["main"]                  ; brought here
+           :starts {"8354fc83…" "117eebe2…"} ; a Git commit, and the one here it is (section 4)
+           :failing {"main" {:commit "…" :why "…" :since #inst "…"}}}} ; only where it is so
 ```
+
+`:out`, the branches sent there, comes with step 4.
 
 - **In is by itself, out is by name.** Pushing makes public, so a branch goes out only when
   an admin has named it, and `main` is no exception.
@@ -80,16 +83,19 @@ asked. Then, for each commit that is new, parents first:
 When all are there, one operation moves `main@github`, and `main` with it where nothing was
 added here. So it is one step to undo, and one cut short goes on where it was.
 
-- **Which Git commit it is** is kept beside the commit, not in it: a commit's id is a hash of
-  what it says, and GitHub is not what it says. Core keeps it as a string it does not read.
+- **Which Git commit it is, its change id says**: the first 32 digits of Git's hash, each
+  written as one of the letters `k` to `z`. So nothing is kept beside a commit, and a fetch
+  cut short knows what is here. Only where it starts, and later what goes out, has to be noted.
 - **A merge** is matched with what CloDolt makes of its two parents, not with the first alone:
   else what the second brought would be new, under new ids. What Git's result says wins.
+  Git may merge more than two; here such a commit sits on the first two, and says so.
 - **A commit that does not read** (a parenthesis missing, a var deleted that is still used)
   is passed over when a later one does: the change of the later stands for both, and says
   so. At the tip there is no later one: the state is failing until there is.
 - **A squash merge** is a new commit that says what ours do. Where `main` here and there have
   parted but their code is the same, `main` moves to theirs. It is the one move that is not
-  forward: nothing is lost by it, it is told, and undone as one operation.
+  forward: nothing is lost by it, it is told, and undone as one operation. This comes with
+  step 4: until something goes out from here, there is nothing to squash.
 - **What CloDolt cannot hold**, a symbolic link or a submodule, makes a commit one that does
   not read. Neither this repository nor lasagna-pattern has any.
 - **Libraries are looked up** by running `clojure -Spath` on the commit's `deps.edn` in a
@@ -103,6 +109,9 @@ be each other; when they differ it is refused, with the files. From there on, on
 after is brought. History before it may be added later, below; it is not part of this.
 
 An empty project starts at any commit: that one is its import.
+
+    clodolt remote github https://github.com/owner/repo.git --git 8354fc83
+    clodolt fetch --remote github
 
 ## 5. Going out
 
@@ -130,12 +139,13 @@ that ends it. One remote at a time, so a large one does not slow what people do;
 is told once and tried again each minute. A server that was off catches up when it starts.
 A fetch can be asked for at once too.
 
-It is the `git-interop` component's, over the API in process. Core gets three things: a
-remote's kind, a commit's name elsewhere, and its state to ask for. It runs no Git.
+It is the `git-interop` component's (`robertluo.clodolt.git.remote`), over the API in process.
+Core has a remote's kind and where it fails, and makes a commit of what a folder says
+(`robertluo.clodolt/commit-of`). It runs no Git.
 
 ## 7. Steps
 
-1. **In, by hand.** The remote, the start (section 4), and a command that brings in what is
+1. ✔ **In, by hand.** The remote, the start (section 4), and a command that brings in what is
    new, with each commit compared and the state kept. Tried on a copy of the project
    `clodolt`; and on one of lasagna-pattern, which has merges and other people's layout,
    to measure what a commit takes.
@@ -149,9 +159,11 @@ the rest.
 
 ## Open
 
-- **How long a commit takes.** Reading one analyzes the whole project. An import of 4,700
-  definitions took about 12 s; what a small commit takes, its parent being known, is not
-  measured. When it is long, only the files it touched have to be read again.
+- **How long a commit takes.** Reading one analyzes the whole project: about 5 s each for
+  lasagna-pattern, 11 s for this repository, and some 10 s more for the first of a fetch and
+  where a `deps.edn` changed, to read the libraries (2027-01-01). That does for what comes
+  in a day; lasagna-pattern's whole history would take about 25 minutes. To be faster, only
+  the files a commit touched have to be read again.
 - **Pull requests** as something of their own: a branch goes out, and the request is made on
   GitHub.
 - **Tags** are not brought.

@@ -204,22 +204,33 @@
 ;; ---------------------------------------------------------------------------
 ;; Projects elsewhere
 
-(defn fetched [remote {:keys [commits branches]}]
-  (str/join "\n" (cons (str "Got " commits " commits")
-                       (for [{:keys [branch commit local]} branches]
-                         (str "  " branch "@" remote " " (subs commit 0 8) ": "
+(defn- not-brought "What of branch `b` could not be brought, `failing` telling it." [b {:keys [commit why since]}]
+  (str "  " b " is further there: " (subs commit 0 (min 8 (count commit))) " could not be brought, since " (local-time (.toInstant ^java.util.Date since)) ": " why))
+
+(defn fetched
+  "What a fetch from `remote` brought; `:passed` and `:failing` are of a Git
+  repository."
+  [remote {:keys [commits branches passed failing]}]
+  (lines (str "Got " commits " commits")
+                       (for [[sha why] (sort passed) :when (not-any? #(= sha (:commit %)) (vals failing))]
+                         (str "  Passed over " (subs sha 0 (min 8 (count sha))) ", a later one stands for it: " why))
+                       (for [[b how] (sort failing)] (not-brought b how))
+                       (for [{:keys [branch commit local rewritten?]} branches]
+                         (str "  " branch "@" remote " " (subs commit 0 8) (when rewritten? ", rewritten there") ": "
                               (case local
                                 :same (str branch " is the same")
                                 :moved (str branch " moved along")
                                 :ahead (str branch " is ahead: push it")
                                 :diverged (str branch " went on here too: merge " branch "@" remote " into it")
-                                :untracked (str "no branch " branch " here")))))))
+                                :untracked (str "no branch " branch " here"))))))
 
 (defn sent [{:keys [commits branches]}]
   (lines (str "Sent " commits " commits") (moved-lines (map (juxt :branch :from :to) branches))))
 
 (defn remotes [remotes]
-  (lines (for [[name {:keys [url project]}] (sort remotes)] (str name " " url " " project))))
+  (lines (for [[name {:keys [url project kind failing]}] (sort-by key remotes)]
+           (into [(str name " " url " " project (when kind (str " (" (clojure.core/name kind) ")")))]
+                 (for [[b how] (sort-by key failing)] (not-brought b how))))))
 
 (defn serving [port {:user/keys [name email]} project]
   (str "Serving the API at http://127.0.0.1:" port "/api as " name " <" email ">"

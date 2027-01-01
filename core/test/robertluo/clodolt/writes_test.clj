@@ -169,6 +169,13 @@
         settings #(:settings (:state (does start (set-to %))))]
     (is (= {:test-command ["true"]} (settings {:project/test-command ["true"]})))
     (is (= {:test-command nil} (settings {:project/test-command nil})))
+    (let [git (fn [url] (settings {:project/remotes {"github" {:kind :git :url url :project "a/b" :in ["main"]}}}))]
+      (is (= "https://github.com/a/b.git" (get-in (git "https://github.com/a/b.git") [:remotes "github" :url])))
+      (is (git "git@github.com:a/b.git"))
+      (is (git "ssh://git@h/a"))
+      (is (git "/tmp/a"))
+      (doseq [url ["https://u:p@h/a" "https://token@h/a" "ext::sh -c x" "--upload-pack=x" "http://h/a"]]
+        (is (thrown? Exception (git url)) url)))
     (is (= {:remotes {"origin" {:url "http://h/api" :project "p"}}} (settings {:project/remotes {"origin" {:url "http://h/" :project "p"}}})))
     (is (= [{:trusted? false} {:trusted? nil}] (map #(settings {:project/trusted? %}) [false true])) "kept is only that it is not")
     (is (empty? (:entries (:state (does start (set-to {:project/test-command ["true"]}))))) "outside its history")

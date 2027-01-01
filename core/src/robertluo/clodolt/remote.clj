@@ -53,8 +53,10 @@
 
 (defn- end-of
   "`x`, a value here or elsewhere, as an end of an exchange."
-  [{:keys [pull branches] :as x}]
-  (if (remote? x)
+  [{:keys [pull branches tips] :as x}]
+  (cond
+    tips {:branches tips :missing (constantly []) :packed (constantly [])}
+    (remote? x)
     (let [ask #(working-copy/ask pull %)]
       {:at (when (:url (:remote x)) (:remote x))
        :branches branches
@@ -62,6 +64,7 @@
        :packed (fn [ids]
                  (vec (for [[pattern vars] (exchange/asked ids), :let [got (ask pattern)], [id v] vars]
                         (or (got v) (throw (ex-info (str "Commit " id " is no longer there") {:type :conflict}))))))})
+    :else
     (let [state (ops/state (:conn x)), heads (exchange/own (ops/heads (:conn x)))]
       {:branches heads
        :missing (fn [branch since] (mapv exchange/commit-entity (exchange/missing state (heads branch) since)))

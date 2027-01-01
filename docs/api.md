@@ -105,7 +105,8 @@ all, until a server admin restores or purges it. `:project/directory`
 `:project/test-command` (an argv, `["clojure" "-X:test"]` by default) are
 how its tests run (`:test-runs`). `:project/remotes`, `{name {:url :project}}`,
 are the projects elsewhere it exchanges changes with; the server itself never
-goes there. `:project/trusted?` is true unless the project was cloned from another
+goes there. Since `:version` 36 one may have `:kind :git`: a Git repository, with `:in`,
+`:starts` and `:failing` (git.md, The remote). `:project/trusted?` is true unless the project was cloned from another
 server and no one has said yet that its code may run by itself, as a view's does (views.md).
 A server admin sets these, nil removes one of the first three. They are settings, outside history: undo does not touch them.
 
@@ -896,6 +897,10 @@ not:
 - **Its transactions** are commits, then one effect at most: that one happens
   or not, and is checked there, by the role held there.
 - Two projects here exchange changes the same way, connections to both given.
+- **From a Git repository** the `git-interop` component brings them (git.md):
+  `robertluo.clodolt.git.remote/start` and `fetch`. It uses `commit-of`, the effect that
+  stores what a folder says as a commit with an author, a date and parents given, and
+  `incoming` of `{:tips {branch commit}}`, where branches are once their commits are here.
 
 **A server** holds projects: `{:registry name}` here (nil is the configured
 one), `{:url url}` elsewhere. `pull` asks it for `:projects` and, a server

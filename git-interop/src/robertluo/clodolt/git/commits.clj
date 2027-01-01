@@ -1,0 +1,136 @@
+(ns robertluo.clodolt.git.commits
+  "Git's commits as ours: what git prints of them, read, and which become what
+  here (docs/git.md, Coming in). Pure: what reads a commit's files is given."
+  (:require [clojure.string :as str]))
+
+(defn change-id
+  "The id of the change that Git commit `sha` is: its first 32 digits, each a
+  letter."
+  {:examples {["0123456789abcdef0123456789abcdef01234567"] "klmnopqrstuvwxyzklmnopqrstuvwxyz"}}
+  [sha]
+  (apply str (map #(nth "klmnopqrstuvwxyz" (Character/digit (char %) 16)) (take 32 sha))))
+
+(defn short-sha [sha] (subs sha 0 (min 8 (count sha))))
+
+;; ---------------------------------------------------------------------------
+;; What git prints
+
+(defn- fields [text] (str/split text #"\x00" -1))
+
+(defn lineage
+  "What `git rev-list --parents` printed: [[sha [parent]]], in its order."
+  {:examples {["b a\na\n"] [["b" ["a"]] ["a" []]], [""] []}}
+  [out]
+  (vec (for [line (str/split-lines out) :when (seq line), :let [[sha & ps] (str/split line #" ")]] [sha (vec ps)])))
+
+(def log-format "How `git log -z` is to print what `told` reads." "--format=%H%x00%an%x00%ae%x00%at%x00%B")
+
+(defn told
+  "What `git log -z` in `log-format` printed: [{:sha :author :date
+  :description}], in its order."
+  {:examples {["s\u0000Ann\u0000a@x\u00002\u0000Fix\n\nWhy\n\u0000"]
+              [{:sha "s" :author {:user/name "Ann" :user/email "a@x"} :date #inst "1970-01-01T00:00:02" :description "Fix\n\nWhy"}]
+              [""] []}}
+  [out]
+  (vec (for [[sha who email at message] (partition 5 (fields out))]
+         {:sha sha :author {:user/name who :user/email email} :date (java.util.Date. (* 1000 (parse-long at)))
+          :description (str/trimr message)})))
+
+(defn- outside? [path] (some #(or (#{"" "." ".."} %) (= ".git" (str/lower-case %))) (str/split path #"/" -1)))
+
+(defn tree
+  "What `git ls-tree -r -z` printed: {path {:blob :executable?}}. Throws, as
+  of what cannot be read, where there is what no project holds: a link,
+  another repository."
+  {:examples {["100644 blob 1\ta b.clj\u0000100755 blob 2\tbin/x\u0000"] {"a b.clj" {:blob "1" :executable? false} "bin/x" {:blob "2" :executable? true}}}}
+  [out]
+  (into {} (for [entry (fields out) :when (seq entry)
+                 :let [[about path] (str/split entry #"\t" 2), [mode _ blob] (str/split about #" ")]]
+             (if-let [what (or ({"120000" "a symbolic link" "160000" "a submodule"} mode) (when (outside? path) "no path of a project"))]
+               (throw (ex-info (str path " is " what) {:type :unreadable :path path}))
+               [path {:blob blob :executable? (= "100755" mode)}]))))
+
+(defn steps
+  "What makes a folder holding tree `was` hold tree `now`: {:remove [path]
+  :write [[path file]]}."
+  {:examples {[{"a" {:blob "1"} "b" {:blob "2"} "c" {:blob "3"}} {"a" {:blob "1"} "b" {:blob "4"} "d" {:blob "3"}}]
+              {:remove ["c"] :write [["b" {:blob "4"}] ["d" {:blob "3"}]]}}}
+  [was now]
+  {:remove (vec (sort (remove now (keys was))))
+   :write (vec (sort-by key (remove (fn [[path file]] (= file (was path))) now)))})
+
+;; ---------------------------------------------------------------------------
+;; Which become what
+
+(defn- standing
+  "The commit here that Git commit `sha` is, `at` having those that are; where
+  it is none that of its first parent, and so on. Nil for what came before
+  where it starts."
+  [at above sha]
+  (loop [sha sha] (when sha (or (at sha) (recur (first (above sha)))))))
+
+(defn- stood-for
+  "Those of `passed` that a commit with parent `sha` stands for too, nearest
+  first."
+  [at above passed sha]
+  (->> sha (iterate #(first (above %))) (take-while #(and % (not (at %)))) (filter passed)))
+
+(defn description
+  "What commit `c` is to say of itself: Git's message, and what of Git is not
+  to be seen here, `passed` {sha why} being those it stands for."
+  {:examples {[{:description "Fix"} 1 {}] "Fix"
+              [{:description "Fix"} 1 {"0123456789" "no end"}] "Fix\n\nStands for Git's 01234567 too, which does not read: no end"
+              [{:description "M"} 3 {}] "M\n\nMerges 3 in Git; here it sits on the first two"}}
+  [c parents passed]
+  (str/join "\n\n" (concat [(:description c)]
+                           (for [[sha why] passed] (str "Stands for Git's " (short-sha sha) " too, which does not read: " why))
+                           (when (< 2 parents) [(str "Merges " parents " in Git; here it sits on the first two")]))))
+
+(defn brought
+  "`commits`, as `told` has them, parents first, made ours by `read`, a
+  function of one and its parents here. `at` are those that are already, {sha
+  commit}, and `above` the parents of all in Git. `read` answers {:commit id},
+  {:unreadable why}, or {:stop why}.
+
+  A commit that does not read is passed over: who comes after stands for it.
+  One that is on nothing here came before where it starts, and is left.
+  Answers {:at :passed :stop}, `:stop` [sha why] when one could not be brought
+  for no fault of its own: none is after it."
+  [read at above commits]
+  (reduce (fn [{:keys [at passed] :as r} {:keys [sha] :as c}]
+            (let [theirs (above sha)
+                  ps (vec (take 2 (distinct (keep #(standing at above %) theirs))))
+                  over (select-keys passed (mapcat #(stood-for at above passed %) theirs))]
+              (if (empty? ps)
+                r
+                (let [{:keys [commit unreadable stop]}
+                      (read (assoc c :change (change-id sha) :parents ps :description (description c (count theirs) over)))]
+                  (cond commit (assoc-in r [:at sha] commit)
+                        unreadable (assoc-in r [:passed sha] unreadable)
+                        :else (reduced (assoc r :stop [sha stop])))))))
+          {:at at :passed {} :stop nil}
+          commits))
+
+(defn tips
+  "Where the branches `there`, {branch sha}, are here, after `brought`:
+  {branch commit}."
+  [{:keys [at]} above there]
+  (into {} (for [[b sha] there, :let [c (standing at above sha)] :when c] [b c])))
+
+(defn failing
+  "What could not be brought of the branches `there`, by branch: {:commit :why
+  :since}, as it was in `before` while it is the same, or as of `now`."
+  {:examples {[{:at {"a" 1} :passed {"b" "no end"}} {"main" "a" "dev" "b"} {} 9] {"dev" {:commit "b" :why "no end" :since 9}}
+              [{:at {} :passed {"b" "no end"}} {"dev" "b"} {"dev" {:commit "b" :why "no end" :since 1}} 9] {"dev" {:commit "b" :why "no end" :since 1}}
+              [{:at {} :passed {} :stop ["a" "torn"]} {"dev" "b"} {} 9] {"dev" {:commit "a" :why "torn" :since 9}}}}
+  [{:keys [at passed stop]} there before now]
+  (into {} (for [[b sha] there :when (not (at sha))
+                 :let [[commit why] (if (passed sha) [sha (passed sha)] (or stop [sha "It is on nothing that is here"]))
+                       was (before b)]]
+             [b (if (= [commit why] ((juxt :commit :why) was)) was {:commit commit :why why :since now})])))
+
+(defn project-of
+  "What the repository at `url` is called: its owner and name."
+  {:examples {["https://github.com/a/b.git"] "a/b", ["git@github.com:a/b.git"] "a/b", ["/tmp/x/y"] "x/y", ["file:///y"] "y"}}
+  [url]
+  (->> (str/split (str/replace url #"\.git/?$" "") #"[/:]+") (take-last 2) (remove #(or (str/blank? %) (= "file" %))) (str/join "/")))

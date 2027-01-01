@@ -980,3 +980,11 @@
                   (map (fn [f] [(:path f) {:ns (some-> (:ns f) ns-name)
                                            :units (mapv #(unit (get units %)) (:units f))}]))
                   (vals files))}))
+
+(defn differing-files
+  "The paths of the files that graphs `a` and `b` do not hold alike, their ids
+  aside."
+  [a b]
+  (let [of (fn [g] (let [{:keys [files requires]} (canonical g)] (update-vals files #(assoc % :requires (get requires (:ns %))))))
+        x (of a), y (of b)]
+    (vec (sort (filter #(not= (x %) (y %)) (into (set (keys x)) (keys y)))))))

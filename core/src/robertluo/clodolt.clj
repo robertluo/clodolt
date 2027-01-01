@@ -22,6 +22,7 @@
             [robertluo.clodolt.db :as db]
             [robertluo.clodolt.directory :as directory]
             [robertluo.clodolt.effects :as effects]
+            [robertluo.clodolt.foreign :as foreign]
             [robertluo.clodolt.formats :as formats]
             [robertluo.clodolt.history :as history]
             [robertluo.clodolt.layout :as layout]
@@ -29,6 +30,7 @@
             [robertluo.clodolt.mentions :as mentions]
             [robertluo.clodolt.ops :as ops]
             [robertluo.clodolt.platforms :as platforms]
+            [robertluo.clodolt.project :as project]
             [robertluo.clodolt.registry :as registry]
             [robertluo.clodolt.remote :as remote]
             [robertluo.clodolt.store :as store]
@@ -124,6 +126,7 @@
   a project here, a server's projects, or a directory, which needs those of what it shows."
   ([] (connect {}))
   ([{:keys [project database user url immutable founder? collections server-collections formats folder from] dir :directory :or {immutable #{"main"}} :as to}]
+   (when (= :git (:kind to)) (throw (ex-info (str url " is a Git repository, not a CloDolt") {:type :invalid-mutation})))
    (when (and from (contains? to :registry))
      (from! (registry/parts (or (:registry to) (registry/database)) from)))
    (let [who (or user (me))
@@ -328,18 +331,22 @@
   ([directory db rev opts] (directory/view directory db rev opts)))
 
 (defn incoming
-  "The effects on project `db` that bring it what project `there` has and it has
-  not, worked out from the values of both, for `transact`: the commits its
+  "The effects on project `db` that bring it what project `there` has and it
+  has not, worked out from the values of both, for `transact`: the commits its
   branches reach, and where they are, kept as branches named `main@origin`. A
-  local branch of the same name moves along when nothing was added to it
-  here; otherwise merge `main@origin` into it.
+  local branch of the same name moves along when nothing was added to it here;
+  otherwise merge `main@origin` into it.
 
-  `:remote` is what `there` is called here (\"origin\"); the first time, that is
-  kept (`remotes`). On a new project, this makes a clone, not trusted until a
-  server admin says so (`:project/trusted?`). Answers {:tx-data
-  :report}: `:tx-data` is empty when there is nothing new; `:report` is
-  {:commits n :branches [{:branch :commit :local}]}, `:local` being :same,
-  :moved, :ahead, :diverged, or :untracked when there is no such branch here."
+  `:remote` is what `there` is called here (\"origin\"); the first time, that
+  is kept (`remotes`). On a new project, this makes a clone, not trusted until
+  a server admin says so (`:project/trusted?`). Answers {:tx-data :report}:
+  `:tx-data` is empty when there is nothing new; `:report` is {:commits n
+  :branches [{:branch :commit :local}]}, `:local` being :same, :moved, :ahead,
+  :diverged, or :untracked when there is no such branch here; `:rewritten?
+  true` where the remote's branch is not one that went on.
+
+  `there` may be {:tips {branch commit}} too: branches of what is no CloDolt,
+  all it has, at commits that were brought here already (`commit-of`)."
   ([db there] (incoming db there {}))
   ([db there opts] (here! db "A project elsewhere is brought nothing") (remote/incoming db there opts)))
 
@@ -355,6 +362,31 @@
   then notes here where its branches are."
   ([db there] (outgoing db there {}))
   ([db there opts] (here! db "What a project elsewhere has is not sent on") (remote/outgoing db there opts)))
+
+(defn commit-of
+  "The effect that gives a project what `directory`, a value, says as a commit
+  that another version control made: on `:parents`, one commit or two that are
+  here, as change `:change`, with its `:description`, `:author` ({:user/name
+  :user/email}) and `:date`. No branch reaches it until `incoming` says where
+  one is.
+
+  Matched with its parent, or with what CloDolt merges two to, what is the
+  same keeps its id, and renames are inferred. Answers {:tx-data :commit
+  :report}, `:same?` whether it says what its first parent does, and
+  `:differing`, the paths of files that do not say what the commit does: there
+  are to be none. `:known` is what was read of its libraries: given as `:was`
+  for the next commit in the same folder, it spares reading them again. Throws
+  `:unreadable` where the files cannot be read as a project."
+  [db directory told]
+  (here! db "A project elsewhere takes no commits of another kind")
+  (foreign/commit (project/known (:directory directory)) db directory told))
+
+(defn first-commits
+  "What each change of `db` was when it got here, those no branch reaches too:
+  {change-id commit}."
+  [db]
+  (here! db "The commits of a project elsewhere are not listed")
+  (into {} (map (juxt :change :commit)) (sort-by (comp - :at) (vals (force (:commits (ops/state (:conn db))))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Reading
@@ -675,8 +707,9 @@
   (db/data-dir))
 
 (defn remotes
-  "The projects elsewhere that project `db` knows: {name {:url :project}}, each to
-  be connected to."
+  "The projects elsewhere that project `db` knows: {name {:url :project}},
+  each to be connected to, but for those of `:kind` :git
+  (`robertluo.clodolt.git.remote`)."
   [db]
   (ops/remotes (:conn db)))
 

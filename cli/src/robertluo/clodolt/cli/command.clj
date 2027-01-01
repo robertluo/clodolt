@@ -52,6 +52,11 @@
   remote               the remotes
   remote <name> <url> --project <p>
                        name a project served elsewhere
+  remote <name> <url> --git <commit> [--at <rev>] [--branch <b>]
+                       name a Git repository, by https, ssh or a path here. Its
+                       <commit> is what <rev> (main) says, which is checked, or
+                       what a project starts with that has no code yet. `fetch
+                       --remote <name>` brings each commit after it as a change
   backup <dir> [<project>]
                        add a point to go back to in <dir>, on another disk say:
                        of the server here, with all its projects, or of one
@@ -102,6 +107,8 @@
    "--server" [:server identity]
    "--project" [:project identity]
    "--remote" [:remote identity]
+   "--git" [:git-commit identity]
+   "--at" [:at identity]
    "--backup" [:backup identity]
    "--takes-backups" [:takes-backups identity]})
 
@@ -130,14 +137,14 @@
   "What `args` ask for: {:command name :args [argument] :opts {option value}}, or
   {:usage text}, what to say when they ask for nothing there is."
   [args]
-  (let [{[a & more :as all] :positional :keys [error message server project] :as opts} (parse args)
+  (let [{[a & more :as all] :positional :keys [error message server project git-commit] :as opts} (parse args)
         [command args] (if (or (= "op" a) (and (= "backup" a) (#{"list" "check" "restore"} (first more)))) [(str/join " " (take 2 all)) (vec (rest more))] [a (vec more)])
         wrong (fn [why] {:usage (str why "\n\n" usage)})]
     (cond
       error (wrong error)
       (not (contains? (commands command) (count args))) {:usage usage}
       (and (#{"export" "link"} command) server (not project)) (wrong "--server needs --project")
-      (and (= "remote" command) (seq args) (not project)) (wrong "remote needs --project")
+      (and (= "remote" command) (seq args) (not project) (not git-commit)) (wrong "remote needs --project, or --git")
       (and (= "describe" command) (not message)) {:usage usage}
       :else {:command command :args args :opts (dissoc opts :positional)})))
 

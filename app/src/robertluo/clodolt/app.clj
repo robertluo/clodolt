@@ -4,6 +4,7 @@
   (:require [robertluo.clodolt.backup :as backup]
             [robertluo.clodolt.cli :as cli]
             [robertluo.clodolt.git :as git]
+            [robertluo.clodolt.git.remote :as git-remote]
             [robertluo.clodolt.markdown :as markdown]
             [robertluo.clodolt.runtime :as runtime]
             [robertluo.clodolt.web :as web])
@@ -14,6 +15,7 @@
   {:email-of git/email
    :formats [markdown/format]
    :folder git/folder
+   :git {:start git-remote/start :fetch git-remote/fetch}
    :backups {:transact backup/transact
              :points backup/points
              :point backup/point-at

@@ -12,7 +12,7 @@
             [robertluo.clodolt.clojure :as clj]
             [sg.flybot.lasagna.pattern.malli :as pm]))
 
-(def version "35")
+(def version "36")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -108,8 +108,16 @@
   [:map [:user/name [:string {:min 1}]] [:user/email [:string {:min 1}]]])
 
 (def ^:private remotes
-  "The projects elsewhere it fetches from and pushes to, by name."
-  [:map-of [:string {:min 1}] (closed [:url [:string {:min 1}]] [:project [:string {:min 1}]])])
+  "The projects elsewhere it fetches from and pushes to, by name. One of
+  `:kind` :git is a Git repository: `:in` are its branches brought here,
+  `:starts` the Git commits that are commits here, what came before them being
+  left there, and `:failing`, by branch, the one that could not be brought."
+  [:map-of [:string {:min 1}]
+   (closed [:url [:string {:min 1}]] [:project [:string {:min 1}]]
+           (opt :kind [:= :git])
+           (opt :in [:vector [:string {:min 1}]])
+           (opt :starts [:map-of :string :string])
+           (opt :failing [:map-of :string (closed [:commit :string] [:why :string] [:since inst?])]))])
 
 (def registry
   "Every shape of the schema, by name."

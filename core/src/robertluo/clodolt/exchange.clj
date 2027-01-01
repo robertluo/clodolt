@@ -98,7 +98,9 @@
                       (-> r (update :ids into new) (update :by-id merge (select-keys parents new))))))
                 {:ids [] :by-id {}} (sort branches))
         commit #(or (by-id %) (commit-here %))
-        done (vec (for [[b h] (sort branches)] {:branch b :commit h :local (followed immutable commit b (heads b) (was b) h)}))
+        done (vec (for [[b h] (sort branches)]
+                    (cond-> {:branch b :commit h :local (followed immutable commit b (heads b) (was b) h)}
+                      (and (was b) (not ((changes/ancestors-of commit [h]) (was b)))) (assoc :rewritten? true))))
         moves (into {} (for [{:keys [branch commit local]} done :when (= :moved local)] [branch {:from (heads branch) :to commit}]))]
     {:tx-data (-> []
                   (cond-> (seq settings) (conj [:project {:project/name project} settings]))

@@ -66,11 +66,13 @@
               [(what id) how]))))
 
 (defn synced
-  "The effects writing the edits of view `d` into its change."
+  "The effects writing the edits of view `d` into its change; `:read` is the
+  code of its files by itself."
   [known {:keys [view base] :as d} opts]
   (let [{:keys [change commit branch]} view
-        {:keys [report expansion-errors unread entities removed] :as r} (compared known d change base opts)]
-    {:tx-data (if (edited? r)
+        {:keys [report expansion-errors unread entities removed read] :as r} (compared known d change base opts)]
+    {:read read
+     :tx-data (if (edited? r)
                 [[:operations nil
                   (cond-> {:op/kind :sync :op/change change :op/base commit
                            :op/entities (update-vals entities (fn [es] (mapv #(assoc % :change/id change) es)))

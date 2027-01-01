@@ -70,6 +70,13 @@
   (is (= (lines "Sent 1 commits" "  main: 11111111 -> 22222222") (text/sent {:commits 1 :branches [{:branch "main" :from c1 :to c2}]})))
   (is (= (lines "a u p" "b v q") (text/remotes {"b" {:url "v" :project "q"} "a" {:url "u" :project "p"}})))
   (is (= "" (text/remotes nil)))
+  (let [failing {"main" {:commit "abcdefabcdef" :why "no end" :since #inst "2026-01-02"}}
+        said #(str/replace % #"since [-\d]+ [:\d]+\d" "since T")
+        line "  main is further there: abcdefab could not be brought, since T: no end"]
+    (is (= (lines "g u a/b (git)" line) (said (text/remotes {"g" {:url "u" :project "a/b" :kind :git :failing failing}}))))
+    (is (= (lines "Got 1 commits" "  Passed over 12345678, a later one stands for it: bad" line "  main@g 11111111, rewritten there: main moved along")
+           (said (text/fetched "g" {:commits 1 :passed {"1234567890" "bad" "abcdefabcdef" "no end"} :failing failing
+                                    :branches [{:branch "main" :commit c1 :local :moved :rewritten? true}]})))))
   (is (= "Serving the API at http://127.0.0.1:1/api as ann <a@x>, project t among them; Ctrl-C stops" (text/serving 1 {:user/name "ann" :user/email "a@x"} "t")))
   (is (= "Serving the API at http://127.0.0.1:1/api as ann <a@x>; Ctrl-C stops" (text/serving 1 {:user/name "ann" :user/email "a@x"} nil)))
   (is (= (lines "Error: Used" "  a.clj: (f) (g)") (text/failed "Used" [{:path "a.clj" :text "(f)" :var "g"}])))

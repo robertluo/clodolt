@@ -18,6 +18,7 @@
     "export a d --project p" "export" ["a" "d"] {:project "p"}
     "remote" "remote" [] {}
     "remote n u --project p" "remote" ["n" "u"] {:project "p"}
+    "remote n u --git c --at r" "remote" ["n" "u"] {:git-commit "c" :at "r"}
     "sync d --server s" "sync" ["d"] {:server "s"}
     "push --remote r" "push" [] {:remote "r"}
     "serve --port 0" "serve" [] {:port 0})
@@ -30,7 +31,7 @@
       "op log --limit many" "--limit needs a value"
       "export x y --server s" "--server needs --project"
       "link x y --server s" "--server needs --project"
-      "remote n u" "remote needs --project"))
+      "remote n u" "remote needs --project, or --git"))
   (testing "every command is told of"
     (doseq [c (keys @#'command/commands)] (is (str/includes? command/usage (str "\n  " c)) c))))
 

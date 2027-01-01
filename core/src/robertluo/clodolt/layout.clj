@@ -104,6 +104,14 @@
               g beside)
       (kinds/read-back old (into {} (for [[path text] texts :let [n (kinds/file-of old path text)] :when n] [n text])))))
 
+(defn- says-beside?
+  "Whether `text`, of a file at `path` that is kept beside the code of graph
+  `g`, says what `g` has of it, in whatever way: read into `g`, it is printed
+  the same."
+  [g path text]
+  (let [printed #(get (texts-beside %) path)]
+    (boolean (when-let [was (printed g)] (= was (printed (with-beside g g {path text})))))))
+
 ;; ---------------------------------------------------------------------------
 ;; Code to files
 
@@ -164,6 +172,17 @@
         (into files)
         (into kept)
         (into assets))))
+
+(defn differing
+  "The paths of `disk` that do not say what graph `g` says, in whatever way
+  they do, and those only one of the two has. `read` is the code of `disk` as
+  read by itself, where it has any; `says` is as `view-writes` has it."
+  [disk read g says]
+  (let [;; printing is slow: what reads the same is the same
+        unsure (set (clj/differing-files read g))
+        writes (view-writes disk {} (update g :files (partial into {} (filter #(unsure (:path (val %)))))) {:says says})
+        other? (fn [path] (let [{:keys [text]} (disk path)] (not (and text (says-beside? g path text)))))]
+    (vec (sort (distinct (concat (filter other? (keys writes)) (remove (paths-of g) (keys disk))))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Files to code
@@ -240,9 +259,9 @@
 
 (defn rebuilt
   "Reconciles graph `old` with `disk`, the files of a view of it, edited:
-  `clj/reconcile`'s answer, with :expansion-errors and :unread. `resolved` are
-  the conflicts of files that are entities (`robertluo.clodolt.formats`)
-  marked no more."
+  `clj/reconcile`'s answer, with :expansion-errors, :unread and :read, the
+  code of `disk` by itself. `resolved` are the conflicts of files that are
+  entities (`robertluo.clodolt.formats`) marked no more."
   [known disk old {:keys [expand? re-resolve again? resolved]}]
   (let [{:keys [sources assets open]} (marked (sources-and-assets disk) old (set resolved))
         [sources texts] (apart sources old)
@@ -250,6 +269,7 @@
         new (assoc (clj/graph sources k) :assets assets)
         r (clj/reconcile old new {:open open :re-resolve (or re-resolve #{}) :again? again?})]
     (assoc (update r :graph #(-> % (with-beside old texts)))
+           :read new
            :expansion-errors (expansion-errors expansion) :unread unread)))
 
 (defn reread

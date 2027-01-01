@@ -56,6 +56,20 @@
     (when (.getUserInfo uri) (refuse :invalid-mutation "Credentials do not belong in a remote's URL: it is stored"))
     (if (contains? #{"" "/"} (or (.getPath uri) "")) (str (str/replace url #"/$" "") "/api") url)))
 
+(defn git-url
+  "`url`, of a Git repository: by https, ssh or a path here. Refused when it
+  holds a password, or is anything else: Git runs programs that some name."
+  [url]
+  (cond
+    (re-find #"(?i)^[a-z+]+://[^/@]*:[^/@]*@|^https?://[^/]*@" url) (refuse :invalid-mutation "Credentials do not belong in a remote's URL: it is stored")
+    (re-matches #"(?i)(?:https|ssh|file)://[^\s]+|[\w.-]+@[\w.-]+:[^\s:]+|/.*" url) url
+    :else (refuse :invalid-mutation (str "Not a Git repository's URL: " url))))
+
+(defn- remote-kept [{:keys [kind url project] :as remote}]
+  (if (= :git kind)
+    (assoc remote :url (git-url url))
+    {:url (api-url url) :project project}))
+
 (defn- check-remote-name [remote]
   (when-not (re-matches #"[A-Za-z0-9][A-Za-z0-9_.-]*" (str remote))
     (refuse :invalid-mutation (str "Not a remote's name: " (pr-str remote)))))
@@ -66,9 +80,9 @@
   [v]
   (into {} (for [[k setting] settings :when (contains? v k), :let [x (get v k)]]
              [setting (case setting
-                        :remotes (not-empty (into (sorted-map) (for [[remote {:keys [url project]}] x]
+                        :remotes (not-empty (into (sorted-map) (for [[remote how] x]
                                                                  (do (check-remote-name remote)
-                                                                     [remote {:url (api-url url) :project project}]))))
+                                                                     [remote (remote-kept how)]))))
                         :trusted? (when (false? x) false)
                         x)])))
 

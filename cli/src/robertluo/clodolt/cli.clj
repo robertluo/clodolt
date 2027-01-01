@@ -171,10 +171,17 @@
     (clodolt/transact conn effects)
     (text/lines (str "Cloned " project " into database " dbname) (text/fetched "origin" report))))
 
-(defn- fetch [{:keys [connect conn db]} {:keys [remote] :or {remote "origin"}}]
-  (let [effects (clodolt/incoming @db (clodolt/db (elsewhere connect @db remote)) {:remote remote})]
-    (clodolt/transact @conn effects)
-    (text/fetched remote (:report effects))))
+(defn- git-remotes
+  "What brings from Git repositories, as `main` is given it."
+  [{:keys [git]}]
+  (or git (fail "There are no Git remotes in this CloDolt: it has no `git-interop` component")))
+
+(defn- fetch [{:keys [connect conn db] :as with} {:keys [remote] :or {remote "origin"}}]
+  (if (= :git (:kind (get (clodolt/remotes @db) remote)))
+    (text/fetched remote ((:fetch (git-remotes with)) @conn remote))
+    (let [effects (clodolt/incoming @db (clodolt/db (elsewhere connect @db remote)) {:remote remote})]
+      (clodolt/transact @conn effects)
+      (text/fetched remote (:report effects)))))
 
 (defn- push [{:keys [connect conn db]} {:keys [remote branch] :or {remote "origin" branch "main"}}]
   (let [there (elsewhere connect @db remote)
@@ -188,9 +195,11 @@
 
 (defn- remote
   ([{:keys [db]} _] (text/remotes (clodolt/remotes @db)))
-  ([{:keys [conn db]} {:keys [project]} name url]
+  ([{:keys [conn db] :as with} {:keys [project git-commit at branch]} name url]
+   (if git-commit
+     (text/fetched name ((:start (git-remotes with)) @conn name (cond-> {:url url :git-commit git-commit} at (assoc :rev at) branch (assoc :branch branch))))
    (let [{:keys [db-after]} (clodolt/transact @conn (command/remote (:name @conn) (clodolt/remotes @db) name url project))]
-     (str name " is project " project " at " (:url (get (clodolt/remotes db-after) name))))))
+     (str name " is project " project " at " (:url (get (clodolt/remotes db-after) name)))))))
 
 (defn- backups
   "What backs up, as `main` is given it."
@@ -294,7 +303,7 @@
 (defn run
   "Runs a command; answers [exit-code message]. `given` is as for `main`."
   ([args] (run args {}))
-  ([args {:keys [email-of served formats folder backups]}]
+  ([args {:keys [email-of served formats folder backups git]}]
    (let [{:keys [usage command args] {:keys [server project] :as opts} :opts} (command/asked args)
          who (delay (command/identity-of opts (System/getProperty "user.name") email-of))
          connect (comp clodolt/connect (partial command/to-connect {:reach http/pull :formats formats :folder folder}))
@@ -306,7 +315,8 @@
                ;; the project a view is made of: the one at --server, or here
                :source (delay (if server (connect {:url server :project project}) @conn))
                :served served
-               :backups backups}]
+               :backups backups
+               :git git}]
      (if usage
        [2 usage]
        (let [said (apply (commands command) with opts args)]
@@ -317,9 +327,10 @@
   API: {:email-of, a function that tells the user's email; :formats files may
   be in (see `clodolt/connect`); :folder, what else keeps a directory (there
   too); :backups, what backs up, {:transact :points :point :source :keep-up
-  :collections}, as `robertluo.clodolt.backup` has them; :served, what a
-  server is to have: {:collections (see `clodolt/connect`) :web, a Ring
-  handler}}, each optional."
+  :collections}, as `robertluo.clodolt.backup` has them; :git, what brings
+  from a Git repository, {:start :fetch}, as `robertluo.clodolt.git.remote`
+  has them; :served, what a server is to have: {:collections (see
+  `clodolt/connect`) :web, a Ring handler}}, each optional."
   [args given]
   (let [[code msg] (try (run args given)
                         (catch clojure.lang.ExceptionInfo e

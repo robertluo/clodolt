@@ -82,5 +82,98 @@ Each is a commit that works, and no step moves and changes at once.
    `code` what is asked in graph nodes; those that write through the API stay.
 
 Core is 11,212 lines now, and was 17,400; the component is 6,307. Core calls 65 of its
-functions. What they become, one public namespace with fewer and broader ones, is the step
-after.
+functions. What they become is section 7.
+
+## 7. One public namespace (proposed)
+
+`robertluo.clodolt.clojure` is what the component offers, 44 functions in place of 65, and
+core calls nothing under it. `g` is a graph, `id` what the name before it says. All are
+pure but for two, marked !, which run `clojure` and read jars.
+
+**Reading**
+
+```
+graph        [sources known]             -> g          sources: [{:path :text}]
+reconcile    [old new opts]              -> {:graph ..report}     old ids kept
+known      ! [root sources expand?]      -> {:externals :expansion :unread}
+classpath  ! [root]                      -> [entry], nil without a deps.edn
+```
+
+**Printing**
+
+```
+text         [g file-id options?]        -> a file's text
+unit-text    [g unit]                    -> a definition's text, which put-unit reads back
+sources      [g wanted?]                 -> [{:path :ns :units [{:id :name :kind :text}]}]
+called       [g unit-id]                 -> "f"
+conflict-tag [conflict-id]               -> "conflict 1a2b3c4d"
+same-code?   [text text]                 -> whether they differ in layout only
+keep-layout  [ours said theirs]          -> theirs, with the forms of ours as ours lays them out
+same-unit?   [base g unit unit]          -> whether they say the same, names as base has them
+```
+
+**Looking at a graph**
+
+```
+named        [node]                      -> #{var-id} it refers to or defines
+defines      [unit]                      -> [var-id]
+definitions  [g]                         -> {var-id unit-id}
+ns-form      [g ns-id]                   -> {:before :meta :more-meta :doc :clauses :requires-at :after}
+homes        [g]                         -> {ns-id path}
+matching     [g g]                       -> {ns-id ns-id}, one namespace in both
+edge-key     [edge]                      -> what there is one require of
+tidied       [g]                         -> g, origins of requires and orders worked out again
+```
+
+**Writing**, each to a new graph, from open nodes or text
+
+```
+assemble     [open]                      -> g, of a whole graph of open nodes
+put-unit     [g kind id v]               delete-unit      [g kind id]
+put-ns       [g id v]                    delete-ns        [g id]
+put-file     [g path v]                  delete-file      [g path]
+rename-var   [g id name]                 move             [g id path follows]
+settled      [before after]              -> after, its requires and ns forms made to fit
+left-out     [before after unit-id]      -> the comments a write lost, as text
+```
+
+**Asking**
+
+```
+affected     [before after ..]           what a change reaches
+stale-uses   [base ours theirs merged]   uses written for what the other side changed
+stale-since  [under g versions]          the same of a rebase
+entry        [g unit]                    -> {:in :name :file}
+tests        [g]                         what each test reaches
+untested     [g] [before after]
+unused       [called g] [called before after]
+libraries    [g]                         what is called of them
+excerpt      [g platform vars]           what these take to run there
+privates     [g]                         -> #{var-id}
+holds?       [edge platform]
+```
+
+**Platforms**: `platforms`, those code runs on here, and `in-order [names]`.
+
+### What becomes one
+
+| now | then |
+|---|---|
+| 9 calls of `robertluo.clodolt.project`, for a classpath and what is on it | `known`, `classpath`: they move, with the processes they start |
+| 5 of `api.unshape`, each on a part | `assemble` |
+| 5 of `robertluo.clodolt.findings`, in a loop that reads old versions | `stale-since`: the loop moves; what reads a version is a function it is given |
+| `parse`, `code-children` and 50 lines of `robertluo.clodolt.layout` on forms | `same-code?`, `keep-layout` |
+| the ns form, and its parts | `ns-form` |
+| two ways to work out requires and orders | `tidied` |
+| `refuse`, `not-found`, `file-at` | core's own, a line each |
+
+### Steps
+
+1. The logic that moves, in place, under the names above, with its tests.
+2. The namespace; core calls it alone; the decision `clojure-internals` says so for core too.
+
+### Not in it
+
+**Merging.** Most of `robertluo.clodolt.merge` is about code, and so is half of
+`things/check`. It could come as `merge` and `check`. It would take four functions off the
+list and add two, so it is no reason to wait; it would make core thinner. To decide after.

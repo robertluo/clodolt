@@ -3,7 +3,8 @@
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [malli.core :as m]
-            [robertluo.clodolt.api.edit :as edit]
+            [robertluo.clodolt.api.edit :as beside]
+            [robertluo.clodolt.clojure.edit :as edit]
             [robertluo.clodolt.api.reads :as reads]
             [robertluo.clodolt.api.schema :as schema]
             [robertluo.clodolt.changes :as changes]
@@ -250,8 +251,8 @@
     (testing "files added and removed; other files by their bytes"
       (let [b (-> g
                   (edit/delete-file "src/a/other.clj")
-                  (edit/create-asset "NOTES" {:asset/content (.getBytes "hi\n")})
-                  (edit/create-asset "logo.png" {:asset/content (byte-array [0 1 2])}))]
+                  (beside/create-asset "NOTES" {:asset/content (.getBytes "hi\n")})
+                  (beside/create-asset "logo.png" {:asset/content (byte-array [0 1 2])}))]
         (is (= [{:file/path "NOTES" :diff/status :added :text/new "hi\n"}
                 {:file/path "logo.png" :diff/status :added :file/binary? true}
                 {:file/path "src/a/other.clj" :diff/status :removed :text/old "(ns a.other)\n\n(defn alone [] 1)\n"}]

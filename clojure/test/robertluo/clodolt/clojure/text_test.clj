@@ -1,11 +1,10 @@
-(ns robertluo.clodolt.api.code-test
+(ns robertluo.clodolt.clojure.text-test
   "Qualified code: what is printed reads back to the same nodes, and what
   an agent writes means what it says."
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
-            [robertluo.clodolt.api.code :as code]
-            [robertluo.clodolt.api.edit :as edit]
-            [robertluo.clodolt.api.edits :as edits]
+            [robertluo.clodolt.clojure.text :as text]
+            [robertluo.clodolt.clojure.edit :as edit]
             [robertluo.clodolt.clojure.corpus :as corpus]
             [robertluo.clodolt.clojure.graph :as graph]
             [robertluo.clodolt.clojure.view :as view]))
@@ -21,7 +20,7 @@
     {:before (subvec its 0 (:anchor u)) :form (nth its (:anchor u)) :after (subvec its (inc (:anchor u)))}))
 
 (defn- round-trip [g u]
-  (code/read-unit g (get-in g [:files (:file u) :ns]) (code/unit-text g u)))
+  (text/read-unit g (get-in g [:files (:file u) :ns]) (text/unit-text g u)))
 
 (defn- spellings-apart
   "Where nodes `a` and `b` differ only in the spelling of references, the
@@ -50,7 +49,7 @@
                          (and (#{:core :refer :same-ns} was)
                               (= :qualified now)))
                        d))
-          (code/unit-text g u)))))
+          (text/unit-text g u)))))
 
 (def ^:private sample
   {"src/a/util.clj" "(ns a.util)\n\n(defn helper \"Helps.\" [x] (inc x))\n"
@@ -82,8 +81,8 @@
         put (fn [g text] (edit/put-unit g :def (:id run) {:text text}))
         create (fn [g text] (edit/put-unit g :def nil {:file "src/a/core.clj" :text text}))]
     (testing "printed as the namespace writes it"
-      (is (= ";; runs\n(defn run [x] (u/helper x)) ; it does" (code/unit-text g run)))
-      (is (= "(defn helper \"Helps.\" [x] (inc x))" (code/unit-text g (unit-of g "a.util" "helper")))))
+      (is (= ";; runs\n(defn run [x] (u/helper x)) ; it does" (text/unit-text g run)))
+      (is (= "(defn helper \"Helps.\" [x] (inc x))" (text/unit-text g (unit-of g "a.util" "helper")))))
     (testing "read as Clojure reads it: bare symbols resolve in the namespace"
       (let [g2 (put g "(defn run\n  \"Runs [[u/helper]].\"\n  [x]\n  (str/upper-case (str (u/helper x))))")
             u (get-in g2 [:units (:id run)])]
@@ -93,15 +92,15 @@
         (is (str/includes? (get (texts g2) "src/a/core.clj")
                            "(defn run \"Runs [[u/helper]].\" [x] (str/upper-case (str (u/helper x))))"))
         (is (= "(defn run \"Runs [[u/helper]].\" [x] (str/upper-case (str (u/helper x))))"
-               (code/unit-text g2 u)) "laid out"))
+               (text/unit-text g2 u)) "laid out"))
       (let [g2 (create g "(defn twice [x] (run (run x)))")]
         (is (= #{["clojure.core/defn" :core] ["a.core/run" :same-ns]} (refs g2 (unit-of g2 "a.core" "twice"))) "its own vars")))
     (testing "a comment keeps its text, and its links are edges"
       (let [text ";; as [[u/helper]]\n(defn run\n  [x]\n  ;; see [[run]], not [[nope]]\n  (u/helper x)) ; [[u/helper]]"
             g2 (put g text), u #(get-in % [:units (:id run)])]
-        (is (= text (code/unit-text g2 (u g2))))
+        (is (= text (text/unit-text g2 (u g2))))
         (is (= (u g2) (u (put g2 text))) "written again, nothing changes")
-        (is (str/includes? (code/unit-text (edit/rename-var g2 (:var (u g2)) "go") (u g2)) "see [[go]], not"))))
+        (is (str/includes? (text/unit-text (edit/rename-var g2 (:var (u g2)) "go") (u g2)) "see [[go]], not"))))
     (testing "a library's namespace is required by the reference"
       (let [g2 (create g "(defn tidy [xs] (clojure.set/union xs #{1}))")
             text (get (texts g2) "src/a/core.clj")]
@@ -112,25 +111,23 @@
             u (unit-of g2 "a.core" "local")]
         (is (= #{["clojure.core/defn" :core] ["clojure.core/let" :core] ["clojure.core/vec" :core]} (refs g2 u))
             "parameters, destructuring and bindings, not the defaults")
-        (is (= "(defn local [inc {:keys [map] :or {map vec}}] (let [str 1] (inc (map str))))" (code/unit-text g2 u))))
+        (is (= "(defn local [inc {:keys [map] :or {map vec}}] (let [str 1] (inc (map str))))" (text/unit-text g2 u))))
       (let [g2 (create g "(defn sym [] [(#clj/sym inc 1) '(map)])")
             u (unit-of g2 "a.core" "sym")]
         (is (= #{["clojure.core/defn" :core]} (refs g2 u)) "tagged, or quoted: data")
         (is (str/includes? (get (texts g2) "src/a/core.clj") "(defn sym [] [(inc 1) '(map)])"))
-        (is (= "(defn sym [] [(#clj/sym inc 1) '(map)])" (code/unit-text g2 u)) "and printed so"))
+        (is (= "(defn sym [] [(#clj/sym inc 1) '(map)])" (text/unit-text g2 u)) "and printed so"))
       (let [g2 (create g "(defn shadow [str] (clojure.core/str str))")
             u (unit-of g2 "a.core" "shadow")]
         (is (contains? (refs g2 u) ["clojure.core/str" :qualified]) "where a local shadows it, a var is qualified")
-        (is (= "(defn shadow [str] (clojure.core/str str))" (code/unit-text g2 u)))))
+        (is (= "(defn shadow [str] (clojure.core/str str))" (text/unit-text g2 u)))))
     (testing "refusals name what to fix"
       (is (= "No var a.util/nope"
              (refusal #(put g "(defn run [x] (u/nope x))"))))
       (is (re-find #"definition of run no longer names it$"
                    (refusal #(put g "(defn runner [x] x)"))))
       (is (re-find #"Not readable as Clojure"
-                   (refusal #(put g "(defn run [x]"))))
-      (is (re-find #"code is the whole definition"
-                   (refusal #(edits/edited :definitions g {} {:definition/code "(defn run [x] x)" :definition/after []} (:id run))))))))
+                   (refusal #(put g "(defn run [x]")))))))
 
 (deftest an-alias-that-code-makes-is-not-a-library
   (let [comment-text "(comment\n  (require '[a.lww :as lww])\n  (lww/replica 1))"
@@ -172,6 +169,6 @@
                             {:id id :file path :text code})
                   without (edit/delete-unit with-it :method id)]]
       (testing path
-        (is (= code (code/unit-text with-it (get-in with-it [:units id]))))
+        (is (= code (text/unit-text with-it (get-in with-it [:units id]))))
         (is (= (multi g) (multi with-it) (multi without))
             "the multimethod stays its own definition's")))))

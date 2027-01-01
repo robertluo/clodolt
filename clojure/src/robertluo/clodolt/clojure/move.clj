@@ -1,6 +1,6 @@
-(ns robertluo.clodolt.api.move
+(ns robertluo.clodolt.clojure.move
   "Moving a definition to another namespace (docs/api.md, Definitions): a pure
-  function from a graph to a graph, as the writes of `api.edit` are.
+  function from a graph to a graph, as those of `edit` are.
 
   What refers to a var does so by its id, so nothing that uses it changes but
   how the use is spelled, and the requires that takes. What a move cannot keep
@@ -9,9 +9,8 @@
   a symbol that may or may not name the var."
   (:require [clojure.set :as set]
             [clojure.string :as str]
-            [robertluo.clodolt.api.code :as code]
-            [robertluo.clodolt.api.edit :as edit]
-            [robertluo.clodolt.api.shape :as shape]
+            [robertluo.clodolt.clojure.text :as text]
+            [robertluo.clodolt.clojure.edit :as edit]
             [robertluo.clodolt.clojure.branches :as branches]
             [robertluo.clodolt.clojure.definition :as definition]
             [robertluo.clodolt.clojure.graph :as graph]
@@ -151,7 +150,7 @@
         may? (fn [x] (some #(and (= :symbol (:tag %)) (not (:role %)) (bare (:name %)))
                            (mapcat #(tree-seq :children :children %) (:items x))))
         in (fn [x pred]
-             (for [{:keys [symbol var]} (code/unknown g x) :when (pred symbol var)]
+             (for [{:keys [symbol var]} (text/unknown g x) :when (pred symbol var)]
                (str symbol " in " (unit-name g x))))
         doubtful (concat (in u (fn [_ var] (not (cores (first (str/split var #"/" 2))))))
                          (mapcat (fn [x] (when (and (not= (:id x) (:id u)) (ns-of g x) (may? x))
@@ -374,7 +373,7 @@
         ;; a declare is enough
         there (reduce (fn [m [i x]]
                         (reduce #(update %1 %2 (fnil min i) i) m
-                                (concat (shape/defined-vars (get-in g [:units x])) (mapcat #(declared g %) (items x)))))
+                                (concat (definition/defined-vars (get-in g [:units x])) (mapcat #(declared g %) (items x)))))
                       {} (map-indexed vector others))
         needs (->> (used-by (:items u)) (remove vars) (keep #(when-let [i (there %)] [i %])) sort last)
         user (first (keep-indexed (fn [i x] (when (some vars (used-by (items x))) i)) others))
@@ -434,7 +433,7 @@
         file (edit/the-file g path)
         from (ns-of g u)
         to (:ns file)
-        vars (set (shape/defined-vars u))
+        vars (set (definition/defined-vars u))
         _ (when-not to (edit/refuse (str path " has no namespace: a definition goes in one")))
         _ (when (not= (:dialect file) (get-in g [:files (:file u) :dialect]))
             (edit/refuse (str path " is not of the dialect the definition is written in")))
@@ -460,7 +459,7 @@
         g4 (edit/finish g (place g3 id vars follows)
                         (if methods? (into {} (for [x users :let [n (ns-of g2 (get-in g2 [:units x]))] :when (not= n from)] [n #{from}])) {}))
         ;; bare names that something there would take for another
-        g5 (reduce (fn [g x] (update-in g [:units x] #(code/settled g %)))
+        g5 (reduce (fn [g x] (update-in g [:units x] #(text/settled g %)))
                    g4 (distinct (concat (get-in g4 [:files (:id file) :units]) users)))
         g6 (reduce written-apart g5 (cons id users))]
     (check-private! g g6 id vars)

@@ -3,7 +3,7 @@
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [clojure.walk :as walk]
-            [robertluo.clodolt.api.code :as code]
+            [robertluo.clodolt.clojure.text :as text]
             [robertluo.clodolt.api.edits :as edits]
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.api.unshape :as unshape]
@@ -59,9 +59,9 @@
         (is (= (nil? (var-of g nm)) (nil? (var-of g2 nm)) (nil? (var-of g3 nm))) "makes no name")
         (is (= (graph/canonical (graphs/graph (texts g2))) (graph/canonical g2)) "as it is read of a file")
         (is (= (graph/canonical (graphs/graph (texts g3))) (graph/canonical g3)))
-        (is (not (str/includes? (code/unit-text g2 (get-in g2 [:units id])) "#clj")))
-        (is (= g2 (wrote g2 {:definition/code (code/unit-text g2 (get-in g2 [:units id]))})) "and reads back")))
+        (is (not (str/includes? (text/unit-text g2 (get-in g2 [:units id])) "#clj")))
+        (is (= g2 (wrote g2 {:definition/code (text/unit-text g2 (get-in g2 [:units id]))})) "and reads back")))
     (testing "of old, it reads and is written as before"
-      (doseq [nm ["f" "g"] :let [id (:unit (var-of old nm)), text (code/unit-text old (get-in old [:units id]))]]
+      (doseq [nm ["f" "g"] :let [id (:unit (var-of old nm)), text (text/unit-text old (get-in old [:units id]))]]
         (is (not (str/includes? text "#clj")))
         (is (= (:units old) (:units (edits/edited :definitions old {} {:definition/code text} id))))))))

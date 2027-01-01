@@ -2,8 +2,8 @@
 
 **Status:** schema version 21, built: projects and grants (`registry`),
 reads, writes on history and on code, diffs, serving over HTTP, and change
-paths for sync (`robertluo.clodolt.api`; shapes in `api.shape`, writes on
-code in `api.edit`, code as text in `api.code`, the Malli schemas, read and write, in `api.schema`,
+paths for sync (`robertluo.clodolt.api`; shapes in `api.shape`, writes in
+`api.edits`, on code by the `clojure` component (clojure.md), the Malli schemas, read and write, in `api.schema`,
 and in the `server/` component Jetty in `server`), subscriptions over HTTP
 (`subscriptions`), and live editing (`live`). The web interface (web.md) is a client of it. The functions of
 `robertluo.clodolt` (see data-model.md, Changes and rewriting) stay as the

@@ -2,7 +2,8 @@
   "The graph of a change in the shapes of the API's schema (docs/api.md):
   pure functions from the internal graph to entities and nodes, and from
   nodes back to those of a graph, still open (docs/clojure.md)."
-  (:require [robertluo.clodolt.decisions :as decisions]
+  (:require [robertluo.clodolt.clojure.definition :as definition]
+            [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.clojure.platforms :as runs]))
 
@@ -196,16 +197,6 @@
     [(subvec (vec items) 0 anchor) (nth items anchor) (subvec (vec items) (inc anchor))]
     [[] nil (vec items)]))
 
-(defn defined-vars
-  "The vars unit `u` defines, its primary var first. That of a method or an
-  extension is what it is of, which another defines."
-  [u]
-  (let [own (when (= :def (:kind u)) (:var u))
-        ns (mapcat #(tree-seq :children :children %) (:items u))
-        defined (distinct (concat (keep #(when (= :definition (:role %)) (:target-var %)) ns)
-                                  (mapcat :derived ns)))]
-    (vec (distinct (cons own (remove #{own} defined))))))
-
 (defn- attached
   "A unit's items around its form, and the macros it was expanded through."
   [prefix u]
@@ -222,7 +213,7 @@
             :definition/id (:id u)
             :definition/file (file-path g u)
             :definition/form (some-> anchor node)
-            :definition/vars (vec (remove nil? (defined-vars u)))}
+            :definition/vars (vec (remove nil? (definition/defined-vars u)))}
            (attached "definition" u))))
 
 (defn method [change g u]
@@ -263,29 +254,10 @@
         (seq extra) (assoc :require/options (items extra))))
     {:require/form (node literal)}))
 
-(defn ns-unit [g ns-id]
-  (some #(when (and (= :ns (:kind %)) (= ns-id (:ns %))) %) (vals (:units g))))
-
-(defn ns-form-parts
-  "An ns form's parts after its head: the metadata on its name, its doc, and
-  the clauses that follow, the requires (printed from require edges) aside."
-  [form]
-  (let [children (vec (:children form))
-        named? (fn [c] (some #(= :definition (:role %)) (tree-seq :children :children c)))
-        i (first (keep-indexed #(when (named? %2) %1) children))
-        metas (map (comp first :children) (take-while (comp #{:meta :meta*} :tag) (iterate (comp last :children) (get children i))))
-        more (subvec children (inc i))
-        [doc clauses] (if (= :doc (:tag (first more))) [(first more) (rest more)] [nil more])]
-    {:meta (first metas)
-     :more-meta (rest metas)
-     :doc doc
-     :clauses (remove #(= :requires (:tag %)) clauses)
-     :requires-at (or (first (keep-indexed #(when (= :requires (:tag %2)) %1) clauses)) 0)}))
-
 (defn namespace-entity [change g {:keys [id name external?]}]
-  (let [u (ns-unit g id)
+  (let [u (definition/ns-unit g id)
         [_ anchor] (when u (split-items u))
-        {:keys [meta more-meta doc clauses requires-at]} (when anchor (ns-form-parts anchor))
+        {:keys [meta more-meta doc clauses requires-at]} (when anchor (definition/ns-form-parts anchor))
         file (some #(when (= id (:ns %)) (:path %)) (vals (:files g)))]
     (merge (cond-> {:change/id change :ns/id id :ns/name name :ns/external? (boolean external?)}
              file (assoc :ns/file file)
@@ -297,13 +269,8 @@
              (and requires-at (pos? requires-at)) (assoc :ns/requires-at requires-at))
            (when u (attached "ns" u)))))
 
-(defn definitions-by-var
-  "Which definition defines each project var of `g`: {var-id unit-id}."
-  [g]
-  (into {} (for [u (vals (:units g)) :when (= :def (:kind u)), v (defined-vars u) :when v] [v (:id u)])))
-
 (defn var-entity
-  ([change g v] (var-entity change g v (definitions-by-var g)))
+  ([change g v] (var-entity change g v (definition/definitions-by-var g)))
   ([change _g {:keys [id ns name macro? external?]} by-var]
    (let [definition (when-not external? (by-var id))]
      (cond-> {:change/id change :var/id id :var/ns ns :var/name name
@@ -395,7 +362,7 @@
         of (fn [kind] (filter #(and (placed (:id %)) (= kind (:kind %))) (vals (:units g))))]
     (case k
       :namespaces (map #(namespace-entity change g %) (vals (:namespaces g)))
-      :vars (let [by-var (definitions-by-var g)] (map #(var-entity change g % by-var) (vals (:vars g))))
+      :vars (let [by-var (definition/definitions-by-var g)] (map #(var-entity change g % by-var) (vals (:vars g))))
       :definitions (map #(definition change g %) (of :def))
       :methods (map #(method change g %) (of :method))
       :extensions (map #(extension change g %) (of :extend))

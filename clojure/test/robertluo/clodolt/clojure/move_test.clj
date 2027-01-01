@@ -1,9 +1,9 @@
-(ns robertluo.clodolt.move-test
+(ns robertluo.clodolt.clojure.move-test
   "Moving a definition to another namespace. What the graph then prints is read
   back, and is to be the same graph: every use resolves to what it did."
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
-            [robertluo.clodolt.api.move :as move]
+            [robertluo.clodolt.clojure.move :as move]
             [robertluo.clodolt.clojure.graph :as graph]
             [robertluo.clodolt.clojure.view :as view]))
 

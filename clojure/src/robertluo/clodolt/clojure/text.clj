@@ -1,4 +1,4 @@
-(ns robertluo.clodolt.api.code
+(ns robertluo.clodolt.clojure.text
   "Code as text (docs/ai.md, Code as text): a definition, method or
   extension printed as Clojure source, as its namespace writes it, and read
   back from such text into the graph's nodes, its references edges.

@@ -3,7 +3,7 @@
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [clojure.walk :as walk]
-            [robertluo.clodolt.api.code :as code]
+            [robertluo.clodolt.clojure.text :as text]
             [malli.core :as m]
             [robertluo.clodolt.api.edits :as edits]
             [robertluo.clodolt.api.schema :as schema]
@@ -187,7 +187,7 @@
     (testing "renaming one of two"
       (let [t (does g [:vars {} {:var/name "run"} to-c])]
         (is (str/ends-with? (flat t) "(defn f [x] (#?(:clj s/go :cljs s/run) x))"))
-        (is (str/includes? (code/unit-text t (get-in t [:units f])) "#?(:clj s/go"))
+        (is (str/includes? (text/unit-text t (get-in t [:units f])) "#?(:clj s/go"))
         (is (= g (does t [:vars {} {:var/name "go"} to-c])) "and back")))
     (testing "one of two cannot go"
       (refused #"still used" (does g [:definitions {} nil (get-in g [:vars to-c :unit])])))
@@ -224,7 +224,7 @@
       (testing code
         (let [g2 (wrote code)]
           (is (= (requires g) (requires g2)))
-          (is (str/includes? (code/unit-text g2 (get-in g2 [:units id])) "s/go")))))
+          (is (str/includes? (text/unit-text g2 (get-in g2 [:units id])) "s/go")))))
     (testing "a link asks for none at all"
       (is (= (requires g) (requires (wrote ";; as [[k.s/solo]]\n(defn f \"As [[k.s/solo]] and [[k.s]].\" [x] x)")))))
     (testing "nor does a name in full of what none has: it stays as it is written"
@@ -233,7 +233,7 @@
         (testing code
           (let [g2 (wrote code)]
             (is (= (requires g) (requires g2)))
-            (is (re-find #"k\.s|protocols/Socket" (code/unit-text g2 (get-in g2 [:units id]))))))))
+            (is (re-find #"k\.s|protocols/Socket" (text/unit-text g2 (get-in g2 [:units id]))))))))
     (testing "what runs is asked for wherever it is read"
       (is (not= (requires g) (requires (wrote "(defn f [x] (s/go x))"))))
       (is (str/includes? (requires (wrote "(defn f [x] (k.s/solo x))\n(comment (k.s/solo 1))")) "k.s")))))
@@ -260,7 +260,7 @@
       (let [g (graph/build [{:path "k/s.cljc" :text "(ns k.s)\n(defn solo [x] x)\n"} {:path path :text (str head "\n\n" code "\n")}])
             id (:unit (var-of g "f"))
             g2 (does g [:definitions {} {:definition/code (str code " ")} id])]
-        (is (= code (str/replace (code/unit-text g (get-in g [:units id])) #"\s+" " ")) "it needs no mark")
+        (is (= code (str/replace (text/unit-text g (get-in g [:units id])) #"\s+" " ")) "it needs no mark")
         (is (= (text g path) (text g2 path)))
         (is (= (graph/canonical g) (graph/canonical g2))))))
   (testing "data is no destructuring"
@@ -284,7 +284,7 @@
               id (:unit (var-of g "f"))
               g2 (does g [:definitions {} {:definition/code (str code " ")} id])]
           (is (= uses (used g) (used g2)))
-          (is (= code (flat (code/unit-text g (get-in g [:units id])))))
+          (is (= code (flat (text/unit-text g (get-in g [:units id])))))
           (is (= (text g path) (text g2 path))))))
     (testing "one stored as a reference is written as it was, and is none then"
       (let [g (graph/build [{:path "x.cljc" :text "(ns x)\n\n(defn f [x] (case x empty? 1 2))\n"} {:path "y.cljc" :text "(ns y)\n(def e empty?)\n"}])
@@ -292,7 +292,7 @@
             stored (some #(when (= :core (:spelling %)) (when (= "empty?" (get-in g [:vars (:target-var %) :name])) %))
                       (mapcat #(tree-seq :children :children %) (mapcat :items (vals (:units g)))))
             old (update-in g [:units id :items] (fn [items] (walk/postwalk #(if (and (map? %) (= "empty?" (:name %))) stored %) items)))
-            code (code/unit-text old (get-in old [:units id]))]
+            code (text/unit-text old (get-in old [:units id]))]
         (is (= ["empty?"] (used old)))
         (is (= "(defn f [x] (case x empty? 1 2))" (flat code)))
         (is (= [] (used (does old [:definitions {} {:definition/code code} id]))))))))
@@ -347,6 +347,8 @@
            (refused :definitions {} {:definition/code "(defn g [x] x)"} f)))
     (is (= [{:type :invalid-mutation} "A definition names what it defines: a :name node"]
            (refused :definitions nil {:definition/file "src/a/b.clj" :definition/form {:node/kind :nil}} (random-uuid))))
+    (is (= "definition/code is the whole definition: write it, or its form, before and after"
+           (subs (second (refused :definitions {} {:definition/code "(defn f [x] x)" :definition/after []} f)) 1)))
     (doseq [[k q v id] [[:files nil {:file/path "clodolt/decisions.edn"} nil]
                         [:files {} {:file/path "clodolt/decisions.edn"} "src/a/b.clj"]
                         [:assets nil {:asset/content (byte-array 0)} "clodolt/decisions.edn"]]]

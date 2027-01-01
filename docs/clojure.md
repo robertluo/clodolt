@@ -3,14 +3,15 @@
 What knows Clojure is a component of its own, `clojure/`, and core is built on it.
 It makes a graph of files, prints one, matches an edited file with what it was, and
 says what uses what. This is how the rest of core that knows Clojure, its editing,
-comes to it too, and what core then calls.
+came to it too, and what core then calls.
 
 ## 1. Where it stands (2027-01-01)
 
 - ✔ Reading, printing and matching (`graph`, `view`, `sync` and what they use).
 - ✔ What uses what: `affected`, `reach`, `unused`, `excerpt`.
-- Editing is in core: `api.code` (a definition as text, and read from it), `api.edit`
-  (a write on a graph) and `api.move`, 2,100 lines.
+- ✔ Editing: `text` (a definition as text, and read from it), `edit` (a write on a graph)
+  and `move`. They were core's, `api.code`, `api.edit` and `api.move`; what follows is how
+  they came.
 
 ## 2. What was in the way
 
@@ -19,8 +20,8 @@ api.md, section 6, as the graph has its own. So a definition written as text wen
 
     text -> graph nodes -> API nodes -> graph nodes, in the graph
 
-`api.code/read-unit` made the API's nodes of what it read, for `api.edit/put-unit` to
-make graph nodes of them again. One function there, `internal`, did two things on that last
+Reading text made the API's nodes of what it read, for the write to make graph nodes of
+them again. One function, `internal`, did two things on that last
 way: it translated a node's shape, and it settled what the node names: the var of a
 name, how a reference is spelled, the require that asks for, the var a definition makes.
 The first is the API's, the second is Clojure's.
@@ -54,7 +55,7 @@ Reading text gives these already. So there is one way in, for both:
 | `api.edit`: units, namespaces, files, vars, requires | `clojure.edit` | takes open nodes, under plain keys: `{:file :follows :before :form :after}`, or `:text` |
 | `api.edit`: `internal`'s shapes, `internal-require`'s | `api.shape` | |
 | `api.edit`: assets, conflicts | `api.edit` | no Clojure in them |
-| `api.shape/defined-vars`, `definitions-by-var`, `ns-form-parts` | `clojure.definition` | `shape` calls them |
+| `defined-vars`, `definitions-by-var`, `ns-unit`, `ns-form-parts` of `api.shape` | `clojure.definition` | `shape` calls them |
 
 Three things of core's were in the middle of it:
 
@@ -77,9 +78,9 @@ Each is a commit that works, and no step moves and changes at once.
    Checked beyond the tests: every definition of this repo written back as text and as
    nodes, by the old code and the new, gives the same graph.
 2. ✔ **Core's three things out** of the middle (section 4).
-3. **The move** of the three namespaces, with their tests: those of `move` go whole, of
+3. ✔ **The move** of the three namespaces, with their tests: those of `move` go whole, of
    `code` what is asked in graph nodes; those that write through the API stay.
 
-After it core is about 11,500 lines, and calls about 55 functions of the component,
-those of reading, analysis and editing. What they become, one public namespace with
-fewer and broader ones, is the step after, and is counted then.
+Core is 11,212 lines now, and was 17,400; the component is 6,307. Core calls 65 of its
+functions. What they become, one public namespace with fewer and broader ones, is the step
+after.

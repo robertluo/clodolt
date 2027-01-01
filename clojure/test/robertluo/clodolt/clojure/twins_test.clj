@@ -3,9 +3,11 @@
   no other's."
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [robertluo.clodolt.clojure.edit :as edit]
             [robertluo.clodolt.clojure.graph :as graph]
             [robertluo.clodolt.clojure.graphs :as graphs]
             [robertluo.clodolt.clojure.sync :as sync]
+            [robertluo.clodolt.clojure.text :as text]
             [robertluo.clodolt.clojure.twins :as twins]
             [robertluo.clodolt.clojure.view :as view]))
 
@@ -87,3 +89,37 @@
     (is (= {} (twins/matching {} g)))
     (is (= (set (keys (:namespaces g))) (set (keys (twins/matching g g))))))
   (is (= [{:path "a/m.cljc"} {:path "a/m.clj"}] (twins/ordered :clj "a/m.cljc" [{:path "a/m.clj"} {:path "a/m.cljc"}])) "its own first"))
+
+(deftest code-as-text
+  (testing "a unit printed as text reads back as it was"
+    (doseq [files [programs platforms], :let [g (graphs/graph files)]
+            u (vals (:units g)) :when (= :def (:kind u))
+            :let [ns-id (get-in g [:files (:file u) :ns]), text (text/unit-text g u)]]
+      (is (= (used u)
+             (let [entity (text/read-unit g ns-id text), all (tree-seq coll? seq entity)]
+               (set (mapcat #(cons (:target-var %) (vals (:targets %))) (filter #(and (map? %) (= :reference (:role %)) (:target-var %)) all)))))
+          text))))
+
+(deftest written
+  (testing "a rename in one program is none in the other"
+    (let [g (graphs/graph programs)
+          after (texts (edit/rename-var g (var-id g "y/dev/user.clj" "go") "start"))]
+      (is (= (select-keys programs ["x/dev/user.clj" "x/src/x/run.clj"]) (select-keys after ["x/dev/user.clj" "x/src/x/run.clj"])))
+      (is (str/includes? (after "y/src/y/run.clj") "(u/start)"))
+      (is (str/includes? (after "y/dev/user.clj") "(defn again [] (start))"))))
+  (testing "one's own form is written; no name is taken"
+    (let [g (graphs/graph programs), id (space g "y/dev/user.clj")
+          after (texts (edit/put-namespace g id {:doc nil}))]
+      (is (= (update programs "y/dev/user.clj" str/replace "\n  \"Y.\"" "") after))
+      (is (thrown-with-msg? Exception #"Namespace user exists" (edit/put-namespace g (space g "y/src/y/run.clj") {:name "user"})))))
+  (testing "what is one on two platforms is renamed on both"
+    (let [g (graphs/graph platforms), in-all (fn [from to] (update-vals platforms #(str/replace % from to)))]
+      (is (= (in-all "both" "each") (texts (edit/rename-var g (var-id g "src/a/m.cljs" "both") "each"))))
+      (is (= (-> (in-all "a.m" "a.n") (update-keys #(str/replace % "/m." "/n.")))
+             (texts (edit/put-namespace g (space g "src/a/m.clj") {:name "a.n"})))))))
+
+(deftest what-is-required-will-do
+  (let [g (graphs/graph platforms), g* (volatile! g)]
+    (is (= :alias (edit/spell! g* (space g "src/a/use.cljs") {:var-id (var-id g "src/a/m.clj" "twice")})))
+    (is (= g @g*) "its name is required already")
+    (is (= [{:path "a/m.cljc"} {:path "a/m.clj"}] (twins/ordered :clj "a/m.cljc" [{:path "a/m.clj"} {:path "a/m.cljc"}])) "its own first")))

@@ -6,7 +6,7 @@
             [robertluo.clodolt.clojure.traced :as traced]))
 
 (def ^:private tests
-  '[robertluo.clodolt.clojure.affected-test robertluo.clodolt.clojure.excerpt-test robertluo.clodolt.clojure.branches-test
+  '[robertluo.clodolt.clojure.affected-test robertluo.clodolt.clojure.excerpt-test robertluo.clodolt.clojure.branches-test robertluo.clodolt.clojure.move-test
     robertluo.clodolt.clojure.regroup-test robertluo.clodolt.clojure.twins-test robertluo.clodolt.clojure.unused-test])
 
 (deftest nothing-runs-that-is-not-reached

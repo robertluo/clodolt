@@ -9,10 +9,8 @@
   {:level :error
    robertluo.clodolt.affected {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.api {:message "A detail of core: use robertluo.clodolt"}
-   robertluo.clodolt.api.code {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.api.edit {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.api.edits {:message "A detail of core: use robertluo.clodolt"}
-   robertluo.clodolt.api.move {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.api.projects {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.api.reads {:message "A detail of core: use robertluo.clodolt"}
    robertluo.clodolt.api.schema {:message "A detail of core: use robertluo.clodolt"}
@@ -23,17 +21,20 @@
    robertluo.clodolt.clojure.analysis {:message "A detail of the clojure component: use robertluo.clodolt"}
    robertluo.clodolt.clojure.branches {:message "A detail of the clojure component: use robertluo.clodolt"}
    robertluo.clodolt.clojure.definition {:message "A detail of the clojure component: use robertluo.clodolt"}
+   robertluo.clodolt.clojure.edit {:message "A detail of the clojure component: use robertluo.clodolt"}
    robertluo.clodolt.clojure.excerpt {:message "A detail of the clojure component: use robertluo.clodolt"}
    robertluo.clodolt.clojure.expander {:message "A detail of the clojure component: use robertluo.clodolt"}
    robertluo.clodolt.clojure.expansion {:message "A detail of the clojure component: use robertluo.clodolt"}
    robertluo.clodolt.clojure.graph {:message "A detail of the clojure component: use robertluo.clodolt"}
    robertluo.clodolt.clojure.idle {:message "A detail of the clojure component: use robertluo.clodolt"}
    robertluo.clodolt.clojure.libraries {:message "A detail of the clojure component: use robertluo.clodolt"}
+   robertluo.clodolt.clojure.move {:message "A detail of the clojure component: use robertluo.clodolt"}
    robertluo.clodolt.clojure.platforms {:message "A detail of the clojure component: use robertluo.clodolt"}
    robertluo.clodolt.clojure.reach {:message "A detail of the clojure component: use robertluo.clodolt"}
    robertluo.clodolt.clojure.requires {:message "A detail of the clojure component: use robertluo.clodolt"}
    robertluo.clodolt.clojure.sync {:message "A detail of the clojure component: use robertluo.clodolt"}
    robertluo.clodolt.clojure.syntax {:message "A detail of the clojure component: use robertluo.clodolt"}
+   robertluo.clodolt.clojure.text {:message "A detail of the clojure component: use robertluo.clodolt"}
    robertluo.clodolt.clojure.twins {:message "A detail of the clojure component: use robertluo.clodolt"}
    robertluo.clodolt.clojure.unit {:message "A detail of the clojure component: use robertluo.clodolt"}
    robertluo.clodolt.clojure.unused {:message "A detail of the clojure component: use robertluo.clodolt"}

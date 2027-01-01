@@ -11,7 +11,7 @@ are in the history before that; the other sections keep their numbers.
 
 ## 4. Code as text
 
-**Built** (`api.code`). A definition, method or extension is read and
+**Built** (`robertluo.clodolt.clojure.text`). A definition, method or extension is read and
 written as Clojure source, `:definition/code` (`:method/code`,
 `:extension/code`): its form with the comments before it and the forms
 after it, laid out, as its namespace writes it.

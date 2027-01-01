@@ -7,9 +7,9 @@
             [clojure.test.check.generators :as generators]
             [clojure.test.check.properties :as properties]
             [robertluo.clodolt.affected :as affected]
-            [robertluo.clodolt.api.code :as code]
-            [robertluo.clodolt.api.edit :as edit]
-            [robertluo.clodolt.api.move :as move]
+            [robertluo.clodolt.clojure.text :as text]
+            [robertluo.clodolt.clojure.edit :as edit]
+            [robertluo.clodolt.clojure.move :as move]
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.api.unshape :as unshape]
             [robertluo.clodolt.changes :as changes]
@@ -115,9 +115,9 @@
               (= {:before (subvec items 0 anchor)
                   :form (nth items anchor)
                   :after (subvec items (inc anchor))}
-                 (code/read-unit g
+                 (text/read-unit g
                                  (get-in g [:files file :ns])
-                                 (code/unit-text g u)))))
+                                 (text/unit-text g u)))))
           (filter #(= :def (:kind %)) (vals (:units g)))))
 
 (deftest code-told-reads-back
@@ -127,7 +127,7 @@
                 "#?(:clj #?(:clj 1 :default (inc 1)))" "#?(:bb #?(:clj (inc 1)))" "#?(:clj #?(:bb (inc 1) :clj 2) :cljs 3)"]
           :let [g (build {"src/p/a.cljc" (str "(ns p.a)\n\n(defn f [x] " form ")\n")})]]
     (is (code-reads-back? g) form)
-    (is (not (str/includes? (code/unit-text g (get-in g [:units (:unit (var-of g "p.a/f"))])) "core/")) form)))
+    (is (not (str/includes? (text/unit-text g (get-in g [:units (:unit (var-of g "p.a/f"))])) "core/")) form)))
 
 (deftest entities-are-the-graph
   (holds 50

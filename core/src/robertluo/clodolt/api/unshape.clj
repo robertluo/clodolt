@@ -6,7 +6,7 @@
   What the API leaves out is made up: node ids, file and unit ids that
   are not entity ids (a file, its head, a namespace's form), and how macros
   were expanded. Printing does not need them."
-  (:require [robertluo.clodolt.api.edit :as edit]
+  (:require [robertluo.clodolt.clojure.edit :as edit]
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.clojure.idle :as idle]

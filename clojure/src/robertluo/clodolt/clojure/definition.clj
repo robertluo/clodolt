@@ -157,3 +157,37 @@
                    [head flagged?] (when (= :def (:kind u)) (private? (or (first (filter #(= id (:var %)) (beside g u))) u)))]
              :when (or flagged? (= "defn-" (or (get-in g [:vars (:target-var head) :name]) (:value head))))]
          id)))
+
+(defn defined-vars
+  "The vars unit `u` defines, its primary var first. That of a method or an
+  extension is what it is of, which another defines."
+  [u]
+  (let [own (when (= :def (:kind u)) (:var u))
+        ns (mapcat #(tree-seq :children :children %) (:items u))
+        defined (distinct (concat (keep #(when (= :definition (:role %)) (:target-var %)) ns)
+                                  (mapcat :derived ns)))]
+    (vec (distinct (cons own (remove #{own} defined))))))
+
+(defn ns-unit "The unit of graph `g` that is the `ns` form of namespace `ns-id`." [g ns-id]
+  (some #(when (and (= :ns (:kind %)) (= ns-id (:ns %))) %) (vals (:units g))))
+
+(defn ns-form-parts
+  "An ns form's parts after its head: the metadata on its name, its doc, and
+  the clauses that follow, the requires (printed from require edges) aside."
+  [form]
+  (let [children (vec (:children form))
+        named? (fn [c] (some #(= :definition (:role %)) (tree-seq :children :children c)))
+        i (first (keep-indexed #(when (named? %2) %1) children))
+        metas (map (comp first :children) (take-while (comp #{:meta :meta*} :tag) (iterate (comp last :children) (get children i))))
+        more (subvec children (inc i))
+        [doc clauses] (if (= :doc (:tag (first more))) [(first more) (rest more)] [nil more])]
+    {:meta (first metas)
+     :more-meta (rest metas)
+     :doc doc
+     :clauses (remove #(= :requires (:tag %)) clauses)
+     :requires-at (or (first (keep-indexed #(when (= :requires (:tag %2)) %1) clauses)) 0)}))
+
+(defn definitions-by-var
+  "Which definition defines each project var of `g`: {var-id unit-id}."
+  [g]
+  (into {} (for [u (vals (:units g)) :when (= :def (:kind u)), v (defined-vars u) :when v] [v (:id u)])))

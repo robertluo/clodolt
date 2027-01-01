@@ -8,7 +8,7 @@
 (def ^:private tests
   '[robertluo.clodolt.affected-test robertluo.clodolt.api.edits-test robertluo.clodolt.api.reads-test robertluo.clodolt.api.views-test
     robertluo.clodolt.changes-test robertluo.clodolt.checkout-test robertluo.clodolt.exchange-test robertluo.clodolt.findings-test
-    robertluo.clodolt.layout-test robertluo.clodolt.merge-test robertluo.clodolt.move-test robertluo.clodolt.roles-test
+    robertluo.clodolt.layout-test robertluo.clodolt.merge-test robertluo.clodolt.roles-test
     robertluo.clodolt.rules-test robertluo.clodolt.things-test robertluo.clodolt.writes-test])
 
 (deftest nothing-runs-that-is-not-reached

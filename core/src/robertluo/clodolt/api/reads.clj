@@ -18,7 +18,7 @@
   asks for the first of it has no more worked out."
   (:require [clojure.string :as str]
             [robertluo.clodolt.affected :as affected]
-            [robertluo.clodolt.api.code :as code]
+            [robertluo.clodolt.clojure.text :as text]
             [robertluo.clodolt.api.shape :as shape]
             [robertluo.clodolt.changes :as changes]
             [robertluo.clodolt.exchange :as exchange]
@@ -190,7 +190,7 @@
   (if-let [id-key (unit-ids k)]
     (let [code-key (keyword (namespace id-key) "code")
           add (fn [e] (if-let [u (get-in g [:units (get e id-key)])]
-                        (assoc e code-key (remembered :texts (text-key g u) #(code/unit-text g u)))
+                        (assoc e code-key (remembered :texts (text-key g u) #(text/unit-text g u)))
                         e))]
       (if (sequential? es) (map add es) (some-> es add)))
     es))

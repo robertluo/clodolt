@@ -1,9 +1,10 @@
 (ns robertluo.clodolt.api.edits
   "What a write on a collection of a change's code does to its graph."
-  (:require [robertluo.clodolt.api.code :as code]
-            [robertluo.clodolt.api.edit :as edit]
-            [robertluo.clodolt.api.move :as move]
+  (:require [robertluo.clodolt.api.edit :as beside]
             [robertluo.clodolt.api.shape :as shape]
+            [robertluo.clodolt.clojure.edit :as edit]
+            [robertluo.clodolt.clojure.move :as move]
+            [robertluo.clodolt.clojure.text :as text]
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.kinds :as kinds]
             [robertluo.clodolt.platforms :as platforms]))
@@ -92,15 +93,15 @@
                                                   (:definition/file v) (moved g id v)
                                                   :else (put-unit g p id v nil)))
       :files (if (and delete? (not create?)) (edit/delete-file g id) (put-file g was v))
-      :assets (cond create? (do (not-beside! id) (edit/create-asset g id v))
-                    delete? (edit/delete-asset g id)
-                    :else (edit/put-asset g id v))
+      :assets (cond create? (do (not-beside! id) (beside/create-asset g id v))
+                    delete? (beside/delete-asset g id)
+                    :else (beside/put-asset g id v))
       :decisions (if delete? (decisions/delete g id) (decisions/put g id v))
       :platforms (cond create? (platforms/create g id v)
                        delete? (platforms/delete g id)
                        :else (platforms/change g id v))
       :kinds (kinds/declared g create? id v)
-      :conflicts (if delete? (edit/resolve-as-is g id) (edit/take-side g id (:conflict/take v)))
+      :conflicts (if delete? (beside/resolve-as-is g id) (beside/take-side g id (:conflict/take v)))
       ;; of a kind the project declares
       (kinds/edited g k q v id))))
 
@@ -120,4 +121,4 @@
   nothing. Code is the whole of a definition: what it does not hold goes."
   [g g2 [k q v id]]
   (when (and q (some-> (unit-prefix k) (keyword "code") v))
-    (code/left-out g g2 id)))
+    (text/left-out g g2 id)))

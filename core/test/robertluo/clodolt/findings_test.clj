@@ -208,7 +208,7 @@
       (let [moved (main-to (checking {at-c []}) s c)]
         (is (= at-c (commit moved "main")))
         (is (= at-y (commit (main-to (checking {at-y []}) moved y) "main")))
-        (refused #"what \"proved\" finds is not worked out for it yet" (main-to (checking {at-c []}) moved y))
+        (refused #"what \"proved\" finds is not worked out yet, for it or for where main is" (main-to (checking {at-c []}) moved y))
         (refused #"\"proved\" is against a/f" (main-to (checking {at-c [] at-y [f]}) moved y))
         (refused #"\"proved\" cannot be told \(no check :proofs is here\)" (main-to env moved y))))
     (testing "one that is not enforced only tells"

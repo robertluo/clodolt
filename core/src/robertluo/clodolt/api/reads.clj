@@ -8,6 +8,7 @@
     :conflicted? (fn [commit]), whether its code holds open conflicts
     :packed      (fn [commit-map]), it as another machine takes it
     :stale-uses, :violations  (fn [a b]), (fn [bases commit]), and
+    :ask-checks! (fn [bases commit ms]), has it worked out what checks find, and
     :stale-uses-in, :violations-in  (fn [commit]), as `findings` has them
     :may-touch?  (fn [parent commit query]), whether what the query names may be
                  other in the commit: true when that is not known
@@ -500,13 +501,16 @@
                       :stale/uses (mapv affected-entity uses)}))))))
 
 (defn- find-violations
-  "What in the change its decisions are against, and was not in what it sits on,
-  or in change `:diff/base`; with that nil, all there is."
-  [{:keys [state violations violations-in] :as r} {b :diff/base :as q}]
+  "What in the change its decisions are against, and was not in what it sits
+  on, or in change `:diff/base`; with that nil, all there is. With
+  `:check/run?` what checks find is worked out first, where it is not known,
+  `:check/wait-ms` at most being waited."
+  [{:keys [state violations violations-in ask-checks!] :as r} {b :diff/base :check/keys [run? wait-ms] :as q}]
   (at-change r q
              (fn [c]
                (let [base (some->> b (change-commit (changes/commits state)))]
                  (when (or base (nil? b))
+                   (when run? (ask-checks! (if (contains? q :diff/base) (when base [base]) :parents) c (or wait-ms 0)))
                    (for [{:keys [decision name why enforced? check state found error]}
                          (if (contains? q :diff/base) (violations (when base [base]) c) (violations-in c))]
                      (cond-> {:violation/decision {:decision/id decision} :violation/name name :violation/why why

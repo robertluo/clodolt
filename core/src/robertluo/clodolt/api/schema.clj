@@ -256,7 +256,7 @@
                        [:violation/why :string]
                        [:violation/enforced? :boolean]
                        (opt :violation/check :keyword)
-                       (opt :violation/state [:enum :unknown])
+                       (opt :violation/state [:enum :unknown :running])
                        [:violation/found
                         [:sequential (closed [:violation/in [:or (closed [:definition/id :uuid]) (closed [:method/id :uuid])
                                                          (closed [:extension/id :uuid]) (closed [:ns/id :uuid])
@@ -569,7 +569,9 @@
    [:unused [:map-of (closed [:change/id change-id] (opt :diff/base [:maybe change-id]))
              [:sequential (closed [:unused/in (closed [:definition/id :uuid])] [:unused/name :string] [:unused/file :string]
                               (opt :unused/private? :boolean) (opt :unused/tested? :boolean) (opt :unused/by [:vector :string]))]]]
-   [:violations [:map-of (closed [:change/id change-id] (opt :diff/base [:maybe change-id])) [:sequential [:ref ::violation]]]]
+   [:violations [:map-of (closed [:change/id change-id] (opt :diff/base [:maybe change-id])
+                                 (opt :check/run? :boolean) (opt :check/wait-ms [:int {:min 0 :max 600000}]))
+                 [:sequential [:ref ::violation]]]]
    [:history [:map-of [:or (closed [:change/id change-id] [:var/id :uuid])
                                            (closed [:change/id change-id] [:ns/id :uuid])
                                            (closed [:change/id change-id] [:asset/path :string])

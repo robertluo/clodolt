@@ -23,7 +23,7 @@
   (for [{:keys [name why found error check state]} violations
         line (concat
                (when error [(if check (str "\"" name "\" cannot be told: " error) (str "the rule of \"" name "\" is wrong: " error))])
-               (when (= :unknown state) [(str "what \"" name "\" finds is not worked out yet")])
+               (when state [(str "what \"" name "\" finds is not worked out yet")])
                (for [{:keys [file with] item :name} found]
                  (str item (when file (str " (" file ")")) " is against \"" name "\"" (when with (str ", by " (str/join ", " with)))
                       (when-not (str/blank? why) (str ": " (first (str/split-lines why)))))))]

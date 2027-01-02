@@ -46,7 +46,9 @@ What is found is a list, empty when all is well:
     [{:in {:def/id id} :name "zz/two" :why "low is owed"}]
 
 - **`:known` answers at once.** It looks up what was kept, and works nothing out.
-- **`:find` may take minutes.** It is asked once for the same thing at a time, however many wait.
+- **`:find` may take minutes.** It is asked once for the same thing, however many wait, and for
+  one thing at a time. It answers by keeping what it found, for `:known` to tell. A check
+  without it is one that something else works out.
 - **The check keeps what it found, not CloDolt**, by a key of its own: the hash of the code it
   read, and of what read it. So a rebase, or a new description, often needs no new run.
   `runtime` keeps the results of tests so already.
@@ -57,15 +59,16 @@ What is found is a list, empty when all is well:
 A transaction holds its project's lock, and everybody else's writes wait for it. So nothing is
 worked out there:
 
-1. Someone asks for the check of a change. It runs beside everything else, and nobody waits
-   but who asked.
+1. Someone asks for the check of a change, compared with the one `main` is at, as the move
+   compares it (`:diff/base`, section 4). It runs beside everything else, and nobody waits but
+   who asked.
 2. They move `main`. Within the lock only `:known` is asked.
 
 | `:known` says | the move |
 |---|---|
 | nothing found that was not there before | is done |
 | something found | is refused, naming it |
-| not worked out yet | is refused, saying so |
+| not worked out yet, for the change or for where `main` is | is refused, saying so |
 | there is no such check here | is refused, as with a rule that does not run |
 
 Where nothing is found in the change, `main` is not asked about. Where something is, it is told
@@ -81,12 +84,15 @@ refused as it is today. It is merged, which is another commit, and that one is c
 
     {:violations {{:change/id c} ?v}}                                       ; what is known
     {:violations {{:change/id c :check/run? true :check/wait-ms 30000} ?v}} ; work it out
+    {:violations {{:change/id c :diff/base m :check/run? true} ?v}}         ; before `main`, at m, moves to c
 
 - One not worked out has `:violation/state`, `:unknown`, or `:running` while it is being
   worked out. It is never left out, since silence would read as "all is well".
 - To look runs nothing. To run one takes a member, as running tests does.
 - A run that fails or is cut short has found nothing out: `:violation/error` says why, and it
-  can be asked for again.
+  can be asked for again. Why is told until then, or until the server stops.
+- Where something is found in the change, what it is compared with is worked out too, unless
+  that is known: only so can it be told what the change adds.
 - A change's page shows each, with a button for what is not worked out yet.
 
 ## 5. What it is not
@@ -102,8 +108,8 @@ refused as it is today. It is merged, which is another commit, and that one is c
 Each is of use without the next.
 
 1. ✔ `:decision/check`, `:checks` to `connect`, and the move (sections 1 to 3). Tried with checks
-   made up for the tests. `:find` comes with 2.
-2. Working it out: `:check/run?`, waiting, one run for all who ask (section 4).
+   made up for the tests.
+2. ✔ Working it out: `:check/run?`, waiting, one run for all who ask (section 4).
 3. The first real one: `:tests`, of the `runtime` component. It finds the tests that fail, by
    the results `runtime` keeps.
 4. The web client.

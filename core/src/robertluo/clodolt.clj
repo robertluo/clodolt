@@ -128,17 +128,21 @@
   `:checks`, by name, are what decisions may name (`:decision/check`; docs/checks.md), of
   a project here or a server's projects:
 
-    {:proofs {:known (fn [db commit] [{:in {:var/id id} :name \"a/f\" :why \"…\"}])}}
+    {:proofs {:known (fn [db commit] [{:in {:var/id id} :name \"a/f\" :why \"…\"}])
+              :find (fn [db commit])}}
 
-  what is found in a commit, at once, empty when all is well, and nil when that is not
-  worked out yet: a protected branch then waits for it."
+  `:known` answers what is found in a commit, at once, empty when all is well, and nil when
+  that is not worked out yet: a protected branch does not move to it then. `:find` works it
+  out, which may take long, and keeps it, for `:known` to answer: it is asked where a pull
+  of `:violations` says `:check/run?`, for one thing at a time."
   ([] (connect {}))
   ([{:keys [project database user url immutable founder? collections server-collections formats checks folder from] dir :directory :or {immutable #{"main"}} :as to}]
    (when (= :git (:kind to)) (throw (ex-info (str url " is a Git repository, not a CloDolt") {:type :invalid-mutation})))
    (when (and from (contains? to :registry))
      (from! (registry/parts (or (:registry to) (registry/database)) from)))
-   (doseq [[k {:keys [known]}] checks]
-     (when-not (and (keyword? k) (fn? known)) (throw (ex-info (str "A check is {name {:known (fn [db commit])}}, not " k) {:type :invalid-mutation}))))
+   (doseq [[k {:keys [known find]}] checks]
+     (when-not (and (keyword? k) (fn? known) (or (nil? find) (fn? find)))
+       (throw (ex-info (str "A check is {name {:known (fn [db commit]) :find (fn [db commit])}}, not " k) {:type :invalid-mutation}))))
    (let [who (or user (me))
          formats (formats/by-name formats)
          reg #(cond-> (registry-of (:registry to)) (contains? to :collections) (assoc :collections collections)
@@ -650,8 +654,8 @@
   of the others it has. Of a rule that does not run, or is not as its examples
   say, `:error` says why. What a check finds (`:decision/check`) is there too,
   with `:check`, each thing found saying `:why`; `:state` is `:unknown` where
-  that is not worked out yet. With `base`, a revision, what was not in that;
-  with nil, all there is.
+  that is not worked out yet, `:running` while it is being so. With `base`, a
+  revision, what was not in that; with nil, all there is.
 
   Nothing is refused for them when a change is written; a protected branch
   does not move to what adds one to it that is `:enforced?`.

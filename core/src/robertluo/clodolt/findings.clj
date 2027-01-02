@@ -115,6 +115,21 @@
                          (when-not (some #(some-> (get-in (graph-at s %) [:decisions id]) (decisions/same-rule? d)) bases)
                            (decisions/disagreement (partial found-in where) d))))))
 
+(defn known-by
+  "`(fn [commit])`: what check `ask` is known to find there; nothing where
+  there is no code."
+  [{:keys [no-code]} s ask]
+  (fn [c] (if (= no-code (:code (changes/commit s c))) [] (ask s c))))
+
+(defn wanting
+  "The commit to be worked out next, for it to be told what `c` adds to
+  `bases`; nil when that can be told. `known` is as `added` has it."
+  {:examples {[{} [:b] :c] :c, [{:c []} [:b] :c] nil, [{:c [{:in 1}]} [:a :b] :c] :a, [{:c [{:in 1}] :a []} [:a :b] :c] :b, [{:c [{:in 1}] :b []} [:b] :c] nil}}
+  [known bases c]
+  (let [found (known c)]
+    (cond (nil? found) c
+          (seq found) (first (filter (comp nil? known) bases)))))
+
 (defn- added
   "What is found in `c` and in none of `bases`, `(known x)` answering what is
   in one; nil when that cannot be told yet. Where nothing is found the others
@@ -140,12 +155,11 @@
   the commits `bases`: as `against-decisions` answers, with `:check`, and
   `:state :unknown` where it is not worked out yet. A check that is not here,
   or fails, is an `:error`."
-  [{:keys [graph-at checks no-code]} s bases c]
+  [{:keys [graph-at checks] :as env} s bases c]
   (vec (for [{:keys [check] :as v} (unchecked (graph-at s c))
              :let [ask (get checks check)
-                   known (fn [c] (if (= no-code (:code (changes/commit s c))) [] (ask s c)))
                    {:keys [found error]} (if ask
-                                           (try {:found (added known bases c)} (catch Exception e {:error (or (ex-message e) (str (class e)))}))
+                                           (try {:found (added (known-by env s ask) bases c)} (catch Exception e {:error (or (ex-message e) (str (class e)))}))
                                            {:error (str "no check " check " is here")})]
              :when (or error (nil? found) (seq found))]
          (cond-> (assoc v :found (or found []))

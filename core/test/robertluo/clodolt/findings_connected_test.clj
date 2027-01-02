@@ -86,4 +86,40 @@
     (swap! known assoc #{"helper" "good"} [])
     (is (= [] (ask)))
     (is (= :moved (move)))
-    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A check is" (clodolt/connect {:database "clodolt_checks_test" :checks {:x 1}})))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A check is" (clodolt/connect {:database "clodolt_checks_test" :checks {:x {:known identity :find 1}}})))))
+
+(deftest a-check-is-worked-out
+  (files/project "clodolt_checks_test" {"src/a/util.clj" "(ns a.util)\n\n(defn helper [x] (inc x))\n"})
+  (let [known (atom {}), asked (atom []), gate (atom (promise))
+        conn (clodolt/connect {:database "clodolt_checks_test"
+                               :checks {:slow {:known (fn [_ c] (@known c))
+                                               :find (fn [db c]
+                                                       (swap! asked conj c)
+                                                       (when (= :fail (deref @gate 10000 :late)) (throw (ex-info "It broke" {})))
+                                                       (swap! known assoc c (if (clodolt/graph db c) [{:name "x"}] nil)))}}})
+        {{:keys [c]} :tempids} (clodolt/transact conn [[:changes nil {:change/id :c :change/parents ["main"]}]
+                                                       [:decisions nil {:change/id :c :decision/name "slow" :decision/check :slow :decision/enforced? true}]])
+        db (clodolt/db conn)
+        [at-c at-main] (map #(:change/commit (clodolt/change db %)) [c "main"])
+        pull (fn [db q] (clodolt/pull db {:violations {(assoc q :change/id c) '?x}}))
+        ask (fn [q] (map (juxt :violation/state :violation/error) ('x (pull db q))))
+        run {:check/run? true}]
+    (is (= [[:unknown nil]] (ask {})) "to look runs nothing")
+    (is (= [[:running nil]] (ask run) (ask run) (ask {})))
+    (deliver @gate :fail)
+    (is (= [[nil "It broke"]] (do (ask (assoc run :check/wait-ms 0)) (loop [n 0] (let [r (ask {})] (if (or (= r [[nil "It broke"]]) (= n 200)) r (do (Thread/sleep 20) (recur (inc n)))))))))
+    (is (= [at-c] (distinct @asked)))
+    (reset! asked [])
+    (reset! gate (doto (promise) (deliver :ok)))
+    (is (= [] (ask (assoc run :check/wait-ms 10000))) "what was there before is not told")
+    (is (= [at-c at-main] @asked) "where the change is found against it, what it sits on is asked too, each once")
+    (is (= [] (ask run)))
+    (is (= 2 (count @asked)) "what is known is not asked again")
+    (testing "of a change that is not made, only said"
+      (let [{after :db-after {:keys [d]} :tempids} (clodolt/with db [[:changes nil {:change/id :d :change/parents [c]}]
+                                                                     [:definitions nil {:change/id :d :definition/file "src/a/util.clj" :definition/code "(defn more [] 2)"}]])
+            about (fn [q] (map :violation/state ('x (clodolt/pull after {:violations {(assoc q :change/id d) '?x}}))))]
+        (is (= [:unknown] (about {})))
+        (is (= [] (about (assoc run :check/wait-ms 10000))))
+        (is (= 3 (count @asked)))))
+    (is (re-find #"reader" (str (pull (assoc db :role-of (constantly :reader)) run))))))

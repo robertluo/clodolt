@@ -473,7 +473,7 @@
   (when-let [broken (when (and from (not= from to) (not= no-code (:code (commit s from)))) (seq (filter :enforced? (violations s [from] to))))]
     (let [told (fn [{:keys [name found error check state]}]
                  (cond
-                   (= :unknown state) (str "what \"" name "\" finds is not worked out for it yet")
+                   (= :unknown state) (str "what \"" name "\" finds is not worked out yet, for it or for where " branch " is")
                    (and error check) (str "\"" name "\" cannot be told (" error ")")
                    error (str "the rule of \"" name "\" is wrong (" error ")")
                    :else (str "\"" name "\" is against " (str/join ", " (map :name (take 5 found)))

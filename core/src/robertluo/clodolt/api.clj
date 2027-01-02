@@ -84,6 +84,7 @@
    :stale-uses-in (partial history/stale-uses-in repo)
    :violations (partial history/violations repo)
    :violations-in (partial history/violations-in repo)
+   :ask-checks! (partial history/ask-checks! repo)
    :may-touch? (partial history/may-touch? repo (partial remembered db))
    :remembered (partial remembered db)})
 
@@ -261,7 +262,8 @@
   behalf, and those the server was given."
   [reg name role who]
   (let [user (:user/name who)
-        repo (assoc (registry/repo reg name) :author who :collections (:collections reg) :formats (:formats reg) :checks (:checks reg))]
+        repo (assoc (registry/repo reg name) :author who :collections (:collections reg) :formats (:formats reg) :checks (:checks reg)
+                    :role-of (constantly role))]
     (repo-tree repo role
                (merge (tree repo) (extra-tree repo role (:collections reg)) (own-tree reg name role))
                (own-writes reg name user))))

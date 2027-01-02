@@ -3,6 +3,7 @@
   project `repo` ({:conn :immutable :author}); and what is told of its
   changes: stale uses, and what is against its decisions."
   (:require [robertluo.clodolt.changes :as changes]
+            [robertluo.clodolt.checking :as checking]
             [robertluo.clodolt.decisions :as decisions]
             [robertluo.clodolt.exchange :as exchange]
             [robertluo.clodolt.findings :as findings]
@@ -143,21 +144,53 @@
   (vec (for [c (told repo findings/open-changes), s (stale-uses-in repo c)]
          (assoc s :change (:change (ops/commit (:conn repo) c))))))
 
+(defn- by-checks
+  "`findings/by-checks`, one that is being worked out saying so."
+  [repo bases c]
+  (mapv #(checking/told % (checking/job [(:db repo) (:check %) (vec bases) c])) (told repo findings/by-checks bases c)))
+
+(defn- by-rules [repo bases c] (told repo findings/by-rules bases c))
+
+(defn- parents-of [repo c] (:parents (ops/commit (:conn repo) c)))
+
 (defn violations
   "`findings/violations` of commit `c` that are in none of `bases`."
   [repo bases c]
-  (told repo findings/violations bases c))
+  (findings/together (by-rules repo bases c) (by-checks repo bases c)))
 
-(defn- by [f repo c] (told repo f (:parents (ops/commit (:conn repo) c)) c))
-
-(def ^:private by-rules-in (remembering (partial by findings/by-rules)))
+(def ^:private by-rules-in (remembering (fn [repo c] (by-rules repo (parents-of repo c) c))))
 
 (defn violations-in
   "The `violations` the change at commit `c` adds to what it sits on. What
   checks find is asked each time: it is theirs to keep, and may be worked out
   by now."
   [repo c]
-  (findings/together (by-rules-in repo c) (by findings/by-checks repo c)))
+  (findings/together (by-rules-in repo c) (by-checks repo (parents-of repo c) c)))
+
+(defn- work-out!
+  "Has check `k` find what is wanting to tell what `c` adds to `bases`. One
+  that `find`s is asked for one thing at a time, and not for what it knows by
+  then."
+  [{:keys [conn] :as repo} k bases c]
+  (let [{:keys [known find]} (get (:checks repo) k)
+        s (changes/reaching (ops/state conn) c)
+        db (assoc repo :conn (value/->Value @conn s))
+        next-one #(findings/wanting (findings/known-by (world repo @conn) s (fn [_ c] (known db c))) bases c)]
+    (when-not find (throw (ex-info (str "Nothing here works out " k) {})))
+    (locking find
+      (run! (fn [_] (some->> (next-one) (find db))) (cons c bases)))
+    (when (next-one) (throw (ex-info (str k " was worked out, and did not keep what it found") {})))))
+
+(defn ask-checks!
+  "Has what is not known of what checks find in commit `c` and not in `bases`,
+  its parents when `:parents`, worked out, and waits `ms` at most for it.
+  Refused to one who only reads."
+  [{:keys [role-of] :as repo} bases c ms]
+  (when-let [why (checking/refusal (if role-of (role-of) :admin))] (throw (ex-info why {:type :forbidden})))
+  (let [bases (vec (if (= :parents bases) (parents-of repo c) bases))]
+    (checking/wait! (doall (for [{:keys [check state]} (told repo findings/by-checks bases c) :when (= :unknown state)]
+                             (checking/begin! [(:db repo) check bases c] #(work-out! repo check bases c))))
+                    ms)))
 
 (defn graph-violations
   "All that is in graph `g`, which need be in no project, that its decisions are

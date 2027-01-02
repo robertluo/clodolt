@@ -20,9 +20,10 @@
          (if (how :arguments) ", whose arguments changed elsewhere" ", whose body changed elsewhere"))))
 
 (defn- violation-lines [violations]
-  (for [{:keys [name why found error]} violations
+  (for [{:keys [name why found error check state]} violations
         line (concat
-               (when error [(str "the rule of \"" name "\" is wrong: " error)])
+               (when error [(if check (str "\"" name "\" cannot be told: " error) (str "the rule of \"" name "\" is wrong: " error))])
+               (when (= :unknown state) [(str "what \"" name "\" finds is not worked out yet")])
                (for [{:keys [file with] item :name} found]
                  (str item (when file (str " (" file ")")) " is against \"" name "\"" (when with (str ", by " (str/join ", " with)))
                       (when-not (str/blank? why) (str ": " (first (str/split-lines why)))))))]
@@ -40,11 +41,13 @@
 (defn checked
   "The exit code and text for what a directory's decisions are against, and
   what its docs name that is not there (`clodolt/dead-names`), which fails
-  nothing."
-  {:examples {[[] []] [0 "Nothing is against what is decided"]
+  nothing; nor does a check, which a directory has none of."
+  {:examples {[[{:name "proved" :enforced? true :check :p :state :unknown :found []}] []]
+              [0 "Decided: what \"proved\" finds is not worked out yet"]
+              [[] []] [0 "Nothing is against what is decided"]
               [[] [{:name "a.md: A" :names ["u/f" "u/g"]}]] [0 "Nothing is against what is decided\nNot there, named in a.md: A: u/f, u/g"]}}
   [violations dead]
-  [(if (some :enforced? violations) 1 0)
+  [(if (some #(and (:enforced? %) (not= :unknown (:state %))) violations) 1 0)
    (str/join "\n" (concat (if (seq violations) [(lines (violation-lines violations))] ["Nothing is against what is decided"])
                           (for [{:keys [name names]} dead] (str "Not there, named in " name ": " (str/join ", " names)))))])
 

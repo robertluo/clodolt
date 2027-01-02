@@ -38,8 +38,8 @@ A decision has a rule (`:decision/where`) or a check, not both. All else is as i
 
 Like formats and collections, as a value, to `connect`:
 
-    {:checks {:proofs {:known (fn [db change] …)     ; what is found, or nil: not worked out yet
-                       :find  (fn [db change] …)}}}  ; works it out, and keeps it
+    {:checks {:proofs {:known (fn [db commit] …)     ; what is found, or nil: not worked out yet
+                       :find  (fn [db commit] …)}}}  ; works it out, and keeps it
 
 What is found is a list, empty when all is well:
 
@@ -65,8 +65,11 @@ worked out there:
 |---|---|
 | nothing found that was not there before | is done |
 | something found | is refused, naming it |
-| not worked out yet, for the change or for where `main` is | is refused, saying what to ask for first |
+| not worked out yet | is refused, saying so |
 | there is no such check here | is refused, as with a rule that does not run |
+
+Where nothing is found in the change, `main` is not asked about. Where something is, it is told
+only once it is known which of it `main` has already.
 
 **No answer can be out of date.** A commit never changes, so what was found in it stays so. When
 `main` has moved on meanwhile, the change does not descend from it any more, and the move is
@@ -98,8 +101,8 @@ refused as it is today. It is merged, which is another commit, and that one is c
 
 Each is of use without the next.
 
-1. `:decision/check`, `:checks` to `connect`, and the move (sections 1 to 3). Tried with checks
-   made up for the tests.
+1. ✔ `:decision/check`, `:checks` to `connect`, and the move (sections 1 to 3). Tried with checks
+   made up for the tests. `:find` comes with 2.
 2. Working it out: `:check/run?`, waiting, one run for all who ask (section 4).
 3. The first real one: `:tests`, of the `runtime` component. It finds the tests that fail, by
    the results `runtime` keeps.

@@ -12,7 +12,7 @@
             [robertluo.clodolt.clojure :as clj]
             [sg.flybot.lasagna.pattern.malli :as pm]))
 
-(def version "40")
+(def version "41")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -246,6 +246,7 @@
                          [:decision/why :string]
                          [:decision/about about]
                          (opt :decision/where :string)
+                         (opt :decision/check :keyword)
                          (opt :decision/enforced? :boolean)
                          (opt :decision/reports :string)
                          (opt :decision/passes :string))
@@ -254,11 +255,16 @@
                        [:violation/name :string]
                        [:violation/why :string]
                        [:violation/enforced? :boolean]
+                       (opt :violation/check :keyword)
+                       (opt :violation/state [:enum :unknown])
                        [:violation/found
                         [:sequential (closed [:violation/in [:or (closed [:definition/id :uuid]) (closed [:method/id :uuid])
                                                          (closed [:extension/id :uuid]) (closed [:ns/id :uuid])
-                                                         (closed [:file/path :string]) (closed [:var/id :uuid])]]
+                                                         (closed [:file/path :string]) (closed [:var/id :uuid])
+                                                         ;; what a check finds may be of a kind of the project's
+                                                         own-id]]
                                          [:violation/item :string]
+                                         (opt :violation/says :string)
                                          (opt :violation/file :string)
                                          (opt :violation/with [:vector :string]))]]
                        (opt :violation/error :string))
@@ -439,10 +445,11 @@
               :update (closed (opt :asset/content bytes?) (opt :asset/executable? :boolean))}
      :decisions {:query (q [:decision/id :uuid])
                  :create (closed [:change/id change-id] [:decision/name [:string {:min 1}]] (opt :decision/why :string)
-                                 (opt :decision/about about) (opt :decision/where rule) (opt :decision/enforced? :boolean)
+                                 (opt :decision/about about) (opt :decision/where rule) (opt :decision/check :keyword)
+                                 (opt :decision/enforced? :boolean)
                                  (opt :decision/reports rule) (opt :decision/passes rule))
                  :update (closed (opt :decision/name [:string {:min 1}]) (opt :decision/why :string)
-                                 (opt :decision/about about) (opt :decision/where [:maybe rule])
+                                 (opt :decision/about about) (opt :decision/where [:maybe rule]) (opt :decision/check [:maybe :keyword])
                                  (opt :decision/enforced? :boolean)
                                  (opt :decision/reports [:maybe rule]) (opt :decision/passes [:maybe rule]))}
      :platforms {:query (q [:platform/name declared])

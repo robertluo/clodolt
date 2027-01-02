@@ -578,6 +578,9 @@ is about, and, when it can be checked, a rule.
   not as they say is told of as one that does not run is, and an enforced one keeps a
   protected branch from moving; it is no reason to refuse a write. Merged, a rule and
   its examples may come from two sides, and are tried together.
+- **A check may stand in the place of a rule** (checks.md): `:check :proofs` names a
+  function that whoever runs CloDolt gives it, for what no query can tell. What it
+  finds is told, and kept to, as what a rule finds; so is that it is not worked out yet.
 - **Only what a change adds is told** (`violations`): what the rule finds in it
   and not in what it sits on, by the same rule. A new rule starts with what is
   there already accepted; `(violations db nil rev)` lists all of it.
@@ -868,7 +871,7 @@ The attributes of code (`things/schema`), each entity known by its first:
               :require/on :require/unless
 :asset/path   :asset/content :asset/executable?
 :decision/id  :decision/name :decision/why :decision/about :decision/where
-              :decision/enforced? :decision/reports :decision/passes
+              :decision/check :decision/enforced? :decision/reports :decision/passes
 :platform/name  :platform/in
 :kind/name    :kind/item                      a kind the project declares, EDN
 :conflict/id  :conflict/kind :conflict/unit> :conflict/var> :conflict/item :conflict/units>>

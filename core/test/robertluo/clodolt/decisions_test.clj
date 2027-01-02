@@ -162,3 +162,32 @@
       (let [plain (fn [g] (set (map (juxt :name :why :where (comp count :about)) (vals (:decisions g)))))]
         (is (= (plain (graphs/at s c)) (plain (:graph (layout/read-in graphs/known (:files d) {})))))))
     (is (= {} (at (synced (update d :files dissoc decisions/path)) c)) "no file, no decision")))
+
+(deftest a-check-in-the-place-of-a-rule
+  (let [[s c] (graphs/change s0 ["main"] (decide {:decision/id :d :decision/name "proved" :decision/why "So." :decision/check :proofs :decision/enforced? true}))
+        now (fn [s c] (select-keys (get (at s c) "proved") [:decision/check :decision/where :decision/enforced?]))
+        id (:decision/id (get (at s c) "proved"))
+        write (fn [v] (now (does s ((redecide id v) c)) c))
+        both (fn [a b] (let [[s a] (graphs/change s [c] (redecide id a)), [s b] (graphs/change s [c] (redecide id b)), [s m] (graphs/change s [a b])]
+                         [(now s m) (count (graphs/entities s m :conflicts))]))]
+    (is (= {:decision/check :proofs :decision/enforced? true} (now s c)))
+    (is (= {} (write {:decision/check nil})) "nothing to keep to")
+    (is (= {:decision/where (pr-str layers) :decision/enforced? true} (write {:decision/check nil :decision/where layers :decision/enforced? true})))
+    (refused #"not both" (write {:decision/where layers}))
+    (refused #"examples" (write {:decision/reports reports}))
+    (testing "in a directory"
+      (let [d (graphs/shown graphs/empty-directory s c)
+            s2 (does s (first (graphs/typed (update-in d [:files decisions/path :text] str/replace ":proofs" ":tests"))))]
+        (is (= [] (graphs/typed d)) "a view is what it shows")
+        (is (= :tests (:decision/check (now s2 c))))
+        (refused #"is \{:name" (graphs/typed (update-in d [:files decisions/path :text] str/replace ":proofs" "\"proofs\"")))))
+    (testing "merged"
+      (is (= [{:decision/check :tests :decision/enforced? true} 0] (both {:decision/check :tests} {:decision/why "Two."})))
+      (is (= [{:decision/check :tests :decision/enforced? true} 1] (both {:decision/check :tests} {:decision/check :other}))))
+    (testing "a rule on one side and a check on the other: ours, and a conflict"
+      (let [[s c] (graphs/change s0 ["main"] (decide {:decision/name "proved"}))
+            id (:decision/id (get (at s c) "proved"))
+            [s a] (graphs/change s [c] (redecide id {:decision/where layers})), [s b] (graphs/change s [c] (redecide id {:decision/check :proofs}))
+            [s m] (graphs/change s [a b]), [s n] (graphs/change s [b a])]
+        (is (= [{:decision/where (pr-str layers)} 1] [(now s m) (count (graphs/entities s m :conflicts))]))
+        (is (= [{:decision/check :proofs} 1] [(now s n) (count (graphs/entities s n :conflicts))]))))))

@@ -94,6 +94,7 @@
      :units-at (fn [s c ids] (store/units-of (value/->Value db s) (snapshot-of (at s) c) ids))
      :found (fn [s c where] (rules/found (store/asking (store/snapshot-db (value/->Value db s) (snapshot-of (at s) c))) (graph-at (at s) c) where))
      :found-in found-in
+     :checks (update-vals (:checks repo) (fn [{:keys [known]}] (fn [s c] (known (at (changes/reaching s c)) c))))
      :no-code things/no-code
      :new-change-id new-change-id
      :author {:name (or name user) :email (or email (str user "@localhost"))}
@@ -147,16 +148,25 @@
   [repo bases c]
   (told repo findings/violations bases c))
 
-(def ^{:arglists '([repo c])} violations-in
-  "The `violations` the change at commit `c` adds to what it sits on."
-  (remembering (fn [repo c] (violations repo (:parents (ops/commit (:conn repo) c)) c))))
+(defn- by [f repo c] (told repo f (:parents (ops/commit (:conn repo) c)) c))
+
+(def ^:private by-rules-in (remembering (partial by findings/by-rules)))
+
+(defn violations-in
+  "The `violations` the change at commit `c` adds to what it sits on. What
+  checks find is asked each time: it is theirs to keep, and may be worked out
+  by now."
+  [repo c]
+  (findings/together (by-rules-in repo c) (by findings/by-checks repo c)))
 
 (defn graph-violations
   "All that is in graph `g`, which need be in no project, that its decisions are
-  against."
+  against. What a check would find is not worked out: that is of a commit."
   [g]
   (let [ask (delay (store/asking (store/memory-db g)))]
-    (findings/against-decisions g #(rules/found @ask g %) (fn [d] (decisions/disagreement (partial found-in (:where d)) d)))))
+    (findings/together
+     (findings/unchecked g)
+     (findings/against-decisions g #(rules/found @ask g %) (fn [d] (decisions/disagreement (partial found-in (:where d)) d))))))
 
 (defn packed
   "`exchange/commit-entity` of `c` with what another machine needs to make it:

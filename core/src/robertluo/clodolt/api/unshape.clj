@@ -38,9 +38,10 @@
   (cond-> (shape/open-require r)
     (and (:require/origin r) (not (:require/form r))) (assoc-in [:edge :origin] (:require/origin r))))
 
-(defn- decision [{:decision/keys [id name why about where enforced? reports passes]}]
+(defn- decision [{:decision/keys [id name why about where check enforced? reports passes]}]
   (cond-> {:id id :name name :why why :about (set (map decisions/link about))}
     where (assoc :where (decisions/rule-of where))
+    check (assoc :check check)
     enforced? (assoc :enforced? true)
     reports (assoc :reports (decisions/examples-of reports))
     passes (assoc :passes (decisions/examples-of passes))))

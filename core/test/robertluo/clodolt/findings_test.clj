@@ -177,3 +177,40 @@
     (is (some? (does s [:decisions {:change/id bad :decision/id id} {:decision/enforced? false}] (to "main" bad))) "unless the change says so")
     (let [[s c] (graphs/change s ["main"] (decide {:decision/name "r" :decision/where '[(macro ?var)] :decision/enforced? true}))]
       (refused #"is wrong" (does s (to "main" c))))))
+
+(defn- checking
+  "`env`, where check `:proofs` finds what `(answers commit)` says."
+  [answers]
+  (let [world (assoc env :checks {:proofs (fn [_ c] (answers c))})]
+    (assoc world :violations (partial findings/violations world))))
+
+(deftest what-a-check-finds
+  (let [s0 (graphs/start sources)
+        commit (partial graphs/commit-of)
+        decided {:decision/name "proved" :decision/why "Others build on it." :decision/check :proofs :decision/enforced? true}
+        [s c] (graphs/change s0 ["main"] (decide decided))
+        [s y] (graphs/change s [c] (breaks s0))
+        [at-c at-y] (map #(commit s %) [c y])
+        f {:in {:var/id 1} :name "a/f" :why "Owed."}, g {:in {:var/id 2} :name "a/g"}
+        against (fn [answers bases rev] (mapv #(select-keys % [:state :error :found :check]) (findings/violations (checking answers) s (map #(commit s %) bases) (commit s rev))))
+        main-to (fn [env s rev] (first (graphs/does env s [[:branches {:branch/name "main"} {:branch/change rev}]])))]
+    (testing "only what a change adds"
+      (is (= [] (against {at-y []} [c] y)) "nothing is found, whatever was before")
+      (is (= [{:found [g] :check :proofs}] (against {at-c [f] at-y [f g]} [c] y)))
+      (is (= [] (against {at-c [(assoc f :why "Other words.")] at-y [f]} [c] y)) "the same thing, told otherwise")
+      (is (= [{:found [f g] :check :proofs}] (against {at-y [f g]} [] y)) "all there is"))
+    (testing "what is not worked out is said to be so"
+      (is (= [{:state :unknown :found [] :check :proofs}] (against {} [c] y) (against {at-y [f]} [c] y))))
+    (testing "a check that fails, or is not here"
+      (is (= [{:error "Broken" :found [] :check :proofs}] (against (fn [_] (throw (ex-info "Broken" {}))) [c] y)))
+      (is (= ["no check :proofs is here"] (map :error (findings/violations env s [] at-y)))))
+    (testing "main moves once nothing is found"
+      (let [moved (main-to (checking {at-c []}) s c)]
+        (is (= at-c (commit moved "main")))
+        (is (= at-y (commit (main-to (checking {at-y []}) moved y) "main")))
+        (refused #"what \"proved\" finds is not worked out for it yet" (main-to (checking {at-c []}) moved y))
+        (refused #"\"proved\" is against a/f" (main-to (checking {at-c [] at-y [f]}) moved y))
+        (refused #"\"proved\" cannot be told \(no check :proofs is here\)" (main-to env moved y))))
+    (testing "one that is not enforced only tells"
+      (let [[s z] (graphs/change s ["main"] (decide (dissoc decided :decision/enforced?)))]
+        (is (= (commit s z) (commit (main-to (checking {}) s z) "main")))))))

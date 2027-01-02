@@ -6,7 +6,8 @@
     {:id :name :why :about #{[:var id] [:ns id]} :where [clause …] :enforced? true
      :reports [{path [form-text …]} …] :passes [{path [form-text …]} …]}
 
-  `:where`, which it may have, is a rule (`robertluo.clodolt.rules`);
+  In the place of `:where` may be `:check :proofs`, the name of what tells, a
+  program's (docs/checks.md). `:where`, which it may have, is a rule (`robertluo.clodolt.rules`);
   `:reports` and `:passes` are examples of it, each the files of a small project:
   code the rule is to find something in, and code it is to find nothing in. In a
   directory they are the file at `path`, which names what they are about."
@@ -113,9 +114,12 @@
   (= (select-keys a (cons :where example-keys)) (select-keys b (cons :where example-keys))))
 
 (defn- ruled
-  "Decision `d`, without what is only for a rule when it has none."
-  [d]
-  (if (:where d) d (apply dissoc d :enforced? example-keys)))
+  "Decision `d`, without what is only for a rule when it has none, or only for
+  what has a rule or a check."
+  {:examples {[{:where 1 :enforced? true :reports 2}] {:where 1 :enforced? true :reports 2}
+              [{:check :c :enforced? true :reports 2}] {:check :c :enforced? true}, [{:enforced? true :passes 2}] {}}}
+  [{:keys [where check] :as d}]
+  (cond-> (if where d (apply dissoc d example-keys)) (not (or where check)) (dissoc :enforced?)))
 
 (defn as-side
   "Decision `d` as a conflict holds it: what it is about in one order."
@@ -132,12 +136,14 @@
 
 (defn- made
   "A decision of these, checked, with nothing in it that says nothing."
-  [{:keys [id name why about where enforced? reports passes]}]
+  [{:keys [id name why about where check enforced? reports passes]}]
   (when (str/blank? name) (refuse :invalid-mutation "A decision has a name"))
-  (when (and enforced? (nil? where)) (refuse :invalid-mutation "Only a decision with a rule (where) is enforced: " name))
+  (when (and where check) (refuse :invalid-mutation "A decision has a rule (where) or a check, not both: " name))
+  (when (and enforced? (not (or where check))) (refuse :invalid-mutation "Only a decision with a rule (where) or a check is enforced: " name))
   (when (and (or reports passes) (nil? where)) (refuse :invalid-mutation "Only a decision with a rule (where) has examples of it: " name))
   (cond-> {:id id :name name :why (or why "") :about (set about)}
     where (assoc :where (rules/check where))
+    check (assoc :check check)
     reports (assoc :reports reports)
     passes (assoc :passes passes)
     enforced? (assoc :enforced? true)))
@@ -148,8 +154,8 @@
 (defn put
   "Graph `g` with decision `id` made, or changed, as `v` says, attributes of the
   API. A nil `:decision/where` takes the rule out, and its examples; those, nil,
-  only them."
-  [g id {:decision/keys [name why about where enforced? reports passes] :as v}]
+  only them; a nil `:decision/check` the check."
+  [g id {:decision/keys [name why about where check enforced? reports passes] :as v}]
   (let [old (get-in g [:decisions id])
         about (map link about)
         d (cond-> (or old {:id id})
@@ -157,7 +163,8 @@
             (contains? v :decision/why) (assoc :why why)
             (contains? v :decision/about) (assoc :about about)
             (contains? v :decision/where) (assoc :where (rule-of where))
-            (and (contains? v :decision/where) (nil? where)) ruled
+            (contains? v :decision/check) (assoc :check check)
+            (some (fn [k] (and (contains? v k) (nil? (k v)))) [:decision/where :decision/check]) ruled
             (contains? v :decision/reports) (assoc :reports (some-> reports examples-of))
             (contains? v :decision/passes) (assoc :passes (some-> passes examples-of))
             (contains? v :decision/enforced?) (assoc :enforced? enforced?))]
@@ -190,14 +197,16 @@
                   (nil? o) [t]
                   (nil? t) [o]
                   :else
-                  (let [ks [:name :why :where :enforced? :reports :passes]
+                  (let [ks [:name :why :where :check :enforced? :reports :passes]
                         clash (filter (fn [k] (and (not= (k o) (k t)) (not= (k o) (k b)) (not= (k t) (k b)))) ks)
                         d (reduce (fn [d k] (let [v (if (= (k o) (k b)) (k t) (k o))] (if (some? v) (assoc d k v) (dissoc d k)))) o ks)
                         about (let [[ab ao at] (map #(set (:about %)) [b o t])]
                                 (set/union (set/intersection ao at) (set/difference ao ab) (set/difference at ab)))
-                        d (assoc d :about about)]
+                        ;; a rule of one side and a check of the other: ours stands
+                        two? (and (:where d) (:check d))
+                        d (cond-> (assoc d :about about) two? (-> (dissoc :where :check) (merge (select-keys o [:where :check]))))]
                     [(ruled d)
-                     (when (seq clash)
+                     (when (or two? (seq clash))
                        {:id (id-fn) :kind :decision :decision id :labels labels :detail (update-vals {:base b :ours o :theirs t} #(some-> % as-side))})]))))
         all (for [id (sort (set (mapcat keys [bs os ts]))) :let [[d c] (one id)] :when d] [d c])
         ;; ours keep their names, the same decision made twice is one
@@ -254,8 +263,8 @@
   [g tag-of]
   (when (seq (:decisions g))
     (let [conflicts (group-by :decision (filter #(= :decision (:kind %)) (vals (:conflicts g))))
-          plain (fn [d] (cond-> (select-keys d [:name :why :where :enforced? :reports :passes]) (seq (:about d)) (assoc :about (vec (names g d)))))
-          one (fn [{:keys [id name why where enforced? reports passes] :as d}]
+          plain (fn [d] (cond-> (select-keys d [:name :why :where :check :enforced? :reports :passes]) (seq (:about d)) (assoc :about (vec (names g d)))))
+          one (fn [{:keys [id name why where check enforced? reports passes] :as d}]
                 (str (str/join (for [{:keys [id labels detail]} (sort-by (comp str :id) (conflicts id))]
                                  (str "\n ;; " (tag-of id) ": written on both sides, this is as on " (:ours labels) "; on " (:theirs labels)
                                       ": " (pr-str (plain (:theirs detail))) "; delete this line once resolved\n ")))
@@ -263,6 +272,7 @@
                      (when-not (str/blank? why) (str "\n  :why " (quoted why)))
                      (when (seq (:about d)) (str "\n  :about [" (str/join " " (names g d)) "]"))
                      (when where (str "\n  :where [" (str/join "\n          " (map pr-str where)) "]"))
+                     (when check (str "\n  :check " (pr-str check)))
                      (when enforced? "\n  :enforced? true")
                      (when reports (str "\n  :reports " (examples-text reports 11)))
                      (when passes (str "\n  :passes " (examples-text passes 10)))
@@ -279,12 +289,12 @@
   (let [bad (fn [& s] (apply refuse :invalid-mutation path ": " s))
         ds (try (edn/read-string text) (catch Exception e (bad "does not read: " (ex-message e))))]
     (when-not (and (vector? ds) (every? map? ds)) (bad "is a vector of maps"))
-    (doseq [{:keys [name why about where enforced?] :as d} ds]
-      (when-let [k (first (remove #{:name :why :about :where :enforced? :reports :passes} (keys d)))] (bad "no " k " in a decision"))
+    (doseq [{:keys [name why about where check enforced?] :as d} ds]
+      (when-let [k (first (remove #{:name :why :about :where :check :enforced? :reports :passes} (keys d)))] (bad "no " k " in a decision"))
       (when-not (string? name) (bad "a decision has a :name, a string"))
       (when-not (and (or (nil? why) (string? why)) (or (nil? about) (and (vector? about) (every? symbol? about)))
-                     (or (nil? where) (vector? where)) (or (nil? enforced?) (boolean? enforced?)))
-        (bad "decision " name " is {:name string :why string :about [symbol] :where [clause] :enforced? boolean :reports [{path [form]}] :passes [{path [form]}]}")))
+                     (or (nil? where) (vector? where)) (or (nil? check) (keyword? check)) (or (nil? enforced?) (boolean? enforced?)))
+        (bad "decision " name " is {:name string :why string :about [symbol] :where [clause] :check keyword :enforced? boolean :reports [{path [form]}] :passes [{path [form]}]}")))
     (when-let [[n] (first (filter #(> (val %) 1) (frequencies (map :name ds))))] (bad "two decisions are named " n))
     (mapv (fn [d] (reduce (fn [d k] (cond-> d (some? (k d)) (update k examples-of))) d example-keys)) ds)))
 
@@ -306,7 +316,7 @@
           ds (parsed text)
           named (into {} (map (juxt :name identity)) (vals (:decisions old)))
           left (remove (comp (set (map :name ds)) :name) (vals (:decisions old)))
-          says (fn [d] [(or (:why d) "") (:where d)])]
+          says (fn [d] [(or (:why d) "") (:where d) (:check d)])]
       (into {}
             (for [d ds
                   :let [old-one (or (named (:name d))

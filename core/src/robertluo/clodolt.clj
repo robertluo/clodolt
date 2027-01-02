@@ -63,7 +63,7 @@
 
 (defn- connect-project [reg project user]
   (let [known (registry/repo reg project)
-        conn (assoc known :name project :author user :collections (:collections reg) :formats (:formats reg)
+        conn (assoc known :name project :author user :collections (:collections reg) :formats (:formats reg) :checks (:checks reg)
                     :server-admin? #(registry/server-admin? reg (:user/name user))
                     :role-of #(registry/role-of reg (:user/name user) project)
                     :root #(api/pull reg user %))]
@@ -71,10 +71,10 @@
       (throw (ex-info (str "No project " project) {:type :not-found :project project})))
     conn))
 
-(defn- connect-database [db user immutable collections formats from]
+(defn- connect-database [db user immutable collections formats checks from]
   (let [db (or db (db/database-name))]
     (when from (from! [[db from]]))
-    {:db db :conn (ops/open db) :immutable (set immutable) :collections collections :formats formats
+    {:db db :conn (ops/open db) :immutable (set immutable) :collections collections :formats formats :checks checks
      :name db :author user :server-admin? (constantly true)}))
 
 (defn connect
@@ -123,22 +123,33 @@
 
   `:formats`, a list, are those files may be in that become entities where a project
   says so (`:kind/format`; docs/formats.md), `[robertluo.clodolt.markdown/format]` say: of
-  a project here, a server's projects, or a directory, which needs those of what it shows."
+  a project here, a server's projects, or a directory, which needs those of what it shows.
+
+  `:checks`, by name, are what decisions may name (`:decision/check`; docs/checks.md), of
+  a project here or a server's projects:
+
+    {:proofs {:known (fn [db commit] [{:in {:var/id id} :name \"a/f\" :why \"…\"}])}}
+
+  what is found in a commit, at once, empty when all is well, and nil when that is not
+  worked out yet: a protected branch then waits for it."
   ([] (connect {}))
-  ([{:keys [project database user url immutable founder? collections server-collections formats folder from] dir :directory :or {immutable #{"main"}} :as to}]
+  ([{:keys [project database user url immutable founder? collections server-collections formats checks folder from] dir :directory :or {immutable #{"main"}} :as to}]
    (when (= :git (:kind to)) (throw (ex-info (str url " is a Git repository, not a CloDolt") {:type :invalid-mutation})))
    (when (and from (contains? to :registry))
      (from! (registry/parts (or (:registry to) (registry/database)) from)))
+   (doseq [[k {:keys [known]}] checks]
+     (when-not (and (keyword? k) (fn? known)) (throw (ex-info (str "A check is {name {:known (fn [db commit])}}, not " k) {:type :invalid-mutation}))))
    (let [who (or user (me))
          formats (formats/by-name formats)
          reg #(cond-> (registry-of (:registry to)) (contains? to :collections) (assoc :collections collections)
-                   server-collections (assoc :server-collections server-collections) (contains? to :formats) (assoc :formats formats))]
+                   server-collections (assoc :server-collections server-collections) (contains? to :formats) (assoc :formats formats)
+                   checks (assoc :checks checks))]
      (cond
        (or url (:pull to)) (remote/connection-to to)
        dir {:directory (.getCanonicalPath (io/file dir)) :formats formats :folder folder}
        project (connect-project (reg) project who)
        (contains? to :registry) (connect-server (reg) who founder?)
-       :else (connect-database database user immutable collections formats from)))))
+       :else (connect-database database user immutable collections formats checks from)))))
 
 (defn project-names
   "The names of the projects of `server`, a connection to one here, that its
@@ -630,15 +641,17 @@
   ([db rev] (mentions/dead-names (graph db rev))))
 
 (defn violations
-  "What the change at `rev` adds that its decisions (`:decisions`) are against:
-  what their rules find in it and not in what it sits on. Answers
+  "What the change at `rev` adds that its decisions (`:decisions`) are
+  against: what their rules find in it and not in what it sits on. Answers
 
-    [{:decision id :name :why :enforced? :found [{:in :name :file :with}]}]
+  [{:decision id :name :why :enforced? :found [{:in :name :file :with}]}]
 
-  `:in` is what a rule's ?unit is, or else its ?var or ?ns, `:with` the names of
-  the others it has. Of a rule that does not run, or
-  is not as its examples say, `:error` says why. With
-  `base`, a revision, what was not in that; with nil, all there is.
+  `:in` is what a rule's ?unit is, or else its ?var or ?ns, `:with` the names
+  of the others it has. Of a rule that does not run, or is not as its examples
+  say, `:error` says why. What a check finds (`:decision/check`) is there too,
+  with `:check`, each thing found saying `:why`; `:state` is `:unknown` where
+  that is not worked out yet. With `base`, a revision, what was not in that;
+  with nil, all there is.
 
   Nothing is refused for them when a change is written; a protected branch
   does not move to what adds one to it that is `:enforced?`.

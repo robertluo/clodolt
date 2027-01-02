@@ -6,7 +6,9 @@
     :units-at (fn [state commit ids]) {id unit}, those of them that are there
     :found    (fn [state commit where]) what a rule finds in a commit's code, a
               set, as `robertluo.clodolt.rules/found` answers
-    :found-in (fn [where example]) the names of what it finds in an example of it"
+    :found-in (fn [where example]) the names of what it finds in an example of it
+    :checks   {name (fn [state commit])}, what a program tells of a commit: what is
+              found in it, nil when that is not worked out yet (docs/checks.md)"
   (:require [robertluo.clodolt.clojure :as clj]
             [robertluo.clodolt.changes :as changes]
             [robertluo.clodolt.decisions :as decisions]))
@@ -99,7 +101,7 @@
          (cond-> {:decision id :name name :why why :enforced? (boolean enforced?) :found (told-of g found)}
            error (assoc :error error)))))
 
-(defn violations
+(defn by-rules
   "What in commit `c` the decisions there are against (`against-decisions`), and
   is in none of the commits `bases` by the same rules; nor is it told of a rule
   that is not as its examples say, where one of those has it so."
@@ -112,3 +114,48 @@
                        (fn [{:keys [id where] :as d}]
                          (when-not (some #(some-> (get-in (graph-at s %) [:decisions id]) (decisions/same-rule? d)) bases)
                            (decisions/disagreement (partial found-in where) d))))))
+
+(defn- added
+  "What is found in `c` and in none of `bases`, `(known x)` answering what is
+  in one; nil when that cannot be told yet. Where nothing is found the others
+  are not asked."
+  {:examples {[{:c [{:in 1 :name "f" :why "x"} {:in 2 :name "g"}] :b [{:in 1 :name "f" :why "y"}]} [:b] :c] [{:in 2 :name "g"}]
+              [{:c []} [:b] :c] [], [{:c [{:in 1 :name "f"}]} [:b] :c] nil, [{:b []} [:b] :c] nil, [{:c [{:in 1 :name "f"}]} [] :c] [{:in 1 :name "f"}]}}
+  [known bases c]
+  (let [what (juxt :in :name), found (known c)]
+    (if (empty? found)
+      (some-> found vec)
+      (let [before (map known bases)]
+        (when (every? some? before) (vec (remove (comp (into #{} (mapcat (partial map what)) before) what) found)))))))
+
+(defn unchecked
+  "The decisions of graph `g` with a check, as violations of which nothing is
+  known."
+  [g]
+  (vec (for [{:keys [id name why check enforced?]} (sort-by :name (vals (:decisions g))) :when check]
+         {:decision id :name name :why why :enforced? (boolean enforced?) :check check :found [] :state :unknown})))
+
+(defn by-checks
+  "What in commit `c` the checks its decisions name find, and did in none of
+  the commits `bases`: as `against-decisions` answers, with `:check`, and
+  `:state :unknown` where it is not worked out yet. A check that is not here,
+  or fails, is an `:error`."
+  [{:keys [graph-at checks no-code]} s bases c]
+  (vec (for [{:keys [check] :as v} (unchecked (graph-at s c))
+             :let [ask (get checks check)
+                   known (fn [c] (if (= no-code (:code (changes/commit s c))) [] (ask s c)))
+                   {:keys [found error]} (if ask
+                                           (try {:found (added known bases c)} (catch Exception e {:error (or (ex-message e) (str (class e)))}))
+                                           {:error (str "no check " check " is here")})]
+             :when (or error (nil? found) (seq found))]
+         (cond-> (assoc v :found (or found []))
+           error (assoc :error error)
+           (or error found) (dissoc :state)))))
+
+(defn together "Violations by rules and by checks, as one list." [& vs] (vec (sort-by :name (apply concat vs))))
+
+(defn violations
+  "What in commit `c` its decisions are against and was in none of the commits
+  `bases`, by rules and by checks."
+  [env s bases c]
+  (together (by-rules env s bases c) (by-checks env s bases c)))

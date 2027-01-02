@@ -507,14 +507,17 @@
              (fn [c]
                (let [base (some->> b (change-commit (changes/commits state)))]
                  (when (or base (nil? b))
-                   (for [{:keys [decision name why enforced? found error]}
+                   (for [{:keys [decision name why enforced? check state found error]}
                          (if (contains? q :diff/base) (violations (when base [base]) c) (violations-in c))]
                      (cond-> {:violation/decision {:decision/id decision} :violation/name name :violation/why why
                               :violation/enforced? enforced?
-                              :violation/found (for [{:keys [in name file with]} found]
+                              :violation/found (for [{:keys [in name file with] says :why} found]
                                                  (cond-> {:violation/in in :violation/item name}
+                                                   says (assoc :violation/says says)
                                                    file (assoc :violation/file file)
                                                    with (assoc :violation/with with)))}
+                       check (assoc :violation/check check)
+                       state (assoc :violation/state state)
                        error (assoc :violation/error error))))))))
 
 ;; ---------------------------------------------------------------------------

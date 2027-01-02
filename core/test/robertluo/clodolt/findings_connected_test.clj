@@ -62,3 +62,28 @@
         (is (= (graphs/var-id g "a.util" "helper") (graphs/var-id (clodolt/graph (:db-after (clodolt/with db effects)) a) "a.text" "helper")))
         (clodolt/transact conn [[:changes {:change/id a} {:change/description "Other"}]])
         (is (= :conflict (try (clodolt/transact conn effects) (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))))))
+
+(deftest a-check-is-asked
+  (files/project "clodolt_checks_test" {"src/a/util.clj" "(ns a.util)\n\n(defn helper [x] (inc x))\n"})
+  (let [known (atom {})
+        names (fn [db c] (set (filter #{"helper" "good"} (map :name (vals (:vars (clodolt/graph db c)))))))
+        conn (clodolt/connect {:database "clodolt_checks_test" :checks {:names {:known (fn [db c] (get @known (names db c)))}}})
+        put (fn [parent file code & more]
+              (get-in (clodolt/transact conn (into [[:changes nil {:change/id :c :change/parents [parent]}]
+                                                    [:definitions nil {:change/id :c :definition/file file :definition/code code}]] more))
+                      [:tempids :c]))
+        c (put "main" "src/a/util.clj" "(defn good [] 1)" [:decisions nil {:change/id :c :decision/name "named" :decision/check :names :decision/enforced? true}])
+        move (fn [] (try (clodolt/transact conn [[:branches {:branch/name "main"} {:branch/change c}]]) :moved
+                         (catch clojure.lang.ExceptionInfo e (map (juxt :state (comp #(map :name %) :found)) (:violations (ex-data e))))))
+        ask (fn [] ('x (clodolt/pull (clodolt/db conn) {:violations {{:change/id c} '?x}})))
+        found [{:in {:ticket/id (random-uuid)} :name "a.util/good" :why "No."}]]
+    (is (= [[:unknown []]] (move)))
+    (is (= [:unknown] (map :violation/state (ask))))
+    (swap! known assoc #{"helper" "good"} found #{"helper"} [])
+    (is (= [[nil ["a.util/good"]]] (move)) "what it found was not kept from before")
+    (is (= [["a.util/good" "No."]] (map (juxt :violation/item :violation/says) (:violation/found (first (ask))))))
+    (is (every? #(m/validate (schema/schema ::schema/violation) %) (ask)))
+    (swap! known assoc #{"helper" "good"} [])
+    (is (= [] (ask)))
+    (is (= :moved (move)))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A check is" (clodolt/connect {:database "clodolt_checks_test" :checks {:x 1}})))))

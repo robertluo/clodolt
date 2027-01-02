@@ -497,7 +497,8 @@ Why the project is as it is (data-model.md, Decisions).
 | `:decision/why` | string | |
 | `:decision/about` | `[{:var/id} or {:ns/id}]` | what is gone from the change is gone from here |
 | `:decision/where` | string, absent for none | a rule, its clauses as text: what must not be |
-| `:decision/enforced?` | `true`, absent otherwise | only with a rule |
+| `:decision/check` | keyword, absent for none | in the place of a rule (since `:version` 41): the name of a check the server was given, which finds what must not be (checks.md) |
+| `:decision/enforced?` | `true`, absent otherwise | only with a rule or a check |
 | `:decision/reports` | string, absent for none | examples of the rule (since `:version` 32): code it is to find something in, `[{path [form …]} …]` as text |
 | `:decision/passes` | string, absent for none | the same, of code it is to find nothing in |
 
@@ -635,7 +636,7 @@ conflicts are resolved by delete, once their subject is as wanted.
 | `:untested` `{:change/id}`, with `:diff/base` (another change, or nil) | the definitions no pure test reaches, new since what the change sits on (or `:diff/base`; with nil, all there are): not there before, doing something else now, or reached before. `[{:untested/in {:definition/id} :untested/name :untested/file :untested/impure? :untested/connected?}]`: `:untested/impure? true` asks the world, or uses what does; `:untested/connected? true` is reached by a test that asks the world. data-model.md, Tests. Nothing is run. Kept per pair of commits |
 | `:unused` `{:change/id}`, with `:diff/base` (another change, or nil) | since `:version` 33: the definitions nothing in the project uses, that were used in, or are not in, what the change sits on (or `:diff/base`; with nil, all there are). `[{:unused/in {:definition/id} :unused/name :unused/file :unused/private? :unused/tested? :unused/by [name]}]`: `:unused/private? true` can be used from nowhere else, `:unused/tested? true` is used by tests only, and `:unused/by` names the unused that use it. data-model.md, What nothing uses. Kept per pair of commits |
 | `:stale-uses` `{:change/id}`, or with `:change/with` (another change) | uses in the change written for what the used was before someone else changed it: one side of a merge added a use of what the other changed, or the change was rebased onto other code. `[{:stale/in key :stale/name :stale/file :stale/side change-id :stale/uses [{:affected/in key :affected/name :affected/how}]}]`, `:stale/side` being who added them, `:affected/how` of `:arguments` and `:body`; gone once the user or the used is edited there. With `:change/with`, what merging the two would make |
-| `:violations` `{:change/id}`, with `:diff/base` (another change, or nil) | what the change adds that its decisions are against: what their rules find in it, and by the same rules not in what it sits on (or in `:diff/base`; with nil, all there is). `[{:violation/decision {:decision/id} :violation/name :violation/why :violation/enforced? :violation/found [{:violation/in key :violation/item :violation/file :violation/with}]}]`, `key` as in `:references`, or `{:var/id}`, `:violation/with` naming what else the rule bound; `:violation/error` when a rule does not run |
+| `:violations` `{:change/id}`, with `:diff/base` (another change, or nil) | what the change adds that its decisions are against: what their rules find in it, and by the same rules not in what it sits on (or in `:diff/base`; with nil, all there is). `[{:violation/decision {:decision/id} :violation/name :violation/why :violation/enforced? :violation/found [{:violation/in key :violation/item :violation/file :violation/with}]}]`, `key` as in `:references`, or `{:var/id}`, `:violation/with` naming what else the rule bound; `:violation/error` when a rule does not run. Of a decision with a check, `:violation/check` names it, what it found may say `:violation/says`, and `:violation/state` is `:unknown` where that is not worked out yet, for the change or for what it is compared with (checks.md) |
 | `:diffs` `{:change/id}`, with `:diff/units?` | what the change did to its first parent: `{:diff/change :diff/base :diff/entries}`, an entry `{:diff/collection :diff/status :diff/old :diff/new}` per entity added, removed or changed (`:namespaces :files :vars :definitions :methods :extensions :assets :decisions :platforms :kinds`, and each kind the project declares), both sides in full; `:diff/base` nil for a change with no CloDolt parent. With `:diff/units? true` only the entries of `:definitions`, `:methods` and `:extensions`, which are most of a large diff, with `false` only the others |
 
 ## 6. Nodes
@@ -717,7 +718,10 @@ CloDolt and serves nothing.
 **Formats are given in the same way**: `:formats [robertluo.clodolt.markdown/format]`, for
 a server, a project or a directory, are what the files of a `:kind/format` may be in.
 
-They are looked up, never written, and are in the served schema. `:evals`,
+**And checks**: `:checks {:proofs {:known (fn [db commit] …)}}`, for a server or a project, are
+what its decisions may name (checks.md).
+
+Collections are looked up, never written, and are in the served schema. `:evals`,
 `:test-results`, `:test-runs` and the web client's `:excerpts` come this way: a server not given them runs no code, and says so by
 not having them.
 

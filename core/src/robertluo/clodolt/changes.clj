@@ -471,11 +471,13 @@
   nothing to keep to yet."
   [{:keys [violations no-code]} s branch from to]
   (when-let [broken (when (and from (not= from to) (not= no-code (:code (commit s from)))) (seq (filter :enforced? (violations s [from] to))))]
-    (let [told (fn [{:keys [name found error]}]
-                 (if error
-                   (str "the rule of \"" name "\" is wrong (" error ")")
-                   (str "\"" name "\" is against " (str/join ", " (map :name (take 5 found)))
-                        (when (< 5 (count found)) (str " and " (- (count found) 5) " more")))))]
+    (let [told (fn [{:keys [name found error check state]}]
+                 (cond
+                   (= :unknown state) (str "what \"" name "\" finds is not worked out for it yet")
+                   (and error check) (str "\"" name "\" cannot be told (" error ")")
+                   error (str "the rule of \"" name "\" is wrong (" error ")")
+                   :else (str "\"" name "\" is against " (str/join ", " (map :name (take 5 found)))
+                              (when (< 5 (count found)) (str " and " (- (count found) 5) " more")))))]
       (throw (ex-info (str "Branch " branch " keeps to what is decided: " (str/join "; " (map told broken)))
                       {:type :invalid-mutation :violations (vec broken)})))))
 
@@ -524,6 +526,12 @@
   {:state (normalized (points s (update-vals moves :to)))
    :result moves
    :entry {:kind :push :description (str "Push of " (str/join ", " (sort (keys moves))))}})
+
+(defn reaching
+  "State `s` with a branch that reaches commit `c`, which one received may not
+  have yet."
+  [s c]
+  (if (contains? (commits s) c) s (point s (hidden-name (:change (commit s c))) c)))
 
 (defn same-code?
   "Whether commits `a` and `b`, both of state `s`, hold the same, ids and

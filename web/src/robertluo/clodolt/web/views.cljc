@@ -67,10 +67,11 @@
 
 (defn- show-more
   "The button to see more of a list, as `state/listed` and `state/part` have
-  it."
-  [{:keys [errors] :as s} {:keys [more? coming? key]}]
+  it, and how many of how many are shown, or of more, where that is not known."
+  [{:keys [errors] :as s} {:keys [items more? coming? key total]}]
   (cond (get errors key) (waiting s key)
-        (or more? coming?) [:div.row (button (if coming? "Loading…" "Show more") [:list/more (pop key)] {:disabled? coming?})]))
+        (or more? coming?) [:div.row (button (if coming? "Loading…" "Show more") [:list/more (pop key)] {:disabled? coming?})
+                            [:span.note (str (count items) (when total (str " of " total)) " shown")]]))
 
 (defn- confirm-button
   "A button that asks once more before doing `action`."

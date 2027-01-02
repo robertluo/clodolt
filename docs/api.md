@@ -182,6 +182,15 @@ out, or sent, than that (since `:version` 30; a list is a sequence, not always a
 {:diffs {{:change/id c} {:diff/entries [(?x* :take 50) ?_*]}}}
 ```
 
+How many a list has, without the list, `:totals` says (since 40), of those where that is no
+work: `:total/of` the collection, and what it is looked up by beside it.
+
+```clojure
+{:totals {{:total/of :changes} ?a, {:total/of :operations} ?b
+          {:total/of :changes/found :change/matching "merge"} ?c
+          {:total/of :diffs :change/id c :diff/units? true} ?d}}
+```
+
 Dates are `java.util.Date`, which transit and EDN carry natively (`#inst`);
 asset content is bytes, which transit carries natively too, and EDN as
 `#clodolt/bytes "…"`, base64, in answers and in what is sent.

@@ -140,8 +140,8 @@
           (wait 3)
           (is (= :branch (get-in (nth @seen 2) [:op :kind])))
           (is (= [[:projects :t :changes] [:projects :t :changes/found] [:projects :t :branches]
-                  [:projects :t :remotes] [:projects :t :operations]]
-                 (take 5 (:changes (nth @seen 2)))))
+                  [:projects :t :remotes] [:projects :t :operations] [:projects :t :totals]]
+                 (take 6 (:changes (nth @seen 2)))))
           (is (some #{[:projects :t :definitions {:change/id main}]}
                     (:changes (nth @seen 2)))
               "the code of the change a named branch moved to"))

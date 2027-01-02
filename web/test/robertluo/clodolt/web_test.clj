@@ -347,7 +347,7 @@
         does (fn [s & actions] (run (reduce (fn [s a] (first (actions/act s a))) s actions) served))
         side (fn [s] (texts (second (some #(when (= :div.panes (first %)) %) (filter vector? (views/page s))))))
         at (fn [path] (run (state/navigate state/initial (route/parse path)) served))]
-    (is (= '{:changes/found {{:branch/name "b"} [(?changes* :take 51) ?_*]}} (get-in (second (state/request [:found "p" {:branch/name "b"} w50])) [:projects :p])))
+    (is (= '{:changes/found {{:branch/name "b"} [(?changes* :take 51) ?_*]} :totals {{:total/of :changes/found :branch/name "b"} ?total}} (get-in (second (state/request [:found "p" {:branch/name "b"} w50])) [:projects :p])))
     (testing "a line chosen on the left"
       (let [s (does (at "/p/alpha") [:log/line "branch main"])]
         (is (= #{[:found "alpha" {:branch/name "main"} w50]} (set (filter (comp #{:log :found} first) (keys (:data s))))) "is all that is asked for")
@@ -377,8 +377,17 @@
         offers? (fn [s] (str/includes? (texts (views/page s)) "Show more"))
         at (fn [n] (run (state/navigate state/initial (route/parse "/p/alpha/ops")) (served n)))
         k [:ops "alpha"], more (fn [s] (first (actions/act s [:list/more k])))]
-    (is (= '{:operations [(?ops* :take 51) ?_*]} (get-in (second (state/request (conj k w50))) [:projects :alpha])) "one more than is shown is asked for")
+    (is (= '{:operations [(?ops* :take 51) ?_*] :totals {{:total/of :operations} ?total}} (get-in (second (state/request (conj k w50))) [:projects :alpha])) "one more than is shown is asked for")
     (is (= [[50 false] [50 true] [3 false]] (map (juxt shown offers?) (map at [50 51 3]))))
+    (testing "how many there are"
+      (let [says (fn [s] (re-find #"\d+(?: of \d+)? shown" (texts (views/page s))))
+            told (fn [n total] (run (state/navigate state/initial (route/parse "/p/alpha/ops"))
+                                    (fn [[kind _ w :as k]] (if (= :ops kind) [true {'ops (take (inc (:first w)) (ops n)) 'total total}] (answer k)))))
+            s (told 120 120)]
+        (is (= ["50 of 120 shown" "50 shown" nil] (map says [s (at 120) (told 3 3)])) "where it is known, and there is more")
+        (is (= "50 of 120 shown" (says (more s))) "while more is waited for")
+        (is (= {} (:totals (state/dropped s [(conj k w50)]))))
+        (is (= 52 (:total (state/part s [:units "x"] (range 52)))) "what is here whole is counted")))
     (testing "more of it"
       (let [s (more (at 120))]
         (is (= #{[:ops "alpha" {:first 100}]} (state/to-fetch s)))

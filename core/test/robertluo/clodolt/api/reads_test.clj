@@ -227,7 +227,7 @@
   (let [paths (fn [changes & [change-of]] (reads/changed-paths "t" {:changes changes} (or change-of (constantly nil)) [:counts]))
         x (apply str (repeat 32 "x"))]
     (is (= [] (paths [])))
-    (is (= [[:projects :t :changes] [:projects :t :changes/found] [:projects :t :branches] [:projects :t :remotes] [:projects :t :operations]] (paths [["b" nil "c"]])))
+    (is (= [[:projects :t :changes] [:projects :t :changes/found] [:projects :t :branches] [:projects :t :remotes] [:projects :t :operations] [:projects :t :totals]] (paths [["b" nil "c"]])))
     (let [p (paths [[(str "clodolt/change/" x) nil "c"]])]
       (doseq [k [:definitions :files/text :affected :history :counts]] (is (some #{[:projects :t k {:change/id x}]} p) k))
       (is (= p (distinct p)))
@@ -258,6 +258,19 @@
                 {:file/path "src/a/other.clj" :diff/status :removed :text/old "(ns a.other)\n\n(defn alone [] 1)\n"}]
                (reads/text-diffs g b)))))
     (is (= [] (reads/text-diffs g g)) "nothing changed")))
+
+(deftest how-many-there-are
+  (let [[s x] (graphs/change s0 ["main"])
+        s (does s (graphs/code x (graphs/unit-id (graphs/at s x) "a.util" "helper") "(defn helper [x] (dec x))"))
+        total (fn [of & [q]] (one s :totals (assoc q :total/of of)))
+        listed (fn [k] (count (all s k)))]
+    (is (= [(listed :changes) (listed :operations)] [(total :changes) (total :operations)]))
+    (doseq [q [{} {:change/id x} {:branch/name "main"} {:change/matching "no such words"}]]
+      (is (= (count (one s :changes/found q)) (total :changes/found q)) q))
+    (doseq [q [{} {:diff/units? true} {:diff/units? false}] :let [q (assoc q :change/id x)]]
+      (is (= (count (:diff/entries (one s :diffs q))) (total :diffs q)) q))
+    (is (pos? (total :diffs {:change/id x :diff/units? true})))
+    (is (= [nil nil] [(total :changes/found {:change/id "kzkz"}) (total :diffs {:change/id "kzkz"})]) "of none there is")))
 
 (deftest what-is-untested
   (let [[s x] (graphs/change s0 ["main"])

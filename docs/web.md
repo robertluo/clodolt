@@ -166,7 +166,9 @@ without reloading.
 **Long lists.** A list shows its first 50, and "Show more" 50 more. Of the changes,
 the operations, a history and the units of a diff, that is all that is asked for: a
 pattern takes as many and one, which says there is more, so the part shown stays live and
-grows from the top (`state/listed`). The other lists are here whole and are shown the same way
+grows from the top (`state/listed`). Beside the button is how many are shown, and of how
+many: `:totals`, asked for with the list. A history says only how many are shown, as to count
+it is to go through every change there is. The other lists are here whole and are shown the same way
 (`state/part`). All changes are asked for only where all are needed: to squash down to one,
 and when the change of a page is not found, which one of several versions is not.
 

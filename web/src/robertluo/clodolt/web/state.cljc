@@ -113,17 +113,25 @@
   [w v]
   (if-let [n (:first w)] [(list (symbol (str v "*")) :take (inc n)) '?_*] v))
 
+(defn- with-total
+  "Pattern `pulled` of a list, and how many that has, `?total`, asked for as `q`
+  says; not where all of it is asked for, without a window `w`."
+  {:examples '{[{:first 50} {:total/of :operations} {:operations ?ops}] {:operations ?ops :totals {{:total/of :operations} ?total}}
+               [nil {:total/of :operations} {:operations ?ops}] {:operations ?ops}}}
+  [w q pulled]
+  (cond-> pulled (:first w) (assoc :totals {q '?total})))
+
 (defn request
   "The request for data `k`."
   [[kind p c x :as k]]
   (case kind
     :schema [:schema]
     :projects [:sub (projects-pattern (nth k 1))]
-    :log [:sub (in-project p {:changes (first-of c '?changes)})]
-    :found [:sub (in-project p {:changes/found {c (first-of x '?changes)}})]
+    :log [:sub (in-project p (with-total c {:total/of :changes} {:changes (first-of c '?changes)}))]
+    :found [:sub (in-project p (with-total x (assoc c :total/of :changes/found) {:changes/found {c (first-of x '?changes)}}))]
     :branches [:sub (in-project p '{:branches ?branches})]
     :remotes [:sub (in-project p '{:remotes ?remotes})]
-    :ops [:sub (in-project p {:operations (first-of c '?ops)})]
+    :ops [:sub (in-project p (with-total c {:total/of :operations} {:operations (first-of c '?ops)}))]
     :change [:sub (in-project p {:changes {{:branch/name c} '?b {:change/id c} '?c}})]
     :there [:sub (in-project p {:changes (into {} (map-indexed (fn [i id] [{:change/id id} (symbol (str "?c" i))])) c)})]
     :code [:sub (in-project p {:namespaces {{:change/id c} '?ns} :vars {{:change/id c} '?vs} :files {{:change/id c} '?fs}})]
@@ -145,7 +153,8 @@
     :history [:sub (in-project p {:history {(assoc x :change/id c) (first-of (nth k 4) '?h)}})]
     :asset [:sub (in-project p {:assets {{:change/id c :asset/path x} '?a}})]
     :diff [:sub (in-project p {:diffs {{:change/id c :diff/units? false} '?d}})]
-    :diff-units [:sub (in-project p {:diffs {{:change/id c :diff/units? true} {:diff/entries (first-of x '?us)}}})]
+    :diff-units [:sub (in-project p (with-total x {:total/of :diffs :change/id c :diff/units? true}
+                                             {:diffs {{:change/id c :diff/units? true} {:diff/entries (first-of x '?us)}}}))]
     :conflicts [:sub (in-project p {:conflicts {{:change/id c} '?cs}})]
     :untested [:sub (in-project p {:untested {{:change/id c} '?u}})]
     :tests [:sub (in-project p {:test-results {{:change/id c} '?t}})]))
@@ -172,22 +181,24 @@
 (defn list-key "The key of what is asked for of the list with key `k`." [{:keys [ui]} k] (window (:more ui) k))
 
 (defn listed
-  "What is shown of the list with key `k`, {:items :more? :next :key}, `:key`
-  that of its window, `:next` the one after those shown; while a wider one is
-  asked for, what was, `:coming?`; nil when none of it is here."
-  [{:keys [data ui]} k]
+  "What is shown of the list with key `k`, {:items :more? :next :key :total},
+  `:key` that of its window, `:next` the one after those shown, `:total` how many
+  it has, where that is known; while a wider one is asked for, what was,
+  `:coming?`; nil when none of it is here."
+  [{:keys [data ui totals]} k]
   (let [want (window (:more ui) k)
         have (if (contains? data want) want (first (filter #(same-list? want %) (keys data))))]
     (when have
       (let [xs (get data have), n (min (:first (peek have)) (:first (peek want)))]
         (cond-> {:items (vec (take n xs)) :more? (< n (count xs)) :next (nth xs n nil) :key want}
+          (get totals have) (assoc :total (get totals have))
           (not= have want) (assoc :coming? true))))))
 
 (defn part
   "As `listed`, of list `xs` that is all here, known as `k`."
   [{:keys [ui]} k xs]
   (let [want (window (:more ui) k), n (:first (peek want))]
-    {:items (take n xs) :more? (boolean (seq (drop n xs))) :key want}))
+    {:items (take n xs) :more? (boolean (seq (drop n xs))) :key want :total (count xs)}))
 
 (defn operations
   "What is shown of the project's operations, as `listed`, each with what it
@@ -529,6 +540,7 @@
 (defn dropped [s ks]
   (-> s
       (update :data #(apply dissoc % ks))
+      (update :totals #(apply dissoc % ks))
       (update :errors #(apply dissoc % ks))
       (update :pending #(apply disj % ks))))
 
@@ -586,10 +598,11 @@
   [s k body]
   (if (and (not ((needs s) k)) (not (contains? (:data s) k)) (not= [:schema] k))
     (update s :pending disj k)
-    (-> s
-        (update :pending disj k)
-        (update :errors dissoc k)
-        (assoc-in [:data k] (shaped k body)))))
+    (cond-> (-> s
+                (update :pending disj k)
+                (update :errors dissoc k)
+                (assoc-in [:data k] (shaped k body)))
+      (get body 'total) (assoc-in [:totals k] (get body 'total)))))
 
 (defn failed
   "Asking for `k` failed with `error`, {:code :reason :status} or

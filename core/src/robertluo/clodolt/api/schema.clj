@@ -12,7 +12,7 @@
             [robertluo.clodolt.clojure :as clj]
             [sg.flybot.lasagna.pattern.malli :as pm]))
 
-(def version "39")
+(def version "40")
 
 (defn- closed [& entries] (into [:map {:closed true}] entries))
 (defn- opt [k schema] [k {:optional true} schema])
@@ -527,6 +527,10 @@
                                            (closed [:branch/name :string] (opt :commit/since [:vector :string]))]
               [:or [:ref ::commit] [:sequential [:ref ::commit]]]]]
    [:operations [:listed (closed [:op/id :string]) [:ref ::operation]]]
+   [:totals [:map-of [:or (closed [:total/of [:enum :changes :operations]])
+                      (closed [:total/of [:= :changes/found]] (opt :change/id change-id) (opt :branch/name :string) (opt :change/matching :string))
+                      (closed [:total/of [:= :diffs]] [:change/id change-id] (opt :diff/units? :boolean))]
+             :int]]
    [:namespaces (code ::namespace [[:ns/id :uuid] [:ns/name :string]])]
    [:vars (code ::var [[:var/id :uuid] [:var/ns :string] [:var/name :string]])]
    [:definitions (code ::definition [[:definition/id :uuid]])]
